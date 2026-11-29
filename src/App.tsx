@@ -23,7 +23,10 @@ import {
   UserRole
 } from './types';
 
+import { Sidebar } from './components/Sidebar';
 import type { NavTab } from './components/Sidebar';
+import { Header } from './components/Header';
+import { LoginView } from './components/LoginView';
 import { securityEngine } from './services/securityEngine';
 import { cryptoService } from './services/cryptoService';
 import { firebaseSyncEngine } from './services/firebaseSyncEngine';
@@ -32,22 +35,35 @@ import { Footer } from './components/Footer';
 import { notificationService } from './services/notificationService';
 import { useTheme } from './services/themeService';
 
-const loadHeaderModule = () => import('./components/Header').then(m => ({ default: m.Header }));
-const loadSidebarModule = () => import('./components/Sidebar').then(m => ({ default: m.Sidebar }));
-const loadLoginModule = () => import('./components/LoginView').then(m => ({ default: m.LoginView }));
+const EmptyWidgetFallback: React.FC<any> = () => null;
 
-const Header = lazy(loadHeaderModule);
-const Sidebar = lazy(loadSidebarModule);
-const LoginView = lazy(loadLoginModule);
 const SyncProgressBarAndNotification = lazy(() =>
-  import('./components/SyncProgressBarAndNotification').then(m => ({ default: m.SyncProgressBarAndNotification }))
+  import('./components/SyncProgressBarAndNotification')
+    .then(m => ({ default: m.SyncProgressBarAndNotification }))
+    .catch(() => ({ default: EmptyWidgetFallback }))
 );
 const PWAInstallNotification = lazy(() =>
-  import('./components/PWAInstallNotification').then(m => ({ default: m.PWAInstallNotification }))
+  import('./components/PWAInstallNotification')
+    .then(m => ({ default: m.PWAInstallNotification }))
+    .catch(() => ({ default: EmptyWidgetFallback }))
 );
-const SystemInitialSetupView = lazy(() =>
-  import('./components/SystemInitialSetupView').then(m => ({ default: m.SystemInitialSetupView }))
-);
+
+class OptionalWidgetBoundary extends React.Component<{ children: React.ReactNode }, { hasError: boolean }> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  componentDidCatch() {
+    // Widgets auxiliares nunca devem bloquear o ecrã principal
+  }
+  override render() {
+    if (this.state.hasError) return null;
+    return this.props.children;
+  }
+}
 
 // Registro centralizado de importadores para pré-carregamento silencioso em segundo plano (garante uso 100% offline em todos os módulos)
 const PRELOAD_MODULE_IMPORTERS: Array<() => Promise<any>> = [];
@@ -189,6 +205,7 @@ const MinhasFinancasView = lazyResilient(() => import('./components/MinhasFinanc
 const ProvasFiscalizacaoView = lazyResilient(() => import('./components/ProvasFiscalizacaoView').then(m => ({ default: m.ProvasFiscalizacaoView })), 'Provas e Fiscalização');
 const CleaningStockView = lazyResilient(() => import('./components/CleaningStockView').then(m => ({ default: m.CleaningStockView })), 'Estoque de Limpeza');
 const VacationMapView = lazyResilient(() => import('./components/VacationMapView').then(m => ({ default: m.VacationMapView })), 'Mapa de Férias');
+const SystemInitialSetupView = lazyResilient(() => import('./components/SystemInitialSetupView').then(m => ({ default: m.SystemInitialSetupView })), 'Setup Inicial do Sistema');
 
 export default function App() {
   const { isDark } = useTheme();
@@ -516,7 +533,7 @@ export default function App() {
       recarregarDados();
       const escAtiva = dbService.getEscolaAtiva();
       const usrAtivo = dbService.getCurrentUser();
-      if (usrAtivo && usrAtivo.id) {
+      if (usrAtivo && usrAtivo.id && escAtiva?.id) {
         setTimeout(() => {
           if (!ativo) return;
           notificationService.verificarNovidadesRemotas(escAtiva.id, usrAtivo);
@@ -588,16 +605,12 @@ export default function App() {
     };
   }, [recarregarDados, setActiveTab]);
 
-  // Pré-carregamento prioritário e silencioso de módulos offline (Header/Sidebar primeiro; restantes módulos em tempo ocioso)
+  // Pré-carregamento silencioso de módulos lazy offline em tempo ocioso
   useEffect(() => {
     if (!isAuthenticated) {
-      loadLoginModule().catch(() => {});
       return;
     }
     let ativo = true;
-
-    loadHeaderModule().catch(() => {});
-    loadSidebarModule().catch(() => {});
 
     const precarregarModulosOffline = () => {
       if (!ativo || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
@@ -1267,7 +1280,7 @@ export default function App() {
   const handleSuspenderEscola = (escolaId: string, motivo: string) => {
     dbService.suspenderEscola(escolaId, motivo);
     setEscolas(dbService.getEscolas());
-    if (escola.id === escolaId) {
+    if (escola?.id === escolaId) {
       setEscola(dbService.getEscolaAtiva());
     }
     setLogs(dbService.obterLogs());
@@ -1396,6 +1409,7 @@ export default function App() {
 
   const handleLogout = () => {
     notificationService.resetarBaseline();
+    lastRawMarkersRef.current = {};
     setModoApoioTecnico(null);
     dbService.setCurrentUser(null);
     setAuthenticatedUser(null);
@@ -1568,6 +1582,7 @@ export default function App() {
   };
 
   const handleRestaurarBackup = (jsonStr: string) => {
+    lastRawMarkersRef.current = {};
     if (jsonStr && jsonStr !== '__REFRESH_ONLY__') {
       dbService.restaurarBackupJSON(jsonStr);
     }
@@ -1677,21 +1692,21 @@ export default function App() {
   };
 
   const handleMarcarTodasMensagensLidas = () => {
-    dbService.marcarTodasMensagensLidas(escola.id);
+    if (escola?.id) dbService.marcarTodasMensagensLidas(escola.id);
     setMensagens(dbService.obterMensagens());
   };
 
   // Verificação de permissão de acesso à aba ativa (inclui apoio técnico para Admin Geral, delegações financeiras e comissões de júri)
   const isMembroJuriAtivo = juris.some(j => 
-    j.escolaId === escola.id && 
+    j.escolaId === escola?.id && 
     j.estado !== 'Encerrada' && 
-    (j.membros?.some(m => m.usuarioId === currentUser.id) || j.presidenteId === currentUser.id || j.secretarioId === currentUser.id)
+    (j.membros?.some(m => m.usuarioId === currentUser?.id) || j.presidenteId === currentUser?.id || j.secretarioId === currentUser?.id)
   );
 
   const temSessaoApoioAdminGeral = Boolean(modoApoioAtivo);
-  const poderesDelegados = dbService.verificarPoderesDelegados(currentUser.id, escola.id);
+  const poderesDelegados = dbService.verificarPoderesDelegados(currentUser?.id || '', escola?.id || '');
   const temDelegacaoMatriculas = poderesDelegados.podeMatricular;
-  const temDelegacaoCobranca = poderesDelegados.podeCobrarEmolumentos || (poderesDelegados as any).podeCobrar || dbService.getDelegacoesCobranca(escola.id).some(d => d.funcionarioId === currentUser.id && d.ativo);
+  const temDelegacaoCobranca = poderesDelegados.podeCobrarEmolumentos || (poderesDelegados as any).podeCobrar || dbService.getDelegacoesCobranca(escola?.id || '').some(d => d.funcionarioId === currentUser?.id && d.ativo);
 
   const visibilidadeEfetivaUsuario = dbService.getVisibilidadeEfetivaUsuario(effectiveUser, escola);
   const ehCoordenadorTurmaAtiva =
@@ -1757,7 +1772,7 @@ export default function App() {
   // Isolamento Rigoroso de Dados por Escola e Ano Letivo Ativo
   const escolaIdAtiva = escola?.id || '';
   const isGlobalNetworkScope = escolaIdAtiva === 'todas';
-  const anoActivo = escola.anoLectivoActivo || '';
+  const anoActivo = escola?.anoLectivoActivo || '';
 
   // 1. Alunos estritamente da escola atual
   const alunosDaEscola = useMemo(() => {
@@ -1941,104 +1956,114 @@ export default function App() {
   // que NÃO existe conta de Administrador Geral (e se a internet NÃO estiver lenta nem offline).
   if (mostrarSetupInicial && !isAuthenticated) {
     return (
-      <Suspense
-        fallback={
-          <div className="min-h-screen bg-[#0F2942] flex items-center justify-center text-white text-xs font-semibold">
-            A preparar configuração inicial...
-          </div>
-        }
-      >
-        <SyncProgressBarAndNotification onSyncComplete={recarregarDados} />
-        <SystemInitialSetupView
-          onSetupConcluido={(novoAdmin) => {
-            setMostrarSetupInicial(false);
-            setTemAdminGeral(true);
-            setAuthenticatedUser(novoAdmin);
-            localStorage.setItem('sge_authenticated', 'true');
-            setIsAuthenticated(true);
-            recarregarDados();
-            setActiveTab('dashboard');
-            if (typeof navigator !== 'undefined' && navigator.onLine) {
-              firebaseSyncEngine.iniciarCicloInicialOnline().then(() => {
-                recarregarDados();
-              });
-            }
-          }}
-        />
-      </Suspense>
+      <ModuleChunkErrorBoundary activeTab="setup" onResetToDashboard={() => setMostrarSetupInicial(false)}>
+        <OptionalWidgetBoundary>
+          <Suspense fallback={null}>
+            <SyncProgressBarAndNotification onSyncComplete={recarregarDados} />
+          </Suspense>
+        </OptionalWidgetBoundary>
+        <Suspense
+          fallback={
+            <div className="min-h-screen bg-[#0F2942] flex items-center justify-center text-white text-xs font-semibold">
+              A preparar configuração inicial...
+            </div>
+          }
+        >
+          <SystemInitialSetupView
+            onSetupConcluido={(novoAdmin) => {
+              setMostrarSetupInicial(false);
+              setTemAdminGeral(true);
+              setAuthenticatedUser(novoAdmin);
+              localStorage.setItem('sge_authenticated', 'true');
+              setIsAuthenticated(true);
+              recarregarDados();
+              setActiveTab('dashboard');
+              if (typeof navigator !== 'undefined' && navigator.onLine) {
+                firebaseSyncEngine.iniciarCicloInicialOnline().then(() => {
+                  recarregarDados();
+                });
+              }
+            }}
+          />
+        </Suspense>
+      </ModuleChunkErrorBoundary>
     );
   }
 
   // Ecrã Oficial de Autenticação se não houver sessão ativa (virgem e sem secção de configuração do administrador)
   if (!isAuthenticated) {
     return (
-      <Suspense
-        fallback={
-          <div className="min-h-screen bg-[#0F2942] flex flex-col items-center justify-center text-white font-sans p-6">
-            <div className="text-2xl font-extrabold tracking-tight mb-1">SGE-NG</div>
-            <div className="text-xs text-slate-300 mb-5">Sistema Integrado de Gestão Escolar de Angola</div>
-            <div className="w-8 h-8 border-2 border-sky-400 border-t-transparent rounded-full animate-spin" />
-          </div>
-        }
-      >
-        <PWAInstallNotification />
-        <SyncProgressBarAndNotification onSyncComplete={recarregarDados} />
+      <>
+        <OptionalWidgetBoundary>
+          <Suspense fallback={null}>
+            <PWAInstallNotification />
+          </Suspense>
+        </OptionalWidgetBoundary>
+        <OptionalWidgetBoundary>
+          <Suspense fallback={null}>
+            <SyncProgressBarAndNotification onSyncComplete={recarregarDados} />
+          </Suspense>
+        </OptionalWidgetBoundary>
         <LoginView
           escolas={escolas}
           selectedEscola={escola}
           onSelectEscola={handleSelectEscola}
           anosLectivos={anosLectivos}
-          selectedAno={escola.anoLectivoActivo || ''}
+          selectedAno={escola?.anoLectivoActivo || ''}
           onSelectAno={handleSelectAnoLectivo}
           funcionarios={funcionarios}
           onLogin={handleLogin}
         />
-      </Suspense>
+      </>
     );
   }
 
   return (
     <div className="min-h-screen w-full overflow-x-clip bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans selection:bg-blue-100 dark:selection:bg-blue-900/60 selection:text-blue-900 dark:selection:text-blue-100 transition-colors duration-200">
       {/* Barra de Progresso e Notificação de Sincronização em Tempo Real com o Firebase */}
-      <Suspense fallback={null}>
-        <SyncProgressBarAndNotification onSyncComplete={recarregarDados} />
-        <PWAInstallNotification />
-      </Suspense>
+      <OptionalWidgetBoundary>
+        <Suspense fallback={null}>
+          <SyncProgressBarAndNotification onSyncComplete={recarregarDados} />
+        </Suspense>
+      </OptionalWidgetBoundary>
+      <OptionalWidgetBoundary>
+        <Suspense fallback={null}>
+          <PWAInstallNotification />
+        </Suspense>
+      </OptionalWidgetBoundary>
 
       {/* Header Superior Seguro */}
-      <Suspense fallback={<div className="h-16 w-full bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 shrink-0" />}>
-        <Header
-          escola={escola}
-          escolas={escolas}
-          onSelectEscola={handleSelectEscola}
-          anosLectivos={anosLectivos}
-          onSelectAnoLectivo={handleSelectAnoLectivo}
-          onSelectTrimestre={handleSelectTrimestre}
-          currentUser={effectiveUser}
-          integrity={integrity}
-          mobileMenuOpen={mobileMenuOpen}
-          setMobileMenuOpen={setMobileMenuOpen}
-          onOpenPublicPortal={() => setActiveTab('alunos')}
-          onNavigateToPerfil={() => setActiveTab('meu_perfil')}
-          onNavigateToComunicacao={isEncarregadoPortal ? undefined : () => setActiveTab('comunicacao')}
-          onNavigateToTab={isEncarregadoPortal ? undefined : (tab, subTab) => {
-            setActiveTab(tab as NavTab);
-            if (subTab === 'solicitacoes' || subTab === 'auditoria_direcao') {
-              setTimeout(() => {
-                window.dispatchEvent(new CustomEvent('sge_open_evaluation_subtab', { detail: subTab }));
-              }, 80);
-            } else if (tab === 'biblioteca' || subTab === 'biblioteca') {
-              setTimeout(() => {
-                window.dispatchEvent(new CustomEvent('sge_open_comm_subtab', { detail: 'biblioteca' }));
-              }, 80);
-            }
-          }}
-          onLogout={handleLogout}
-          onOpenSecurityEngine={effectiveUser.role === 'AdminGeral' ? () => setShowSecurityModal(true) : undefined}
-          onOpenTour={isEncarregadoPortal ? undefined : () => setShowTourModal(true)}
-          parentReadOnly={isEncarregadoPortal}
-        />
-      </Suspense>
+      <Header
+        escola={escola}
+        escolas={escolas}
+        onSelectEscola={handleSelectEscola}
+        anosLectivos={anosLectivos}
+        onSelectAnoLectivo={handleSelectAnoLectivo}
+        onSelectTrimestre={handleSelectTrimestre}
+        currentUser={effectiveUser}
+        integrity={integrity}
+        mobileMenuOpen={mobileMenuOpen}
+        setMobileMenuOpen={setMobileMenuOpen}
+        onOpenPublicPortal={() => setActiveTab('alunos')}
+        onNavigateToPerfil={() => setActiveTab('meu_perfil')}
+        onNavigateToComunicacao={isEncarregadoPortal ? undefined : () => setActiveTab('comunicacao')}
+        onNavigateToTab={isEncarregadoPortal ? undefined : (tab, subTab) => {
+          setActiveTab(tab as NavTab);
+          if (subTab === 'solicitacoes' || subTab === 'auditoria_direcao') {
+            setTimeout(() => {
+              window.dispatchEvent(new CustomEvent('sge_open_evaluation_subtab', { detail: subTab }));
+            }, 80);
+          } else if (tab === 'biblioteca' || subTab === 'biblioteca') {
+            setTimeout(() => {
+              window.dispatchEvent(new CustomEvent('sge_open_comm_subtab', { detail: 'biblioteca' }));
+            }, 80);
+          }
+        }}
+        onLogout={handleLogout}
+        onOpenSecurityEngine={effectiveUser.role === 'AdminGeral' ? () => setShowSecurityModal(true) : undefined}
+        onOpenTour={isEncarregadoPortal ? undefined : () => setShowTourModal(true)}
+        parentReadOnly={isEncarregadoPortal}
+      />
 
       {/* Alerta de Regras do Firestore (quando o projeto externo sge4-8b772 tem regras travadas) */}
       {firebasePermissaoNegada && !dispensarAvisoRegras && (
@@ -2123,18 +2148,16 @@ export default function App() {
       <div className="flex-1 flex w-full max-w-[1600px] mx-auto min-w-0">
         {/* Sidebar de Navegação Oficial categorizada por grupos e RBAC (Oculta totalmente para Encarregado) */}
         {!isEncarregadoPortal && (
-          <Suspense fallback={<aside className="hidden lg:block w-64 shrink-0 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800" />}>
-            <Sidebar
-              activeTab={activeTabEfetiva}
-              onTabChange={(tab) => setActiveTab(tab)}
-              userRole={effectiveUser.role}
-              mobileMenuOpen={mobileMenuOpen}
-              setMobileMenuOpen={setMobileMenuOpen}
-              currentUser={effectiveUser}
-              onLogout={handleLogout}
-              onOpenTour={() => setShowTourModal(true)}
-            />
-          </Suspense>
+          <Sidebar
+            activeTab={activeTabEfetiva}
+            onTabChange={(tab) => setActiveTab(tab)}
+            userRole={effectiveUser.role}
+            mobileMenuOpen={mobileMenuOpen}
+            setMobileMenuOpen={setMobileMenuOpen}
+            currentUser={effectiveUser}
+            onLogout={handleLogout}
+            onOpenTour={() => setShowTourModal(true)}
+          />
         )}
 
         {/* Content Area com Proteção de Rotas RBAC */}

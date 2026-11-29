@@ -755,7 +755,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 />
               ) : (
                 <div className="h-8 w-8 rounded-full bg-blue-100 dark:bg-blue-900/70 text-blue-700 dark:text-blue-200 font-black text-xs flex items-center justify-center shrink-0 border border-blue-200 dark:border-blue-700">
-                  {currentUser.nomeCompleto.split(' ').map(n => n[0]).slice(0, 2).join('')}
+                  {(currentUser.nomeCompleto || 'SGE').split(' ').filter(Boolean).map(n => n[0]).slice(0, 2).join('').toUpperCase() || 'SG'}
                 </div>
               )}
               <div className="min-w-0 flex-1">

@@ -4,15 +4,40 @@ import App from './App.tsx';
 import './index.css';
 import { enforceHttpsTransport } from './utils/securityTransport';
 
+const EmptyFallback = () => null;
+
 const LegalPoliciesModal = lazy(() =>
-  import('./components/LegalPoliciesModal').then((m) => ({ default: m.LegalPoliciesModal }))
+  import('./components/LegalPoliciesModal')
+    .then((m) => ({ default: m.LegalPoliciesModal }))
+    .catch(() => ({ default: EmptyFallback }))
 );
 const CookieConsentBanner = lazy(() =>
-  import('./components/CookieConsentBanner').then((m) => ({ default: m.CookieConsentBanner }))
+  import('./components/CookieConsentBanner')
+    .then((m) => ({ default: m.CookieConsentBanner }))
+    .catch(() => ({ default: EmptyFallback }))
 );
 const AppUpdateBanner = lazy(() =>
-  import('./components/AppUpdateBanner').then((m) => ({ default: m.AppUpdateBanner }))
+  import('./components/AppUpdateBanner')
+    .then((m) => ({ default: m.AppUpdateBanner }))
+    .catch(() => ({ default: EmptyFallback }))
 );
+
+class OptionalOverlayBoundary extends Component<{ children: ReactNode }, { hasError: boolean }> {
+  constructor(props: { children: ReactNode }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  componentDidCatch() {
+    // Falha silenciosa em banners secundários nunca deve interromper o sistema principal
+  }
+  render() {
+    if (this.state.hasError) return null;
+    return this.props.children;
+  }
+}
 
 try {
   const rawCfg = typeof localStorage !== 'undefined' ? localStorage.getItem('sge_configuracao_sistema') : null;
@@ -87,18 +112,31 @@ class AppErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState>
   }
 }
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <AppErrorBoundary>
-      <App />
-      <Suspense fallback={null}>
-        <AppUpdateBanner />
-        <LegalPoliciesModal />
-        <CookieConsentBanner />
-      </Suspense>
-    </AppErrorBoundary>
-  </StrictMode>,
-);
+const rootEl = document.getElementById('root');
+if (rootEl) {
+  createRoot(rootEl).render(
+    <StrictMode>
+      <AppErrorBoundary>
+        <App />
+        <OptionalOverlayBoundary>
+          <Suspense fallback={null}>
+            <AppUpdateBanner />
+          </Suspense>
+        </OptionalOverlayBoundary>
+        <OptionalOverlayBoundary>
+          <Suspense fallback={null}>
+            <LegalPoliciesModal />
+          </Suspense>
+        </OptionalOverlayBoundary>
+        <OptionalOverlayBoundary>
+          <Suspense fallback={null}>
+            <CookieConsentBanner />
+          </Suspense>
+        </OptionalOverlayBoundary>
+      </AppErrorBoundary>
+    </StrictMode>,
+  );
+}
 
 // Inicializar serviços de atualização, notificações SW, hidratação IDB e agendador após a primeira pintura
 if (typeof window !== 'undefined') {

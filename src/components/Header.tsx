@@ -67,7 +67,7 @@ export const Header: React.FC<HeaderProps> = ({
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const profileDropdownRef = useRef<HTMLDivElement>(null);
 
-  const isAdminGeral = currentUser.role === 'AdminGeral';
+  const isAdminGeral = currentUser?.role === 'AdminGeral';
   const escolasComApoioAutorizado = escolas.filter(e => Boolean(e.sessaoApoioTecnicoAtiva && e.sessaoApoioTecnicoAtiva.dataInicio));
   const configSistema = dbService.getConfiguracaoSistema();
 
@@ -89,16 +89,16 @@ export const Header: React.FC<HeaderProps> = ({
     };
   }, [profileMenuOpen]);
 
-  const userInitials = currentUser.nomeCompleto
+  const userInitials = (currentUser?.nomeCompleto || 'SGE')
     .split(' ')
     .filter(Boolean)
     .map(n => n[0])
     .slice(0, 2)
     .join('')
-    .toUpperCase();
+    .toUpperCase() || 'SG';
 
   const msgsVisiveisCount = dbService.obterMensagens().filter(m =>
-    m.escolaId === escola.id &&
+    m.escolaId === escola?.id &&
     !m.lida &&
     (isAdminGeral || (m.remetentePapel !== 'AdminGeral' && m.destinatarioId !== 'admin-geral'))
   ).length;
@@ -154,7 +154,7 @@ export const Header: React.FC<HeaderProps> = ({
                           <span>Apoio:</span>
                         </span>
                         <select
-                          value={escola.id}
+                          value={escola?.id || ''}
                           onChange={(e) => onSelectEscola(e.target.value)}
                           className="text-xs text-indigo-900 dark:text-indigo-200 font-bold bg-transparent border-0 p-0 pr-4 truncate max-w-[140px] sm:max-w-[220px] focus:ring-0 cursor-pointer"
                         >
@@ -173,9 +173,9 @@ export const Header: React.FC<HeaderProps> = ({
                   ) : (
                     <span
                       className="text-[11px] sm:text-xs text-slate-700 dark:text-slate-300 font-semibold truncate max-w-[150px] sm:max-w-[240px] lg:max-w-[280px] block"
-                      title={escola.nomeOficial}
+                      title={escola?.nomeOficial || ''}
                     >
-                      {escola.nomeOficial}
+                      {escola?.nomeOficial || 'Instituição Escolar'}
                     </span>
                   )}
                 </div>
@@ -190,11 +190,11 @@ export const Header: React.FC<HeaderProps> = ({
                 <Calendar className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
                 <span className="font-medium text-slate-500 dark:text-slate-400">Ano:</span>
                 <select
-                  value={escola.anoLectivoActivo || ''}
+                  value={escola?.anoLectivoActivo || ''}
                   onChange={(e) => onSelectAnoLectivo(e.target.value)}
                   className="bg-transparent font-bold text-slate-900 dark:text-white border-0 p-0 text-xs focus:ring-0 cursor-pointer hover:text-blue-700 dark:hover:text-blue-300"
                 >
-                  {(!escola.anoLectivoActivo || anosLectivos.length === 0) && (
+                  {(!escola?.anoLectivoActivo || anosLectivos.length === 0) && (
                     <option value="">Sem ano ativo</option>
                   )}
                   {anosLectivos.map(ano => (
@@ -208,7 +208,7 @@ export const Header: React.FC<HeaderProps> = ({
               <div className="flex items-center gap-1.5 text-slate-700 dark:text-slate-200">
                 <Layers className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 <select
-                  value={escola.trimestreActivo || '1'}
+                  value={escola?.trimestreActivo || '1'}
                   onChange={(e) => onSelectTrimestre(e.target.value as '1' | '2' | '3')}
                   aria-label="Selecionar Trimestre Ativo"
                   className="bg-transparent font-bold text-slate-900 dark:text-white border-0 p-0 text-xs focus:ring-0 cursor-pointer hover:text-emerald-700 dark:hover:text-emerald-300"
@@ -221,11 +221,11 @@ export const Header: React.FC<HeaderProps> = ({
 
               <span className="text-slate-300 dark:text-slate-600">|</span>
               <span className={`text-[11px] font-bold whitespace-nowrap ${
-                escola.estadoAno === 'Aberto'
+                escola?.estadoAno === 'Aberto'
                   ? 'text-emerald-700 dark:text-emerald-400'
                   : 'text-amber-700 dark:text-amber-400'
               }`}>
-                {escola.estadoAno || 'Planeamento'}
+                {escola?.estadoAno || 'Planeamento'}
               </span>
             </div>
           )}
@@ -233,9 +233,9 @@ export const Header: React.FC<HeaderProps> = ({
           {parentReadOnly && (
             <div className="hidden md:flex items-center gap-2 bg-slate-50 dark:bg-slate-800/80 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs shrink-0 text-slate-700 dark:text-slate-200">
               <Calendar className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-              <span className="font-bold">{escola.anoLectivoActivo || 'Ano Ativo'}</span>
+              <span className="font-bold">{escola?.anoLectivoActivo || 'Ano Ativo'}</span>
               <span className="text-slate-300 dark:text-slate-600">|</span>
-              <span className="font-semibold text-emerald-700 dark:text-emerald-400">{escola.trimestreActivo || '1'}º Trimestre</span>
+              <span className="font-semibold text-emerald-700 dark:text-emerald-400">{escola?.trimestreActivo || '1'}º Trimestre</span>
             </div>
           )}
 
@@ -353,7 +353,7 @@ export const Header: React.FC<HeaderProps> = ({
                       </p>
                       {!isAdminGeral && (
                         <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                          {escola.nomeOficial}
+                          {escola?.nomeOficial || ''}
                         </p>
                       )}
                     </div>
@@ -365,11 +365,11 @@ export const Header: React.FC<HeaderProps> = ({
                       <div className="flex items-center justify-between gap-2 text-xs">
                         <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Ano Letivo:</span>
                         <select
-                          value={escola.anoLectivoActivo || ''}
+                          value={escola?.anoLectivoActivo || ''}
                           onChange={(e) => onSelectAnoLectivo(e.target.value)}
                           className="text-xs font-bold bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1"
                         >
-                          {(!escola.anoLectivoActivo || anosLectivos.length === 0) && (
+                          {(!escola?.anoLectivoActivo || anosLectivos.length === 0) && (
                             <option value="">Sem ano ativo</option>
                           )}
                           {anosLectivos.map(ano => (
@@ -380,7 +380,7 @@ export const Header: React.FC<HeaderProps> = ({
                       <div className="flex items-center justify-between gap-2 text-xs">
                         <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Trimestre:</span>
                         <select
-                          value={escola.trimestreActivo || '1'}
+                          value={escola?.trimestreActivo || '1'}
                           onChange={(e) => onSelectTrimestre(e.target.value as '1' | '2' | '3')}
                           className="text-xs font-bold bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1"
                         >

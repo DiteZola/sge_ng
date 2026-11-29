@@ -142,32 +142,80 @@
     </div>
     <script type="module" src="/src/main.tsx"></script>
     <script>
-      // Failsafe: se por qualquer motivo o carregamento demorar mais de 4s, limpa caches obsoletas e permite reiniciar imediatamente
-      setTimeout(function() {
-        var loader = document.getElementById('sge-loader');
-        if (loader && loader.parentNode) {
+      (function() {
+        var preMountTriggered = false;
+        function showEmergencyPanel(reason) {
+          var loader = document.getElementById('sge-loader');
+          if (!loader || !loader.parentNode) return;
           var emergencyDiv = document.getElementById('sge-emergency-action');
           if (!emergencyDiv) {
             emergencyDiv = document.createElement('div');
             emergencyDiv.id = 'sge-emergency-action';
-            emergencyDiv.style.cssText = 'margin-top: 24px; text-align: center;';
-            emergencyDiv.innerHTML = '<button id="btn-force-start" style="padding: 10px 22px; background: #2563eb; color: #fff; border: 1px solid #60a5fa; border-radius: 10px; font-weight: 700; font-size: 13px; cursor: pointer; box-shadow: 0 4px 12px rgba(0,0,0,0.3); transition: all 0.2s;">Recarregar e Iniciar Agora</button><div style="font-size: 11px; color: #94a3b8; margin-top: 8px;">Caso a rede esteja lenta ou com cache antiga, clique para atualizar.</div>';
+            emergencyDiv.style.cssText = 'margin-top: 24px; text-align: center; max-width: 340px; padding: 0 16px;';
+            emergencyDiv.innerHTML =
+              '<button id="btn-force-start" style="padding: 10px 22px; background: #2563eb; color: #fff; border: 1px solid #60a5fa; border-radius: 10px; font-weight: 700; font-size: 13px; cursor: pointer; box-shadow: 0 4px 12px rgba(0,0,0,0.3); transition: all 0.2s;">Recarregar e Iniciar Agora</button>' +
+              '<div id="sge-emergency-hint" style="font-size: 11px; color: #94a3b8; margin-top: 8px; line-height: 1.4;">Caso a rede esteja lenta ou com cache antiga, clique para atualizar.</div>';
             loader.appendChild(emergencyDiv);
-            document.getElementById('btn-force-start').onclick = function() {
-              try {
-                sessionStorage.setItem('sge_force_mount', 'true');
-                if ('serviceWorker' in navigator && navigator.onLine) {
-                  navigator.serviceWorker.getRegistrations().then(function(regs) {
-                    return Promise.all(regs.map(function(r) { return r.update().catch(function(){}); }));
-                  }).finally(function() { window.location.reload(); });
+            var btn = document.getElementById('btn-force-start');
+            if (btn) {
+              btn.onclick = function() {
+                btn.disabled = true;
+                btn.textContent = 'A atualizar...';
+                try {
+                  sessionStorage.setItem('sge_force_mount', 'true');
+                  var clearAll = Promise.resolve();
+                  if (navigator.onLine) {
+                    var tasks = [];
+                    if ('caches' in window) {
+                      tasks.push(
+                        caches.keys().then(function(keys) {
+                          return Promise.all(keys.map(function(k) { return caches.delete(k).catch(function(){}); }));
+                        }).catch(function(){})
+                      );
+                    }
+                    if ('serviceWorker' in navigator) {
+                      tasks.push(
+                        navigator.serviceWorker.getRegistrations().then(function(regs) {
+                          return Promise.all(regs.map(function(r) { return r.update().catch(function(){}); }));
+                        }).catch(function(){})
+                      );
+                    }
+                    clearAll = Promise.all(tasks);
+                  }
+                  clearAll.finally(function() { window.location.reload(); });
                   return;
-                }
-              } catch (e) {}
-              window.location.reload();
-            };
+                } catch (e) {}
+                window.location.reload();
+              };
+            }
+          }
+          if (reason) {
+            var hint = document.getElementById('sge-emergency-hint');
+            if (hint) {
+              hint.textContent = navigator.onLine
+                ? 'Foi detetada uma versão em cache desatualizada. Clique acima para recarregar o sistema.'
+                : 'Sem ligação à internet neste momento. Verifique a rede ou aguarde alguns segundos.';
+            }
           }
         }
-      }, 4000);
+
+        function onBootError(ev) {
+          if (preMountTriggered) return;
+          if (!document.getElementById('sge-loader')) return;
+          preMountTriggered = true;
+          showEmergencyPanel((ev && ev.message) || 'boot_error');
+        }
+
+        window.addEventListener('error', onBootError);
+        window.addEventListener('unhandledrejection', onBootError);
+        window.addEventListener('vite:preloadError', onBootError);
+
+        setTimeout(function() {
+          if (document.getElementById('sge-loader')) {
+            showEmergencyPanel('');
+          }
+        }, 4000);
+      })();
     </script>
   </body>
 </html>
