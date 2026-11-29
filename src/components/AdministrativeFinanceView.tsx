@@ -68,6 +68,11 @@ import { InsigniaAngola } from '../constants/insignia';
 import { downloadElementAsPdf, imprimirElementoDiretamente } from '../utils/pdfGenerator';
 import { OfficialQrCode, gerarPayloadQrDocumento } from '../utils/qrCodeUtils';
 import { AngolaDateInput } from './AngolaDateInput';
+import {
+  calcularEvolucaoFinanceiraMensal,
+  calcularDistribuicaoReceitasPorCategoria,
+  normalizarMovimentosReceita
+} from '../utils/financialAnalytics';
 import { FeeReceiptsA4Modal, ReciboEmolumentoA4Item } from './FeeReceiptsA4Sheet';
 import {
   normalizarClasse,
@@ -849,21 +854,26 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
     };
   };
 
-  // Cálculos Financeiros
+  const recibosEscola = useMemo(() => {
+    const anoRef = (escola.anoLectivoActivo || '').trim();
+    return dbService.getRecibos().filter(
+      r => r.escolaId === escola.id && (!anoRef || !r.anoLectivo || r.anoLectivo === anoRef)
+    );
+  }, [escola.id, escola.anoLectivoActivo, transacoes]);
+
+  // Cálculos Financeiros Reais
   const totalReceitas = useMemo(() => {
-    return transacoes
-      .filter(t => t.status === 'Confirmado')
-      .reduce((acc, curr) => acc + curr.valorTotalKz, 0);
-  }, [transacoes]);
+    return normalizarMovimentosReceita(transacoes, recibosEscola).reduce((acc, curr) => acc + curr.valorKz, 0);
+  }, [transacoes, recibosEscola]);
 
   const totalDespesas = useMemo(() => {
-    return despesas.reduce((acc, curr) => acc + curr.valorKz, 0);
+    return despesas.reduce((acc, curr) => acc + (curr.valorKz || 0), 0);
   }, [despesas]);
 
   const saldoEmCaixa = totalReceitas - totalDespesas;
 
   const totalPatrimonioValor = useMemo(() => {
-    return patrimonio.reduce((acc, curr) => acc + (curr.valorEstimadoKz || 0), 0);
+    return patrimonio.reduce((acc, curr) => acc + ((curr.valorEstimadoKz || 0) * (curr.quantidade || 1)), 0);
   }, [patrimonio]);
 
   // Alunos Devedores / Inadimplência:
@@ -1247,20 +1257,22 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
     notificar('Tabela de propinas, taxas, recibos por folha A4 e parâmetros bancários atualizados com sucesso.');
   };
 
-  // Dados para gráficos (Recharts)
-  const dadosGraficoMensal = [
-    { mes: 'Nov', Receitas: totalReceitas * 0.75, Despesas: totalDespesas * 0.6 },
-    { mes: 'Dez', Receitas: totalReceitas * 0.85, Despesas: totalDespesas * 0.75 },
-    { mes: 'Jan', Receitas: totalReceitas * 0.9, Despesas: totalDespesas * 0.8 },
-    { mes: 'Fev', Receitas: totalReceitas, Despesas: totalDespesas }
-  ];
+  // Dados reais para gráficos (Recharts)
+  const dadosGraficoMensal = useMemo(() => {
+    return calcularEvolucaoFinanceiraMensal({
+      transacoes,
+      recibos: recibosEscola,
+      despesas,
+      anoLectivo: escola.anoLectivoActivo
+    });
+  }, [transacoes, recibosEscola, despesas, escola.anoLectivoActivo]);
 
-  const dadosGraficoCategorias = [
-    { name: 'Propinas Mensais', value: 75, color: '#2563eb' },
-    { name: 'Confirmações & Matrículas', value: 15, color: '#10b981' },
-    { name: 'Declarações & Certificados', value: 7, color: '#f59e0b' },
-    { name: 'Cartões & Outros', value: 3, color: '#8b5cf6' }
-  ];
+  const dadosGraficoCategorias = useMemo(() => {
+    return calcularDistribuicaoReceitasPorCategoria({
+      transacoes,
+      recibos: recibosEscola
+    });
+  }, [transacoes, recibosEscola]);
 
   return (
     <div className="space-y-6 pb-12">
@@ -1511,75 +1523,99 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
             </div>
           </div>
 
-          {/* Gráficos Recharts */}
+          {/* Gráficos Recharts (100% Reais) */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <div className="lg:col-span-8 bg-white p-6 rounded-2xl border border-gray-200 shadow-xs">
+            <div className="lg:col-span-8 bg-white dark:bg-slate-900 p-6 rounded-2xl border border-gray-200 dark:border-slate-800 shadow-xs">
               <div className="flex items-center justify-between mb-4">
                 <div>
-                  <h3 className="text-sm font-bold text-gray-900">Evolução Mensal: Receitas vs Despesas</h3>
-                  <p className="text-xs text-gray-500">Fluxo comparativo de caixa no ano lectivo activo</p>
+                  <h3 className="text-sm font-bold text-gray-900 dark:text-white">Evolução Mensal: Receitas vs Despesas</h3>
+                  <p className="text-xs text-gray-500 dark:text-slate-400">Fluxo real de caixa agrupado por mês no ano lectivo activo</p>
                 </div>
-                <span className="text-xs bg-blue-50 text-blue-800 font-bold px-2.5 py-1 rounded-full border border-blue-200">
+                <span className="text-xs bg-blue-50 dark:bg-blue-950/60 text-blue-800 dark:text-blue-300 font-bold px-2.5 py-1 rounded-md border border-blue-200 dark:border-blue-800">
                   Em Kwanzas (Kz)
                 </span>
               </div>
 
-              <div className="h-72 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={dadosGraficoMensal}>
-                    <XAxis dataKey="mes" stroke="#94a3b8" fontSize={12} />
-                    <YAxis stroke="#94a3b8" fontSize={12} tickFormatter={(v) => `${v / 1000}k`} />
-                    <Tooltip 
-                      formatter={(v: any) => [`${Number(v).toLocaleString()} Kz`, '']}
-                      contentStyle={{ backgroundColor: '#ffffff', borderRadius: '12px', border: '1px solid #e2e8f0' }}
-                    />
-                    <Legend />
-                    <Bar dataKey="Receitas" fill="#2563eb" radius={[6, 6, 0, 0]} />
-                    <Bar dataKey="Despesas" fill="#f43f5e" radius={[6, 6, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-
-            <div className="lg:col-span-4 bg-white p-6 rounded-2xl border border-gray-200 shadow-xs flex flex-col justify-between">
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <h3 className="text-sm font-bold text-gray-900">Distribuição das Receitas</h3>
-                  <PieIcon className="h-4 w-4 text-blue-600" />
+              {dadosGraficoMensal.length === 0 ? (
+                <div className="h-72 flex flex-col items-center justify-center text-center bg-slate-50 dark:bg-slate-800/50 border border-dashed border-gray-200 dark:border-slate-700 rounded-xl p-6">
+                  <BarChart3 className="h-8 w-8 text-gray-300 dark:text-slate-600 mb-2" />
+                  <p className="text-xs font-bold text-gray-700 dark:text-slate-300">Sem lançamentos financeiros neste ano letivo</p>
+                  <p className="text-[11px] text-gray-500 dark:text-slate-400 mt-1">Os meses com receitas ou despesas confirmadas aparecerão aqui automaticamente.</p>
                 </div>
-                <p className="text-xs text-gray-500 mb-4">Origem dos fundos arrecadados</p>
-
-                <div className="h-48 w-full">
+              ) : (
+                <div className="h-72 w-full">
                   <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie
-                        data={dadosGraficoCategorias}
-                        innerRadius={50}
-                        outerRadius={75}
-                        paddingAngle={4}
-                        dataKey="value"
-                      >
-                        {dadosGraficoCategorias.map((entry, index) => (
-                          <Cell key={`cell-${index}`} fill={entry.color} />
-                        ))}
-                      </Pie>
-                      <Tooltip formatter={(v: any) => [`${v}%`, '']} />
-                    </PieChart>
+                    <BarChart data={dadosGraficoMensal}>
+                      <XAxis dataKey="mes" stroke="#94a3b8" fontSize={12} />
+                      <YAxis stroke="#94a3b8" fontSize={12} tickFormatter={(v) => `${Math.round(v / 1000)}k`} />
+                      <Tooltip
+                        formatter={(v: any) => [`${Number(v).toLocaleString('pt-AO')} Kz`, '']}
+                        contentStyle={{ backgroundColor: '#0f172a', color: '#fff', borderRadius: '12px', border: '1px solid #334155', fontSize: '12px' }}
+                      />
+                      <Legend />
+                      <Bar dataKey="Receitas" fill="#2563eb" radius={[6, 6, 0, 0]} />
+                      <Bar dataKey="Despesas" fill="#f43f5e" radius={[6, 6, 0, 0]} />
+                    </BarChart>
                   </ResponsiveContainer>
                 </div>
+              )}
+            </div>
+
+            <div className="lg:col-span-4 bg-white dark:bg-slate-900 p-6 rounded-2xl border border-gray-200 dark:border-slate-800 shadow-xs flex flex-col justify-between">
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <h3 className="text-sm font-bold text-gray-900 dark:text-white">Distribuição das Receitas</h3>
+                  <PieIcon className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+                </div>
+                <p className="text-xs text-gray-500 dark:text-slate-400 mb-4">Origem real dos fundos arrecadados</p>
+
+                {dadosGraficoCategorias.length === 0 ? (
+                  <div className="h-48 flex flex-col items-center justify-center text-center bg-slate-50 dark:bg-slate-800/50 border border-dashed border-gray-200 dark:border-slate-700 rounded-xl p-4">
+                    <p className="text-xs font-bold text-gray-600 dark:text-slate-300">Sem receitas confirmadas</p>
+                  </div>
+                ) : (
+                  <div className="h-48 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <PieChart>
+                        <Pie
+                          data={dadosGraficoCategorias}
+                          innerRadius={50}
+                          outerRadius={75}
+                          paddingAngle={4}
+                          dataKey="value"
+                        >
+                          {dadosGraficoCategorias.map((entry, index) => (
+                            <Cell key={`cell-${index}`} fill={entry.color} />
+                          ))}
+                        </Pie>
+                        <Tooltip
+                          formatter={(v: any, _name: any, props: any) => [
+                            `${v}% (${Number(props?.payload?.valorKz || 0).toLocaleString('pt-AO')} Kz)`,
+                            props?.payload?.name || ''
+                          ]}
+                          contentStyle={{ backgroundColor: '#0f172a', color: '#fff', borderRadius: '10px', border: '1px solid #334155', fontSize: '11px' }}
+                        />
+                      </PieChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
               </div>
 
-              <div className="space-y-2 pt-3 border-t border-gray-100 text-xs">
-                {dadosGraficoCategorias.map((item, idx) => (
-                  <div key={idx} className="flex items-center justify-between">
-                    <div className="flex items-center space-x-2">
-                      <span className="h-3 w-3 rounded-full" style={{ backgroundColor: item.color }} />
-                      <span className="text-gray-600">{item.name}</span>
+              {dadosGraficoCategorias.length > 0 && (
+                <div className="space-y-2 pt-3 border-t border-gray-100 dark:border-slate-800 text-xs">
+                  {dadosGraficoCategorias.map((item, idx) => (
+                    <div key={idx} className="flex items-center justify-between gap-2">
+                      <div className="flex items-center space-x-2 min-w-0">
+                        <span className="h-3 w-3 rounded-full shrink-0" style={{ backgroundColor: item.color }} />
+                        <span className="text-gray-600 dark:text-slate-300 truncate">{item.name}</span>
+                      </div>
+                      <span className="font-bold text-gray-900 dark:text-white tabular-nums shrink-0">
+                        {item.value}% ({item.valorKz.toLocaleString('pt-AO')} Kz)
+                      </span>
                     </div>
-                    <span className="font-bold text-gray-900">{item.value}%</span>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 

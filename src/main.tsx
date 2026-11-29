@@ -16,11 +16,6 @@ const CookieConsentBanner = lazy(() =>
     .then((m) => ({ default: m.CookieConsentBanner }))
     .catch(() => ({ default: EmptyFallback }))
 );
-const AppUpdateBanner = lazy(() =>
-  import('./components/AppUpdateBanner')
-    .then((m) => ({ default: m.AppUpdateBanner }))
-    .catch(() => ({ default: EmptyFallback }))
-);
 
 class OptionalOverlayBoundary extends Component<{ children: ReactNode }, { hasError: boolean }> {
   constructor(props: { children: ReactNode }) {
@@ -120,11 +115,6 @@ if (rootEl) {
         <App />
         <OptionalOverlayBoundary>
           <Suspense fallback={null}>
-            <AppUpdateBanner />
-          </Suspense>
-        </OptionalOverlayBoundary>
-        <OptionalOverlayBoundary>
-          <Suspense fallback={null}>
             <LegalPoliciesModal />
           </Suspense>
         </OptionalOverlayBoundary>
@@ -138,21 +128,25 @@ if (rootEl) {
   );
 }
 
-// Inicializar serviços de atualização, notificações SW, hidratação IDB e agendador após a primeira pintura
+// Inicializar hidratação de texto IDB após a primeira pintura; registar SW e atualizações sem competir com o carregamento inicial
 if (typeof window !== 'undefined') {
-  const startBackgroundServices = () => {
+  const startHydration = () => {
+    import('./services/offlineStorage').then((m) => m.offlineStorage.hidratarArmazenamentoDoIndexedDB()).catch(() => {});
+  };
+  const startWorkersAndUpdates = () => {
     import('./services/appUpdateService').then((m) => m.appUpdateService.inicializar()).catch(() => {});
     import('./services/notificationService').then((m) => m.notificationService.inicializarServiceWorker()).catch(() => {});
-    import('./services/offlineStorage').then((m) => m.offlineStorage.hidratarArmazenamentoDoIndexedDB()).catch(() => {});
   };
 
   if (typeof requestAnimationFrame === 'function') {
-    requestAnimationFrame(() => setTimeout(startBackgroundServices, 60));
+    requestAnimationFrame(() => setTimeout(startHydration, 40));
   } else {
-    setTimeout(startBackgroundServices, 80);
+    setTimeout(startHydration, 60);
   }
+
+  setTimeout(startWorkersAndUpdates, 900);
 
   setTimeout(() => {
     import('./services/periodicBackupService').then((m) => m.periodicBackupService.iniciarAgendador()).catch(() => {});
-  }, 4500);
+  }, 6000);
 }

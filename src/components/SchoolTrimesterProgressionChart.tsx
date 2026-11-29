@@ -23,7 +23,11 @@ import {
   NotaEstudante
 } from '../types';
 import { dbService } from '../services/storage';
-import { obterInformacaoEscala } from '../services/macEngine';
+import {
+  obterInformacaoEscala,
+  calcularNotaTrimestralDinamica,
+  calcularMACEstudante
+} from '../services/macEngine';
 
 interface SchoolTrimesterProgressionChartProps {
   escola: Escola;
@@ -193,66 +197,110 @@ export const SchoolTrimesterProgressionChart: React.FC<SchoolTrimesterProgressio
       }
     };
 
-    // 1. Notas Trimestrais Consolidadas (fonte oficial primária)
+    const regrasMAC = dbService.obterRegrasMAC();
+    const nppAtivo = escola.nppAtivo !== false;
+
+    const obterRegra = (classeStr?: string, nivel?: Turma['nivelEnsino']) => {
+      const clLower = (classeStr || '').trim().toLowerCase();
+      return (
+        regrasMAC.find(r => r.escolaId === escola.id && clLower && (r.classe || '').trim().toLowerCase() === clLower) ||
+        regrasMAC.find(r => r.escolaId === escola.id && nivel && r.nivelEnsino === nivel) ||
+        regrasMAC[0]
+      );
+    };
+
+    const turmasComDiscPorTri: Record<1 | 2 | 3, Map<string, Set<string>>> = {
+      1: new Map(),
+      2: new Map(),
+      3: new Map()
+    };
+
+    // 1. Notas Trimestrais Consolidadas (fonte oficial primária, mantendo zeros e considerando componentes ausentes = 0)
     notasConsolidadas.forEach(n => {
       if (!ehDoAnoAtivo(n, n.alunoId, n.turmaId)) return;
       const tri = normalizarTrimestreNumero(n.trimestre);
       if (tri !== 1 && tri !== 2 && tri !== 3) return;
-      const valorBruto =
-        typeof n.mediaTrimestral === 'number' && n.mediaTrimestral > 0
-          ? n.mediaTrimestral
-          : typeof n.notaFinal === 'number' && n.notaFinal > 0
-          ? n.notaFinal
-          : typeof n.mac === 'number' && n.mac > 0
-          ? n.mac
-          : null;
+      const alunoObj = alunosTodosById.get(n.alunoId);
+      if (alunoObj && (alunoObj.estado === 'Desistente' || alunoObj.estado === 'Transferido')) return;
+
+      const tIdRef = n.turmaId || alunoObj?.turmaId || '';
+      const turmaObj = (tIdRef ? turmasTodasById.get(tIdRef) : undefined);
+      const classeRef = turmaObj?.classe || alunoObj?.classeId || '7ª';
+      const regra = obterRegra(classeRef, turmaObj?.nivelEnsino);
+
+      const pt = typeof n.npt === 'number' ? n.npt : (typeof n.provaTrimestral === 'number' ? n.provaTrimestral : undefined);
+      const temInputs = typeof n.mac === 'number' || typeof pt === 'number' || (nppAtivo && typeof n.npp === 'number');
+      let valorBruto: number | null = null;
+      if (temInputs) {
+        valorBruto = calcularNotaTrimestralDinamica(
+          typeof n.mac === 'number' ? n.mac : undefined,
+          nppAtivo && typeof n.npp === 'number' ? n.npp : undefined,
+          pt,
+          regra,
+          tri,
+          classeRef,
+          nppAtivo
+        ).mediaTrimestral;
+      } else if (typeof n.mediaTrimestral === 'number' && !Number.isNaN(n.mediaTrimestral)) {
+        valorBruto = n.mediaTrimestral;
+      } else if (typeof n.notaFinal === 'number' && !Number.isNaN(n.notaFinal)) {
+        valorBruto = n.notaFinal;
+      }
+
       if (valorBruto === null) return;
-      registarNota(tri, valorBruto, n.alunoId, n.disciplinaId, n.turmaId);
+      registarNota(tri, valorBruto, n.alunoId, n.disciplinaId, tIdRef);
+
+      if (tIdRef && n.disciplinaId) {
+        const setD = turmasComDiscPorTri[tri].get(tIdRef) || new Set<string>();
+        setD.add(n.disciplinaId);
+        turmasComDiscPorTri[tri].set(tIdRef, setD);
+      }
+    });
+
+    // Atribui 0 aos alunos ativos que faltam numa disciplina já avaliada/consolidada da turma nesse trimestre
+    ([1, 2, 3] as Array<1 | 2 | 3>).forEach(tri => {
+      turmasComDiscPorTri[tri].forEach((discIdsSet, tId) => {
+        const alunosTurma = alunosEscola.filter(a => a.turmaId === tId && a.estado !== 'Desistente' && a.estado !== 'Transferido');
+        discIdsSet.forEach(dId => {
+          alunosTurma.forEach(al => {
+            const chavePar = `${al.id}__${dId}`;
+            if (!buckets[tri].paresRegistrados.has(chavePar)) {
+              registarNota(tri, 0, al.id, dId, tId);
+            }
+          });
+        });
+      });
     });
 
     // 2. Fallback para avaliações contínuas lançadas no ano ativo (quando pauta ainda não foi consolidada)
     const avaliacoesAno = todasAvaliacoes.filter(av => ehDoAnoAtivo(av, undefined, av.turmaId));
     if (avaliacoesAno.length > 0) {
-      const avById = new Map(avaliacoesAno.map(av => [av.id, av]));
-      const acumuladoresFallback = new Map<string, {
-        tri: 1 | 2 | 3;
-        alunoId: string;
-        disciplinaId: string;
-        turmaId: string;
-        soma: number;
-        qtd: number;
-      }>();
-
-      todasNotas.forEach(nota => {
-        const av = avById.get(nota.avaliacaoId);
-        if (!av) return;
-        const anoNota = extrairAnoLectivoRegistro(nota);
-        if (anoLectivoAtivo && anoNota && anoNota !== anoLectivoAtivo) return;
+      const gruposAv = new Map<string, { tri: 1 | 2 | 3; turmaId: string; disciplinaId: string; avs: AvaliacaoCriada[] }>();
+      avaliacoesAno.forEach(av => {
         const tri = normalizarTrimestreNumero(av.trimestre);
         if (tri !== 1 && tri !== 2 && tri !== 3) return;
-        const chavePar = `${nota.alunoId}__${av.disciplinaId}`;
-        if (buckets[tri].paresRegistrados.has(chavePar)) return;
-
-        const val = typeof nota.valorNota === 'number' ? nota.valorNota : Number((nota as any).valor ?? NaN);
-        if (Number.isNaN(val) || val < 0) return;
-
-        const key = `${tri}__${chavePar}`;
-        const cur = acumuladoresFallback.get(key) || {
-          tri,
-          alunoId: nota.alunoId,
-          disciplinaId: av.disciplinaId,
-          turmaId: av.turmaId,
-          soma: 0,
-          qtd: 0
-        };
-        cur.soma += val;
-        cur.qtd += 1;
-        acumuladoresFallback.set(key, cur);
+        const temNotasAv = todasNotas.some(n => n.avaliacaoId === av.id && typeof n.valorNota === 'number');
+        if (!temNotasAv) return;
+        const gk = `${tri}__${av.turmaId || ''}__${av.disciplinaId}`;
+        const cur = gruposAv.get(gk) || { tri, turmaId: av.turmaId, disciplinaId: av.disciplinaId, avs: [] };
+        cur.avs.push(av);
+        gruposAv.set(gk, cur);
       });
 
-      acumuladoresFallback.forEach(item => {
-        if (item.qtd > 0) {
-          registarNota(item.tri, item.soma / item.qtd, item.alunoId, item.disciplinaId, item.turmaId);
+      gruposAv.forEach(grupo => {
+        const turmaObj = turmasTodasById.get(grupo.turmaId);
+        const classeRef = turmaObj?.classe || '7ª';
+        const regra = obterRegra(classeRef, turmaObj?.nivelEnsino);
+        const alunosTurma = alunosEscola.filter(a => a.turmaId === grupo.turmaId && a.estado !== 'Desistente' && a.estado !== 'Transferido');
+
+        if (alunosTurma.length > 0 && regra) {
+          alunosTurma.forEach(al => {
+            const chavePar = `${al.id}__${grupo.disciplinaId}`;
+            if (buckets[grupo.tri].paresRegistrados.has(chavePar)) return;
+            const resMac = calcularMACEstudante(al.id, grupo.avs, todasNotas, regra, turmaObj?.nivelEnsino || 'ICiclo', classeRef);
+            const mtVivo = calcularNotaTrimestralDinamica(resMac.macCalculada, undefined, undefined, regra, grupo.tri, classeRef, nppAtivo).mediaTrimestral;
+            registarNota(grupo.tri, mtVivo, al.id, grupo.disciplinaId, grupo.turmaId);
+          });
         }
       });
     }
@@ -349,7 +397,7 @@ export const SchoolTrimesterProgressionChart: React.FC<SchoolTrimesterProgressio
       limiarAprovacao: limiarAtual,
       regimePeriodos: regimeAtual
     };
-  }, [escola.id, anoLectivoAtivo, alunos, turmas, notasConsolidadas, propsDisciplinas, propsAvaliacoes, propsNotasEstudantes, filtroCiclo]);
+  }, [escola.id, escola.nppAtivo, anoLectivoAtivo, alunos, turmas, notasConsolidadas, propsDisciplinas, propsAvaliacoes, propsNotasEstudantes, filtroCiclo]);
 
   const dataKeyPrincipal =
     filtroCiclo === 'primario'

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { 
   Cloud, 
   CloudOff,
@@ -6,12 +6,51 @@ import {
   RefreshCw, 
   UploadCloud,
   X,
-  Sparkles
+  Sparkles,
+  Move
 } from 'lucide-react';
 import { firebaseSyncEngine, SyncStatus } from '../services/firebaseSyncEngine';
 
 interface SyncProgressBarAndNotificationProps {
   onSyncComplete?: () => void;
+}
+
+type SyncWidgetCorner = 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left';
+
+interface SyncWidgetPos {
+  mode: 'corner' | 'free';
+  corner: SyncWidgetCorner;
+  x?: number;
+  y?: number;
+}
+
+const POS_STORAGE_KEY = 'sge_sync_widget_pos';
+const DEFAULT_WIDGET_POS: SyncWidgetPos = { mode: 'corner', corner: 'bottom-right' };
+
+function loadSavedWidgetPos(): SyncWidgetPos {
+  try {
+    if (typeof localStorage === 'undefined') return DEFAULT_WIDGET_POS;
+    const raw = localStorage.getItem(POS_STORAGE_KEY);
+    if (!raw) return DEFAULT_WIDGET_POS;
+    const parsed = JSON.parse(raw) as SyncWidgetPos;
+    if (parsed && (parsed.mode === 'corner' || parsed.mode === 'free')) {
+      return {
+        mode: parsed.mode,
+        corner: parsed.corner || 'bottom-right',
+        x: typeof parsed.x === 'number' ? parsed.x : undefined,
+        y: typeof parsed.y === 'number' ? parsed.y : undefined
+      };
+    }
+  } catch {}
+  return DEFAULT_WIDGET_POS;
+}
+
+function saveWidgetPos(pos: SyncWidgetPos) {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(POS_STORAGE_KEY, JSON.stringify(pos));
+    }
+  } catch {}
 }
 
 export const SyncProgressBarAndNotification: React.FC<SyncProgressBarAndNotificationProps> = ({
@@ -23,6 +62,133 @@ export const SyncProgressBarAndNotification: React.FC<SyncProgressBarAndNotifica
   const [horaNotificacao, setHoraNotificacao] = useState('');
   const [modalDetalhesAberto, setModalDetalhesAberto] = useState(false);
   const notifTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Estado de posicionamento móvel (arrastável para qualquer ponto ou canto da janela)
+  const [widgetPos, setWidgetPos] = useState<SyncWidgetPos>(() => loadSavedWidgetPos());
+  const [isDragging, setIsDragging] = useState(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const dragStateRef = useRef<{
+    active: boolean;
+    startX: number;
+    startY: number;
+    origLeft: number;
+    origTop: number;
+    width: number;
+    height: number;
+    moved: boolean;
+  } | null>(null);
+  const suppressClickRef = useRef(false);
+
+  const clampCoordinates = useCallback((x: number, y: number, w: number, h: number) => {
+    if (typeof window === 'undefined') return { x, y };
+    const margin = 10;
+    const maxX = Math.max(margin, window.innerWidth - Math.max(w, 120) - margin);
+    const maxY = Math.max(margin, window.innerHeight - Math.max(h, 48) - margin);
+    return {
+      x: Math.min(Math.max(margin, Math.round(x)), maxX),
+      y: Math.min(Math.max(margin, Math.round(y)), maxY)
+    };
+  }, []);
+
+  // Re-limitar posição livre caso a janela seja redimensionada
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleResize = () => {
+      setWidgetPos(prev => {
+        if (prev.mode !== 'free' || typeof prev.x !== 'number' || typeof prev.y !== 'number') {
+          return prev;
+        }
+        const rect = containerRef.current?.getBoundingClientRect();
+        const clamped = clampCoordinates(prev.x, prev.y, rect?.width || 320, rect?.height || 90);
+        if (clamped.x === prev.x && clamped.y === prev.y) return prev;
+        const next: SyncWidgetPos = { ...prev, x: clamped.x, y: clamped.y };
+        saveWidgetPos(next);
+        return next;
+      });
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, [clampCoordinates]);
+
+  const handleDragStart = useCallback((e: React.PointerEvent<HTMLElement>, allowOnButton: boolean = false) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    const targetEl = e.target as HTMLElement | null;
+    if (!allowOnButton && targetEl?.closest('button, a, input, select')) {
+      return;
+    }
+    const el = containerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    dragStateRef.current = {
+      active: true,
+      startX: e.clientX,
+      startY: e.clientY,
+      origLeft: rect.left,
+      origTop: rect.top,
+      width: rect.width,
+      height: rect.height,
+      moved: false
+    };
+    suppressClickRef.current = false;
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const ds = dragStateRef.current;
+      if (!ds || !ds.active) return;
+      const dx = e.clientX - ds.startX;
+      const dy = e.clientY - ds.startY;
+      if (!ds.moved && Math.hypot(dx, dy) < 5) return;
+
+      if (!ds.moved) {
+        ds.moved = true;
+        suppressClickRef.current = true;
+        setIsDragging(true);
+      }
+
+      const clamped = clampCoordinates(ds.origLeft + dx, ds.origTop + dy, ds.width, ds.height);
+      const nextPos: SyncWidgetPos = {
+        mode: 'free',
+        corner: widgetPos.corner,
+        x: clamped.x,
+        y: clamped.y
+      };
+      setWidgetPos(nextPos);
+    };
+
+    const handlePointerUp = () => {
+      const ds = dragStateRef.current;
+      if (!ds) return;
+      if (ds.moved) {
+        setWidgetPos(current => {
+          saveWidgetPos(current);
+          return current;
+        });
+        setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 80);
+      }
+      dragStateRef.current = null;
+      setIsDragging(false);
+    };
+
+    window.addEventListener('pointermove', handlePointerMove, { passive: true });
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+    };
+  }, [clampCoordinates, widgetPos.corner]);
+
+  const snapToCorner = (corner: SyncWidgetCorner) => {
+    const next: SyncWidgetPos = { mode: 'corner', corner };
+    setWidgetPos(next);
+    saveWidgetPos(next);
+  };
 
   useEffect(() => {
     // 1. Escuta de status do motor de sincronização
@@ -71,6 +237,7 @@ export const SyncProgressBarAndNotification: React.FC<SyncProgressBarAndNotifica
     window.addEventListener('sge_sync_progresso', handleProgresso);
     window.addEventListener('sge_sync_notificacao', handleNotificacao);
     window.addEventListener('sge_pending_sync_changed', atualizarStatusSnapshot);
+    window.addEventListener('sge_rede_status_changed', atualizarStatusSnapshot);
     window.addEventListener('online', atualizarStatusSnapshot);
     window.addEventListener('offline', atualizarStatusSnapshot);
 
@@ -83,6 +250,7 @@ export const SyncProgressBarAndNotification: React.FC<SyncProgressBarAndNotifica
       window.removeEventListener('sge_sync_progresso', handleProgresso);
       window.removeEventListener('sge_sync_notificacao', handleNotificacao);
       window.removeEventListener('sge_pending_sync_changed', atualizarStatusSnapshot);
+      window.removeEventListener('sge_rede_status_changed', atualizarStatusSnapshot);
       window.removeEventListener('online', atualizarStatusSnapshot);
       window.removeEventListener('offline', atualizarStatusSnapshot);
     };
@@ -131,147 +299,213 @@ export const SyncProgressBarAndNotification: React.FC<SyncProgressBarAndNotifica
   // Pill compacto e NÃO-BLOQUEANTE quando offline com alterações na fila local
   const deveExibirPillOfflinePendente = !status.isOnline && status.totalPendentes > 0 && !deveExibirCardProgresso && !notificacaoVisivel;
 
+  const temFloatingVisivel = deveExibirCardProgresso || notificacaoVisivel || deveExibirEscoamentoFila || deveExibirPillOfflinePendente;
+
+  const cornerClassMap: Record<SyncWidgetCorner, string> = {
+    'bottom-right': 'bottom-5 right-5',
+    'bottom-left': 'bottom-5 left-5',
+    'top-right': 'top-5 right-5',
+    'top-left': 'top-5 left-5'
+  };
+
+  const floatingPositionStyle: React.CSSProperties | undefined =
+    widgetPos.mode === 'free' && typeof widgetPos.x === 'number' && typeof widgetPos.y === 'number'
+      ? { left: `${widgetPos.x}px`, top: `${widgetPos.y}px` }
+      : undefined;
+
+  const floatingPositionClass =
+    widgetPos.mode === 'free' && floatingPositionStyle
+      ? 'fixed z-[95]'
+      : `fixed z-[95] ${cornerClassMap[widgetPos.corner || 'bottom-right']}`;
+
   return (
     <>
-      {/* 1. CARTÃO FLUTUANTE NÃO-BLOQUEANTE DE PROGRESSO EM SEGUNDO PLANO (permite usar o sistema imediatamente) */}
-      {deveExibirCardProgresso && (
-        <aside
-          aria-label="Progresso de sincronização em segundo plano"
-          className="fixed bottom-5 right-5 z-[95] bg-slate-900 border border-blue-500/40 rounded-2xl p-4 max-w-sm w-[calc(100vw-2rem)] shadow-2xl text-white animate-fadeIn"
+      {temFloatingVisivel && (
+        <div
+          ref={containerRef}
+          style={floatingPositionStyle}
+          className={`${floatingPositionClass} ${isDragging ? 'select-none transition-none' : 'transition-[box-shadow]'} no-print`}
         >
-          <div className="flex items-center justify-between mb-2.5">
-            <div className="flex items-center space-x-2">
-              <div className="w-8 h-8 rounded-xl bg-blue-600/20 border border-blue-500/40 flex items-center justify-center text-blue-400">
-                <Cloud className="w-4 h-4 animate-pulse" />
-              </div>
-              <div>
-                <h3 className="text-xs font-black text-white flex items-center space-x-1.5">
-                  <span>A Sincronizar Dispositivo</span>
-                  <Sparkles className="w-3 h-3 text-amber-400" />
-                </h3>
-                <p className="text-[10px] text-slate-400">Firebase Firestore ↔ Dispositivo</p>
-              </div>
-            </div>
-            <div className="flex items-center space-x-1.5">
-              <span className="px-2 py-0.5 text-[10px] font-mono font-bold rounded-full bg-blue-500/20 text-blue-300 border border-blue-400/30">
-                {status.progressoPercentual}%
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setOverlayMinimizado(true);
-                  setDispositivoJaConfigurado(true);
-                  try {
-                    localStorage.setItem('sge_dispositivo_inicializado', 'true');
-                  } catch {}
-                }}
-                className="p-1 text-gray-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
-                title="Ocultar progresso"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="text-[11px] font-medium text-blue-200 truncate">
-              {status.etapaAtual || 'A descarregar dados em segundo plano...'}
-            </div>
-            <div className="w-full bg-slate-800 rounded-full h-2 p-0.5 border border-slate-700/60 overflow-hidden">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-blue-500 via-indigo-500 to-emerald-400 transition-all duration-300 ease-out"
-                style={{ width: `${Math.max(status.progressoPercentual, 8)}%` }}
-              />
-            </div>
-          </div>
-        </aside>
-      )}
-
-      {/* 2. NOTIFICAÇÃO FLUTUANTE DE SINCRONIZAÇÃO CONCLUÍDA */}
-      {notificacaoVisivel && (
-        <aside 
-          aria-label="Notificações de sincronização"
-          className="fixed bottom-5 right-5 z-[95] max-w-md w-[calc(100vw-2rem)] bg-white dark:bg-slate-900 border-2 border-emerald-500/80 rounded-2xl p-4 shadow-2xl transition-all duration-300 animate-slideUp text-gray-900 dark:text-white"
-        >
-          <div className="flex items-start space-x-3">
-            <div className="w-9 h-9 rounded-xl bg-emerald-100 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-700 flex items-center justify-center text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5">
-              <CheckCircle2 className="w-5 h-5" />
-            </div>
-
-            <div className="flex-1 min-w-0 space-y-1">
-              <div className="flex items-center justify-between">
-                <h4 className="text-xs font-black text-emerald-800 dark:text-emerald-300 flex items-center space-x-1">
-                  <span>Dispositivo Sincronizado</span>
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping inline-block ml-1" />
-                </h4>
-                <button
-                  type="button"
-                  onClick={() => setNotificacaoVisivel(false)}
-                  className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 p-1 cursor-pointer"
-                  title="Fechar Notificação"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+          {/* 1. CARTÃO FLUTUANTE NÃO-BLOQUEANTE DE PROGRESSO EM SEGUNDO PLANO */}
+          {deveExibirCardProgresso && (
+            <aside
+              aria-label="Progresso de sincronização em segundo plano"
+              onPointerDown={(e) => handleDragStart(e, false)}
+              className={`bg-slate-900 border border-blue-500/40 rounded-2xl p-4 max-w-sm w-[calc(100vw-2rem)] sm:w-80 shadow-2xl text-white animate-fadeIn touch-none ${
+                isDragging ? 'cursor-grabbing ring-2 ring-blue-400/60' : 'cursor-grab'
+              }`}
+              title="Arraste para mover para qualquer canto da janela"
+            >
+              <div className="flex items-center justify-between mb-2.5 gap-2">
+                <div className="flex items-center space-x-2 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-blue-600/20 border border-blue-500/40 flex items-center justify-center text-blue-400 shrink-0">
+                    <Cloud className="w-4 h-4 animate-pulse" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-xs font-black text-white flex items-center space-x-1.5">
+                      <span className="truncate">A Sincronizar Dispositivo</span>
+                      <Sparkles className="w-3 h-3 text-amber-400 shrink-0" />
+                    </h3>
+                    <p className="text-[10px] text-slate-400 truncate">Firebase Firestore ↔ Dispositivo</p>
+                  </div>
+                </div>
+                <div className="flex items-center space-x-1 shrink-0">
+                  <span
+                    className="p-1 text-slate-400 hover:text-white rounded-lg"
+                    title="Arrastar para mover"
+                  >
+                    <Move className="w-3.5 h-3.5" />
+                  </span>
+                  <span className="px-2 py-0.5 text-[10px] font-mono font-bold rounded-full bg-blue-500/20 text-blue-300 border border-blue-400/30 tabular-nums">
+                    {status.progressoPercentual}%
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOverlayMinimizado(true);
+                      setDispositivoJaConfigurado(true);
+                      try {
+                        localStorage.setItem('sge_dispositivo_inicializado', 'true');
+                      } catch {}
+                    }}
+                    className="p-1 text-gray-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
+                    title="Ocultar progresso"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
 
-              <p className="text-[11px] text-gray-600 dark:text-slate-300 leading-snug">
-                {mensagemNotificacao}
-              </p>
-
-              <div className="flex items-center justify-between pt-1 text-[10px] text-gray-400 dark:text-slate-400">
-                <span>Horário: <strong>{horaNotificacao || status.ultimaSincronizacao}</strong></span>
-                <span className="font-semibold text-blue-600 dark:text-blue-400">Firebase Firestore</span>
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-medium text-blue-200 truncate">
+                  {status.etapaAtual || 'A descarregar dados em segundo plano...'}
+                </div>
+                <div className="w-full bg-slate-800 rounded-full h-2 p-0.5 border border-slate-700/60 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-blue-500 via-indigo-500 to-emerald-400 transition-all duration-300 ease-out"
+                    style={{ width: `${Math.max(status.progressoPercentual, 8)}%` }}
+                  />
+                </div>
               </div>
-            </div>
-          </div>
-        </aside>
-      )}
+            </aside>
+          )}
 
+          {/* 2. NOTIFICAÇÃO FLUTUANTE DE SINCRONIZAÇÃO CONCLUÍDA */}
+          {notificacaoVisivel && !deveExibirCardProgresso && !deveExibirEscoamentoFila && (
+            <aside
+              aria-label="Notificações de sincronização"
+              onPointerDown={(e) => handleDragStart(e, false)}
+              className={`max-w-md w-[calc(100vw-2rem)] sm:w-96 bg-white dark:bg-slate-900 border-2 border-emerald-500/80 rounded-2xl p-4 shadow-2xl text-gray-900 dark:text-white touch-none ${
+                isDragging ? 'cursor-grabbing ring-2 ring-emerald-400/60' : 'cursor-grab'
+              }`}
+              title="Arraste para mover para qualquer canto da janela"
+            >
+              <div className="flex items-start space-x-3">
+                <div className="w-9 h-9 rounded-xl bg-emerald-100 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-700 flex items-center justify-center text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5">
+                  <CheckCircle2 className="w-5 h-5" />
+                </div>
 
+                <div className="flex-1 min-w-0 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-xs font-black text-emerald-800 dark:text-emerald-300 flex items-center space-x-1.5">
+                      <span>Dispositivo Sincronizado</span>
+                    </h4>
+                    <div className="flex items-center space-x-1 shrink-0">
+                      <span
+                        className="p-1 text-gray-400 dark:text-slate-400"
+                        title="Arrastar para mover"
+                      >
+                        <Move className="w-3.5 h-3.5" />
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setNotificacaoVisivel(false)}
+                        className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 p-1 cursor-pointer"
+                        title="Fechar Notificação"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
 
-      {/* 3. PILL NÃO-BLOQUEANTE DE FILA OFFLINE / BARRA DE ESCOAMENTO NA RECONEXÃO */}
-      {deveExibirEscoamentoFila && (
-        <aside
-          aria-label="Sincronização da fila offline"
-          className="fixed bottom-5 right-5 z-[95] bg-slate-900 border border-blue-500/40 rounded-2xl p-3.5 max-w-xs w-[calc(100vw-2rem)] shadow-2xl text-white"
-        >
-          <div className="flex items-center justify-between text-xs font-bold mb-1.5">
-            <span className="flex items-center space-x-1.5 text-blue-300">
-              <UploadCloud className="w-4 h-4 animate-bounce" />
-              <span>A enviar fila offline ({status.totalPendentes})</span>
-            </span>
-            <span className="font-mono text-[11px] text-blue-200">{status.progressoPercentual}%</span>
-          </div>
-          <div className="text-[10px] text-slate-300 truncate mb-1.5">
-            {status.etapaAtual || 'A sincronizar alterações locais com o Firebase...'}
-          </div>
-          <div className="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden">
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-blue-500 to-emerald-400 transition-all duration-300"
-              style={{ width: `${Math.max(status.progressoPercentual, 10)}%` }}
-            />
-          </div>
-        </aside>
-      )}
+                  <p className="text-[11px] text-gray-600 dark:text-slate-300 leading-snug">
+                    {mensagemNotificacao}
+                  </p>
 
-      {deveExibirPillOfflinePendente && (
-        <button
-          type="button"
-          onClick={() => setModalDetalhesAberto(true)}
-          className="fixed bottom-5 right-5 z-[95] flex items-center space-x-2.5 px-3.5 py-2.5 rounded-2xl bg-amber-950/95 hover:bg-amber-900 border border-amber-400/50 text-amber-50 shadow-xl text-xs font-semibold transition-all cursor-pointer"
-          title="Os dados estão salvos no dispositivo e serão sincronizados automaticamente quando voltar a ter internet"
-        >
-          <CloudOff className="w-4 h-4 text-amber-300 shrink-0" />
-          <div className="text-left leading-tight">
-            <span className="block font-bold">Modo Offline · {status.totalPendentes} pendente{status.totalPendentes > 1 ? 's' : ''}</span>
-            <span className="block text-[10px] text-amber-200/90">Salvo no dispositivo · Sincroniza ao reconectar</span>
-          </div>
-        </button>
+                  <div className="flex items-center justify-between pt-1 text-[10px] text-gray-400 dark:text-slate-400">
+                    <span className="tabular-nums">Horário: <strong>{horaNotificacao || status.ultimaSincronizacao}</strong></span>
+                    <button
+                      type="button"
+                      onClick={() => setModalDetalhesAberto(true)}
+                      className="font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                    >
+                      Firebase Firestore · Posição
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </aside>
+          )}
+
+          {/* 3. PILL NÃO-BLOQUEANTE DE FILA OFFLINE / BARRA DE ESCOAMENTO NA RECONEXÃO */}
+          {deveExibirEscoamentoFila && (
+            <aside
+              aria-label="Sincronização da fila offline"
+              onPointerDown={(e) => handleDragStart(e, false)}
+              className={`bg-slate-900 border border-blue-500/40 rounded-2xl p-3.5 max-w-xs w-[calc(100vw-2rem)] sm:w-80 shadow-2xl text-white touch-none ${
+                isDragging ? 'cursor-grabbing ring-2 ring-blue-400/60' : 'cursor-grab'
+              }`}
+              title="Arraste para mover para qualquer canto da janela"
+            >
+              <div className="flex items-center justify-between text-xs font-bold mb-1.5 gap-2">
+                <span className="flex items-center space-x-1.5 text-blue-300 min-w-0">
+                  <UploadCloud className="w-4 h-4 shrink-0" />
+                  <span className="truncate tabular-nums">A enviar fila offline ({status.totalPendentes})</span>
+                </span>
+                <div className="flex items-center space-x-1.5 shrink-0">
+                  <Move className="w-3.5 h-3.5 text-slate-400" />
+                  <span className="font-mono text-[11px] text-blue-200 tabular-nums">{status.progressoPercentual}%</span>
+                </div>
+              </div>
+              <div className="text-[10px] text-slate-300 truncate mb-1.5">
+                {status.etapaAtual || 'A sincronizar alterações locais com o Firebase...'}
+              </div>
+              <div className="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-blue-500 to-emerald-400 transition-all duration-300"
+                  style={{ width: `${Math.max(status.progressoPercentual, 10)}%` }}
+                />
+              </div>
+            </aside>
+          )}
+
+          {deveExibirPillOfflinePendente && (
+            <button
+              type="button"
+              onPointerDown={(e) => handleDragStart(e, true)}
+              onClick={() => {
+                if (suppressClickRef.current) return;
+                setModalDetalhesAberto(true);
+              }}
+              className={`flex items-center space-x-2.5 px-3.5 py-2.5 rounded-2xl bg-amber-950/95 hover:bg-amber-900 border border-amber-400/50 text-amber-50 shadow-xl text-xs font-semibold transition-colors touch-none ${
+                isDragging ? 'cursor-grabbing ring-2 ring-amber-300/70' : 'cursor-grab'
+              }`}
+              title="Arraste para mover para qualquer canto ou clique para ver detalhes"
+            >
+              <CloudOff className="w-4 h-4 text-amber-300 shrink-0" />
+              <div className="text-left leading-tight">
+                <span className="block font-bold tabular-nums">Modo Offline · {status.totalPendentes} pendente{status.totalPendentes > 1 ? 's' : ''}</span>
+                <span className="block text-[10px] text-amber-200/90">Salvo no dispositivo · Arraste para mover</span>
+              </div>
+              <Move className="w-3.5 h-3.5 text-amber-200/80 shrink-0 ml-1" />
+            </button>
+          )}
+        </div>
       )}
 
       {/* 4. MODAL DE DETALHES DE SINCRONIZAÇÃO */}
       {modalDetalhesAberto && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn">
+        <div className="fixed inset-0 z-[98] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn">
           <div className="bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-800 rounded-3xl max-w-md w-full p-6 shadow-2xl text-gray-900 dark:text-white space-y-4">
             <div className="flex items-center justify-between border-b border-gray-100 dark:border-slate-800 pb-3">
               <div className="flex items-center space-x-2">
@@ -317,19 +551,56 @@ export const SyncProgressBarAndNotification: React.FC<SyncProgressBarAndNotifica
 
               <div className="flex items-center justify-between p-2.5 bg-gray-50 dark:bg-slate-800 rounded-xl">
                 <span className="text-gray-600 dark:text-slate-300">Alterações em Fila Offline:</span>
-                <strong className={`font-mono ${status.totalPendentes > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                <strong className={`font-mono tabular-nums ${status.totalPendentes > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
                   {status.totalPendentes} pendente{status.totalPendentes === 1 ? '' : 's'}
                 </strong>
               </div>
 
               <div className="flex items-center justify-between p-2.5 bg-gray-50 dark:bg-slate-800 rounded-xl">
                 <span className="text-gray-600 dark:text-slate-300">Última Sincronização:</span>
-                <strong className="font-mono text-gray-900 dark:text-white">{status.ultimaSincronizacao}</strong>
+                <strong className="font-mono text-gray-900 dark:text-white tabular-nums">{status.ultimaSincronizacao}</strong>
               </div>
 
               <div className="flex items-center justify-between p-2.5 bg-gray-50 dark:bg-slate-800 rounded-xl">
                 <span className="text-gray-600 dark:text-slate-300">Utilizadores no Dispositivo:</span>
-                <strong className="font-mono text-blue-600 dark:text-blue-400">{status.totalUsuariosSincronizados} registados</strong>
+                <strong className="font-mono text-blue-600 dark:text-blue-400 tabular-nums">{status.totalUsuariosSincronizados} registados</strong>
+              </div>
+
+              {/* Controlo rápido para fixar o aviso em qualquer canto da janela */}
+              <div className="p-2.5 bg-gray-50 dark:bg-slate-800 rounded-xl space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-gray-600 dark:text-slate-300 flex items-center space-x-1.5">
+                    <Move className="w-3.5 h-3.5 text-blue-600" />
+                    <span>Posição do Aviso na Janela:</span>
+                  </span>
+                  <span className="text-[10px] font-semibold text-gray-400">Ou arraste livremente</span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      { id: 'top-left', label: 'Superior Esquerdo' },
+                      { id: 'top-right', label: 'Superior Direito' },
+                      { id: 'bottom-left', label: 'Inferior Esquerdo' },
+                      { id: 'bottom-right', label: 'Inferior Direito' }
+                    ] as Array<{ id: SyncWidgetCorner; label: string }>
+                  ).map((c) => {
+                    const ativo = widgetPos.mode === 'corner' && widgetPos.corner === c.id;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => snapToCorner(c.id)}
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                          ativo
+                            ? 'bg-blue-600 text-white border-blue-600'
+                            : 'bg-white dark:bg-slate-900 text-gray-700 dark:text-slate-200 border-gray-200 dark:border-slate-700 hover:bg-blue-50 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        {c.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
 
@@ -337,7 +608,7 @@ export const SyncProgressBarAndNotification: React.FC<SyncProgressBarAndNotifica
               <button
                 type="button"
                 onClick={() => setModalDetalhesAberto(false)}
-                className="px-4 py-2 text-xs font-semibold text-gray-600 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800 rounded-xl"
+                className="px-4 py-2 text-xs font-semibold text-gray-600 dark:text-slate-300 hover:bg-gray-100 dark:hover:bg-slate-800 rounded-xl cursor-pointer"
               >
                 Fechar
               </button>

@@ -796,3 +796,496 @@ export function gerarHorariosAutomaticosSemConflitos(params: GeracaoHorarioParam
     totalPrioritariasAlocadas
   };
 }
+
+// =========================================================================
+// AUDITORIA GLOBAL DE CONFLITOS MANUAIS & SUGESTÕES DE RESOLUÇÃO
+// =========================================================================
+
+export type TipoConflitoHorario = 'professor' | 'sala' | 'turma_slot';
+
+export interface SugestaoResolucaoConflito {
+  id: string;
+  aulaId: string;
+  turmaId: string;
+  turmaNome: string;
+  classe: string;
+  disciplinaId: string;
+  disciplinaNome: string;
+  professorId: string;
+  professorNome: string;
+  origem: {
+    diaSemana: DiaSemana;
+    numeroTempo: number;
+    horaInicio: string;
+    horaFim: string;
+    sala: string;
+  };
+  destino: {
+    diaSemana: DiaSemana;
+    numeroTempo: number;
+    horaInicio: string;
+    horaFim: string;
+    sala: string;
+  };
+  tipoAcao: 'mover_horario_livre' | 'trocar_sala';
+  score: number;
+  motivoResumo: string;
+}
+
+export interface ConflitoHorarioDetetado {
+  id: string;
+  tipo: TipoConflitoHorario;
+  diaSemana: DiaSemana;
+  numeroTempo: number;
+  descricao: string;
+  aulaA: HorarioAulaItem;
+  aulaB: HorarioAulaItem;
+  turnoA: string;
+  turnoB: string;
+  sugestoes: SugestaoResolucaoConflito[];
+  melhorSugestao: SugestaoResolucaoConflito | null;
+}
+
+export interface AuditoriaConflitosParams {
+  horarios: HorarioAulaItem[];
+  todasTurmas: Turma[];
+  temposDefinicao: TempoHorarioDefinicao[];
+  turnosConfigs?: TurnoConfig[];
+  salasDisponiveis?: string[];
+  disciplinasPrioritariasIds?: string[];
+  isolarConflitoPorTurno?: boolean;
+}
+
+export interface ResultadoAuditoriaConflitos {
+  totalHorariosAnalisados: number;
+  totalConflitos: number;
+  conflitosProfessor: number;
+  conflitosSala: number;
+  conflitosTurmaSlot: number;
+  conflitosComSugestao: number;
+  conflitos: ConflitoHorarioDetetado[];
+}
+
+export interface ResultadoResolucaoAutomatica {
+  horariosAtualizados: HorarioAulaItem[];
+  todosHorariosFinais: HorarioAulaItem[];
+  alteracoesAplicadas: Array<{
+    conflitoId: string;
+    descricaoConflito: string;
+    sugestao: SugestaoResolucaoConflito;
+  }>;
+  conflitosRestantes: ConflitoHorarioDetetado[];
+}
+
+export interface SlotLivreCandidato {
+  diaSemana: DiaSemana;
+  numeroTempo: number;
+  horaInicio: string;
+  horaFim: string;
+  sala: string;
+  score: number;
+  rotulo: string;
+}
+
+export function listarSlotsLivresParaAula(params: {
+  aula: {
+    id?: string;
+    turmaId: string;
+    disciplinaId: string;
+    professorId: string;
+    sala: string;
+  };
+  horarios: HorarioAulaItem[];
+  todasTurmas: Turma[];
+  temposDefinicao: TempoHorarioDefinicao[];
+  turnosConfigs?: TurnoConfig[];
+  disciplinasPrioritariasIds?: string[];
+  isolarConflitoPorTurno?: boolean;
+  limite?: number;
+}): SlotLivreCandidato[] {
+  const {
+    aula,
+    horarios,
+    todasTurmas,
+    temposDefinicao,
+    turnosConfigs = [],
+    disciplinasPrioritariasIds = [],
+    isolarConflitoPorTurno = true,
+    limite = 8
+  } = params;
+
+  const turmasMap = new Map(todasTurmas.map(t => [t.id, t]));
+  const prioSet = new Set(disciplinasPrioritariasIds);
+  const temposOrdenados = [...temposDefinicao].sort((a, b) => a.numero - b.numero);
+  const turnoAlvo = turmasMap.get(aula.turmaId)?.turno || '';
+  const salaNorm = (aula.sala || '').trim().toLowerCase();
+  const ehPrioritaria = prioSet.has(aula.disciplinaId);
+
+  const diasComAulaProf = new Set(
+    horarios
+      .filter(h => h.id !== aula.id && h.professorId === aula.professorId)
+      .map(h => h.diaSemana)
+  );
+
+  const candidatos: SlotLivreCandidato[] = [];
+
+  for (const dia of DIAS_SEMANA_LETIVOS) {
+    const aulasTurmaDia = horarios.filter(
+      h => h.id !== aula.id && h.turmaId === aula.turmaId && h.diaSemana === dia
+    );
+    const mesmaDiscDia = aulasTurmaDia.filter(h => h.disciplinaId === aula.disciplinaId).length;
+    const aulasProfDia = horarios.filter(
+      h => h.id !== aula.id && h.professorId === aula.professorId && h.diaSemana === dia
+    );
+
+    for (let tIdx = 0; tIdx < temposOrdenados.length; tIdx++) {
+      const tempo = temposOrdenados[tIdx];
+
+      let colide = false;
+      for (const h of horarios) {
+        if (aula.id && h.id === aula.id) continue;
+        if (h.diaSemana !== dia || h.numeroTempo !== tempo.numero) continue;
+
+        if (h.turmaId === aula.turmaId) {
+          colide = true;
+          break;
+        }
+
+        const turnoH = turmasMap.get(h.turmaId)?.turno || '';
+        if (!turnosHorariosConflitam(turnoAlvo, turnoH, turnosConfigs, isolarConflitoPorTurno)) {
+          continue;
+        }
+
+        if (aula.professorId && h.professorId === aula.professorId) {
+          colide = true;
+          break;
+        }
+        if (salaNorm && h.sala && h.sala.trim().toLowerCase() === salaNorm) {
+          colide = true;
+          break;
+        }
+      }
+
+      if (colide) continue;
+
+      let score = 100;
+      if (ehPrioritaria && tempo.numero >= 6) score -= 90;
+      if (ehPrioritaria && tempo.numero <= 3) score += 30;
+      if (mesmaDiscDia === 1) score -= 35;
+      else if (mesmaDiscDia >= 2) score -= 120;
+      score -= aulasTurmaDia.length * 5;
+      if (diasComAulaProf.size > 0 && !diasComAulaProf.has(dia)) {
+        // Evita quebrar um dia que estava livre para o professor quando existem opções nos dias ativos
+        score -= 15;
+      }
+      if (aulasProfDia.some(a => Math.abs(a.numeroTempo - tempo.numero) === 1)) {
+        score += 10;
+      }
+      score += Math.max(0, 6 - tIdx) * 2;
+
+      candidatos.push({
+        diaSemana: dia,
+        numeroTempo: tempo.numero,
+        horaInicio: tempo.inicio,
+        horaFim: tempo.fim,
+        sala: aula.sala,
+        score,
+        rotulo: `${dia} · ${tempo.numero}º Tempo (${tempo.inicio} - ${tempo.fim})`
+      });
+    }
+  }
+
+  candidatos.sort((a, b) => b.score - a.score);
+  return candidatos.slice(0, limite);
+}
+
+/**
+ * Audita todos os horários de todas as turmas e classes segundo os tempos por professor,
+ * disponibilidade de sala e sobreposições na mesma turma, gerando sugestões práticas.
+ */
+export function auditarConflitosHorariosESugestoes(
+  params: AuditoriaConflitosParams
+): ResultadoAuditoriaConflitos {
+  const {
+    horarios,
+    todasTurmas,
+    temposDefinicao,
+    turnosConfigs = [],
+    salasDisponiveis = [],
+    disciplinasPrioritariasIds = [],
+    isolarConflitoPorTurno = true
+  } = params;
+
+  const turmasMap = new Map(todasTurmas.map(t => [t.id, t]));
+  const temposOrdenados = [...temposDefinicao].sort((a, b) => a.numero - b.numero);
+
+  const conflitos: ConflitoHorarioDetetado[] = [];
+  let conflitosProfessor = 0;
+  let conflitosSala = 0;
+  let conflitosTurmaSlot = 0;
+
+  const nomeTurmaLabel = (h: HorarioAulaItem): string => {
+    const tObj = turmasMap.get(h.turmaId);
+    if (tObj) return `${tObj.nome} (${tObj.classe})`;
+    return h.turmaNome ? `${h.turmaNome} (${h.classe})` : h.classe;
+  };
+
+  const gerarSugestoesParaPar = (
+    conflitoId: string,
+    tipo: TipoConflitoHorario,
+    aulaA: HorarioAulaItem,
+    aulaB: HorarioAulaItem
+  ): SugestaoResolucaoConflito[] => {
+    const sugestoes: SugestaoResolucaoConflito[] = [];
+
+    const construirSugestoesAula = (alvo: HorarioAulaItem, bonusPreferencia: number) => {
+      const turmaLabel = nomeTurmaLabel(alvo);
+      const livres = listarSlotsLivresParaAula({
+        aula: alvo,
+        horarios,
+        todasTurmas,
+        temposDefinicao: temposOrdenados,
+        turnosConfigs,
+        disciplinasPrioritariasIds,
+        isolarConflitoPorTurno,
+        limite: 4
+      });
+
+      livres.forEach((slot, idx) => {
+        sugestoes.push({
+          id: `${conflitoId}-mov-${alvo.id}-${idx}`,
+          aulaId: alvo.id,
+          turmaId: alvo.turmaId,
+          turmaNome: turmaLabel,
+          classe: alvo.classe,
+          disciplinaId: alvo.disciplinaId,
+          disciplinaNome: alvo.disciplinaNome,
+          professorId: alvo.professorId,
+          professorNome: alvo.professorNome,
+          origem: {
+            diaSemana: alvo.diaSemana,
+            numeroTempo: alvo.numeroTempo,
+            horaInicio: alvo.horaInicio,
+            horaFim: alvo.horaFim,
+            sala: alvo.sala
+          },
+          destino: {
+            diaSemana: slot.diaSemana,
+            numeroTempo: slot.numeroTempo,
+            horaInicio: slot.horaInicio,
+            horaFim: slot.horaFim,
+            sala: alvo.sala
+          },
+          tipoAcao: 'mover_horario_livre',
+          score: slot.score + bonusPreferencia,
+          motivoResumo: `Mover ${turmaLabel} (${alvo.disciplinaNome}) para ${slot.diaSemana}, ${slot.numeroTempo}º tempo (${slot.horaInicio}–${slot.horaFim})`
+        });
+      });
+
+      // Se o conflito for apenas de sala, sugerir também mudança para sala livre no mesmo tempo
+      if (tipo === 'sala' && salasDisponiveis.length > 0) {
+        const turnoAlvo = turmasMap.get(alvo.turmaId)?.turno || '';
+        for (const salaCand of salasDisponiveis) {
+          const sNorm = salaCand.trim().toLowerCase();
+          if (!sNorm || sNorm === (alvo.sala || '').trim().toLowerCase()) continue;
+          const salaOcupada = horarios.some(h => {
+            if (h.id === alvo.id) return false;
+            if (h.diaSemana !== alvo.diaSemana || h.numeroTempo !== alvo.numeroTempo) return false;
+            const turnoH = turmasMap.get(h.turmaId)?.turno || '';
+            if (!turnosHorariosConflitam(turnoAlvo, turnoH, turnosConfigs, isolarConflitoPorTurno)) return false;
+            return (h.sala || '').trim().toLowerCase() === sNorm;
+          });
+          if (!salaOcupada) {
+            sugestoes.push({
+              id: `${conflitoId}-sala-${alvo.id}-${sNorm}`,
+              aulaId: alvo.id,
+              turmaId: alvo.turmaId,
+              turmaNome: turmaLabel,
+              classe: alvo.classe,
+              disciplinaId: alvo.disciplinaId,
+              disciplinaNome: alvo.disciplinaNome,
+              professorId: alvo.professorId,
+              professorNome: alvo.professorNome,
+              origem: {
+                diaSemana: alvo.diaSemana,
+                numeroTempo: alvo.numeroTempo,
+                horaInicio: alvo.horaInicio,
+                horaFim: alvo.horaFim,
+                sala: alvo.sala
+              },
+              destino: {
+                diaSemana: alvo.diaSemana,
+                numeroTempo: alvo.numeroTempo,
+                horaInicio: alvo.horaInicio,
+                horaFim: alvo.horaFim,
+                sala: salaCand
+              },
+              tipoAcao: 'trocar_sala',
+              score: 140 + bonusPreferencia,
+              motivoResumo: `Alterar sala de ${turmaLabel} (${alvo.disciplinaNome}) no mesmo horário para "${salaCand}"`
+            });
+            break;
+          }
+        }
+      }
+    };
+
+    // Preferir ligeiramente ajustar a segunda ocorrência (aulaB), mas oferecer opções para ambas
+    construirSugestoesAula(aulaB, 8);
+    construirSugestoesAula(aulaA, 0);
+
+    sugestoes.sort((s1, s2) => s2.score - s1.score);
+    return sugestoes;
+  };
+
+  for (let i = 0; i < horarios.length; i++) {
+    for (let j = i + 1; j < horarios.length; j++) {
+      const a = horarios[i];
+      const b = horarios[j];
+      if (a.diaSemana !== b.diaSemana || a.numeroTempo !== b.numeroTempo) continue;
+
+      const turnoA = turmasMap.get(a.turmaId)?.turno || '';
+      const turnoB = turmasMap.get(b.turmaId)?.turno || '';
+      const conflitoId = `conf-${a.id}-${b.id}`;
+
+      if (a.turmaId === b.turmaId) {
+        conflitosTurmaSlot++;
+        const sugestoes = gerarSugestoesParaPar(conflitoId, 'turma_slot', a, b);
+        conflitos.push({
+          id: conflitoId,
+          tipo: 'turma_slot',
+          diaSemana: a.diaSemana,
+          numeroTempo: a.numeroTempo,
+          descricao: `A turma ${nomeTurmaLabel(a)} tem duas aulas no mesmo horário (${a.diaSemana}, ${a.numeroTempo}º tempo): ${a.disciplinaNome} e ${b.disciplinaNome}.`,
+          aulaA: a,
+          aulaB: b,
+          turnoA,
+          turnoB,
+          sugestoes,
+          melhorSugestao: sugestoes[0] || null
+        });
+        continue;
+      }
+
+      const colideTurno = turnosHorariosConflitam(turnoA, turnoB, turnosConfigs, isolarConflitoPorTurno);
+      if (!colideTurno) continue;
+
+      if (a.professorId && b.professorId && a.professorId === b.professorId) {
+        conflitosProfessor++;
+        const sugestoes = gerarSugestoesParaPar(conflitoId, 'professor', a, b);
+        conflitos.push({
+          id: conflitoId,
+          tipo: 'professor',
+          diaSemana: a.diaSemana,
+          numeroTempo: a.numeroTempo,
+          descricao: `Professor(a) ${a.professorNome} alocado(a) simultaneamente em ${nomeTurmaLabel(a)}${turnoA ? ` (${turnoA})` : ''} e ${nomeTurmaLabel(b)}${turnoB ? ` (${turnoB})` : ''} na ${a.diaSemana}, ${a.numeroTempo}º tempo.`,
+          aulaA: a,
+          aulaB: b,
+          turnoA,
+          turnoB,
+          sugestoes,
+          melhorSugestao: sugestoes[0] || null
+        });
+      } else if (a.sala && b.sala && a.sala.trim().toLowerCase() === b.sala.trim().toLowerCase()) {
+        conflitosSala++;
+        const sugestoes = gerarSugestoesParaPar(conflitoId, 'sala', a, b);
+        conflitos.push({
+          id: conflitoId,
+          tipo: 'sala',
+          diaSemana: a.diaSemana,
+          numeroTempo: a.numeroTempo,
+          descricao: `A sala "${a.sala}" está ocupada simultaneamente por ${nomeTurmaLabel(a)} e ${nomeTurmaLabel(b)} na ${a.diaSemana}, ${a.numeroTempo}º tempo.`,
+          aulaA: a,
+          aulaB: b,
+          turnoA,
+          turnoB,
+          sugestoes,
+          melhorSugestao: sugestoes[0] || null
+        });
+      }
+    }
+  }
+
+  return {
+    totalHorariosAnalisados: horarios.length,
+    totalConflitos: conflitos.length,
+    conflitosProfessor,
+    conflitosSala,
+    conflitosTurmaSlot,
+    conflitosComSugestao: conflitos.filter(c => c.melhorSugestao !== null).length,
+    conflitos
+  };
+}
+
+export function aplicarSugestaoEmLista(
+  horarios: HorarioAulaItem[],
+  sugestao: SugestaoResolucaoConflito
+): { listaCompleta: HorarioAulaItem[]; itemAtualizado: HorarioAulaItem | null } {
+  let itemAtualizado: HorarioAulaItem | null = null;
+  const nowIso = new Date().toISOString();
+  const listaCompleta = horarios.map(h => {
+    if (h.id !== sugestao.aulaId) return h;
+    itemAtualizado = {
+      ...h,
+      diaSemana: sugestao.destino.diaSemana,
+      numeroTempo: sugestao.destino.numeroTempo,
+      horaInicio: sugestao.destino.horaInicio,
+      horaFim: sugestao.destino.horaFim,
+      sala: sugestao.destino.sala,
+      atualizadoEm: nowIso
+    };
+    return itemAtualizado;
+  });
+  return { listaCompleta, itemAtualizado };
+}
+
+/**
+ * Resolve conflitos sequencialmente recalculando a disponibilidade após cada alteração
+ * para assegurar que as correções aceitas automaticamente não criam novos choques.
+ */
+export function resolverConflitosAutomaticamente(
+  params: AuditoriaConflitosParams
+): ResultadoResolucaoAutomatica {
+  let estadoAtual = params.horarios.map(h => ({ ...h }));
+  const alteracoesAplicadas: ResultadoResolucaoAutomatica['alteracoesAplicadas'] = [];
+  const idsModificados = new Set<string>();
+  const conflitosIgnorados = new Set<string>();
+
+  const MAX_ITER = Math.max(1, params.horarios.length + 10);
+  for (let iter = 0; iter < MAX_ITER; iter++) {
+    const audit = auditarConflitosHorariosESugestoes({
+      ...params,
+      horarios: estadoAtual
+    });
+
+    const proximo = audit.conflitos.find(c => !conflitosIgnorados.has(c.id) && c.melhorSugestao !== null);
+    if (!proximo || !proximo.melhorSugestao) break;
+
+    const { listaCompleta, itemAtualizado } = aplicarSugestaoEmLista(estadoAtual, proximo.melhorSugestao);
+    if (!itemAtualizado) {
+      conflitosIgnorados.add(proximo.id);
+      continue;
+    }
+
+    estadoAtual = listaCompleta;
+    idsModificados.add(itemAtualizado.id);
+    alteracoesAplicadas.push({
+      conflitoId: proximo.id,
+      descricaoConflito: proximo.descricao,
+      sugestao: proximo.melhorSugestao
+    });
+  }
+
+  const auditFinal = auditarConflitosHorariosESugestoes({
+    ...params,
+    horarios: estadoAtual
+  });
+
+  return {
+    horariosAtualizados: estadoAtual.filter(h => idsModificados.has(h.id)),
+    todosHorariosFinais: estadoAtual,
+    alteracoesAplicadas,
+    conflitosRestantes: auditFinal.conflitos
+  };
+}
+

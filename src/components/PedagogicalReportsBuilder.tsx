@@ -49,6 +49,7 @@ import {
   normalizarClasse
 } from '../services/academicHierarchyService';
 import {
+  calcularMACEstudante,
   calcularMediaFinal3Trimestre,
   calcularNotaTrimestralDinamica,
   obterInformacaoEscala,
@@ -554,53 +555,54 @@ export const PedagogicalReportsBuilder: React.FC<PedagogicalReportsBuilderProps>
         if (cons && typeof cons.mediaTrimestral === 'number' && !isNaN(cons.mediaTrimestral)) {
           return cons.mediaTrimestral;
         }
-        // Fallback em tempo real para avaliações criadas na área de lançamento de notas
+        // Fallback em tempo real via macEngine para avaliações criadas (notas ausentes = 0)
         const avsTurmaDisc = todasAvaliacoes.filter(
           av => av.turmaId === turma.id && av.disciplinaId === disc.id && Number(av.trimestre) === trNum
         );
         if (avsTurmaDisc.length === 0) return null;
         const notasAlunoAvs = todasNotasLancadas.filter(n => n.alunoId === aluno.id);
-        let somaMac = 0;
-        let countMac = 0;
         let nppVal: number | undefined;
         let nptVal: number | undefined;
+        const avsMac: typeof avsTurmaDisc = [];
         avsTurmaDisc.forEach(av => {
+          const tNome = (av.tipoNome || '').toUpperCase();
           const nt = notasAlunoAvs.find(n => n.avaliacaoId === av.id);
-          if (nt && typeof nt.valorNota === 'number') {
-            const tNome = (av.tipoNome || '').toUpperCase();
-            if (tNome.includes('NPT') || tNome.includes('PROVA TRIMESTRAL')) {
-              nptVal = nt.valorNota;
-            } else if (tNome.includes('NPP') || tNome.includes('PROVA DO PROFESSOR')) {
-              nppVal = nt.valorNota;
-            } else {
-              somaMac += nt.valorNota;
-              countMac++;
-            }
+          if (tNome.includes('NPT') || tNome.includes('PROVA TRIMESTRAL')) {
+            if (nt && typeof nt.valorNota === 'number') nptVal = nt.valorNota;
+          } else if (tNome.includes('NPP') || tNome.includes('PROVA DO PROFESSOR')) {
+            if (nt && typeof nt.valorNota === 'number') nppVal = nt.valorNota;
+          } else {
+            avsMac.push(av);
           }
         });
-        if (countMac === 0 && nppVal === undefined && nptVal === undefined) return null;
-        const mac = countMac > 0 ? somaMac / countMac : (nppVal ?? nptVal ?? 0);
-        return calcularNotaTrimestralDinamica(mac, nppVal, nptVal, regra, trNum, turma.classe, nppAtivo).mediaTrimestral;
+        const resMac = calcularMACEstudante(aluno.id, avsMac, todasNotasLancadas, regra, nivel, turma.classe);
+        const temMacAtiva = resMac.totalAvaliacoesUtilizadas > 0;
+        if (!temMacAtiva && nppVal === undefined && nptVal === undefined) return null;
+        return calcularNotaTrimestralDinamica(
+          temMacAtiva ? resMac.macCalculada : undefined,
+          nppVal,
+          nptVal,
+          regra,
+          trNum,
+          turma.classe,
+          nppAtivo
+        ).mediaTrimestral;
       };
 
       if (trimestre === '1' || trimestre === '2' || trimestre === '3') {
         return buscarNotaTrimestre(Number(trimestre) as 1 | 2 | 3);
       }
 
-      // Cálculo Anual (MFD arredondado)
+      // Cálculo Anual (ausentes em períodos esperados = 0)
       const mt1 = buscarNotaTrimestre(1);
       const mt2 = buscarNotaTrimestre(2);
       const mt3 = buscarNotaTrimestre(3);
       const validas = [mt1, mt2, mt3].filter((v): v is number => v !== null);
       if (validas.length === 0) return null;
-      if (mt1 !== null && mt2 !== null && mt3 !== null) {
-        const cons3 = notasBaseConsolidadas.find(
-          n => n.alunoId === aluno.id && n.turmaId === turma.id && n.disciplinaId === disc.id && Number(n.trimestre) === 3
-        );
-        return calcularMediaFinal3Trimestre(mt1, mt2, mt3, cons3?.notaExame, regra, turma.classe).mediaFinal;
-      }
-      const mediaParcial = validas.reduce((acc, v) => acc + v, 0) / validas.length;
-      return Math.round(mediaParcial);
+      const cons3 = notasBaseConsolidadas.find(
+        n => n.alunoId === aluno.id && n.turmaId === turma.id && n.disciplinaId === disc.id && Number(n.trimestre) === 3
+      );
+      return calcularMediaFinal3Trimestre(mt1, mt2, mt3, cons3?.notaExame, regra, turma.classe).mediaFinal;
     };
 
     let matriculadosM = 0;

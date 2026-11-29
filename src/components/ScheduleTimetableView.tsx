@@ -22,7 +22,10 @@ import {
   Filter,
   Edit2,
   Settings,
-  X
+  X,
+  Search,
+  Wrench,
+  ArrowRight
 } from 'lucide-react';
 import { 
   Escola, 
@@ -45,7 +48,13 @@ import {
 } from '../utils/directorHelper';
 import {
   gerarHorariosAutomaticosSemConflitos,
-  ResultadoGeracaoHorarios
+  ResultadoGeracaoHorarios,
+  auditarConflitosHorariosESugestoes,
+  resolverConflitosAutomaticamente,
+  aplicarSugestaoEmLista,
+  listarSlotsLivresParaAula,
+  ConflitoHorarioDetetado,
+  SugestaoResolucaoConflito
 } from '../utils/scheduleGenerator';
 
 interface ScheduleTimetableViewProps {
@@ -145,6 +154,12 @@ export const ScheduleTimetableView: React.FC<ScheduleTimetableViewProps> = ({
   const [atualizarHorasAulasExistentes, setAtualizarHorasAulasExistentes] = useState(true);
   const [erroTemposModal, setErroTemposModal] = useState<string | null>(null);
 
+  // Auditoria Global de Conflitos (Horários Manuais & Gerais)
+  const [showAuditoriaConflitosModal, setShowAuditoriaConflitosModal] = useState(false);
+  const [ultimaAuditoriaExecutadaEm, setUltimaAuditoriaExecutadaEm] = useState<string | null>(null);
+  const [sugestaoManualSelecionadaPorConflito, setSugestaoManualSelecionadaPorConflito] = useState<Record<string, string>>({});
+  const [resumoUltimaCorrecaoAuto, setResumoUltimaCorrecaoAuto] = useState<string | null>(null);
+
   useEffect(() => {
     setHorarios(dbService.obterHorarios(escola.id, escola.anoLectivoActivo));
     setTemposDefinicao(dbService.getTemposHorarios(escola.id));
@@ -211,7 +226,7 @@ export const ScheduleTimetableView: React.FC<ScheduleTimetableViewProps> = ({
 
     dbService.salvarTemposHorarios(escola.id, temposEditaveis, atualizarHorasAulasExistentes);
     setTemposDefinicao(dbService.getTemposHorarios(escola.id));
-    setHorarios(dbService.obterHorarios(escola.id));
+    setHorarios(dbService.obterHorarios(escola.id, escola.anoLectivoActivo));
     setShowConfigTemposModal(false);
     setMensagemSucesso('Tempos letivos e horários de início/fim atualizados com sucesso!');
     setTimeout(() => setMensagemSucesso(null), 4000);
@@ -337,6 +352,131 @@ export const ScheduleTimetableView: React.FC<ScheduleTimetableViewProps> = ({
     return horarios.filter(h => h.professorId === selectedProfId);
   }, [horarios, selectedProfId]);
 
+  const turnosConfigsAtuais = useMemo(
+    () => dbService.getTurnosConfigs(escola.id, escola.anoLectivoActivo),
+    [escola.id, escola.anoLectivoActivo]
+  );
+
+  // Auditoria global em tempo real de todos os horários de todas as turmas e classes
+  const auditoriaConflitos = useMemo(
+    () =>
+      auditarConflitosHorariosESugestoes({
+        horarios,
+        todasTurmas: turmas,
+        temposDefinicao,
+        turnosConfigs: turnosConfigsAtuais,
+        salasDisponiveis,
+        disciplinasPrioritariasIds,
+        isolarConflitoPorTurno
+      }),
+    [
+      horarios,
+      turmas,
+      temposDefinicao,
+      turnosConfigsAtuais,
+      salasDisponiveis,
+      disciplinasPrioritariasIds,
+      isolarConflitoPorTurno
+    ]
+  );
+
+  // Sugestões imediatas de horários livres para o formulário de alocação manual
+  const sugestoesSlotManual = useMemo(() => {
+    if (activeTab !== 'novo' || !mensagemConflito || !turmaFormId) return [];
+    return listarSlotsLivresParaAula({
+      aula: {
+        id: editandoHorarioId || undefined,
+        turmaId: turmaFormId,
+        disciplinaId: disciplinaIdInput,
+        professorId: professorIdInput,
+        sala: salaInput
+      },
+      horarios,
+      todasTurmas: turmas,
+      temposDefinicao,
+      turnosConfigs: turnosConfigsAtuais,
+      disciplinasPrioritariasIds,
+      isolarConflitoPorTurno,
+      limite: 6
+    });
+  }, [
+    activeTab,
+    mensagemConflito,
+    turmaFormId,
+    disciplinaIdInput,
+    professorIdInput,
+    salaInput,
+    editandoHorarioId,
+    horarios,
+    turmas,
+    temposDefinicao,
+    turnosConfigsAtuais,
+    disciplinasPrioritariasIds,
+    isolarConflitoPorTurno
+  ]);
+
+  const handleAbrirAuditoriaConflitos = () => {
+    const atualizados = dbService.obterHorarios(escola.id, escola.anoLectivoActivo);
+    setHorarios(atualizados);
+    setResumoUltimaCorrecaoAuto(null);
+    setUltimaAuditoriaExecutadaEm(new Date().toLocaleTimeString('pt-AO'));
+    setShowAuditoriaConflitosModal(true);
+  };
+
+  const handleAceitarSugestaoUnica = (
+    conflito: ConflitoHorarioDetetado,
+    sugestao: SugestaoResolucaoConflito,
+    origemModo: 'auto' | 'manual'
+  ) => {
+    const { itemAtualizado } = aplicarSugestaoEmLista(horarios, sugestao);
+    if (!itemAtualizado) return;
+    dbService.salvarHorariosLote([itemAtualizado], []);
+    setHorarios(dbService.obterHorarios(escola.id, escola.anoLectivoActivo));
+    setUltimaAuditoriaExecutadaEm(new Date().toLocaleTimeString('pt-AO'));
+    const msg =
+      origemModo === 'auto'
+        ? `Alteração automática aplicada: ${sugestao.motivoResumo}.`
+        : `Alteração manual aplicada: ${sugestao.motivoResumo}.`;
+    setResumoUltimaCorrecaoAuto(msg);
+    setMensagemSucesso(msg);
+    setTimeout(() => setMensagemSucesso(null), 5000);
+    setSugestaoManualSelecionadaPorConflito(prev => {
+      const next = { ...prev };
+      delete next[conflito.id];
+      return next;
+    });
+  };
+
+  const handleAceitarTodasSugestoesAutomaticamente = () => {
+    const res = resolverConflitosAutomaticamente({
+      horarios,
+      todasTurmas: turmas,
+      temposDefinicao,
+      turnosConfigs: turnosConfigsAtuais,
+      salasDisponiveis,
+      disciplinasPrioritariasIds,
+      isolarConflitoPorTurno
+    });
+
+    if (res.horariosAtualizados.length === 0) {
+      setResumoUltimaCorrecaoAuto(
+        'Não foi possível resolver automaticamente os conflitos restantes por falta de janelas livres compatíveis. Use "Editar Manualmente" para ajustar a atribuição ou sala.'
+      );
+      return;
+    }
+
+    dbService.salvarHorariosLote(res.horariosAtualizados, []);
+    setHorarios(dbService.obterHorarios(escola.id, escola.anoLectivoActivo));
+    setUltimaAuditoriaExecutadaEm(new Date().toLocaleTimeString('pt-AO'));
+    const msg =
+      res.conflitosRestantes.length === 0
+        ? `Sucesso total: ${res.alteracoesAplicadas.length} alteração(ões) aplicada(s) automaticamente — 0 conflitos restantes em todas as turmas e classes!`
+        : `${res.alteracoesAplicadas.length} alteração(ões) aplicada(s) automaticamente. Restam ${res.conflitosRestantes.length} conflito(s) que exigem ajuste manual.`;
+    setResumoUltimaCorrecaoAuto(msg);
+    setMensagemSucesso(msg);
+    setTimeout(() => setMensagemSucesso(null), 6000);
+  };
+
   // Alerta em tempo real de conflitos durante a digitação
   useEffect(() => {
     if (activeTab !== 'novo') return;
@@ -416,7 +556,7 @@ export const ScheduleTimetableView: React.FC<ScheduleTimetableViewProps> = ({
       return;
     }
 
-    setHorarios(dbService.obterHorarios(escola.id));
+    setHorarios(dbService.obterHorarios(escola.id, escola.anoLectivoActivo));
     setMensagemSucesso(
       editandoHorarioId
         ? `Aula de ${novoItem.disciplinaNome} atualizada com sucesso sem conflitos!`
@@ -435,7 +575,7 @@ export const ScheduleTimetableView: React.FC<ScheduleTimetableViewProps> = ({
   const confirmarEliminarHorario = () => {
     if (!horarioParaEliminarId) return;
     dbService.eliminarHorario(horarioParaEliminarId);
-    setHorarios(dbService.obterHorarios(escola.id));
+    setHorarios(dbService.obterHorarios(escola.id, escola.anoLectivoActivo));
     setHorarioParaEliminarId(null);
   };
 
@@ -586,8 +726,30 @@ export const ScheduleTimetableView: React.FC<ScheduleTimetableViewProps> = ({
             <>
               <button
                 type="button"
+                onClick={handleAbrirAuditoriaConflitos}
+                className={`px-3.5 py-2 text-xs font-bold rounded-xl border transition-colors flex items-center space-x-1.5 whitespace-nowrap cursor-pointer shadow-2xs ${
+                  auditoriaConflitos.totalConflitos > 0
+                    ? 'bg-rose-50 text-rose-800 hover:bg-rose-100 border-rose-300'
+                    : 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border-emerald-300'
+                }`}
+                title="Verificar conflitos de professores, salas e turmas em todos os horários da escola"
+              >
+                <Search className={`h-4 w-4 ${auditoriaConflitos.totalConflitos > 0 ? 'text-rose-600' : 'text-emerald-600'}`} />
+                <span>Verificar Conflitos</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-black tabular-nums ${
+                    auditoriaConflitos.totalConflitos > 0
+                      ? 'bg-rose-600 text-white'
+                      : 'bg-emerald-600 text-white'
+                  }`}
+                >
+                  {auditoriaConflitos.totalConflitos}
+                </span>
+              </button>
+              <button
+                type="button"
                 onClick={handleAbrirConfigTempos}
-                className="px-3.5 py-2 text-xs font-bold text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border border-indigo-300 rounded-xl transition-colors flex items-center space-x-1.5 cursor-pointer"
+                className="px-3.5 py-2 text-xs font-bold text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border border-indigo-300 rounded-xl transition-colors flex items-center space-x-1.5 whitespace-nowrap cursor-pointer"
                 title="Editar horas de início, fim e quantidade de tempos letivos"
               >
                 <Settings className="h-4 w-4 text-indigo-600" />
@@ -596,7 +758,7 @@ export const ScheduleTimetableView: React.FC<ScheduleTimetableViewProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveTab('automatico')}
-                className="px-3.5 py-2 text-xs font-bold text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 rounded-xl shadow-2xs transition-colors flex items-center space-x-1.5 cursor-pointer"
+                className="px-3.5 py-2 text-xs font-bold text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 rounded-xl shadow-2xs transition-colors flex items-center space-x-1.5 whitespace-nowrap cursor-pointer"
               >
                 <Sparkles className="h-4 w-4 text-emerald-600" />
                 <span>Gerar Automático</span>
@@ -607,7 +769,7 @@ export const ScheduleTimetableView: React.FC<ScheduleTimetableViewProps> = ({
                   setEditandoHorarioId(null);
                   setActiveTab('novo');
                 }}
-                className="px-4 py-2 text-xs font-bold text-white bg-blue-700 hover:bg-blue-800 rounded-xl shadow-xs transition-colors flex items-center space-x-1.5 cursor-pointer"
+                className="px-4 py-2 text-xs font-bold text-white bg-blue-700 hover:bg-blue-800 rounded-xl shadow-xs transition-colors flex items-center space-x-1.5 whitespace-nowrap cursor-pointer"
               >
                 <Plus className="h-4 w-4" />
                 <span>Adicionar Tempo</span>
@@ -712,12 +874,23 @@ export const ScheduleTimetableView: React.FC<ScheduleTimetableViewProps> = ({
               </select>
             </div>
 
-            <div className="flex items-center space-x-3 text-xs text-gray-600">
-              <span className="flex items-center space-x-1">
-                <ShieldCheck className="h-4 w-4 text-emerald-600" />
-                <strong className="text-emerald-700">0 Conflitos Detectados</strong>
-              </span>
-              <span>• Total: <strong>{horariosDaTurma.length} Tempos</strong></span>
+            <div className="flex flex-wrap items-center gap-3 text-xs text-gray-600">
+              {auditoriaConflitos.totalConflitos > 0 ? (
+                <button
+                  type="button"
+                  onClick={handleAbrirAuditoriaConflitos}
+                  className="flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-300 text-rose-800 hover:bg-rose-100 font-bold cursor-pointer"
+                >
+                  <AlertTriangle className="h-4 w-4 text-rose-600" />
+                  <span className="tabular-nums">{auditoriaConflitos.totalConflitos} Conflito(s) na Escola — Ver Sugestões</span>
+                </button>
+              ) : (
+                <span className="flex items-center space-x-1">
+                  <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                  <strong className="text-emerald-700">0 Conflitos Detectados</strong>
+                </span>
+              )}
+              <span>• Total: <strong className="tabular-nums">{horariosDaTurma.length} Tempos</strong></span>
             </div>
           </div>
 
@@ -1383,7 +1556,7 @@ export const ScheduleTimetableView: React.FC<ScheduleTimetableViewProps> = ({
       {/* ========================================================================= */}
       {activeTab === 'novo' && (
         <div className="max-w-2xl mx-auto bg-white border border-gray-200 rounded-2xl p-6 shadow-sm no-print space-y-5">
-          <div className="flex items-start justify-between gap-2">
+          <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h3 className="text-base font-black text-gray-900 flex items-center space-x-2">
                 {editandoHorarioId ? <Edit2 className="h-5 w-5 text-blue-600" /> : <Plus className="h-5 w-5 text-blue-600" />}
@@ -1397,25 +1570,66 @@ export const ScheduleTimetableView: React.FC<ScheduleTimetableViewProps> = ({
                 O motor valida em tempo real a disponibilidade do professor, da sala e da turma para impedir colisões de horário.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={handleAbrirConfigTempos}
-              className="px-2.5 py-1.5 text-[11px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg flex items-center space-x-1 shrink-0 cursor-pointer"
-            >
-              <Settings className="h-3.5 w-3.5" />
-              <span>Editar Horas dos Tempos</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleAbrirAuditoriaConflitos}
+                className={`px-2.5 py-1.5 text-[11px] font-bold rounded-lg border flex items-center space-x-1.5 whitespace-nowrap cursor-pointer ${
+                  auditoriaConflitos.totalConflitos > 0
+                    ? 'text-rose-800 bg-rose-50 hover:bg-rose-100 border-rose-300'
+                    : 'text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border-emerald-300'
+                }`}
+                title="Verificar conflitos em todos os horários de todas as turmas e classes"
+              >
+                <Search className="h-3.5 w-3.5" />
+                <span>Verificar Todos os Horários</span>
+                <span className="px-1.5 py-0.2 rounded bg-white/80 font-black tabular-nums">
+                  {auditoriaConflitos.totalConflitos}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={handleAbrirConfigTempos}
+                className="px-2.5 py-1.5 text-[11px] font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg flex items-center space-x-1 whitespace-nowrap cursor-pointer"
+              >
+                <Settings className="h-3.5 w-3.5" />
+                <span>Editar Horas dos Tempos</span>
+              </button>
+            </div>
           </div>
 
           {mensagemConflito && (
-            <div className="p-3 bg-red-50 border border-red-300 rounded-xl text-xs text-red-800 flex items-start space-x-2">
-              <AlertTriangle className="h-5 w-5 text-red-600 shrink-0 mt-0.5" />
-              <div>
-                <strong>Atenção (Conflito Detectado):</strong> {mensagemConflito}
-                <div className="text-[11px] text-red-700 mt-0.5">
-                  Altere o dia, tempo, professor ou sala para prosseguir sem choque.
+            <div className="p-3 bg-red-50 border border-red-300 rounded-xl text-xs text-red-800 space-y-2.5">
+              <div className="flex items-start space-x-2">
+                <AlertTriangle className="h-5 w-5 text-red-600 shrink-0 mt-0.5" />
+                <div>
+                  <strong>Atenção (Conflito Detectado):</strong> {mensagemConflito}
+                  <div className="text-[11px] text-red-700 mt-0.5">
+                    Altere o dia, tempo, professor ou sala — ou aplique diretamente uma das sugestões livres abaixo:
+                  </div>
                 </div>
               </div>
+              {sugestoesSlotManual.length > 0 && (
+                <div className="pl-7 space-y-1.5">
+                  <div className="text-[11px] font-bold text-red-900">Sugestões livres sem conflito para esta aula:</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {sugestoesSlotManual.map((slot, idx) => (
+                      <button
+                        key={`${slot.diaSemana}-${slot.numeroTempo}-${idx}`}
+                        type="button"
+                        onClick={() => {
+                          setDiaSemanaInput(slot.diaSemana);
+                          setTempoInput(slot.numeroTempo);
+                        }}
+                        className="px-2.5 py-1 bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 rounded-lg text-[11px] font-bold flex items-center space-x-1 cursor-pointer transition-colors"
+                      >
+                        <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                        <span>{slot.rotulo}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -1703,6 +1917,293 @@ export const ScheduleTimetableView: React.FC<ScheduleTimetableViewProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: AUDITORIA GLOBAL DE CONFLITOS & SUGESTÕES DE RESOLUÇÃO */}
+      {showAuditoriaConflitosModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 no-print overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-4xl w-full p-6 shadow-2xl border border-gray-200 space-y-5 my-8">
+            <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-4">
+              <div className="flex items-start space-x-3">
+                <div
+                  className={`p-2.5 rounded-xl shrink-0 ${
+                    auditoriaConflitos.totalConflitos > 0
+                      ? 'bg-rose-100 text-rose-700'
+                      : 'bg-emerald-100 text-emerald-700'
+                  }`}
+                >
+                  {auditoriaConflitos.totalConflitos > 0 ? (
+                    <AlertTriangle className="h-5 w-5" />
+                  ) : (
+                    <ShieldCheck className="h-5 w-5" />
+                  )}
+                </div>
+                <div>
+                  <h3 className="text-base sm:text-lg font-black text-gray-900">
+                    Verificação Global de Conflitos em Todos os Horários
+                  </h3>
+                  <p className="text-xs text-gray-600 mt-0.5">
+                    Cruzamento completo por professor, turma e sala em todas as classes e turmas do ano letivo{' '}
+                    <strong>{escola.anoLectivoActivo || 'Atual'}</strong>.
+                    {ultimaAuditoriaExecutadaEm && (
+                      <span className="ml-2 text-gray-400 font-mono">({ultimaAuditoriaExecutadaEm})</span>
+                    )}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAuditoriaConflitosModal(false)}
+                className="text-gray-400 hover:text-gray-700 p-1 cursor-pointer"
+                title="Fechar janela"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {/* Opção de respeito de turno */}
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs">
+              <label className="flex items-center space-x-2 cursor-pointer font-semibold text-gray-800">
+                <input
+                  type="checkbox"
+                  checked={isolarConflitoPorTurno}
+                  onChange={(e) => setIsolarConflitoPorTurno(e.target.checked)}
+                  className="rounded border-gray-300 text-blue-600"
+                />
+                <span>Distinguir turnos não sobrepostos (ex.: 1º tempo Manhã não colide com 1º tempo Tarde)</span>
+              </label>
+              <span className="text-[11px] font-bold text-slate-600 tabular-nums">
+                {turmas.length} Turma(s) • {auditoriaConflitos.totalHorariosAnalisados} Tempo(s) Letivo(s)
+              </span>
+            </div>
+
+            {/* KPIs da Auditoria */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div className="p-3 rounded-xl bg-blue-50 border border-blue-200">
+                <div className="text-[10px] font-bold text-blue-700 uppercase">Aulas Analisadas</div>
+                <div className="text-lg font-black text-blue-950 font-mono tabular-nums">
+                  {auditoriaConflitos.totalHorariosAnalisados}
+                </div>
+              </div>
+              <div
+                className={`p-3 rounded-xl border ${
+                  auditoriaConflitos.totalConflitos > 0
+                    ? 'bg-rose-50 border-rose-200'
+                    : 'bg-emerald-50 border-emerald-200'
+                }`}
+              >
+                <div
+                  className={`text-[10px] font-bold uppercase ${
+                    auditoriaConflitos.totalConflitos > 0 ? 'text-rose-700' : 'text-emerald-700'
+                  }`}
+                >
+                  Conflitos Encontrados
+                </div>
+                <div
+                  className={`text-lg font-black font-mono tabular-nums ${
+                    auditoriaConflitos.totalConflitos > 0 ? 'text-rose-950' : 'text-emerald-900'
+                  }`}
+                >
+                  {auditoriaConflitos.totalConflitos}
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200">
+                <div className="text-[10px] font-bold text-amber-800 uppercase">Choques de Professor</div>
+                <div className="text-lg font-black text-amber-950 font-mono tabular-nums">
+                  {auditoriaConflitos.conflitosProfessor}
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200">
+                <div className="text-[10px] font-bold text-indigo-700 uppercase">Sala / Mesma Turma</div>
+                <div className="text-lg font-black text-indigo-950 font-mono tabular-nums">
+                  {auditoriaConflitos.conflitosSala + auditoriaConflitos.conflitosTurmaSlot}
+                </div>
+              </div>
+            </div>
+
+            {resumoUltimaCorrecaoAuto && (
+              <div className="p-3 bg-emerald-50 border border-emerald-300 rounded-xl text-xs text-emerald-900 font-bold flex items-center space-x-2">
+                <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                <span>{resumoUltimaCorrecaoAuto}</span>
+              </div>
+            )}
+
+            {auditoriaConflitos.totalConflitos === 0 ? (
+              <div className="p-8 text-center bg-emerald-50/70 border border-emerald-200 rounded-2xl space-y-2">
+                <ShieldCheck className="h-10 w-10 text-emerald-600 mx-auto" />
+                <h4 className="text-sm font-black text-emerald-950">
+                  Todos os horários estão livres de conflitos!
+                </h4>
+                <p className="text-xs text-emerald-800 max-w-lg mx-auto">
+                  Nenhum professor está alocado em duas turmas no mesmo tempo e não existem choques de sala ou de horário na mesma turma.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 bg-amber-50 border border-amber-200 rounded-xl p-3">
+                  <div className="text-xs text-amber-950">
+                    <strong>{auditoriaConflitos.conflitosComSugestao}</strong> de{' '}
+                    <strong>{auditoriaConflitos.totalConflitos}</strong> conflito(s) possuem sugestão imediata de realocação sem choques.
+                  </div>
+                  {auditoriaConflitos.conflitosComSugestao > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleAceitarTodasSugestoesAutomaticamente}
+                      className="px-4 py-2 text-xs font-black text-white bg-emerald-700 hover:bg-emerald-800 rounded-xl shadow-xs flex items-center space-x-1.5 cursor-pointer"
+                    >
+                      <Wrench className="h-4 w-4" />
+                      <span>Aceitar e Corrigir Todos Automaticamente</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="max-h-[420px] overflow-y-auto space-y-3 pr-1">
+                  {auditoriaConflitos.conflitos.map((conflito, idx) => {
+                    const selectedSugId =
+                      sugestaoManualSelecionadaPorConflito[conflito.id] ||
+                      conflito.melhorSugestao?.id ||
+                      '';
+                    const selectedSug =
+                      conflito.sugestoes.find(s => s.id === selectedSugId) || conflito.melhorSugestao;
+
+                    return (
+                      <div
+                        key={conflito.id}
+                        className="border border-rose-200 bg-white rounded-xl p-4 shadow-2xs space-y-3 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-2">
+                          <div className="flex items-center gap-2">
+                            <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800 font-black text-[10px] uppercase">
+                              #{idx + 1} ·{' '}
+                              {conflito.tipo === 'professor'
+                                ? 'Choque de Professor'
+                                : conflito.tipo === 'sala'
+                                  ? 'Choque de Sala'
+                                  : 'Mesma Turma'}
+                            </span>
+                            <span className="font-bold text-gray-800">
+                              {conflito.diaSemana} · {conflito.numeroTempo}º Tempo
+                            </span>
+                          </div>
+                        </div>
+
+                        <p className="text-xs font-semibold text-gray-800">{conflito.descricao}</p>
+
+                        {/* Comparação das duas aulas em choque */}
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                          {[
+                            { label: 'Aula A', aula: conflito.aulaA, turno: conflito.turnoA },
+                            { label: 'Aula B', aula: conflito.aulaB, turno: conflito.turnoB }
+                          ].map(({ label, aula, turno }) => (
+                            <div
+                              key={aula.id}
+                              className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 flex items-start justify-between gap-2"
+                            >
+                              <div className="space-y-0.5 min-w-0">
+                                <div className="text-[10px] font-black uppercase text-slate-500">
+                                  {label} · {aula.turmaNome || aula.classe} ({aula.classe})
+                                  {turno ? ` · ${turno}` : ''}
+                                </div>
+                                <div className="font-black text-gray-900 truncate">{aula.disciplinaNome}</div>
+                                <div className="text-[11px] text-gray-700 truncate">
+                                  Prof.: {aula.professorNome} · {aula.sala}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  handleAbrirEdicaoHorario(aula);
+                                  setShowAuditoriaConflitosModal(false);
+                                }}
+                                className="px-2 py-1 text-[11px] font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg flex items-center space-x-1 shrink-0 cursor-pointer"
+                                title="Abrir esta aula para edição manual"
+                              >
+                                <Edit2 className="h-3 w-3" />
+                                <span>Editar</span>
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+
+                        {/* Sugestões e Botões Automático / Manual */}
+                        {conflito.sugestoes.length > 0 ? (
+                          <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-2.5">
+                            {conflito.melhorSugestao && (
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center space-x-1.5 text-emerald-950 font-bold">
+                                  <Sparkles className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                                  <span>Sugestão Recomendada: {conflito.melhorSugestao.motivoResumo}</span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    conflito.melhorSugestao &&
+                                    handleAceitarSugestaoUnica(conflito, conflito.melhorSugestao, 'auto')
+                                  }
+                                  className="px-3 py-1.5 text-[11px] font-black text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg flex items-center space-x-1 cursor-pointer shrink-0"
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5" />
+                                  <span>Aceitar Automático</span>
+                                </button>
+                              </div>
+                            )}
+
+                            <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-2 border-t border-emerald-200/70">
+                              <span className="text-[11px] font-bold text-gray-700 shrink-0">
+                                Ou escolher alteração manual:
+                              </span>
+                              <select
+                                value={selectedSugId}
+                                onChange={(e) =>
+                                  setSugestaoManualSelecionadaPorConflito(prev => ({
+                                    ...prev,
+                                    [conflito.id]: e.target.value
+                                  }))
+                                }
+                                className="flex-1 p-1.5 border border-gray-300 rounded-lg text-[11px] font-semibold bg-white text-gray-900"
+                              >
+                                {conflito.sugestoes.map(sug => (
+                                  <option key={sug.id} value={sug.id}>
+                                    {sug.motivoResumo}
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                disabled={!selectedSug}
+                                onClick={() =>
+                                  selectedSug && handleAceitarSugestaoUnica(conflito, selectedSug, 'manual')
+                                }
+                                className="px-3 py-1.5 text-[11px] font-bold text-blue-900 bg-blue-100 hover:bg-blue-200 border border-blue-300 rounded-lg flex items-center justify-center space-x-1 cursor-pointer shrink-0 disabled:opacity-50"
+                              >
+                                <ArrowRight className="h-3.5 w-3.5" />
+                                <span>Aceitar Manualmente</span>
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-900">
+                            Sem janela livre automática para mover alguma destas aulas sem criar novo conflito. Clique em <strong>Editar</strong> numa das aulas acima para alterar o professor, turma ou sala manualmente.
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-end pt-3 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => setShowAuditoriaConflitosModal(false)}
+                className="px-5 py-2 text-xs font-bold text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-xl cursor-pointer"
+              >
+                Fechar Verificação
+              </button>
+            </div>
           </div>
         </div>
       )}

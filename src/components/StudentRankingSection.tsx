@@ -20,6 +20,13 @@ import { downloadElementAsPdf } from '../utils/pdfGenerator';
 import { downloadExcelFile } from '../utils/curriculoAngola';
 import { normalizarClasse, TODAS_CLASSES_OFICIAIS_MED, filtrarDisciplinasDaClasse } from '../services/academicHierarchyService';
 import { ordenarClassesMED } from '../utils/enrollmentProgression';
+import {
+  calcularMACEstudante,
+  calcularValorDisciplinaPeriodo,
+  obterDisciplinasDaClasseComCurso,
+  normalizarNomeDisc,
+  obterInformacaoEscala
+} from '../services/macEngine';
 
 interface StudentRankingSectionProps {
   escola: Escola;
@@ -36,6 +43,7 @@ export interface AlunoRankeado {
   aluno: Aluno;
   posicao: number;
   mediaGeral: number;
+  temNotas?: boolean;
   classeNome: string;
   turmaNome: string;
   cursoNome: string;
@@ -77,59 +85,152 @@ function isClassePrimariaRanking(classeStr?: string): boolean {
 }
 
 /**
- * Cálculo consistente e auditado da média geral de cada aluno (com notas homologadas, consolidadas e avaliações contínuas)
+ * Cálculo consistente e auditado da média geral de cada aluno (com notas homologadas, consolidadas, avaliações contínuas e ausentes = 0)
  */
-export function calcularMediaGeralAluno(aluno: Aluno): number {
+export function calcularMediaGeralAluno(
+  aluno: Aluno,
+  ctx?: {
+    turmas?: Turma[];
+    disciplinas?: Disciplina[];
+    notasConsolidadas?: ReturnType<typeof dbService.obterNotasConsolidadas>;
+    avaliacoes?: ReturnType<typeof dbService.getAvaliacoes>;
+    notasIndividuais?: ReturnType<typeof dbService.getNotas>;
+    regrasMAC?: ReturnType<typeof dbService.obterRegrasMAC>;
+    regimePeriodos?: ReturnType<typeof dbService.getRegimePeriodosAtivo>;
+    periodosConfig?: ReturnType<typeof dbService.getPeriodosLetivos>;
+    nppAtivo?: boolean;
+  }
+): number {
+  const turmaAl = ctx?.turmas?.find(t => t.id === aluno.turmaId) || dbService.getTurmas().find(t => t.id === aluno.turmaId);
+  const classeAl = turmaAl?.classe || aluno.classeId || '7ª';
+  const anoRef = (aluno.anoLectivo || aluno.anoMatricula || turmaAl?.anoLectivo || '').trim();
+  const regras = ctx?.regrasMAC || dbService.obterRegrasMAC();
+  const regra =
+    regras.find(r => r.escolaId === aluno.escolaId && (r.classe || '').toLowerCase() === classeAl.toLowerCase()) ||
+    regras.find(r => r.escolaId === aluno.escolaId && turmaAl?.nivelEnsino && r.nivelEnsino === turmaAl.nivelEnsino) ||
+    regras[0];
+
   // 1. Notas homologadas oficiais pelo diretor/júri
   const notasHomologadas = dbService.obterNotasHomologadasAluno(aluno.id);
   if (notasHomologadas && notasHomologadas.length > 0) {
-    const validas = notasHomologadas.map(n => n.notaFinal ?? n.mediaTrimestral ?? 0).filter(v => v > 0);
+    const validas = notasHomologadas
+      .map(n => n.notaFinal ?? n.mediaTrimestral)
+      .filter((v): v is number => typeof v === 'number' && !Number.isNaN(v) && v >= 0);
     if (validas.length > 0) {
       const soma = validas.reduce((acc, v) => acc + v, 0);
-      return Math.round(soma / validas.length);
+      return Math.round((soma / validas.length) * 10) / 10;
     }
   }
 
-  // 2. Notas consolidadas por disciplina e trimestre
+  // 2. Notas consolidadas por disciplina e trimestre (com disciplinas obrigatórias ausentes = 0 em turma avaliada)
   try {
-    const todasConsolidadas = dbService.obterNotasConsolidadas();
-    const notasAluno = todasConsolidadas.filter(n => n.alunoId === aluno.id);
-    if (notasAluno && notasAluno.length > 0) {
-      const validas = notasAluno
-        .map(n => n.notaFinal ?? n.mediaTrimestral ?? (n as any).mf ?? (n as any).mt ?? 0)
-        .filter(v => typeof v === 'number' && v > 0);
-      if (validas.length > 0) {
-        const soma = validas.reduce((acc, v) => acc + v, 0);
-        return Math.round(soma / validas.length);
+    const todasConsolidadas = ctx?.notasConsolidadas || dbService.obterNotasConsolidadas();
+    const notasAluno = todasConsolidadas.filter(
+      n => n.alunoId === aluno.id && (!anoRef || !n.anoLectivo || n.anoLectivo === anoRef)
+    );
+    const notasTurma = aluno.turmaId
+      ? todasConsolidadas.filter(n => n.turmaId === aluno.turmaId && (!anoRef || !n.anoLectivo || n.anoLectivo === anoRef))
+      : [];
+
+    if (notasAluno.length > 0 || (notasTurma.length > 0 && aluno.estado !== 'Desistente' && aluno.estado !== 'Transferido')) {
+      const disciplinas = ctx?.disciplinas || dbService.getDisciplinas(aluno.escolaId, anoRef);
+      const regimePeriodos = ctx?.regimePeriodos || dbService.getRegimePeriodosAtivo(aluno.escolaId, anoRef);
+      const periodosConfig = ctx?.periodosConfig || dbService.getPeriodosLetivos(aluno.escolaId, anoRef);
+      const nppAtivo = ctx?.nppAtivo ?? true;
+
+      const porDisc = new Map<string, typeof notasAluno>();
+      notasAluno.forEach(n => {
+        const k = (n.disciplinaId || normalizarNomeDisc(n.disciplinaNome)).trim();
+        if (!k) return;
+        const arr = porDisc.get(k) || [];
+        arr.push(n);
+        porDisc.set(k, arr);
+      });
+
+      const obrigatorias = turmaAl ? obterDisciplinasDaClasseComCurso(disciplinas, classeAl, [turmaAl]) : [];
+      const discKeys = new Set<string>(Array.from(porDisc.keys()));
+      obrigatorias.forEach(d => { if (d.id) discKeys.add(d.id); });
+      notasTurma.forEach(n => {
+        const k = (n.disciplinaId || normalizarNomeDisc(n.disciplinaNome)).trim();
+        if (k) discKeys.add(k);
+      });
+
+      if (discKeys.size > 0) {
+        let soma = 0;
+        let qtd = 0;
+        discKeys.forEach(k => {
+          const recs = porDisc.get(k) || [];
+          if (recs.length === 0) {
+            if (notasTurma.length > 0) {
+              qtd++;
+            }
+            return;
+          }
+          const val = calcularValorDisciplinaPeriodo(recs, 'anual', classeAl, regra, nppAtivo, regimePeriodos, periodosConfig);
+          soma += (val !== null && !Number.isNaN(val)) ? val : 0;
+          qtd++;
+        });
+        if (qtd > 0) {
+          return Math.round((soma / qtd) * 10) / 10;
+        }
       }
     }
   } catch {}
 
-  // 3. Notas individuais de avaliações (MAC, Testes, Provas do Professor)
+  // 3. Notas individuais de avaliações (MAC, Testes, Provas do Professor — ausentes = 0)
   try {
-    const notasIndividuais = dbService.obterNotas().filter(n => n.alunoId === aluno.id && typeof (n.valorNota ?? (n as any).valor) === 'number' && (n.valorNota ?? (n as any).valor) > 0);
+    const todasAvaliacoes = (ctx?.avaliacoes || dbService.getAvaliacoes()).filter(
+      av => (!aluno.escolaId || av.escolaId === aluno.escolaId) && (!anoRef || !av.anoLectivo || av.anoLectivo === anoRef)
+    );
+    const todasNotasInd = ctx?.notasIndividuais || dbService.obterNotas();
+    const avsTurma = aluno.turmaId ? todasAvaliacoes.filter(av => av.turmaId === aluno.turmaId) : [];
+    const avsAtivas = avsTurma.filter(av =>
+      todasNotasInd.some(n => n.avaliacaoId === av.id && typeof n.valorNota === 'number')
+    );
+
+    if (avsAtivas.length > 0 && regra) {
+      const porDiscAv = new Map<string, typeof avsAtivas>();
+      avsAtivas.forEach(av => {
+        const k = av.disciplinaId || normalizarNomeDisc(av.disciplinaNome);
+        if (!k) return;
+        const arr = porDiscAv.get(k) || [];
+        arr.push(av);
+        porDiscAv.set(k, arr);
+      });
+      let somaMac = 0;
+      porDiscAv.forEach(avsD => {
+        somaMac += calcularMACEstudante(aluno.id, avsD, todasNotasInd, regra, turmaAl?.nivelEnsino || 'ICiclo', classeAl).macCalculada;
+      });
+      if (porDiscAv.size > 0) {
+        return Math.round((somaMac / porDiscAv.size) * 10) / 10;
+      }
+    }
+
+    const notasIndividuais = todasNotasInd.filter(
+      n => n.alunoId === aluno.id && typeof (n.valorNota ?? (n as any).valor) === 'number' && (n.valorNota ?? (n as any).valor) >= 0
+    );
     if (notasIndividuais.length > 0) {
       const soma = notasIndividuais.reduce((acc, n) => acc + (n.valorNota ?? (n as any).valor ?? 0), 0);
-      return Math.round(soma / notasIndividuais.length);
+      return Math.round((soma / notasIndividuais.length) * 10) / 10;
     }
   } catch {}
 
   // 4. Histórico multi-ano (para ensino secundário 10ª, 11ª, 12ª)
   if (aluno.historicoMultiAno && aluno.historicoMultiAno.length > 0) {
-    const validas = aluno.historicoMultiAno.filter(h => typeof h.mediaFinal === 'number' && h.mediaFinal > 0);
+    const validas = aluno.historicoMultiAno.filter(h => typeof h.mediaFinal === 'number' && h.mediaFinal >= 0);
     if (validas.length > 0) {
       const soma = validas.reduce((acc, h) => acc + (h.mediaFinal as number), 0);
-      return Math.round(soma / validas.length);
+      return Math.round((soma / validas.length) * 10) / 10;
     }
   }
 
   // 5. Histórico de classes anteriores
   if (aluno.historicoAnterior && aluno.historicoAnterior.length > 0) {
-    const validos = aluno.historicoAnterior.filter(h => typeof h.mediaFinal === 'number' && h.mediaFinal > 0);
+    const validos = aluno.historicoAnterior.filter(h => typeof h.mediaFinal === 'number' && h.mediaFinal >= 0);
     if (validos.length > 0) {
       const ultimo = validos[validos.length - 1];
-      if (ultimo && typeof ultimo.mediaFinal === 'number' && ultimo.mediaFinal > 0) {
-        return Math.round(ultimo.mediaFinal);
+      if (ultimo && typeof ultimo.mediaFinal === 'number' && ultimo.mediaFinal >= 0) {
+        return Math.round(ultimo.mediaFinal * 10) / 10;
       }
     }
   }
@@ -311,8 +412,33 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
       return true;
     });
 
+    const anoRef = (escola.anoLectivoActivo || '').trim();
+    const regrasMAC = dbService.obterRegrasMAC();
+    const regimePeriodos = dbService.getRegimePeriodosAtivo(escola.id, anoRef);
+    const periodosConfig = dbService.getPeriodosLetivos(escola.id, anoRef);
+    const turmasComNotas = new Set<string>(
+      todasNotas.filter(n => !anoRef || !n.anoLectivo || n.anoLectivo === anoRef).map(n => n.turmaId).filter(Boolean)
+    );
+    todasAvaliacoes
+      .filter(av => av.escolaId === escola.id && (!anoRef || !av.anoLectivo || av.anoLectivo === anoRef) && todasNotasIndividuais.some(ni => ni.avaliacaoId === av.id))
+      .forEach(av => { if (av.turmaId) turmasComNotas.add(av.turmaId); });
+
     return filtrados.map(aluno => {
-      const media = calcularMediaGeralAluno(aluno);
+      const media = calcularMediaGeralAluno(aluno, {
+        turmas: todasTurmas,
+        disciplinas: todasDisciplinas,
+        notasConsolidadas: todasNotas,
+        avaliacoes: todasAvaliacoes,
+        notasIndividuais: todasNotasIndividuais,
+        regrasMAC,
+        regimePeriodos,
+        periodosConfig,
+        nppAtivo: escola.nppAtivo !== false
+      });
+      const temNotas =
+        todasNotas.some(n => n.alunoId === aluno.id) ||
+        todasNotasIndividuais.some(ni => ni.alunoId === aluno.id) ||
+        (aluno.estado !== 'Desistente' && aluno.estado !== 'Transferido' && turmasComNotas.has(aluno.turmaId));
       const turma = turmasMap.get(aluno.turmaId);
       const classeNome = turma?.classe || aluno.classeId || '—';
       const turmaNome = turma?.nome || aluno.turmaId || '—';
@@ -333,6 +459,7 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
         aluno,
         posicao: 0,
         mediaGeral: media,
+        temNotas,
         classeNome,
         turmaNome,
         cursoNome,
@@ -341,7 +468,7 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
         notaAprovacao
       };
     });
-  }, [todosAlunos, filtroClasse, filtroTurma, filtroCurso, filtroTurno, filtroSala, termoPesquisa, turmasMap, escola.id, escola.anoLectivoActivo, isProfessor, apenasMinhasTurmas, turmasDoProfessorIds, refreshTick]);
+  }, [todosAlunos, todasTurmas, todasDisciplinas, todasNotas, todasAvaliacoes, todasNotasIndividuais, filtroClasse, filtroTurma, filtroCurso, filtroTurno, filtroSala, termoPesquisa, turmasMap, escola.id, escola.anoLectivoActivo, escola.nppAtivo, isProfessor, apenasMinhasTurmas, turmasDoProfessorIds, refreshTick]);
 
   // Quadro Geral de Todos os Estudantes Matriculados e Confirmados no Ano Activo
   const todosEstudantesRankeados: AlunoRankeado[] = useMemo(() => {
@@ -366,13 +493,13 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
     return ordenados.slice(0, 5).map((item, idx) => ({ ...item, posicao: idx + 1 }));
   }, [alunosComMedia]);
 
-  // 2. ATENÇÃO PEDAGÓGICA (EXCLUSIVO PARA ALUNOS ABAIXO DA MÉDIA DE APROVAÇÃO — SEM SOBREPOSIÇÃO COM O TOP 5)
+  // 2. ATENÇÃO PEDAGÓGICA (EXCLUSIVO PARA ALUNOS ABAIXO DA MÉDIA DE APROVAÇÃO — INCLUI QUEM TEM MÉDIA 0)
   const alunosAtencaoPedagogica: AlunoRankeado[] = useMemo(() => {
     const topIds = new Set(top5Melhores.map(t => t.aluno.id));
     const emRisco = alunosComMedia.filter(a => {
       if (topIds.has(a.aluno.id)) return false;
       const limiar = a.notaAprovacao ?? 9.5;
-      return a.mediaGeral > 0 && a.mediaGeral < limiar;
+      return Boolean(a.temNotas) && a.mediaGeral < limiar;
     });
     const ordenados = [...emRisco].sort((a, b) => {
       const normA = a.mediaGeral / (a.escala || 20);
@@ -507,51 +634,96 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
           if (!alunosFiltradosMap.has(n.alunoId) && !turmasFiltradasIds.has(n.turmaId)) return false;
         }
         const matchId = n.disciplinaId === disc.id;
-        const matchNome = ((n as any).disciplinaNome || '').trim().toLowerCase() === nomeNormDisc;
-        return matchId || (nomeNormDisc && matchNome);
+        const matchNome = normalizarNomeDisc((n as any).disciplinaNome) === normalizarNomeDisc(nomeNormDisc);
+        return matchId || (Boolean(nomeNormDisc) && matchNome);
       });
 
       const valores: number[] = [];
+      const avaliadosSet = new Set<string>();
+      const turmasComLancamento = new Set<string>();
+      const regrasMACDisc = dbService.obterRegrasMAC();
+      const regimePeriodosDisc = dbService.getRegimePeriodosAtivo(escola.id, anoActivo);
+      const periodosConfigDisc = dbService.getPeriodosLetivos(escola.id, anoActivo);
+
       if (notasConsDisc.length > 0) {
+        const porAlunoDisc = new Map<string, typeof notasConsDisc>();
         notasConsDisc.forEach(n => {
-          const val = n.notaFinal ?? n.mediaTrimestral ?? (n as any).mac;
-          if (typeof val === 'number' && !isNaN(val) && val > 0) {
+          const arr = porAlunoDisc.get(n.alunoId) || [];
+          arr.push(n);
+          porAlunoDisc.set(n.alunoId, arr);
+          if (n.turmaId) turmasComLancamento.add(n.turmaId);
+        });
+        porAlunoDisc.forEach((recs, alunoIdKey) => {
+          const alObj = alunosFiltradosMap.get(alunoIdKey) || todosAlunos.find(a => a.id === alunoIdKey);
+          const tObj = alObj?.turmaId ? turmasMap.get(alObj.turmaId) : (recs[0]?.turmaId ? turmasMap.get(recs[0].turmaId) : undefined);
+          const clsAl = tObj?.classe || alObj?.classeId || '7ª';
+          const regra = regrasMACDisc.find(r => (r.classe || '').toLowerCase() === clsAl.toLowerCase()) || regrasMACDisc[0];
+          const val = calcularValorDisciplinaPeriodo(recs, 'anual', clsAl, regra, escola.nppAtivo !== false, regimePeriodosDisc, periodosConfigDisc);
+          if (val !== null && !isNaN(val) && val >= 0) {
             valores.push(val);
+            avaliadosSet.add(alunoIdKey);
           }
+        });
+
+        // Alunos ativos das turmas que já consolidaram notas desta disciplina mas estão sem nota recebem 0
+        turmasComLancamento.forEach(tId => {
+          alunosFiltradosMap.forEach(al => {
+            if (al.turmaId === tId && al.estado !== 'Desistente' && al.estado !== 'Transferido' && !avaliadosSet.has(al.id)) {
+              valores.push(0);
+              avaliadosSet.add(al.id);
+            }
+          });
         });
       }
 
       if (valores.length === 0) {
-        const avIdsDisc = new Set(
-          todasAvaliacoes
-            .filter(av => {
-              const pertenceEscola = !escola.id || escola.id === 'todas' || av.escolaId === escola.id;
-              if (!pertenceEscola) return false;
-              if (anoActivo && av.anoLectivo && av.anoLectivo !== anoActivo) return false;
-              if (temFiltroTurmaAluno || (isProfessor && apenasMinhasTurmas)) {
-                if (av.turmaId && !turmasFiltradasIds.has(av.turmaId)) return false;
-              }
-              return av.disciplinaId === disc.id || ((av as any).disciplinaNome || '').trim().toLowerCase() === nomeNormDisc;
-            })
-            .map(av => av.id)
-        );
-
-        todasNotasIndividuais.forEach(ni => {
-          if (avIdsDisc.has(ni.avaliacaoId)) {
-            if (temFiltroTurmaAluno && !alunosFiltradosMap.has(ni.alunoId)) return;
-            const val = ni.valorNota ?? (ni as any).valor;
-            if (typeof val === 'number' && !isNaN(val) && val > 0) {
-              valores.push(val);
-            }
+        const avsDisc = todasAvaliacoes.filter(av => {
+          const pertenceEscola = !escola.id || escola.id === 'todas' || av.escolaId === escola.id;
+          if (!pertenceEscola) return false;
+          if (anoActivo && av.anoLectivo && av.anoLectivo !== anoActivo) return false;
+          if (temFiltroTurmaAluno || (isProfessor && apenasMinhasTurmas)) {
+            if (av.turmaId && !turmasFiltradasIds.has(av.turmaId)) return false;
           }
+          return av.disciplinaId === disc.id || normalizarNomeDisc((av as any).disciplinaNome) === normalizarNomeDisc(nomeNormDisc);
         });
+        const avIdsDisc = new Set(avsDisc.map(av => av.id));
+        const temAlgumaNotaInd = todasNotasIndividuais.some(ni => avIdsDisc.has(ni.avaliacaoId) && typeof (ni.valorNota ?? (ni as any).valor) === 'number');
+
+        if (temAlgumaNotaInd) {
+          const turmasAv = Array.from(new Set(avsDisc.map(a => a.turmaId).filter(Boolean)));
+          turmasAv.forEach(tId => {
+            const tObj = turmasMap.get(tId);
+            const clsAl = tObj?.classe || '7ª';
+            const regra = regrasMACDisc.find(r => (r.classe || '').toLowerCase() === clsAl.toLowerCase()) || regrasMACDisc[0];
+            const avsT = avsDisc.filter(a => a.turmaId === tId);
+            const alunosT = Array.from(alunosFiltradosMap.values()).filter(a => a.turmaId === tId && a.estado !== 'Desistente' && a.estado !== 'Transferido');
+            if (alunosT.length > 0 && regra) {
+              alunosT.forEach(al => {
+                const resM = calcularMACEstudante(al.id, avsT, todasNotasIndividuais, regra, tObj?.nivelEnsino || 'ICiclo', clsAl);
+                valores.push(resM.macCalculada);
+              });
+            }
+          });
+
+          if (valores.length === 0) {
+            todasNotasIndividuais.forEach(ni => {
+              if (avIdsDisc.has(ni.avaliacaoId)) {
+                if (temFiltroTurmaAluno && !alunosFiltradosMap.has(ni.alunoId)) return;
+                const val = ni.valorNota ?? (ni as any).valor;
+                if (typeof val === 'number' && !isNaN(val) && val >= 0) {
+                  valores.push(val);
+                }
+              }
+            });
+          }
+        }
       }
 
       let mediaGeral = 0;
       let taxaAprovacao = 0;
       if (valores.length > 0) {
         const soma = valores.reduce((acc, v) => acc + v, 0);
-        mediaGeral = Math.round(soma / valores.length);
+        mediaGeral = Math.round((soma / valores.length) * 10) / 10;
         const positivas = valores.filter(v => v >= limiarAprovacao).length;
         taxaAprovacao = Math.round((positivas / valores.length) * 100);
       }
@@ -693,7 +865,7 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
         'Classe': item.classeNome,
         'Turma': item.turmaNome,
         'Curso': item.cursoNome,
-        'Média Geral': item.mediaGeral > 0 ? item.mediaGeral : 'Pendente (Aguardando Avaliação)',
+        'Média Geral': item.temNotas || item.mediaGeral > 0 ? item.mediaGeral : 'Pendente (Aguardando Avaliação)',
         'Estado': item.status
       }));
       downloadExcelFile('Classificacao_Geral_Estudantes', linhas, `Classificacao_Geral_${escola.sigla || 'MED'}_${anoLimpo}.xlsx`);

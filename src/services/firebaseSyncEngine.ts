@@ -199,12 +199,16 @@ class FirebaseSyncEngine {
   private remoteNotifyTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingSyncTimer: ReturnType<typeof setTimeout> | null = null;
   private processingQueuePromise: Promise<void> | null = null;
-  private queueDirtyDuringFlush = false;
+  private queueMutationSeq = 0;
   private retryAttemptCount = 0;
   private lastBackgroundPullTs = 0;
+  private wasOfflineBefore = false;
+  private lastConnectivityCheckTs = 0;
+  private connectivityCheckPromise: Promise<boolean> | null = null;
   private syncChannel: BroadcastChannel | null = null;
 
   constructor() {
+    this.wasOfflineBefore = typeof navigator !== 'undefined' ? !navigator.onLine : false;
     this.iniciarObservadoresDeRede();
     if (typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined') {
       try {
@@ -254,6 +258,58 @@ class FirebaseSyncEngine {
     return this.isOnline() && !!firestoreDb;
   }
 
+  /**
+   * Verifica conectividade real com a internet (evita falsos positivos do navigator.onLine
+   * e deteta prontamente quando a internet volta mesmo antes ou após o evento 'online').
+   */
+  public async verificarConectividadeReal(force: boolean = false): Promise<boolean> {
+    if (typeof window === 'undefined') return true;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      this.wasOfflineBefore = true;
+      return false;
+    }
+    if (!force && Date.now() - this.lastConnectivityCheckTs < 6000) {
+      return true;
+    }
+    if (this.connectivityCheckPromise) {
+      return this.connectivityCheckPromise;
+    }
+
+    this.connectivityCheckPromise = (async () => {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 3500) : null;
+      try {
+        const pingUrl = new URL(`./version.json?ping=${Date.now()}`, document.baseURI).href;
+        const resp = await fetch(pingUrl, {
+          method: 'GET',
+          cache: 'no-store',
+          signal: controller?.signal,
+          headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache' }
+        });
+        if (timer) clearTimeout(timer);
+        this.lastConnectivityCheckTs = Date.now();
+        return resp.ok || resp.status < 500;
+      } catch {
+        if (timer) clearTimeout(timer);
+        // Fallback: tentar leitura mínima do Firestore caso o fetch local falhe por proxy/baseURI
+        if (firestoreDb) {
+          try {
+            const probe = await withTimeout(getDoc(doc(firestoreDb, 'configuracao_sistema', 'global')), 3000);
+            if (probe !== FIRESTORE_TIMEOUT_TOKEN) {
+              this.lastConnectivityCheckTs = Date.now();
+              return true;
+            }
+          } catch {}
+        }
+        return false;
+      } finally {
+        this.connectivityCheckPromise = null;
+      }
+    })();
+
+    return this.connectivityCheckPromise;
+  }
+
   private emitirBroadcastDiretorEscola() {
     if (this.syncChannel) {
       try {
@@ -280,17 +336,20 @@ class FirebaseSyncEngine {
 
   private agendarProcessamentoPendencias(useBackoff: boolean = false) {
     if (typeof window === 'undefined' || !this.canUseFirestore()) return;
+    if (this.processingQueuePromise) return; // Será avaliado ao fim da execução atual sem agendar reinícios em paralelo
     if (this.pendingSyncTimer) {
       clearTimeout(this.pendingSyncTimer);
       this.pendingSyncTimer = null;
     }
-    const backoffDelays = [1500, 3500, 8000, 15000, 25000];
+    const backoffDelays = [4000, 10000, 20000, 35000, 50000];
     const delayMs = useBackoff
       ? backoffDelays[Math.min(this.retryAttemptCount, backoffDelays.length - 1)]
       : 1200;
     this.pendingSyncTimer = setTimeout(() => {
       this.pendingSyncTimer = null;
-      this.processarPendenciasOffline();
+      if (this.canUseFirestore() && offlineStorage.obterTotalPendentes() > 0) {
+        this.processarPendenciasOffline();
+      }
     }, delayMs);
   }
 
@@ -476,7 +535,6 @@ class FirebaseSyncEngine {
       docId,
       extraColecoes
     );
-    this.queueDirtyDuringFlush = true;
     this.notificarStatus();
 
     const payload = await this.prepararPayloadComLimiteDeTamanho(dadosComId, colecao);
@@ -492,9 +550,10 @@ class FirebaseSyncEngine {
           }
         }
 
-        const results = await withTimeout(Promise.allSettled(tasks), 3500);
+        const results = await withTimeout(Promise.allSettled(tasks), 7500);
         if (results === FIRESTORE_TIMEOUT_TOKEN) {
           console.warn(`[SGE Firebase Sync] Timeout ao gravar '${colecao}/${docId}', mantido na fila offline.`);
+          this.queueMutationSeq++;
           this.agendarProcessamentoPendencias(true);
           return false;
         }
@@ -516,12 +575,13 @@ class FirebaseSyncEngine {
       }
     }
 
+    this.queueMutationSeq++;
     this.agendarProcessamentoPendencias(true);
     return false;
   }
 
   /**
-   * Gravação em Lote (writeBatch) respeitando os limites do Firestore (<= 400 ops e <= 2.5MB por lote)
+   * Gravação em Lote (writeBatch) respeitando os limites do Firestore (<= 200 ops e <= 1.5MB por lote)
    * com fallback automático por documento em caso de erro no lote.
    */
   public async gravarLoteDireto(
@@ -548,7 +608,7 @@ class FirebaseSyncEngine {
           extraColecoes
         }))
       );
-      this.queueDirtyDuringFlush = true;
+      this.queueMutationSeq++;
       this.notificarStatus();
       this.agendarProcessamentoPendencias(true);
       return false;
@@ -563,10 +623,10 @@ class FirebaseSyncEngine {
     );
 
     const opsPorItem = 1 + (extraColecoes?.length || 0);
-    const MAX_OPS_PER_BATCH = 400;
-    const MAX_BYTES_PER_BATCH = 2_500_000;
+    const MAX_OPS_PER_BATCH = 200;
+    const MAX_BYTES_PER_BATCH = 1_500_000;
 
-    // Agrupar dinamicamente por limite de operações e bytes
+    // Agrupar dinamicamente por limite seguro de operações e bytes
     const batches: Array<typeof payloads> = [];
     let currentSlice: typeof payloads = [];
     let currentOps = 0;
@@ -611,12 +671,11 @@ class FirebaseSyncEngine {
             }
           }
         }
-        const commitRes = await withTimeout(batch.commit(), 4500);
+        const commitRes = await withTimeout(batch.commit(), 12000);
         if (commitRes === FIRESTORE_TIMEOUT_TOKEN) {
           throw new Error('Timeout ao confirmar lote no Firestore');
         }
         for (const entry of slice) {
-          offlineStorage.removerPendenciaPorDocumento(colecao, entry.id);
           syncedIds.push(entry.id);
         }
       } catch (err) {
@@ -631,9 +690,8 @@ class FirebaseSyncEngine {
                   tasks.push(setDoc(doc(firestoreDb!, ec, entry.id), entry.payload, { merge: true }));
                 }
               }
-              const res = await withTimeout(Promise.allSettled(tasks), 3000);
+              const res = await withTimeout(Promise.allSettled(tasks), 8000);
               if (res !== FIRESTORE_TIMEOUT_TOKEN && res[0].status === 'fulfilled') {
-                offlineStorage.removerPendenciaPorDocumento(colecao, entry.id);
                 syncedIds.push(entry.id);
                 return true;
               }
@@ -642,20 +700,22 @@ class FirebaseSyncEngine {
                 : (res[0].status === 'rejected' ? res[0].reason : new Error('Falha de escrita'));
             })
           ),
-          4500
+          14000
         );
 
         if (individualResults === FIRESTORE_TIMEOUT_TOKEN) {
           allOk = false;
           slice.forEach((entry) => {
-            failedQueueEntries.push({
-              entidade: colecao,
-              acao: 'ATUALIZAR',
-              descricao: `Lote ${colecao} (${entry.id})`,
-              dados: entry.dadosOriginais,
-              docId: entry.id,
-              extraColecoes
-            });
+            if (!syncedIds.includes(entry.id)) {
+              failedQueueEntries.push({
+                entidade: colecao,
+                acao: 'ATUALIZAR',
+                descricao: `Lote ${colecao} (${entry.id})`,
+                dados: entry.dadosOriginais,
+                docId: entry.id,
+                extraColecoes
+              });
+            }
           });
         } else {
           individualResults.forEach((r, idx) => {
@@ -676,15 +736,20 @@ class FirebaseSyncEngine {
       }
     }
 
-    if (failedQueueEntries.length > 0) {
-      offlineStorage.adicionarPendenciasEmLote(failedQueueEntries);
-      this.queueDirtyDuringFlush = true;
-    }
-
     if (syncedIds.length > 0) {
+      offlineStorage.removerPendenciasEmLote(
+        [],
+        syncedIds.map(id => ({ entidade: colecao, docId: id }))
+      );
       this.registrarIdsSincronizados(colecao, syncedIds);
       this.ultimaSincronizacao = new Date().toLocaleTimeString('pt-AO');
     }
+
+    if (failedQueueEntries.length > 0) {
+      offlineStorage.adicionarPendenciasEmLote(failedQueueEntries);
+      this.queueMutationSeq++;
+    }
+
     this.notificarStatus();
 
     if (!allOk) {
@@ -752,7 +817,7 @@ class FirebaseSyncEngine {
           extraColecoes
         }))
       );
-      this.queueDirtyDuringFlush = true;
+      this.queueMutationSeq++;
       this.notificarStatus();
       this.agendarProcessamentoPendencias(true);
       return false;
@@ -770,7 +835,10 @@ class FirebaseSyncEngine {
 
     const res = await this.executarWriteBatchDeletes(refs);
     if (res.ok) {
-      cleanIds.forEach(docId => offlineStorage.removerPendenciaPorDocumento(colecao, docId));
+      offlineStorage.removerPendenciasEmLote(
+        [],
+        cleanIds.map(docId => ({ entidade: colecao, docId }))
+      );
       this.registrarIdsSincronizados(colecao, [], cleanIds);
       this.ultimaSincronizacao = new Date().toLocaleTimeString('pt-AO');
       this.notificarStatus();
@@ -787,7 +855,7 @@ class FirebaseSyncEngine {
         extraColecoes
       }))
     );
-    this.queueDirtyDuringFlush = true;
+    this.queueMutationSeq++;
     this.notificarStatus();
     this.agendarProcessamentoPendencias(true);
     return false;
@@ -812,7 +880,6 @@ class FirebaseSyncEngine {
       docId,
       extraColecoes
     );
-    this.queueDirtyDuringFlush = true;
     this.notificarStatus();
 
     if (this.canUseFirestore() && firestoreDb) {
@@ -823,7 +890,7 @@ class FirebaseSyncEngine {
             tasks.push(deleteDoc(doc(firestoreDb, extraCol, docId)));
           }
         }
-        const results = await withTimeout(Promise.allSettled(tasks), 3500);
+        const results = await withTimeout(Promise.allSettled(tasks), 7000);
         if (results !== FIRESTORE_TIMEOUT_TOKEN && results[0].status === 'fulfilled') {
           offlineStorage.removerPendenciaPorDocumento(colecao, docId);
           this.registrarIdsSincronizados(colecao, [], [docId]);
@@ -840,173 +907,335 @@ class FirebaseSyncEngine {
       }
     }
 
+    this.queueMutationSeq++;
     this.agendarProcessamentoPendencias(true);
     return false;
   }
 
   /**
-   * Processa em paralelo todas as pendências acumuladas offline (criações, atualizações e eliminações)
+   * Processa em lotes agrupados (writeBatch) e paralelo todas as pendências acumuladas offline,
+   * drenando novas alterações sem reiniciar a barra de progresso repetidamente.
    */
   public async processarPendenciasOffline(): Promise<void> {
     if (this.processingQueuePromise) return this.processingQueuePromise;
     if (!this.canUseFirestore() || !firestoreDb) return;
 
+    if (this.pendingSyncTimer) {
+      clearTimeout(this.pendingSyncTimer);
+      this.pendingSyncTimer = null;
+    }
+
     this.processingQueuePromise = (async () => {
-      let syncedCount = 0;
-      let failedCount = 0;
+      let totalSyncedCount = 0;
+      let hadFailures = false;
       const estavaEmSyncExterna = this.emSincronizacao;
-      this.queueDirtyDuringFlush = false;
 
       try {
         await offlineStorage.hidratarArmazenamentoDoIndexedDB();
-        const pendentes = offlineStorage.obterPendencias();
-        if (pendentes.length === 0) {
-          this.retryAttemptCount = 0;
-          return;
-        }
 
-        if (!estavaEmSyncExterna) {
-          this.emSincronizacao = true;
-          this.atualizarProgresso(10, `A sincronizar ${pendentes.length} registo(s) da fila offline...`);
-        }
+        const MAX_DRAIN_ROUNDS = 4;
+        for (let round = 0; round < MAX_DRAIN_ROUNDS; round++) {
+          if (!this.canUseFirestore() || !firestoreDb) break;
 
-        console.log(`[SGE Firebase Sync] Processando ${pendentes.length} pendências em paralelo para o Firebase...`);
-        const CONCURRENCY = 10;
-        for (let i = 0; i < pendentes.length; i += CONCURRENCY) {
-          if (!this.canUseFirestore()) break;
-          const fatia = pendentes.slice(i, i + CONCURRENCY);
-          await Promise.allSettled(
-            fatia.map(async (p) => {
-              try {
-                const col = (p.entidade || '').toLowerCase();
-                const docId = p.docId || p.dados?.id || p.id;
-                if (!col || !docId) {
-                  offlineStorage.removerPendencia(p.id);
-                  return;
-                }
+          const pendentesTodos = offlineStorage.obterPendencias();
+          if (pendentesTodos.length === 0) {
+            this.retryAttemptCount = 0;
+            hadFailures = false;
+            break;
+          }
 
-                if (p.acao === 'ELIMINAR_ESCOLA_CASCATA') {
-                  const okEsc = await this.eliminarEscola(docId, p.dados?.idsRelacionados);
-                  if (okEsc) {
-                    offlineStorage.removerPendencia(p.id);
-                    syncedCount++;
-                  } else {
-                    failedCount++;
-                  }
-                } else if (p.acao === 'ELIMINAR') {
-                  const delTasks = [deleteDoc(doc(firestoreDb!, col, docId))];
-                  if (p.extraColecoes) {
-                    for (const ec of p.extraColecoes) {
-                      delTasks.push(deleteDoc(doc(firestoreDb!, ec, docId)));
-                    }
-                  }
-                  if (col === 'biblioteca') {
-                    await offlineStorage.removerPdfBiblioteca(docId);
-                    try {
-                      const qChunks = query(collection(firestoreDb!, 'biblioteca_arquivos'), where('docId', '==', docId));
-                      const snapChunks = await withTimeout(getDocs(qChunks), 5000);
-                      if (snapChunks !== FIRESTORE_TIMEOUT_TOKEN && !snapChunks.empty) {
-                        snapChunks.docs.forEach(d => delTasks.push(deleteDoc(d.ref)));
-                      }
-                    } catch {}
-                  }
-                  const delRes = await withTimeout(Promise.allSettled(delTasks), 7000);
-                  if (delRes !== FIRESTORE_TIMEOUT_TOKEN && delRes[0].status === 'fulfilled') {
-                    offlineStorage.removerPendencia(p.id);
-                    this.registrarIdsSincronizados(col, [], [docId]);
-                    syncedCount++;
-                  } else {
-                    failedCount++;
-                    if (delRes !== FIRESTORE_TIMEOUT_TOKEN && delRes[0].status === 'rejected') {
-                      this.registrarErroPermissao(delRes[0].reason);
-                    }
-                  }
-                } else if (p.dados) {
-                  if (col === 'configuracao_sistema' && docId === 'global') {
-                    const okCfg = await this.gravarConfiguracaoNoFirestore(p.dados);
-                    if (okCfg) {
-                      offlineStorage.removerPendencia(p.id);
-                      syncedCount++;
-                    } else {
-                      failedCount++;
-                    }
-                    return;
-                  }
-                  let dadosAjustados = { ...p.dados, id: p.dados.id || docId, sincronizadoEm: new Date().toISOString() };
-                  if (col === 'biblioteca' && dadosAjustados.tipoRecurso !== 'Link') {
-                    const b64Local = await offlineStorage.obterPdfBibliotecaBase64(docId);
-                    if (b64Local) {
-                      const totalChunks = await this.enviarChunksPdfParaFirestore(docId, b64Local, dadosAjustados.escolaId);
-                      if (totalChunks <= 0) {
-                        failedCount++;
-                        return;
-                      }
-                      dadosAjustados.arquivoChunksCount = totalChunks;
-                      dadosAjustados.arquivoArmazenamentoId = docId;
-                    }
-                  }
-                  const payload = await this.prepararPayloadComLimiteDeTamanho(dadosAjustados, col);
-                  const setTasks = [setDoc(doc(firestoreDb!, col, docId), payload, { merge: true })];
-                  if (p.extraColecoes) {
-                    for (const ec of p.extraColecoes) {
-                      setTasks.push(setDoc(doc(firestoreDb!, ec, docId), payload, { merge: true }));
-                    }
-                  }
-                  const res = await withTimeout(Promise.allSettled(setTasks), 7000);
-                  if (res !== FIRESTORE_TIMEOUT_TOKEN && res[0].status === 'fulfilled') {
-                    offlineStorage.removerPendencia(p.id);
-                    this.registrarIdsSincronizados(col, [docId]);
-                    syncedCount++;
-                  } else {
-                    failedCount++;
-                    if (res !== FIRESTORE_TIMEOUT_TOKEN && res[0].status === 'rejected') {
-                      this.registrarErroPermissao(res[0].reason);
-                    }
-                  }
-                } else {
-                  offlineStorage.removerPendencia(p.id);
-                }
-              } catch (err) {
-                failedCount++;
-                console.warn(`[SGE Firebase Sync] Falha ao processar pendência ${p.id}:`, err);
-              }
-            })
-          );
+          // Filtrar apenas itens ainda elegíveis (permite recuperar se voltar online)
+          const pendentes = pendentesTodos;
+          const seqNoInicioRonda = this.queueMutationSeq;
 
           if (!estavaEmSyncExterna) {
-            const pct = Math.min(95, 10 + Math.round(((i + fatia.length) / pendentes.length) * 85));
-            this.atualizarProgresso(pct, `Sincronizadas ${Math.min(i + fatia.length, pendentes.length)} de ${pendentes.length} alterações offline...`);
+            this.emSincronizacao = true;
+            if (round === 0) {
+              this.atualizarProgresso(10, `A sincronizar ${pendentes.length} registo(s) da fila offline...`);
+            } else {
+              this.atualizarProgresso(Math.max(this.progressoPercentual, 75), `A concluir mais ${pendentes.length} registo(s) em fila...`);
+            }
           }
+
+          const syncedPendIds: string[] = [];
+          const syncedDocKeys: Array<{ entidade: string; docId: string; timestampLimite?: string }> = [];
+          const retryUpdates: Array<{ id: string; tentativas: number; ultimoErro?: string }> = [];
+          let roundFailedCount = 0;
+
+          // Separar operações especiais das operações padrão agrupáveis em writeBatch
+          const especiais: typeof pendentes = [];
+          const padraoUpsertGroups = new Map<string, { col: string; extraColecoes?: string[]; itens: typeof pendentes }>();
+
+          for (const p of pendentes) {
+            const col = (p.entidade || '').toLowerCase();
+            const docId = p.docId || p.dados?.id;
+            if (!col || !docId || docId.includes('/')) {
+              syncedPendIds.push(p.id);
+              continue;
+            }
+            if (
+              p.acao === 'ELIMINAR_ESCOLA_CASCATA' ||
+              p.acao === 'ELIMINAR' ||
+              !p.dados ||
+              (col === 'configuracao_sistema' && docId === 'global') ||
+              col === 'biblioteca'
+            ) {
+              especiais.push(p);
+            } else {
+              const extraKey = (p.extraColecoes || []).join('|');
+              const groupKey = `${col}::${extraKey}`;
+              const existingGroup = padraoUpsertGroups.get(groupKey);
+              if (existingGroup) {
+                existingGroup.itens.push(p);
+              } else {
+                padraoUpsertGroups.set(groupKey, { col, extraColecoes: p.extraColecoes, itens: [p] });
+              }
+            }
+          }
+
+          const totalTrabalho = pendentes.length;
+          let processadosRonda = 0;
+
+          // 1) Processar grupos padrão em lotes eficientes via writeBatch (80 docs por batch)
+          const groupEntries = Array.from(padraoUpsertGroups.values());
+          for (const grp of groupEntries) {
+            if (!this.canUseFirestore() || !firestoreDb) break;
+            const BATCH_CHUNK = 80;
+            for (let idx = 0; idx < grp.itens.length; idx += BATCH_CHUNK) {
+              if (!this.canUseFirestore() || !firestoreDb) break;
+              const slice = grp.itens.slice(idx, idx + BATCH_CHUNK);
+              const prepared = await Promise.all(
+                slice.map(async (p) => {
+                  const dId = p.docId || p.dados?.id || p.id;
+                  const dadosAjustados = {
+                    ...p.dados,
+                    id: p.dados.id || dId,
+                    sincronizadoEm: new Date().toISOString()
+                  };
+                  const payload = await this.prepararPayloadComLimiteDeTamanho(dadosAjustados, grp.col);
+                  return { pend: p, docId: dId, payload };
+                })
+              );
+
+              try {
+                const batch = writeBatch(firestoreDb);
+                for (const entry of prepared) {
+                  batch.set(doc(firestoreDb, grp.col, entry.docId), entry.payload, { merge: true });
+                  if (grp.extraColecoes) {
+                    for (const ec of grp.extraColecoes) {
+                      batch.set(doc(firestoreDb, ec, entry.docId), entry.payload, { merge: true });
+                    }
+                  }
+                }
+                const batchRes = await withTimeout(batch.commit(), 12000);
+                if (batchRes === FIRESTORE_TIMEOUT_TOKEN) {
+                  throw new Error('Timeout no lote da fila offline');
+                }
+                const syncedIdsCol: string[] = [];
+                for (const entry of prepared) {
+                  syncedPendIds.push(entry.pend.id);
+                  syncedDocKeys.push({ entidade: grp.col, docId: entry.docId, timestampLimite: entry.pend.timestamp });
+                  syncedIdsCol.push(entry.docId);
+                  totalSyncedCount++;
+                }
+                this.registrarIdsSincronizados(grp.col, syncedIdsCol);
+              } catch (batchErr: any) {
+                this.registrarErroPermissao(batchErr);
+                // Fallback individual apenas para o chunk que falhou
+                const indivRes = await Promise.allSettled(
+                  prepared.map(async (entry) => {
+                    const tasks = [setDoc(doc(firestoreDb!, grp.col, entry.docId), entry.payload, { merge: true })];
+                    if (grp.extraColecoes) {
+                      for (const ec of grp.extraColecoes) {
+                        tasks.push(setDoc(doc(firestoreDb!, ec, entry.docId), entry.payload, { merge: true }));
+                      }
+                    }
+                    const r = await withTimeout(Promise.allSettled(tasks), 9000);
+                    if (r !== FIRESTORE_TIMEOUT_TOKEN && r[0].status === 'fulfilled') {
+                      syncedPendIds.push(entry.pend.id);
+                      syncedDocKeys.push({ entidade: grp.col, docId: entry.docId, timestampLimite: entry.pend.timestamp });
+                      this.registrarIdsSincronizados(grp.col, [entry.docId]);
+                      totalSyncedCount++;
+                      return true;
+                    }
+                    const reasonMsg =
+                      r === FIRESTORE_TIMEOUT_TOKEN
+                        ? 'timeout'
+                        : String((r[0].status === 'rejected' && (r[0].reason?.code || r[0].reason?.message)) || 'erro');
+                    if (r !== FIRESTORE_TIMEOUT_TOKEN && r[0].status === 'rejected') {
+                      this.registrarErroPermissao(r[0].reason);
+                    }
+                    const novasTentativas = (entry.pend.tentativas || 0) + 1;
+                    // Descartar apenas se erro de esquema permanente repetido (ex: invalid-argument > 4x), nunca por rede/timeout
+                    if (reasonMsg.includes('invalid-argument') && novasTentativas >= 4) {
+                      syncedPendIds.push(entry.pend.id);
+                    } else {
+                      retryUpdates.push({ id: entry.pend.id, tentativas: novasTentativas, ultimoErro: reasonMsg });
+                      roundFailedCount++;
+                    }
+                    return false;
+                  })
+                );
+                void indivRes;
+              }
+
+              processadosRonda += slice.length;
+              if (!estavaEmSyncExterna) {
+                const pct = Math.min(92, 10 + Math.round((processadosRonda / Math.max(1, totalTrabalho)) * 82));
+                this.atualizarProgresso(pct, `Sincronizados ${Math.min(processadosRonda, totalTrabalho)} de ${totalTrabalho} registos...`);
+              }
+            }
+          }
+
+          // 2) Processar itens especiais (eliminações, biblioteca com chunks, escola cascata, config global)
+          const CONCURRENCY = 6;
+          for (let i = 0; i < especiais.length; i += CONCURRENCY) {
+            if (!this.canUseFirestore() || !firestoreDb) break;
+            const fatia = especiais.slice(i, i + CONCURRENCY);
+            await Promise.allSettled(
+              fatia.map(async (p) => {
+                try {
+                  const col = (p.entidade || '').toLowerCase();
+                  const docId = p.docId || p.dados?.id || p.id;
+                  if (p.acao === 'ELIMINAR_ESCOLA_CASCATA') {
+                    const okEsc = await this.eliminarEscola(docId, p.dados?.idsRelacionados);
+                    if (okEsc) {
+                      syncedPendIds.push(p.id);
+                      totalSyncedCount++;
+                    } else {
+                      roundFailedCount++;
+                    }
+                  } else if (p.acao === 'ELIMINAR') {
+                    const delTasks = [deleteDoc(doc(firestoreDb!, col, docId))];
+                    if (p.extraColecoes) {
+                      for (const ec of p.extraColecoes) {
+                        delTasks.push(deleteDoc(doc(firestoreDb!, ec, docId)));
+                      }
+                    }
+                    if (col === 'biblioteca') {
+                      await offlineStorage.removerPdfBiblioteca(docId);
+                      try {
+                        const qChunks = query(collection(firestoreDb!, 'biblioteca_arquivos'), where('docId', '==', docId));
+                        const snapChunks = await withTimeout(getDocs(qChunks), 6000);
+                        if (snapChunks !== FIRESTORE_TIMEOUT_TOKEN && !snapChunks.empty) {
+                          snapChunks.docs.forEach(d => delTasks.push(deleteDoc(d.ref)));
+                        }
+                      } catch {}
+                    }
+                    const delRes = await withTimeout(Promise.allSettled(delTasks), 9000);
+                    if (delRes !== FIRESTORE_TIMEOUT_TOKEN && delRes[0].status === 'fulfilled') {
+                      syncedPendIds.push(p.id);
+                      syncedDocKeys.push({ entidade: col, docId, timestampLimite: p.timestamp });
+                      this.registrarIdsSincronizados(col, [], [docId]);
+                      totalSyncedCount++;
+                    } else {
+                      roundFailedCount++;
+                      if (delRes !== FIRESTORE_TIMEOUT_TOKEN && delRes[0].status === 'rejected') {
+                        this.registrarErroPermissao(delRes[0].reason);
+                      }
+                    }
+                  } else if (p.dados) {
+                    if (col === 'configuracao_sistema' && docId === 'global') {
+                      const okCfg = await this.gravarConfiguracaoNoFirestore(p.dados);
+                      if (okCfg) {
+                        syncedPendIds.push(p.id);
+                        totalSyncedCount++;
+                      } else {
+                        roundFailedCount++;
+                      }
+                      return;
+                    }
+                    let dadosAjustados = { ...p.dados, id: p.dados.id || docId, sincronizadoEm: new Date().toISOString() };
+                    if (col === 'biblioteca' && dadosAjustados.tipoRecurso !== 'Link') {
+                      const b64Local = await offlineStorage.obterPdfBibliotecaBase64(docId);
+                      if (b64Local) {
+                        const totalChunks = await this.enviarChunksPdfParaFirestore(docId, b64Local, dadosAjustados.escolaId);
+                        if (totalChunks <= 0) {
+                          roundFailedCount++;
+                          return;
+                        }
+                        dadosAjustados.arquivoChunksCount = totalChunks;
+                        dadosAjustados.arquivoArmazenamentoId = docId;
+                      }
+                    }
+                    const payload = await this.prepararPayloadComLimiteDeTamanho(dadosAjustados, col);
+                    const setTasks = [setDoc(doc(firestoreDb!, col, docId), payload, { merge: true })];
+                    if (p.extraColecoes) {
+                      for (const ec of p.extraColecoes) {
+                        setTasks.push(setDoc(doc(firestoreDb!, ec, docId), payload, { merge: true }));
+                      }
+                    }
+                    const res = await withTimeout(Promise.allSettled(setTasks), 9000);
+                    if (res !== FIRESTORE_TIMEOUT_TOKEN && res[0].status === 'fulfilled') {
+                      syncedPendIds.push(p.id);
+                      syncedDocKeys.push({ entidade: col, docId, timestampLimite: p.timestamp });
+                      this.registrarIdsSincronizados(col, [docId]);
+                      totalSyncedCount++;
+                    } else {
+                      roundFailedCount++;
+                      if (res !== FIRESTORE_TIMEOUT_TOKEN && res[0].status === 'rejected') {
+                        this.registrarErroPermissao(res[0].reason);
+                      }
+                    }
+                  } else {
+                    syncedPendIds.push(p.id);
+                  }
+                } catch (err) {
+                  roundFailedCount++;
+                  console.warn(`[SGE Firebase Sync] Falha ao processar pendência ${p.id}:`, err);
+                }
+              })
+            );
+            processadosRonda += fatia.length;
+            if (!estavaEmSyncExterna) {
+              const pct = Math.min(95, 10 + Math.round((processadosRonda / Math.max(1, totalTrabalho)) * 85));
+              this.atualizarProgresso(pct, `Sincronizados ${Math.min(processadosRonda, totalTrabalho)} de ${totalTrabalho} registos...`);
+            }
+          }
+
+          // Aplicar todas as remoções e contadores em uma única operação atómica (zero tempestade de eventos)
+          if (syncedPendIds.length > 0 || syncedDocKeys.length > 0) {
+            offlineStorage.removerPendenciasEmLote(syncedPendIds, syncedDocKeys);
+          }
+          if (retryUpdates.length > 0) {
+            offlineStorage.atualizarTentativasPendencias(retryUpdates);
+          }
+
+          hadFailures = roundFailedCount > 0;
+          const restantesAposRonda = offlineStorage.obterTotalPendentes();
+          if (restantesAposRonda === 0) {
+            this.retryAttemptCount = 0;
+            break;
+          }
+          // Se houve falhas de rede nesta ronda, parar o loop imediato e deixar para o backoff
+          if (hadFailures) break;
+          // Se nenhuma nova mutação entrou durante a ronda e o restante já existia sem progresso, interromper
+          if (this.queueMutationSeq === seqNoInicioRonda && syncedPendIds.length === 0) break;
         }
 
-        if (syncedCount > 0 && typeof window !== 'undefined') {
+        if (totalSyncedCount > 0 && typeof window !== 'undefined') {
           this.ultimaSincronizacao = new Date().toLocaleTimeString('pt-AO');
           window.dispatchEvent(new CustomEvent('sge_dados_atualizados_remoto'));
           window.dispatchEvent(new CustomEvent('sge_sync_notificacao', {
             detail: {
               sucesso: true,
-              mensagem: `${syncedCount} alteração(ões) registada(s) offline sincronizada(s) com o Firebase!`,
+              mensagem: `${totalSyncedCount} alteração(ões) registada(s) sincronizada(s) com o Firebase!`,
               hora: this.ultimaSincronizacao
             }
           }));
         }
       } finally {
         this.processingQueuePromise = null;
+        const restantes = offlineStorage.obterTotalPendentes();
         if (!estavaEmSyncExterna) {
           this.emSincronizacao = false;
-          this.atualizarProgresso(offlineStorage.obterTotalPendentes() === 0 ? 100 : 0, '');
+          this.atualizarProgresso(restantes === 0 ? 100 : 0, '');
         }
-        const restantes = offlineStorage.obterTotalPendentes();
         if (restantes === 0) {
           this.retryAttemptCount = 0;
-        } else if (this.canUseFirestore()) {
-          if (failedCount > 0) {
-            this.retryAttemptCount = Math.min(this.retryAttemptCount + 1, 5);
-            this.agendarProcessamentoPendencias(true);
-          } else if (this.queueDirtyDuringFlush) {
-            this.retryAttemptCount = 0;
-            this.agendarProcessamentoPendencias(false);
-          }
+        } else if (this.canUseFirestore() && hadFailures) {
+          this.retryAttemptCount = Math.min(this.retryAttemptCount + 1, 5);
+          this.agendarProcessamentoPendencias(true);
         }
         this.notificarStatus();
       }
@@ -1018,46 +1247,99 @@ class FirebaseSyncEngine {
   private iniciarObservadoresDeRede() {
     if (typeof window === 'undefined') return;
 
-    window.addEventListener('online', () => {
-      console.log('[SGE Firebase Sync] Rede online restabelecida. A processar pendências e sincronizar...');
+    const tratarRetornoDeRede = async (tentativaExtra: number = 0) => {
+      if (!this.isOnline()) return;
+      const temRedeReal = await this.verificarConectividadeReal(true);
+      if (!temRedeReal) {
+        // Caso o evento 'online' tenha disparado milissegundos antes do DNS estabilizar, tentar novamente em 1.8s
+        if (tentativaExtra < 2) {
+          setTimeout(() => {
+            if (this.isOnline()) tratarRetornoDeRede(tentativaExtra + 1);
+          }, 1800);
+        }
+        return;
+      }
+
+      this.wasOfflineBefore = false;
       this.retryAttemptCount = 0;
       this.notificarStatus();
+      window.dispatchEvent(new CustomEvent('sge_rede_status_changed', { detail: { online: true } }));
+
       const isAuth = typeof localStorage !== 'undefined' && localStorage.getItem('sge_authenticated') === 'true';
-      setTimeout(() => {
-        if (!this.canUseFirestore()) return;
-        this.processarPendenciasOffline().then(() => {
-          if (isAuth) {
-            this.puxarTudoDoFirebase(true);
-            this.iniciarEscutasEmTempoReal();
+      try {
+        await this.processarPendenciasOffline();
+        if (isAuth) {
+          if (!this.escutasAtivas) {
+            await this.iniciarCicloInicialOnline();
           } else {
-            this.iniciarCicloBootstrapLeve();
+            await this.puxarTudoDoFirebase(false);
           }
-        });
-      }, 500);
+        } else {
+          await this.iniciarCicloBootstrapLeve();
+        }
+      } catch {}
+    };
+
+    window.addEventListener('online', () => {
+      console.log('[SGE Firebase Sync] Rede online detetada. A iniciar sincronização imediata...');
+      this.notificarStatus();
+      tratarRetornoDeRede(0);
     });
 
     window.addEventListener('offline', () => {
       console.log('[SGE Firebase Sync] Modo offline ativado. Dados guardados localmente com fila automática.');
+      this.wasOfflineBefore = true;
       this.notificarStatus();
+      window.dispatchEvent(new CustomEvent('sge_rede_status_changed', { detail: { online: false } }));
     });
 
-    // Retry periódico em segundo plano: envia pendências offline e reconcilia atualizações remotas
-    setInterval(() => {
-      if (!this.canUseFirestore()) return;
-      if (offlineStorage.obterTotalPendentes() > 0) {
-        this.processarPendenciasOffline();
+    // Monitorar alterações na qualidade/interface de rede (Wi-Fi / Dados Móveis)
+    try {
+      const navConn = (navigator as any).connection;
+      if (navConn && typeof navConn.addEventListener === 'function') {
+        navConn.addEventListener('change', () => {
+          if (this.isOnline()) {
+            tratarRetornoDeRede(0);
+          } else {
+            this.wasOfflineBefore = true;
+            this.notificarStatus();
+          }
+        });
+      }
+    } catch {}
+
+    // Verificação periódica inteligente: deteta retorno real de internet e escoa pendências sem reiniciar sem motivo
+    setInterval(async () => {
+      if (!this.canUseFirestore()) {
+        this.wasOfflineBefore = true;
+        return;
+      }
+      if (this.wasOfflineBefore) {
+        await tratarRetornoDeRede(0);
+        return;
+      }
+      if (offlineStorage.obterTotalPendentes() > 0 && !this.processingQueuePromise) {
+        const ok = await this.verificarConectividadeReal(false);
+        if (ok) this.processarPendenciasOffline();
       }
       const isAuth = typeof localStorage !== 'undefined' && localStorage.getItem('sge_authenticated') === 'true';
       if (isAuth && Date.now() - this.lastBackgroundPullTs > 60000) {
-        this.iniciarEscutasEmTempoReal();
-        this.puxarTudoDoFirebase(false).catch(() => {});
+        if (!this.escutasAtivas) {
+          this.iniciarCicloInicialOnline().catch(() => {});
+        } else {
+          this.puxarTudoDoFirebase(false).catch(() => {});
+        }
       }
-    }, 25000);
+    }, 20000);
 
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible' && this.canUseFirestore()) {
-          if (offlineStorage.obterTotalPendentes() > 0) {
+          if (this.wasOfflineBefore) {
+            tratarRetornoDeRede(0);
+            return;
+          }
+          if (offlineStorage.obterTotalPendentes() > 0 && !this.processingQueuePromise) {
             this.processarPendenciasOffline();
           }
           const isAuth = typeof localStorage !== 'undefined' && localStorage.getItem('sge_authenticated') === 'true';
@@ -1640,7 +1922,7 @@ class FirebaseSyncEngine {
       registrarEscutaMapa("configuracoes_documentos", STORAGE_KEYS.CONFIGURACOES_DOCUMENTOS, (docId, d) => (d.escolaId && d.tipoDocumento) ? `${d.escolaId}_${d.tipoDocumento}` : docId);
       registrarEscutaMapa("delegacoes_cobranca", STORAGE_KEYS.DELEGACOES_COBRANCA, (docId, d) => d.escolaId || docId, (d) => d.lista || d);
       registrarEscutaMapa("financas_pessoais", STORAGE_KEYS.FINANCAS_PESSOAIS, (docId, d) => d.userId || docId);
-    }, 3000);
+    }, 5500);
   }
 
   /**
@@ -2116,7 +2398,12 @@ class FirebaseSyncEngine {
           .map(v => ({ id: getId(v), dados: v }))
           .filter(entry => Boolean(entry.id));
         if (lote.length > 0) {
-          await this.gravarLoteDireto(colecao, lote, options?.extraColecoes);
+          const pushedOk = await this.gravarLoteDireto(colecao, lote, options?.extraColecoes);
+          if (pushedOk) {
+            try {
+              localStorage.setItem(`sge_remote_synced_${colecao}`, 'true');
+            } catch {}
+          }
         }
         return validos;
       }
@@ -2381,7 +2668,7 @@ class FirebaseSyncEngine {
         // ============================================================
         const runSecondaryWave = async () => {
           if (!aguardarSecundarias) {
-            await new Promise((r) => setTimeout(r, 320));
+            await new Promise((r) => setTimeout(r, 650));
           }
           const secondaryTasks: Array<() => Promise<any>> = [
             () => this.puxarColecaoArray<any>("juris", STORAGE_KEYS.JURIS, { filterValid: (j) => Boolean(j && j.id), uploadLocalIfRemoteEmpty: true }),
@@ -3308,7 +3595,7 @@ class FirebaseSyncEngine {
       id,
       ["schools"]
     );
-    this.queueDirtyDuringFlush = true;
+    this.queueMutationSeq++;
     this.notificarStatus();
     this.agendarProcessamentoPendencias(true);
     return false;

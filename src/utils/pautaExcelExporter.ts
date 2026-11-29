@@ -159,13 +159,9 @@ function resolverValorPautaGeralExcel(
   );
   if (mtsDisponiveis.length === 0) return undefined;
 
-  const avgFallback = mtsDisponiveis.reduce((a, b) => a + b, 0) / mtsDisponiveis.length;
-  const mt1 = mt1Raw ?? avgFallback;
-  const mt2 = mt2Raw ?? avgFallback;
-  const mt3 = mt3Raw ?? avgFallback;
   const exame = ehFinal ? (n3?.notaExame ?? matching.find((m) => typeof m.notaExame === 'number')?.notaExame) : undefined;
 
-  return calcularMediaFinal3Trimestre(mt1, mt2, mt3, exame, regraVigente, classe).mediaFinal;
+  return calcularMediaFinal3Trimestre(mt1Raw ?? null, mt2Raw ?? null, mt3Raw ?? null, exame, regraVigente, classe).mediaFinal;
 }
 
 function colLetter(colIdx0: number): string {
@@ -683,6 +679,7 @@ export function exportarPautaDisciplinaAnualExcel(params: PautaDisciplinaExcelPa
 
   const genL = colLetter(genCol0);
   const mt1L = colLetter(mt1Col0);
+  const mt2L = colLetter(mt2Col0);
   const mt3L = colLetter(mt3Col0);
   const exL = exCol0 >= 0 ? colLetter(exCol0) : '';
   const mfdL = colLetter(mfdCol0);
@@ -772,11 +769,10 @@ export function exportarPautaDisciplinaAnualExcel(params: PautaDisciplinaExcelPa
     const mtsValidos = [mt1, mt2, mt3].filter((x): x is number => typeof x === 'number' && !Number.isNaN(x));
     let mfdFallback = 0;
     if (mtsValidos.length > 0) {
-      const avgMt = mtsValidos.reduce((a, b) => a + b, 0) / mtsValidos.length;
       mfdFallback = calcularMediaFinal3Trimestre(
-        typeof mt1 === 'number' ? mt1 : avgMt,
-        typeof mt2 === 'number' ? mt2 : avgMt,
-        typeof mt3 === 'number' ? mt3 : avgMt,
+        typeof mt1 === 'number' ? mt1 : null,
+        typeof mt2 === 'number' ? mt2 : null,
+        typeof mt3 === 'number' ? mt3 : null,
         ehFinal ? exame : undefined,
         regraVigente,
         turma.classe
@@ -785,9 +781,10 @@ export function exportarPautaDisciplinaAnualExcel(params: PautaDisciplinaExcelPa
       somaMfd += mfdFallback;
     }
 
+    const mdfExprExcel = `(SUM(${mt1L}${excelR}:${mt3L}${excelR})/IF(ISNUMBER(${mt3L}${excelR}),3,IF(ISNUMBER(${mt2L}${excelR}),2,1)))`;
     const mfdFormula = ehFinal
-      ? `IF(COUNT(${mt1L}${excelR}:${mt3L}${excelR})=0,0,IF(ISNUMBER(${exL}${excelR}),ROUND(((AVERAGE(${mt1L}${excelR}:${mt3L}${excelR})*${pesoMDF})+(${exL}${excelR}*${pesoNE}))/${totalPesos},0),ROUND(AVERAGE(${mt1L}${excelR}:${mt3L}${excelR}),0)))`
-      : `IF(COUNT(${mt1L}${excelR}:${mt3L}${excelR})=0,0,ROUND(AVERAGE(${mt1L}${excelR}:${mt3L}${excelR}),0))`;
+      ? `IF(COUNT(${mt1L}${excelR}:${mt3L}${excelR})=0,0,IF(ISNUMBER(${exL}${excelR}),ROUND(((${mdfExprExcel}*${pesoMDF})+(${exL}${excelR}*${pesoNE}))/${totalPesos},0),ROUND(${mdfExprExcel},0)))`
+      : `IF(COUNT(${mt1L}${excelR}:${mt3L}${excelR})=0,0,ROUND(${mdfExprExcel},0))`;
 
     setCell(ws, curRow0, mfdCol0, formulaNumCell(mfdFormula, Math.round(mfdFallback), '0'));
     setCell(ws, curRow0, compCol0, strCell(aluno.comportamentoConceito || '—'));

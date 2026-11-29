@@ -199,6 +199,13 @@ class AppUpdateService {
       this.verificarAtualizacaoAgora().catch(() => {});
     });
 
+    window.addEventListener('sge_rede_status_changed', (ev: Event) => {
+      const detail = (ev as CustomEvent<{ online?: boolean }>).detail;
+      if (detail?.online) {
+        this.verificarAtualizacaoAgora().catch(() => {});
+      }
+    });
+
     window.addEventListener('focus', () => {
       this.verificarAtualizacaoAgora().catch(() => {});
     });

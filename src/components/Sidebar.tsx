@@ -548,7 +548,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         <div className="p-3 space-y-4 overflow-y-auto flex-1 custom-scrollbar">
-          {menuGrupos.map((grupo) => {
+          {(() => {
             const escolaAtiva = dbService.getEscolaAtiva();
             const visibilidade = dbService.getVisibilidadeEfetivaUsuario(currentUser, escolaAtiva);
             const temSessaoApoioAtiva = Boolean(escolaAtiva?.sessaoApoioTecnicoAtiva);
@@ -558,6 +558,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             const temDelegacaoCobranca = poderesDelegados.podeCobrarEmolumentos || (currentUser 
               ? delegacoesEscola.some(d => d.funcionarioId === currentUser.id && d.ativo)
               : false);
+            return menuGrupos.map((grupo) => {
 
             const menusAdminGeralPadrao: NavTab[] = [
               'dashboard', 
@@ -714,7 +715,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </div>
               </div>
             );
-          })}
+          });
+          })()}
         </div>
 
         {/* Botão de Tour & Guia do Sistema no Menu Lateral */}

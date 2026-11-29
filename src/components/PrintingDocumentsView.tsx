@@ -70,7 +70,8 @@ import {
   calcularNotaTrimestralDinamica,
   calcularMediaFinal3Trimestre,
   obterObservacaoDisciplina,
-  obterObservacaoPautaGeral
+  obterObservacaoPautaGeral,
+  resolverTrimestresEsperadosScope
 } from '../services/macEngine';
 import { converterNotaParaExtensoMED, numeroParaExtenso, converterNotaParaCertificadoExtenso } from '../utils/numberToWords';
 import { formatarDataAngolana, formatarDataHoraAngolana, hojeAngolano } from '../utils/dateFormat';
@@ -1355,6 +1356,22 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
         typeof (noFinal as any)?.notaRecurso === 'number' ? (noFinal as any).notaRecurso :
         typeof (ult as any)?.notaRecurso === 'number' ? (ult as any).notaRecurso : undefined;
 
+      const periodosCfgAl = dbService.getPeriodosLetivos(escola.id, anoAluno);
+      const regimeAtivoAl = dbService.getRegimePeriodosAtivo(escola.id, anoAluno);
+      const notasEscopoTurmaOuClasse = notasConsolidadas.filter(n => {
+        if (anoAluno && n.anoLectivo && n.anoLectivo !== anoAluno) return false;
+        if (turmaAl?.id && n.turmaId === turmaAl.id) return true;
+        const tn = turmas.find(t => t.id === n.turmaId);
+        return normalizarClasse(tn?.classe || (n as any).classeId || '') === (alvoNorm || classeAtualAlNorm);
+      });
+      const trimestresEsperadosScope = resolverTrimestresEsperadosScope(
+        notasEscopoTurmaOuClasse.length > 0 ? notasEscopoTurmaOuClasse : todasDoAlunoDisc,
+        periodosCfgAl,
+        regimeAtivoAl,
+        'anual'
+      );
+      const exameEsperadoScope = ehFinalCalc && notasEscopoTurmaOuClasse.some(n => typeof n.notaExame === 'number' && !isNaN(n.notaExame));
+
       let valorFinal: number | null = null;
       if (typeof noFinal?.notaFinal === 'number' && (provaProfessorAtiva || mtsValidos.length === 0)) {
         valorFinal = noFinal.notaFinal;
@@ -1366,7 +1383,12 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
           ehFinalCalc && notaExame !== null ? notaExame : undefined,
           regraAnual,
           alvoNorm || classeAtualAlNorm,
-          notaRecurso
+          notaRecurso,
+          {
+            trimestresEsperados: trimestresEsperadosScope.length > 0 ? trimestresEsperadosScope : undefined,
+            regimePeriodos: regimeAtivoAl,
+            exameEsperado: exameEsperadoScope
+          }
         ).mediaFinal;
       } else if (typeof ult?.notaFinal === 'number') {
         valorFinal = ult.notaFinal;
@@ -3233,9 +3255,11 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
             return { disc, ...res };
           });
 
-          const valoresMedia = linhasNotas
-            .map(l => l.valorFinal)
-            .filter((v): v is number => v !== null && !isNaN(v));
+          const temAlgumaNotaBoletim = linhasNotas.some(l => l.valorFinal !== null && !isNaN(l.valorFinal));
+          const alunoAtivoBoletim = alunoAlvo.estado !== 'Desistente' && alunoAlvo.estado !== 'Transferido';
+          const valoresMedia = temAlgumaNotaBoletim && alunoAtivoBoletim
+            ? linhasNotas.map(l => (l.valorFinal !== null && !isNaN(l.valorFinal) ? l.valorFinal : 0))
+            : linhasNotas.map(l => l.valorFinal).filter((v): v is number => v !== null && !isNaN(v));
           const mediaGeralNum =
             valoresMedia.length > 0
               ? Math.round(valoresMedia.reduce((a, b) => a + b, 0) / valoresMedia.length)
@@ -4182,13 +4206,15 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                           return { d, notaAlterada, notaValor, realDetalhe };
                         });
 
-                        const valoresValidos = notasLinha
-                          .map(item => item.notaValor)
-                          .filter((v): v is number => v !== undefined && v !== null && !isNaN(Number(v)));
-                        const somaNotas = valoresValidos.reduce((acc, v) => acc + v, 0);
-                        const disciplinasComNota = valoresValidos.length;
+                        const alunoAtivoLinha = aluno.estado !== 'Desistente' && aluno.estado !== 'Transferido';
+                        const alunoTemAlgumaNotaLinha = notasLinha.some(item => item.notaValor !== undefined && item.notaValor !== null && !isNaN(Number(item.notaValor)));
+                        const valoresParaCalculoLinha = alunoAtivoLinha && alunoTemAlgumaNotaLinha
+                          ? notasLinha.map(item => (item.notaValor !== undefined && item.notaValor !== null && !isNaN(Number(item.notaValor)) ? Number(item.notaValor) : 0))
+                          : notasLinha.map(item => item.notaValor).filter((v): v is number => v !== undefined && v !== null && !isNaN(Number(v)));
+                        const somaNotas = valoresParaCalculoLinha.reduce((acc, v) => acc + v, 0);
+                        const disciplinasComNota = valoresParaCalculoLinha.length;
                         const obsGeral = obterObservacaoPautaGeral(
-                          notasLinha.map(n => n.notaValor),
+                          alunoAtivoLinha && alunoTemAlgumaNotaLinha ? valoresParaCalculoLinha : notasLinha.map(n => n.notaValor),
                           turmaSelecionada.classe,
                           aluno.estado,
                           regraVigenteDocumento
@@ -4325,10 +4351,14 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                 return { al, categoria: obs.categoria };
               }
               const triAlvo = pautaSubTipo === 'trimestral' ? pautaTrimestre : undefined;
-              const medias = disciplinasDaClasseDocumento.map(
+              const mediasBrutas = disciplinasDaClasseDocumento.map(
                 d => resolverNotaRealParaAluno(al, d, turmaSelecionada.classe, triAlvo).valorFinal
               );
-              const obs = obterObservacaoPautaGeral(medias, turmaSelecionada.classe, al.estado, regraVigenteDocumento);
+              const alTemNota = mediasBrutas.some(v => v !== null && !isNaN(Number(v)));
+              const mediasParaObs = alTemNota && al.estado !== 'Desistente' && al.estado !== 'Transferido'
+                ? mediasBrutas.map(v => (v !== null && !isNaN(Number(v)) ? Number(v) : 0))
+                : mediasBrutas;
+              const obs = obterObservacaoPautaGeral(mediasParaObs, turmaSelecionada.classe, al.estado, regraVigenteDocumento);
               return { al, categoria: obs.categoria };
             });
 
@@ -6570,16 +6600,20 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                     const regraTermo = obterRegraParaClasse(turmaSelecionada.classe, 3, turmaSelecionada.nivelEnsino);
                     return alunosDaTurma.map((aluno, idx) => {
                       const notasAluno = notasConsolidadas.filter(n => n.alunoId === aluno.id && (n.turmaId === turmaSelecionada.id || !n.turmaId));
-                      const medias = disciplinasDaClasseDocumento
-                        .map(d => resolverNotaRealParaAluno(aluno, d, turmaSelecionada.classe).valorFinal)
-                        .filter((v): v is number => v !== null && !isNaN(v));
-                      const mfd = medias.length > 0 ? Math.round(medias.reduce((a, b) => a + b, 0) / medias.length) : null;
-                      const notaExame = notasAluno.find(n => typeof n.notaExame === 'number' && n.notaExame > 0)?.notaExame ?? null;
-                      const notaRecurso = (notasAluno.find(n => (n as any).notaRecurso && (n as any).notaRecurso > 0) as any)?.notaRecurso || null;
+                      const mediasBrutasTermo = disciplinasDaClasseDocumento
+                        .map(d => resolverNotaRealParaAluno(aluno, d, turmaSelecionada.classe).valorFinal);
+                      const alunoTemNotaTermo = mediasBrutasTermo.some(v => v !== null && !isNaN(v));
+                      const mediasTermo = alunoTemNotaTermo && aluno.estado !== 'Desistente' && aluno.estado !== 'Transferido'
+                        ? mediasBrutasTermo.map(v => (v !== null && !isNaN(v) ? v : 0))
+                        : mediasBrutasTermo.filter((v): v is number => v !== null && !isNaN(v));
+                      const mfd = mediasTermo.length > 0 ? Math.round(mediasTermo.reduce((a, b) => a + b, 0) / mediasTermo.length) : null;
+                      const notaExame = notasAluno.find(n => typeof n.notaExame === 'number' && !isNaN(n.notaExame))?.notaExame ?? null;
+                      const notaRecursoRec = notasAluno.find(n => typeof (n as any).notaRecurso === 'number' && !isNaN((n as any).notaRecurso));
+                      const notaRecurso = notaRecursoRec ? Number((notaRecursoRec as any).notaRecurso) : null;
                       const notaFinal = notaRecurso !== null
-                        ? Math.round(Math.max(notaRecurso, mfd || 0))
+                        ? Math.round(Math.max(notaRecurso, mfd ?? 0))
                         : mfd !== null
-                        ? calcularMediaFinal3Trimestre(mfd, mfd, mfd, notaExame ?? undefined, regraTermo, turmaSelecionada.classe).mediaFinal
+                        ? calcularMediaFinal3Trimestre(mfd, mfd, mfd, notaExame ?? undefined, regraTermo, turmaSelecionada.classe, undefined, { trimestresEsperados: [1, 2, 3], exameEsperado: notaExame !== null }).mediaFinal
                         : null;
                       const obsTermo = obterObservacaoDisciplina(notaFinal, turmaSelecionada.classe, aluno.estado, regraTermo);
 

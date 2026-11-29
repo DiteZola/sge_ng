@@ -188,16 +188,16 @@ export function calcularNotasAdministrativasProporcionais(params: {
       if (anoLectivo && nc.anoLectivo && nc.anoLectivo !== anoLectivo) continue;
 
       const componentes: number[] = [];
-      if (typeof nc.notaFinal === 'number' && nc.notaFinal > 0) {
+      if (typeof nc.notaFinal === 'number' && !Number.isNaN(nc.notaFinal) && nc.notaFinal >= 0) {
         componentes.push(nc.notaFinal);
-      } else if (typeof nc.mediaTrimestral === 'number' && nc.mediaTrimestral > 0) {
+      } else if (typeof nc.mediaTrimestral === 'number' && !Number.isNaN(nc.mediaTrimestral) && nc.mediaTrimestral >= 0) {
         componentes.push(nc.mediaTrimestral);
       } else {
         const sub: number[] = [];
-        if (typeof nc.mac === 'number' && nc.mac > 0) sub.push(nc.mac);
-        if (typeof nc.npp === 'number' && nc.npp > 0) sub.push(nc.npp);
-        const pt = nc.provaTrimestral || nc.npt;
-        if (typeof pt === 'number' && pt > 0) sub.push(pt);
+        if (typeof nc.mac === 'number' && !Number.isNaN(nc.mac) && nc.mac >= 0) sub.push(nc.mac);
+        if (typeof nc.npp === 'number' && !Number.isNaN(nc.npp) && nc.npp >= 0) sub.push(nc.npp);
+        const pt = typeof nc.npt === 'number' ? nc.npt : nc.provaTrimestral;
+        if (typeof pt === 'number' && !Number.isNaN(pt) && pt >= 0) sub.push(pt);
         if (sub.length > 0) {
           componentes.push(sub.reduce((a, b) => a + b, 0) / sub.length);
         }
@@ -296,7 +296,7 @@ export function calcularNotasAdministrativasProporcionais(params: {
 
     if (alvoTipo === 'EXAME' && notasExameActuaisPorAluno) {
       const v = notasExameActuaisPorAluno[alunoId];
-      const nota = typeof v === 'number' && v > 0 ? v : null;
+      const nota = typeof v === 'number' && !Number.isNaN(v) && v >= 0 ? v : null;
       return { nota, origem: nota !== null ? (nc?.origemNota || 'Professor') : undefined };
     }
 
@@ -324,25 +324,25 @@ export function calcularNotasAdministrativasProporcionais(params: {
           origem: temNotaAdmAv ? 'Administrativa' : (nc?.origemNota || 'Professor'),
         };
       }
-      if (nc && typeof nc.mac === 'number' && nc.mac > 0) {
+      if (nc && typeof nc.mac === 'number' && !Number.isNaN(nc.mac) && nc.mac >= 0) {
         return { nota: nc.mac, origem: nc.origemNota || 'Professor' };
       }
       return { nota: null };
     }
 
     if (alvoTipo === 'PROVA_TRIMESTRAL') {
-      const pt = nc?.provaTrimestral ?? nc?.npt;
-      const nota = typeof pt === 'number' && pt > 0 ? pt : null;
+      const pt = typeof nc?.npt === 'number' ? nc.npt : nc?.provaTrimestral;
+      const nota = typeof pt === 'number' && !Number.isNaN(pt) && pt >= 0 ? pt : null;
       return { nota, origem: nota !== null ? (nc?.origemNota || 'Professor') : undefined };
     }
 
     if (alvoTipo === 'NPP') {
-      const nota = typeof nc?.npp === 'number' && nc.npp > 0 ? nc.npp : null;
+      const nota = typeof nc?.npp === 'number' && !Number.isNaN(nc.npp) && nc.npp >= 0 ? nc.npp : null;
       return { nota, origem: nota !== null ? (nc?.origemNota || 'Professor') : undefined };
     }
 
     if (alvoTipo === 'EXAME') {
-      const nota = typeof nc?.notaExame === 'number' && nc.notaExame > 0 ? nc.notaExame : null;
+      const nota = typeof nc?.notaExame === 'number' && !Number.isNaN(nc.notaExame) && nc.notaExame >= 0 ? nc.notaExame : null;
       return { nota, origem: nota !== null ? (nc?.origemNota || 'Professor') : undefined };
     }
 
@@ -587,7 +587,7 @@ export function aplicarNotasAdministrativas(params: {
     const existentePt = existente
       ? (typeof existente.npt === 'number'
           ? existente.npt
-          : (!('npt' in existente) || (typeof existente.provaTrimestral === 'number' && existente.provaTrimestral > 0)
+          : (!('npt' in existente) || (typeof existente.provaTrimestral === 'number' && existente.provaTrimestral >= 0)
               ? existente.provaTrimestral
               : undefined))
       : undefined;

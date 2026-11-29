@@ -34,6 +34,7 @@ import { offlineStorage } from './services/offlineStorage';
 import { Footer } from './components/Footer';
 import { notificationService } from './services/notificationService';
 import { useTheme } from './services/themeService';
+import { VersionUpdateBanner } from './components/VersionUpdateBanner';
 
 const EmptyWidgetFallback: React.FC<any> = () => null;
 
@@ -70,9 +71,12 @@ const PRELOAD_MODULE_IMPORTERS: Array<() => Promise<any>> = [];
 
 function lazyResilient<T extends React.ComponentType<any>>(
   importer: () => Promise<{ default: T }>,
-  moduleLabel: string
+  moduleLabel: string,
+  preloadInIdle: boolean = true
 ): React.LazyExoticComponent<T> {
-  PRELOAD_MODULE_IMPORTERS.push(importer);
+  if (preloadInIdle) {
+    PRELOAD_MODULE_IMPORTERS.push(importer);
+  }
   return lazy(async () => {
     try {
       return await importer();
@@ -183,7 +187,7 @@ const HumanResourcesView = lazyResilient(() => import('./components/HumanResourc
 const PrintingDocumentsView = lazyResilient(() => import('./components/PrintingDocumentsView').then(m => ({ default: m.PrintingDocumentsView })), 'Documentos Oficiais');
 const CommunicationLibraryView = lazyResilient(() => import('./components/CommunicationLibraryView').then(m => ({ default: m.CommunicationLibraryView })), 'Comunicação & Biblioteca');
 const SystemAuditBackupView = lazyResilient(() => import('./components/SystemAuditBackupView').then(m => ({ default: m.SystemAuditBackupView })), 'Sistema & Auditoria');
-const ArchitectureDocsView = lazyResilient(() => import('./components/ArchitectureDocsView').then(m => ({ default: m.ArchitectureDocsView })), 'Arquitetura');
+const ArchitectureDocsView = lazyResilient(() => import('./components/ArchitectureDocsView').then(m => ({ default: m.ArchitectureDocsView })), 'Arquitetura', false);
 const AdminGlobalSchoolsView = lazyResilient(() => import('./components/AdminGlobalSchoolsView').then(m => ({ default: m.AdminGlobalSchoolsView })), 'Rede de Escolas');
 const AdministrativeFinanceView = lazyResilient(() => import('./components/AdministrativeFinanceView').then(m => ({ default: m.AdministrativeFinanceView })), 'Finanças & Secretaria');
 const InitialSetupModal = lazyResilient(() => import('./components/InitialSetupModal').then(m => ({ default: m.InitialSetupModal })), 'Configuração Inicial');
@@ -205,7 +209,7 @@ const MinhasFinancasView = lazyResilient(() => import('./components/MinhasFinanc
 const ProvasFiscalizacaoView = lazyResilient(() => import('./components/ProvasFiscalizacaoView').then(m => ({ default: m.ProvasFiscalizacaoView })), 'Provas e Fiscalização');
 const CleaningStockView = lazyResilient(() => import('./components/CleaningStockView').then(m => ({ default: m.CleaningStockView })), 'Estoque de Limpeza');
 const VacationMapView = lazyResilient(() => import('./components/VacationMapView').then(m => ({ default: m.VacationMapView })), 'Mapa de Férias');
-const SystemInitialSetupView = lazyResilient(() => import('./components/SystemInitialSetupView').then(m => ({ default: m.SystemInitialSetupView })), 'Setup Inicial do Sistema');
+const SystemInitialSetupView = lazyResilient(() => import('./components/SystemInitialSetupView').then(m => ({ default: m.SystemInitialSetupView })), 'Setup Inicial do Sistema', false);
 
 export default function App() {
   const { isDark } = useTheme();
@@ -238,7 +242,13 @@ export default function App() {
     }
   });
 
+  const deferirSecundariosNoArranque = isAuthenticated && activeTab === 'dashboard';
+  const recarregarRef = useRef<(() => void) | null>(null);
+
   const setActiveTab = useCallback((tab: NavTab) => {
+    if (tab !== 'dashboard' && recarregarRef.current) {
+      recarregarRef.current();
+    }
     setActiveTabRaw(tab);
     try {
       if (typeof localStorage !== 'undefined') {
@@ -263,23 +273,24 @@ export default function App() {
   const [escola, setEscola] = useState<Escola>(() => dbService.getEscolaAtiva());
   const [anosLectivos, setAnosLectivos] = useState<string[]>(() => dbService.getAnosLectivos(dbService.getEscolaAtiva()?.id));
 
-  // Estado Geral do SGE-NG (carregamento diferido se ainda no ecrã de login para arranque instantâneo)
+  // Estado Geral do SGE-NG: no arranque no Dashboard carrega apenas o essencial para a primeira pintura e difere as coleções pesadas em 1 frame
+  const carregarTodosNoInit = isAuthenticated && !deferirSecundariosNoArranque;
   const [turmas, setTurmas] = useState<Turma[]>(() => isAuthenticated ? dbService.obterTurmas() : []);
   const [disciplinas, setDisciplinas] = useState<Disciplina[]>(() => isAuthenticated ? dbService.obterDisciplinas() : []);
   const [funcionarios, setFuncionarios] = useState<Funcionario[]>(() => dbService.obterFuncionarios());
   const [alunos, setAlunos] = useState<Aluno[]>(() => isAuthenticated ? dbService.obterAlunos() : []);
-  const [tiposAvaliacao, setTiposAvaliacao] = useState<TipoAvaliacaoConfig[]>(() => isAuthenticated ? dbService.obterTiposAvaliacao() : []);
-  const [regrasMAC, setRegrasMAC] = useState<RegraCalculoMAC[]>(() => isAuthenticated ? dbService.obterRegrasMAC() : []);
-  const [avaliacoes, setAvaliacoes] = useState<AvaliacaoCriada[]>(() => isAuthenticated ? dbService.obterAvaliacoes() : []);
-  const [notas, setNotas] = useState<NotaEstudante[]>(() => isAuthenticated ? dbService.obterNotas() : []);
+  const [tiposAvaliacao, setTiposAvaliacao] = useState<TipoAvaliacaoConfig[]>(() => carregarTodosNoInit ? dbService.obterTiposAvaliacao() : []);
+  const [regrasMAC, setRegrasMAC] = useState<RegraCalculoMAC[]>(() => carregarTodosNoInit ? dbService.obterRegrasMAC() : []);
+  const [avaliacoes, setAvaliacoes] = useState<AvaliacaoCriada[]>(() => carregarTodosNoInit ? dbService.obterAvaliacoes() : []);
+  const [notas, setNotas] = useState<NotaEstudante[]>(() => carregarTodosNoInit ? dbService.obterNotas() : []);
   const [notasConsolidadas, setNotasConsolidadas] = useState<NotaTrimestralConsolidada[]>(() => isAuthenticated ? dbService.obterNotasConsolidadas() : []);
-  const [solicitacoes, setSolicitacoes] = useState<SolicitacaoAlteracaoNota[]>(() => isAuthenticated ? dbService.obterSolicitacoes() : []);
-  const [assiduidade, setAssiduidade] = useState<RegistoAssiduidade[]>(() => isAuthenticated ? dbService.obterAssiduidade() : []);
-  const [mensagens, setMensagens] = useState<Mensagem[]>(() => isAuthenticated ? dbService.obterMensagens() : []);
-  const [livros, setLivros] = useState<DocumentoBiblioteca[]>(() => isAuthenticated ? dbService.obterLivros() : []);
-  const [logs, setLogs] = useState<LogAuditoria[]>(() => isAuthenticated ? dbService.obterLogs() : []);
-  const [juris, setJuris] = useState<ComissaoJuri[]>(() => isAuthenticated ? dbService.obterJuris() : []);
-  const [atribuicoes, setAtribuicoes] = useState(() => isAuthenticated ? dbService.obterAtribuicoes() : []);
+  const [solicitacoes, setSolicitacoes] = useState<SolicitacaoAlteracaoNota[]>(() => carregarTodosNoInit ? dbService.obterSolicitacoes() : []);
+  const [assiduidade, setAssiduidade] = useState<RegistoAssiduidade[]>(() => carregarTodosNoInit ? dbService.obterAssiduidade() : []);
+  const [mensagens, setMensagens] = useState<Mensagem[]>(() => carregarTodosNoInit ? dbService.obterMensagens() : []);
+  const [livros, setLivros] = useState<DocumentoBiblioteca[]>(() => carregarTodosNoInit ? dbService.obterLivros() : []);
+  const [logs, setLogs] = useState<LogAuditoria[]>(() => carregarTodosNoInit ? dbService.obterLogs() : []);
+  const [juris, setJuris] = useState<ComissaoJuri[]>(() => carregarTodosNoInit ? dbService.obterJuris() : []);
+  const [atribuicoes, setAtribuicoes] = useState(() => carregarTodosNoInit ? dbService.obterAtribuicoes() : []);
 
   // Utilizador Ativo
   const [authenticatedUser, setAuthenticatedUser] = useState<Funcionario | null>(() => {
@@ -345,11 +356,41 @@ export default function App() {
     return currentUser;
   }, [modoApoioAtivo, interinidadeAtiva, currentUser]);
 
-  const lastRawMarkersRef = useRef<Record<string, string | null>>({});
+  const lastRawMarkersRef = useRef<Record<string, string | null> | null>(null);
+  if (lastRawMarkersRef.current === null) {
+    const iniciais: Record<string, string | null> = {
+      [STORAGE_KEYS.ESCOLAS]: getCachedRawMarker(STORAGE_KEYS.ESCOLAS),
+      [STORAGE_KEYS.ACTIVE_ESCOLA_ID]: getCachedRawMarker(STORAGE_KEYS.ACTIVE_ESCOLA_ID),
+      [STORAGE_KEYS.ANOS_LECTIVOS]: getCachedRawMarker(STORAGE_KEYS.ANOS_LECTIVOS),
+      [STORAGE_KEYS.ANOS_LECTIVOS_CONFIGS]: getCachedRawMarker(STORAGE_KEYS.ANOS_LECTIVOS_CONFIGS),
+      [STORAGE_KEYS.FUNCIONARIOS]: getCachedRawMarker(STORAGE_KEYS.FUNCIONARIOS),
+    };
+    if (isAuthenticated) {
+      iniciais[STORAGE_KEYS.TURMAS] = getCachedRawMarker(STORAGE_KEYS.TURMAS);
+      iniciais[STORAGE_KEYS.ALUNOS] = getCachedRawMarker(STORAGE_KEYS.ALUNOS);
+      iniciais[STORAGE_KEYS.DISCIPLINAS] = getCachedRawMarker(STORAGE_KEYS.DISCIPLINAS);
+      iniciais[STORAGE_KEYS.NOTAS_CONSOLIDADAS] = getCachedRawMarker(STORAGE_KEYS.NOTAS_CONSOLIDADAS);
+      iniciais[STORAGE_KEYS.CURRENT_USER] = getCachedRawMarker(STORAGE_KEYS.CURRENT_USER);
+      if (carregarTodosNoInit) {
+        iniciais[STORAGE_KEYS.ATRIBUICOES] = getCachedRawMarker(STORAGE_KEYS.ATRIBUICOES);
+        iniciais[STORAGE_KEYS.JURIS] = getCachedRawMarker(STORAGE_KEYS.JURIS);
+        iniciais[STORAGE_KEYS.NOTAS] = getCachedRawMarker(STORAGE_KEYS.NOTAS);
+        iniciais[STORAGE_KEYS.AVALIACOES] = getCachedRawMarker(STORAGE_KEYS.AVALIACOES);
+        iniciais[STORAGE_KEYS.PRESENCAS] = getCachedRawMarker(STORAGE_KEYS.PRESENCAS);
+        iniciais[STORAGE_KEYS.SOLICITACOES_NOTA] = getCachedRawMarker(STORAGE_KEYS.SOLICITACOES_NOTA);
+        iniciais[STORAGE_KEYS.MENSAGENS] = getCachedRawMarker(STORAGE_KEYS.MENSAGENS);
+        iniciais[STORAGE_KEYS.BIBLIOTECA] = getCachedRawMarker(STORAGE_KEYS.BIBLIOTECA);
+        iniciais[STORAGE_KEYS.AUDITORIA] = getCachedRawMarker(STORAGE_KEYS.AUDITORIA);
+        iniciais[STORAGE_KEYS.TIPOS_AVALIACAO] = getCachedRawMarker(STORAGE_KEYS.TIPOS_AVALIACAO);
+        iniciais[STORAGE_KEYS.REGRAS_MAC] = getCachedRawMarker(STORAGE_KEYS.REGRAS_MAC);
+      }
+    }
+    lastRawMarkersRef.current = iniciais;
+  }
 
   // Função centralizada para recarregar apenas coleções que realmente mudaram (evita tempestades de re-render no arranque)
   const recarregarDados = useCallback(() => {
-    const markers = lastRawMarkersRef.current;
+    const markers = (lastRawMarkersRef.current ||= {});
     const hasChanged = (key: string): boolean => {
       const cur = getCachedRawMarker(key);
       if (markers[key] === cur && key in markers) return false;
@@ -427,6 +468,8 @@ export default function App() {
     });
   }, []);
 
+  recarregarRef.current = recarregarDados;
+
   // Listener para status online/offline e verificação rápida do Administrador Geral no Firebase
   useEffect(() => {
     let ativo = true;
@@ -501,7 +544,23 @@ export default function App() {
       }
     });
 
-    // Arranque imediato em duas fases: bootstrap leve no login e sincronização completa quando autenticado
+    // Hidratação das coleções secundárias logo após a primeira pintura do Dashboard (sem bloquear o TTI)
+    let deferredHydrateTimer: ReturnType<typeof setTimeout> | null = null;
+    let deferredRafId: number | null = null;
+    if (typeof localStorage !== 'undefined' && localStorage.getItem('sge_authenticated') === 'true') {
+      const dispararHidratacao = () => {
+        deferredHydrateTimer = setTimeout(() => {
+          if (ativo) recarregarDados();
+        }, 0);
+      };
+      if (typeof requestAnimationFrame === 'function') {
+        deferredRafId = requestAnimationFrame(dispararHidratacao);
+      } else {
+        dispararHidratacao();
+      }
+    }
+
+    // Arranque em duas fases após a primeira pintura: bootstrap leve no login e sincronização completa quando autenticado
     let syncStartTimer: ReturnType<typeof setTimeout> | null = null;
     if (typeof navigator !== 'undefined' && navigator.onLine) {
       syncStartTimer = setTimeout(() => {
@@ -525,7 +584,7 @@ export default function App() {
             }
           }
         });
-      }, 0);
+      }, 350);
     }
 
     const handleRemoteUpdate = () => {
@@ -571,7 +630,15 @@ export default function App() {
 
     const handleOnline = () => {
       setIntegrity(verificarIntegridadeSistema());
-      firebaseSyncEngine.processarPendenciasOffline().catch(() => {});
+      const jaAutenticado =
+        typeof localStorage !== 'undefined' && localStorage.getItem('sge_authenticated') === 'true';
+      if (jaAutenticado) {
+        firebaseSyncEngine.iniciarCicloInicialOnline().then(() => {
+          if (ativo) recarregarDados();
+        }).catch(() => {});
+      } else {
+        firebaseSyncEngine.processarPendenciasOffline().catch(() => {});
+      }
       if (!dbService.temAdminGeral()) {
         verificarAdmin();
       }
@@ -583,8 +650,17 @@ export default function App() {
         setVerificandoAdminOnline(false);
       }
     };
+    const handleRedeStatusChanged = (ev: Event) => {
+      const customEv = ev as CustomEvent<{ online?: boolean }>;
+      if (customEv.detail?.online) {
+        handleOnline();
+      } else {
+        handleOffline();
+      }
+    };
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
+    window.addEventListener('sge_rede_status_changed', handleRedeStatusChanged);
 
     const unsubStatus = firebaseSyncEngine.subscreverStatus((status) => {
       if (status.permissaoNegada) {
@@ -595,6 +671,10 @@ export default function App() {
     return () => {
       ativo = false;
       clearTimeout(timer);
+      if (deferredRafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(deferredRafId);
+      }
+      if (deferredHydrateTimer) clearTimeout(deferredHydrateTimer);
       if (syncStartTimer) clearTimeout(syncStartTimer);
       unsubStatus();
       unsubNavNotif();
@@ -602,44 +682,51 @@ export default function App() {
       window.removeEventListener('sge_navigate_dashboard', handleNavigateDashboard);
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('sge_rede_status_changed', handleRedeStatusChanged);
     };
   }, [recarregarDados, setActiveTab]);
 
-  // Pré-carregamento silencioso de módulos lazy offline em tempo ocioso
+  // Pré-carregamento silencioso de módulos lazy offline em tempo ocioso (1 módulo por intervalo para não competir com o arranque)
   useEffect(() => {
     if (!isAuthenticated) {
       return;
     }
     let ativo = true;
+    let preloadEmCurso = false;
 
     const precarregarModulosOffline = () => {
-      if (!ativo || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
+      if (!ativo || preloadEmCurso || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
       const conn = typeof navigator !== 'undefined' ? (navigator as any).connection : null;
-      if (conn?.saveData) {
+      const redeLenta = conn?.effectiveType === 'slow-2g' || conn?.effectiveType === '2g';
+      if (conn?.saveData || redeLenta) {
         notificationService.warmOfflineCache();
         return;
       }
+      preloadEmCurso = true;
       const runBatch = (idx: number) => {
-        if (!ativo || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
+        if (!ativo || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+          preloadEmCurso = false;
+          return;
+        }
         if (idx >= PRELOAD_MODULE_IMPORTERS.length) {
           notificationService.warmOfflineCache();
           return;
         }
-        const slice = PRELOAD_MODULE_IMPORTERS.slice(idx, idx + 2);
-        Promise.allSettled(slice.map((fn) => fn().catch(() => null))).finally(() => {
+        const fn = PRELOAD_MODULE_IMPORTERS[idx];
+        Promise.resolve(fn ? fn().catch(() => null) : null).finally(() => {
           if (ativo) {
-            setTimeout(() => runBatch(idx + 2), 260);
+            setTimeout(() => runBatch(idx + 1), 900);
           }
         });
       };
       if (typeof (window as any).requestIdleCallback === 'function') {
-        (window as any).requestIdleCallback(() => runBatch(0), { timeout: 2500 });
+        (window as any).requestIdleCallback(() => runBatch(0), { timeout: 4000 });
       } else {
         runBatch(0);
       }
     };
 
-    const startTimer = setTimeout(precarregarModulosOffline, 1400);
+    const startTimer = setTimeout(precarregarModulosOffline, 5000);
     window.addEventListener('online', precarregarModulosOffline);
     return () => {
       ativo = false;
@@ -1958,6 +2045,9 @@ export default function App() {
     return (
       <ModuleChunkErrorBoundary activeTab="setup" onResetToDashboard={() => setMostrarSetupInicial(false)}>
         <OptionalWidgetBoundary>
+          <VersionUpdateBanner />
+        </OptionalWidgetBoundary>
+        <OptionalWidgetBoundary>
           <Suspense fallback={null}>
             <SyncProgressBarAndNotification onSyncComplete={recarregarDados} />
           </Suspense>
@@ -1995,6 +2085,9 @@ export default function App() {
     return (
       <>
         <OptionalWidgetBoundary>
+          <VersionUpdateBanner />
+        </OptionalWidgetBoundary>
+        <OptionalWidgetBoundary>
           <Suspense fallback={null}>
             <PWAInstallNotification />
           </Suspense>
@@ -2020,6 +2113,10 @@ export default function App() {
 
   return (
     <div className="min-h-screen w-full overflow-x-clip bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans selection:bg-blue-100 dark:selection:bg-blue-900/60 selection:text-blue-900 dark:selection:text-blue-100 transition-colors duration-200">
+      {/* Banner persistente de verificação e atualização obrigatória de versão (version.json vs __SGE_APP_VERSION__) */}
+      <OptionalWidgetBoundary>
+        <VersionUpdateBanner />
+      </OptionalWidgetBoundary>
       {/* Barra de Progresso e Notificação de Sincronização em Tempo Real com o Firebase */}
       <OptionalWidgetBoundary>
         <Suspense fallback={null}>

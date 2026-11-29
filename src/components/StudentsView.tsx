@@ -432,6 +432,8 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
           // Verificar se no historicoAnterior legítimo tem nota averbada
           const histAnt = target.historicoAnterior?.find(h => h.classe.replace(/\s/g, '').toLowerCase() === cls.replace(/\s/g, '').toLowerCase());
 
+          const temNotasPresenteAluno = cls.replace(/\s/g, '').toLowerCase() === classeRef.replace(/\s/g, '').toLowerCase() && notasConsolidadasAluno.length > 0;
+
           // Compor disciplinas com notas VERDADEIRAS apenas:
           const notasDisciplinas: NotaFinalDisciplinaHistorico[] = discPadrao.map(nome => {
             // Se for o ano presente (classe atual do aluno), buscar as notas reais consolidadas:
@@ -443,19 +445,30 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                 : notasConsolidadasAluno.find(nc => todasDisciplinas.find(d => d.id === nc.disciplinaId)?.nome.toLowerCase() === nome.toLowerCase());
               
               if (notaCons) {
-                const notaReal = notaCons.notaFinal ?? notaCons.mediaTrimestral ?? (notaCons.mac > 0 ? (notaCons.mac + (notaCons.provaTrimestral || notaCons.mac)) / 2 : 0);
-                if (notaReal > 0) {
-                  return {
-                    disciplinaNome: nome,
-                    notaFinal: parseFloat(notaReal.toFixed(1)),
-                    resultado: (notaReal >= escalaInfo.notaAprovacao ? 'Aprovado' : 'Não Transita') as any
-                  };
-                }
+                const ptNota = typeof notaCons.npt === 'number' ? notaCons.npt : notaCons.provaTrimestral;
+                const notaReal =
+                  typeof notaCons.notaFinal === 'number' ? notaCons.notaFinal :
+                  typeof notaCons.mediaTrimestral === 'number' ? notaCons.mediaTrimestral :
+                  typeof notaCons.mac === 'number'
+                    ? (typeof ptNota === 'number' ? (notaCons.mac + ptNota) / 2 : notaCons.mac / 2)
+                    : 0;
+                return {
+                  disciplinaNome: nome,
+                  notaFinal: parseFloat(Math.max(0, notaReal).toFixed(1)),
+                  resultado: (notaReal >= escalaInfo.notaAprovacao ? 'Aprovado' : 'Não Transita') as any
+                };
+              }
+              if (temNotasPresenteAluno) {
+                return {
+                  disciplinaNome: nome,
+                  notaFinal: 0,
+                  resultado: 'Não Transita' as any
+                };
               }
             }
 
             // Para anos passados, só incluir se houver registo prévio verdadeiro:
-            if (histAnt && typeof histAnt.mediaFinal === 'number' && histAnt.mediaFinal > 0) {
+            if (histAnt && typeof histAnt.mediaFinal === 'number' && (histAnt.mediaFinal > 0 || typeof histAnt.aprovado === 'boolean')) {
               return {
                 disciplinaNome: nome,
                 notaFinal: histAnt.mediaFinal,
@@ -471,7 +484,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
             };
           });
 
-          const notasValidas = notasDisciplinas.filter(d => d.notaFinal > 0);
+          const notasValidas = notasDisciplinas.filter(d => (d.resultado as string) !== 'Pendente');
           const mediaGeralClasse = notasValidas.length > 0
             ? Math.round(notasValidas.reduce((acc, d) => acc + d.notaFinal, 0) / notasValidas.length)
             : 0;
@@ -2428,6 +2441,8 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
 
       const histAnt = historicoAluno.historicoAnterior?.find(h => h.classe.replace(/\s/g, '').toLowerCase() === cls.replace(/\s/g, '').toLowerCase());
 
+      const temNotasPresenteModal = cls.replace(/\s/g, '').toLowerCase() === classeRef.replace(/\s/g, '').toLowerCase() && notasConsolidadasAluno.length > 0;
+
       const notasDisciplinas: NotaFinalDisciplinaHistorico[] = discPadrao.map(nome => {
         const isClassePresente = cls.replace(/\s/g, '').toLowerCase() === classeRef.replace(/\s/g, '').toLowerCase();
         if (isClassePresente) {
@@ -2437,18 +2452,29 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
             : notasConsolidadasAluno.find(nc => todasDisciplinas.find(d => d.id === nc.disciplinaId)?.nome.toLowerCase() === nome.toLowerCase());
           
           if (notaCons) {
-            const notaReal = notaCons.notaFinal ?? notaCons.mediaTrimestral ?? (notaCons.mac > 0 ? (notaCons.mac + (notaCons.provaTrimestral || notaCons.mac)) / 2 : 0);
-            if (notaReal > 0) {
-              return {
-                disciplinaNome: nome,
-                notaFinal: parseFloat(notaReal.toFixed(1)),
-                resultado: (notaReal >= escalaInfo.notaAprovacao ? 'Aprovado' : 'Não Transita') as any
-              };
-            }
+            const ptNota = typeof notaCons.npt === 'number' ? notaCons.npt : notaCons.provaTrimestral;
+            const notaReal =
+              typeof notaCons.notaFinal === 'number' ? notaCons.notaFinal :
+              typeof notaCons.mediaTrimestral === 'number' ? notaCons.mediaTrimestral :
+              typeof notaCons.mac === 'number'
+                ? (typeof ptNota === 'number' ? (notaCons.mac + ptNota) / 2 : notaCons.mac / 2)
+                : 0;
+            return {
+              disciplinaNome: nome,
+              notaFinal: parseFloat(Math.max(0, notaReal).toFixed(1)),
+              resultado: (notaReal >= escalaInfo.notaAprovacao ? 'Aprovado' : 'Não Transita') as any
+            };
+          }
+          if (temNotasPresenteModal) {
+            return {
+              disciplinaNome: nome,
+              notaFinal: 0,
+              resultado: 'Não Transita' as any
+            };
           }
         }
 
-        if (histAnt && typeof histAnt.mediaFinal === 'number' && histAnt.mediaFinal > 0) {
+        if (histAnt && typeof histAnt.mediaFinal === 'number' && (histAnt.mediaFinal > 0 || typeof histAnt.aprovado === 'boolean')) {
           return {
             disciplinaNome: nome,
             notaFinal: histAnt.mediaFinal,
@@ -2463,7 +2489,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
         };
       });
 
-      const notasValidas = notasDisciplinas.filter(d => d.notaFinal > 0);
+      const notasValidas = notasDisciplinas.filter(d => (d.resultado as string) !== 'Pendente');
       const mediaGeralClasse = notasValidas.length > 0
         ? Math.round(notasValidas.reduce((acc, d) => acc + d.notaFinal, 0) / notasValidas.length)
         : 0;

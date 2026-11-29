@@ -1422,7 +1422,9 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
         mediaTri,
         ehClasseFinal ? exameVal : undefined,
         regraVigente,
-        turmaAtiva?.classe || selectedClasse
+        turmaAtiva?.classe || selectedClasse,
+        undefined,
+        { trimestresEsperados: [1, 2, 3], exameEsperado: ehClasseFinal && typeof exameVal === 'number' }
       );
       notaFinal = calcMf.mediaFinal;
     } else if (ehClasseFinal && exameVal !== undefined && exameVal !== null && !isNaN(exameVal)) {
@@ -1435,7 +1437,12 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
         n3Al?.mediaTrimestral,
         exameVal,
         regraVigente,
-        turmaAtiva?.classe || selectedClasse
+        turmaAtiva?.classe || selectedClasse,
+        undefined,
+        {
+          trimestresEsperados: String(selectedTrimestre) === '2' ? [1, 2] : [1],
+          exameEsperado: true
+        }
       );
       notaFinal = calcMf.mediaFinal;
     }
@@ -2187,13 +2194,26 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                       const mt2Real = Number(selectedTrimestre) === 2 ? mediaTrimestralCalculada : n2Al?.mediaTrimestral;
                       const mt3Real = Number(selectedTrimestre) === 3 ? mediaTrimestralCalculada : n3Al?.mediaTrimestral;
 
+                      const triEsperadosLinha: Array<1 | 2 | 3> =
+                        Number(selectedTrimestre) === 3 ? [1, 2, 3] :
+                        Number(selectedTrimestre) === 2 ? [1, 2] : [1];
+                      const turmaTemExameLinha = ehClasseFinal && Number(selectedTrimestre) === 3 && (
+                        Object.values(exameDigitados).some(v => v !== undefined && v !== '') ||
+                        notasConsolidadas.some(c =>
+                          correspondeDiscEval(c) &&
+                          alunosDaTurma.some(al => al.id === c.alunoId) &&
+                          typeof c.notaExame === 'number'
+                        )
+                      );
                       const calcMFLinha = calcularMediaFinal3Trimestre(
                         mt1Real,
                         mt2Real,
                         mt3Real,
                         temExame ? exameNum : undefined,
                         regraVigente,
-                        turmaAtiva.classe
+                        turmaAtiva.classe,
+                        undefined,
+                        { trimestresEsperados: triEsperadosLinha, exameEsperado: turmaTemExameLinha }
                       );
                       const mediaFinalCalculada = (String(selectedTrimestre) === '3' || temExame)
                         ? calcMFLinha.mediaFinal
@@ -3416,21 +3436,36 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                       const temInputsLive = resMAC.totalAvaliacoesUtilizadas > 0 || typeof nppVal === 'number' || typeof ptVal === 'number' || typeof notaCons?.mac === 'number';
                       const mediaTrim = temInputsLive ? calcTrim.mediaTrimestral : (notaCons?.mediaTrimestral ?? calcTrim.mediaTrimestral);
 
-                      // Média Final usando MT1, MT2, MT3 reais da disciplina
+                      // Média Final usando MT1, MT2, MT3 reais da disciplina (períodos/exame ausentes = 0)
                       const mt1Real = triAtivoStr === '1' ? mediaTrim : n1Cons?.mediaTrimestral;
                       const mt2Real = triAtivoStr === '2' ? mediaTrim : n2Cons?.mediaTrimestral;
                       const mt3Real = triAtivoStr === '3' ? mediaTrim : n3Cons?.mediaTrimestral;
+                      const triEsperadosPauta: Array<1 | 2 | 3> =
+                        Number(selectedTrimestre) === 3 ? [1, 2, 3] :
+                        Number(selectedTrimestre) === 2 ? [1, 2] : [1];
+                      const turmaTemExamePauta = ehClasseFinal && Number(selectedTrimestre) === 3 && notasConsolidadas.some(c =>
+                        correspondeDiscEval(c) &&
+                        alunosDaTurma.some(al => al.id === c.alunoId) &&
+                        typeof c.notaExame === 'number'
+                      );
+                      const turmaTemNotasDiscPauta = resMAC.totalAvaliacoesUtilizadas > 0 || notasConsolidadas.some(c =>
+                        correspondeDiscEval(c) &&
+                        alunosDaTurma.some(al => al.id === c.alunoId) &&
+                        normTriEval(c.trimestre) === triAtivoStr
+                      );
                       const calcMF = calcularMediaFinal3Trimestre(
                         mt1Real,
                         mt2Real,
                         mt3Real,
                         ehClasseFinal ? exameVal : undefined,
                         regraVigente,
-                        turmaAtiva.classe
+                        turmaAtiva.classe,
+                        undefined,
+                        { trimestresEsperados: triEsperadosPauta, exameEsperado: turmaTemExamePauta }
                       );
 
                       const valorNotaFinal = Number(selectedTrimestre) === 3 ? calcMF.mediaFinal : mediaTrim;
-                      const temNotasAl = resMAC.totalAvaliacoesUtilizadas > 0 || notaCons !== undefined || (n1Cons !== undefined) || (n2Cons !== undefined);
+                      const temNotasAl = turmaTemNotasDiscPauta || resMAC.totalAvaliacoesUtilizadas > 0 || notaCons !== undefined || (n1Cons !== undefined) || (n2Cons !== undefined);
                       const obsRes = obterObservacaoDisciplina(
                         temNotasAl ? valorNotaFinal : undefined,
                         turmaAtiva.classe,
@@ -3512,17 +3547,32 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                 const mTrim = (resMAC.totalAvaliacoesUtilizadas > 0 || typeof nAt?.npp === 'number' || typeof ptResumo === 'number' || typeof nAt?.mac === 'number')
                   ? calcT.mediaTrimestral
                   : (nAt?.mediaTrimestral ?? calcT.mediaTrimestral);
+                const triEsperadosRes: Array<1 | 2 | 3> =
+                  Number(selectedTrimestre) === 3 ? [1, 2, 3] :
+                  Number(selectedTrimestre) === 2 ? [1, 2] : [1];
+                const turmaTemExameRes = ehClasseFinal && Number(selectedTrimestre) === 3 && notasConsolidadas.some(c =>
+                  correspondeDiscEval(c) &&
+                  alunosDaTurma.some(al => al.id === c.alunoId) &&
+                  typeof c.notaExame === 'number'
+                );
+                const turmaTemNotasDiscRes = resMAC.totalAvaliacoesUtilizadas > 0 || notasConsolidadas.some(c =>
+                  correspondeDiscEval(c) &&
+                  alunosDaTurma.some(al => al.id === c.alunoId) &&
+                  normTriEval(c.trimestre) === triStrR
+                );
                 const calcMfRes = calcularMediaFinal3Trimestre(
                   triStrR === '1' ? mTrim : n1?.mediaTrimestral,
                   triStrR === '2' ? mTrim : n2?.mediaTrimestral,
                   triStrR === '3' ? mTrim : n3?.mediaTrimestral,
                   ehClasseFinal ? (nAt?.notaExame ?? n3?.notaExame) : undefined,
                   regraVigente,
-                  turmaAtiva.classe
+                  turmaAtiva.classe,
+                  undefined,
+                  { trimestresEsperados: triEsperadosRes, exameEsperado: turmaTemExameRes }
                 );
                 const mfC = calcMfRes;
                 const vFinal = Number(selectedTrimestre) === 3 ? mfC.mediaFinal : mTrim;
-                const temNotasResumo = resMAC.totalAvaliacoesUtilizadas > 0 || nAt !== undefined || n1 !== undefined || n2 !== undefined;
+                const temNotasResumo = turmaTemNotasDiscRes || resMAC.totalAvaliacoesUtilizadas > 0 || nAt !== undefined || n1 !== undefined || n2 !== undefined;
                 const obs = obterObservacaoDisciplina(
                   temNotasResumo ? vFinal : undefined,
                   turmaAtiva.classe,

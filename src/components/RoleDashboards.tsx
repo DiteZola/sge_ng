@@ -66,6 +66,11 @@ import { InsigniaAngola } from '../constants/insignia';
 import { StudentRankingSection } from './StudentRankingSection';
 import { SchoolTrimesterProgressionChart } from './SchoolTrimesterProgressionChart';
 import { obterInformacaoEscala } from '../services/macEngine';
+import {
+  calcularEvolucaoFinanceiraMensal,
+  calcularDividaRealPropinas,
+  normalizarMovimentosReceita
+} from '../utils/financialAnalytics';
 
 export interface DesempenhoDisciplinaDash {
   disciplinaId: string;
@@ -682,13 +687,38 @@ export const SubdiretorAdministrativoDashboard: React.FC<SharedRoleDashboardProp
     visibilidadeUsuario.irrestrito || !visibilidadeUsuario.modulosBloqueados.has(tabId);
   const podeVerPropinas = visibilidadeUsuario.dadosSensiveis.verSituacaoFinanceiraPropinasAlunos;
 
-  const totalReceitas = transacoes.reduce((acc, t) => acc + (t.valorTotalKz || t.valorKz || 0), 0);
+  const recibosEscola = useMemo(
+    () => recibos.filter(r => r.escolaId === escola.id && (!escola.anoLectivoActivo || !r.anoLectivo || r.anoLectivo === escola.anoLectivoActivo)),
+    [recibos, escola.id, escola.anoLectivoActivo]
+  );
+  const configFinanceira = useMemo(() => dbService.getConfiguracaoFinanceira(escola.id), [escola.id]);
+  const emolumentosCustom = useMemo(() => dbService.getEmolumentosPersonalizados(escola.id), [escola.id]);
+  const movimentosReceita = useMemo(() => normalizarMovimentosReceita(transacoes, recibosEscola), [transacoes, recibosEscola]);
+  const evolucaoFinanceiraMensal = useMemo(
+    () => calcularEvolucaoFinanceiraMensal({ transacoes, recibos: recibosEscola, despesas, anoLectivo: escola.anoLectivoActivo }),
+    [transacoes, recibosEscola, despesas, escola.anoLectivoActivo]
+  );
+
+  const totalReceitas = movimentosReceita.reduce((acc, t) => acc + t.valorKz, 0);
   const totalDespesas = despesas.reduce((acc, d) => acc + (d.valorKz || 0), 0);
   const saldoCaixa = totalReceitas - totalDespesas;
-  const alunosDevedores = podeVerPropinas ? alunos.filter(a => a.propinaStatus === 'Pendente') : [];
-  const taxaAdimplencia = podeVerPropinas
-    ? (alunos.length > 0 ? Math.round(((alunos.length - alunosDevedores.length) / alunos.length) * 100) : 100)
-    : 0;
+
+  const dividaReal = useMemo(
+    () =>
+      podeVerPropinas
+        ? calcularDividaRealPropinas({
+            alunos,
+            turmas,
+            transacoes,
+            recibos: recibosEscola,
+            configFinanceira,
+            emolumentosPersonalizados: emolumentosCustom
+          })
+        : { alunosDevedores: [], totalEmDividaKz: 0, taxaAdimplencia: 0, totalElegiveis: 0 },
+    [podeVerPropinas, alunos, turmas, transacoes, recibosEscola, configFinanceira, emolumentosCustom]
+  );
+  const alunosDevedores = dividaReal.alunosDevedores;
+  const taxaAdimplencia = dividaReal.taxaAdimplencia;
 
   const bensDanificados = patrimonio.filter(p =>
     ['Danificado', 'Em Reparação', 'Inoperante', 'Para Abate'].includes(p.estadoConservacao)
@@ -814,7 +844,7 @@ export const SubdiretorAdministrativoDashboard: React.FC<SharedRoleDashboardProp
           <div className="mt-2 text-xl font-black text-emerald-700 dark:text-emerald-400 font-mono tabular-nums">
             {totalReceitas.toLocaleString('pt-AO')} Kz
           </div>
-          <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{transacoes.length} transações confirmadas</div>
+          <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{movimentosReceita.length} lançamentos confirmados</div>
         </div>
 
         <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
@@ -860,7 +890,41 @@ export const SubdiretorAdministrativoDashboard: React.FC<SharedRoleDashboardProp
         </div>
       </div>
 
-      {/* PRIORIDADE 2: Últimos Movimentos & Despesas por Categoria */}
+      {/* PRIORIDADE 2: Evolução Financeira Mensal Real */}
+      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-2xs">
+        <div className="flex items-center justify-between mb-3">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center space-x-2">
+              <TrendingUp className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+              <span>Evolução Financeira Mensal (Receitas vs Despesas)</span>
+            </h3>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">Fluxo real registado no ano letivo {escola.anoLectivoActivo || ''}</p>
+          </div>
+          <button type="button" onClick={() => onNavigate('relatorios_financeiros')} className="text-xs font-bold text-blue-700 dark:text-blue-400 hover:underline cursor-pointer">
+            Relatório Completo →
+          </button>
+        </div>
+        {evolucaoFinanceiraMensal.length === 0 ? (
+          <div className="h-52 flex items-center justify-center bg-slate-50 dark:bg-slate-800/60 border border-dashed border-slate-200 dark:border-slate-700 rounded-lg text-xs text-slate-500 dark:text-slate-400">
+            Sem receitas ou despesas registadas neste ano letivo.
+          </div>
+        ) : (
+          <div className="h-56 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={evolucaoFinanceiraMensal}>
+                <XAxis dataKey="mes" stroke="#94a3b8" fontSize={11} />
+                <YAxis stroke="#94a3b8" fontSize={10} tickFormatter={v => `${Math.round(v / 1000)}k`} />
+                <Tooltip formatter={(v: any) => [`${Number(v).toLocaleString('pt-AO')} Kz`, '']} contentStyle={{ backgroundColor: '#0f172a', color: '#fff', borderRadius: '8px', fontSize: '11px', border: '1px solid #334155' }} />
+                <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '6px' }} />
+                <Bar dataKey="Receitas" fill="#2563eb" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="Despesas" fill="#e11d48" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+      </div>
+
+      {/* PRIORIDADE 3: Últimos Movimentos & Despesas por Categoria */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-2xs">
           <div className="flex items-center justify-between mb-3">
@@ -872,7 +936,7 @@ export const SubdiretorAdministrativoDashboard: React.FC<SharedRoleDashboardProp
               Abrir Caixa →
             </button>
           </div>
-          {transacoes.length === 0 && recibos.length === 0 ? (
+          {transacoes.filter(t => t.status !== 'Anulado').length === 0 && recibos.length === 0 ? (
             <div className="p-6 bg-slate-50 dark:bg-slate-800/60 border border-dashed border-slate-200 dark:border-slate-700 rounded-lg text-center text-xs text-slate-500 dark:text-slate-400">
               Nenhum pagamento registado até ao momento.
             </div>
@@ -887,7 +951,7 @@ export const SubdiretorAdministrativoDashboard: React.FC<SharedRoleDashboardProp
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {(transacoes.length > 0 ? transacoes.slice(0, 5) : recibos.slice(0, 5)).map((item: any) => (
+                  {(transacoes.filter(t => t.status !== 'Anulado').length > 0 ? transacoes.filter(t => t.status !== 'Anulado').slice(0, 5) : recibos.slice(0, 5)).map((item: any) => (
                     <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                       <td className="py-2 px-3">
                         <div className="font-bold text-slate-900 dark:text-slate-100 truncate max-w-[180px]">{item.alunoNome}</div>
@@ -1921,6 +1985,7 @@ export const TesoureiroDashboard: React.FC<SharedRoleDashboardProps> = ({
   escola,
   currentUser,
   alunos,
+  turmas,
   mensagens,
   recibos,
   configSistema,
@@ -1936,11 +2001,37 @@ export const TesoureiroDashboard: React.FC<SharedRoleDashboardProps> = ({
 
   const transacoes = useMemo(() => dbService.getTransacoesFinanceiras(escola.id, escola.anoLectivoActivo), [escola.id, escola.anoLectivoActivo]);
   const despesas = useMemo(() => dbService.getDespesasEscolares(escola.id, escola.anoLectivoActivo), [escola.id, escola.anoLectivoActivo]);
+  const recibosEscola = useMemo(
+    () => recibos.filter(r => r.escolaId === escola.id && (!escola.anoLectivoActivo || !r.anoLectivo || r.anoLectivo === escola.anoLectivoActivo)),
+    [recibos, escola.id, escola.anoLectivoActivo]
+  );
+  const configFin = useMemo(() => dbService.getConfiguracaoFinanceira(escola.id), [escola.id]);
+  const emolCustom = useMemo(() => dbService.getEmolumentosPersonalizados(escola.id), [escola.id]);
 
-  const totalReceitas = transacoes.reduce((acc, t) => acc + (t.valorTotalKz || t.valorKz || 0), 0);
+  const movimentosReceita = useMemo(() => normalizarMovimentosReceita(transacoes, recibosEscola), [transacoes, recibosEscola]);
+  const evolucaoFinanceira = useMemo(
+    () => calcularEvolucaoFinanceiraMensal({ transacoes, recibos: recibosEscola, despesas, anoLectivo: escola.anoLectivoActivo }),
+    [transacoes, recibosEscola, despesas, escola.anoLectivoActivo]
+  );
+  const totalReceitas = movimentosReceita.reduce((acc, t) => acc + t.valorKz, 0);
   const totalDespesas = despesas.reduce((acc, d) => acc + (d.valorKz || 0), 0);
   const saldo = totalReceitas - totalDespesas;
-  const devedores = podeVerPropinas ? alunos.filter(a => a.propinaStatus === 'Pendente') : [];
+
+  const dividaReal = useMemo(
+    () =>
+      podeVerPropinas
+        ? calcularDividaRealPropinas({
+            alunos,
+            turmas,
+            transacoes,
+            recibos: recibosEscola,
+            configFinanceira: configFin,
+            emolumentosPersonalizados: emolCustom
+          })
+        : { alunosDevedores: [], totalEmDividaKz: 0, taxaAdimplencia: 0, totalElegiveis: 0 },
+    [podeVerPropinas, alunos, turmas, transacoes, recibosEscola, configFin, emolCustom]
+  );
+  const devedores = dividaReal.alunosDevedores;
 
   return (
     <div className="space-y-6">
@@ -2001,7 +2092,7 @@ export const TesoureiroDashboard: React.FC<SharedRoleDashboardProps> = ({
         <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
           <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Total Arrecadado</span>
           <div className="text-xl font-black text-emerald-700 dark:text-emerald-400 mt-1 font-mono tabular-nums">{totalReceitas.toLocaleString('pt-AO')} Kz</div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{transacoes.length} cobranças</div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{movimentosReceita.length} cobranças confirmadas</div>
         </div>
         <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
           <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Despesas Registadas</span>
@@ -2018,7 +2109,9 @@ export const TesoureiroDashboard: React.FC<SharedRoleDashboardProps> = ({
           {podeVerPropinas ? (
             <>
               <div className="text-2xl font-black text-amber-700 dark:text-amber-400 mt-1 tabular-nums">{devedores.length}</div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Estudantes por regularizar</div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
+                {dividaReal.totalEmDividaKz > 0 ? `${dividaReal.totalEmDividaKz.toLocaleString('pt-AO')} Kz em aberto` : 'Estudantes por regularizar'}
+              </div>
             </>
           ) : (
             <div className="text-xs font-bold text-slate-500 dark:text-slate-400 mt-2">
@@ -2026,6 +2119,36 @@ export const TesoureiroDashboard: React.FC<SharedRoleDashboardProps> = ({
             </div>
           )}
         </div>
+      </div>
+
+      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-2xs">
+        <div className="flex items-center justify-between mb-3">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">Evolução Financeira Mensal (Real)</h3>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">Receitas confirmadas vs despesas no ano letivo {escola.anoLectivoActivo || ''}</p>
+          </div>
+          <button type="button" onClick={() => onNavigate('relatorios_financeiros')} className="text-xs font-bold text-blue-700 dark:text-blue-400 hover:underline cursor-pointer">
+            Relatório →
+          </button>
+        </div>
+        {evolucaoFinanceira.length === 0 ? (
+          <div className="h-48 flex items-center justify-center bg-slate-50 dark:bg-slate-800/60 border border-dashed border-slate-200 dark:border-slate-700 rounded-lg text-xs text-slate-500 dark:text-slate-400">
+            Sem movimentos financeiros registados neste ano letivo.
+          </div>
+        ) : (
+          <div className="h-52 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={evolucaoFinanceira}>
+                <XAxis dataKey="mes" stroke="#94a3b8" fontSize={11} />
+                <YAxis stroke="#94a3b8" fontSize={10} tickFormatter={v => `${Math.round(v / 1000)}k`} />
+                <Tooltip formatter={(v: any) => [`${Number(v).toLocaleString('pt-AO')} Kz`, '']} contentStyle={{ backgroundColor: '#0f172a', color: '#fff', borderRadius: '8px', fontSize: '11px', border: '1px solid #334155' }} />
+                <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '6px' }} />
+                <Bar dataKey="Receitas" fill="#10b981" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="Despesas" fill="#e11d48" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -2036,13 +2159,13 @@ export const TesoureiroDashboard: React.FC<SharedRoleDashboardProps> = ({
               Ver Caixa →
             </button>
           </div>
-          {transacoes.length === 0 && recibos.length === 0 ? (
+          {transacoes.filter(t => t.status !== 'Anulado').length === 0 && recibos.length === 0 ? (
             <div className="p-6 bg-slate-50 dark:bg-slate-800/60 border border-dashed border-slate-200 dark:border-slate-700 rounded-lg text-center text-xs text-slate-500 dark:text-slate-400">
               Sem recibos emitidos neste ano letivo.
             </div>
           ) : (
             <div className="space-y-2 text-xs">
-              {(transacoes.length > 0 ? transacoes.slice(0, 6) : recibos.slice(0, 6)).map((item: any) => (
+              {(transacoes.filter(t => t.status !== 'Anulado').length > 0 ? transacoes.filter(t => t.status !== 'Anulado').slice(0, 6) : recibos.slice(0, 6)).map((item: any) => (
                 <div key={item.id} className="p-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-lg flex items-center justify-between">
                   <div className="min-w-0">
                     <div className="font-bold text-slate-900 dark:text-slate-100 truncate">{item.alunoNome}</div>

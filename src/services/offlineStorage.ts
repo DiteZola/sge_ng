@@ -40,6 +40,8 @@ export interface PendingSyncItem {
   dados?: any;
   extraColecoes?: string[];
   autorRole?: string;
+  tentativas?: number;
+  ultimoErro?: string;
 }
 
 export interface StoredMediaEntry {
@@ -188,12 +190,12 @@ class OfflineStorageEngine {
                 this.syncLocalStorageToIndexedDB();
               };
               if (typeof window !== 'undefined' && typeof (window as any).requestIdleCallback === 'function') {
-                (window as any).requestIdleCallback(agendarEspelhamento, { timeout: 3000 });
+                (window as any).requestIdleCallback(agendarEspelhamento, { timeout: 4500 });
               } else {
-                setTimeout(agendarEspelhamento, 2200);
+                setTimeout(agendarEspelhamento, 3500);
               }
             });
-          }, 30);
+          }, 80);
           resolve(true);
         };
 
@@ -339,13 +341,15 @@ class OfflineStorageEngine {
       const now = new Date().toISOString();
       for (const k of keys) {
         const val = localStorage.getItem(k);
-        if (!val) continue;
+        if (val === null) continue;
+        if (!val && k !== 'sge_pending_sync_queue') continue;
         const idbRec = idbMap.get(k);
         if (idbRec?.value === val) continue; // já idêntico no IndexedDB — evitar escrita desnecessária
         const tIdb = idbRec?.updatedAt ? Date.parse(idbRec.updatedAt) || 0 : 0;
         const tLs = lsTsMap[k] ? Date.parse(lsTsMap[k]) || 0 : 0;
         // Só sobrescreve o IndexedDB se não houver versão mais recente já guardada no IndexedDB
         if (tIdb > tLs + 500 && k !== 'sge_pending_sync_queue') continue;
+        if (k === 'sge_pending_sync_queue' && tIdb > tLs + 500 && val === '[]') continue;
         pendentesParaGravar.push({ key: k, value: val, updatedAt: lsTsMap[k] || now });
       }
       if (pendentesParaGravar.length === 0) return;
@@ -690,6 +694,34 @@ class OfflineStorageEngine {
     } catch {}
   }
 
+  private mediaHydrated = false;
+
+  private async hidratarTodasMidiasEmSegundoPlano(): Promise<void> {
+    if (this.mediaHydrated || !this.db) return;
+    this.mediaHydrated = true;
+    try {
+      const medias = await this.lerTodosDoIndexedDB<StoredMediaEntry>(STORE_MEDIA);
+      if (!medias || medias.length === 0) return;
+      const blobsPendentes: StoredMediaEntry[] = [];
+      let carregouBase64 = false;
+      for (const m of medias) {
+        if (m.base64 && m.entityType && m.entityId) {
+          if (!this.mediaCache.has(`${m.entityType}:${m.entityId}`)) {
+            this.mediaCache.set(`${m.entityType}:${m.entityId}`, m.base64);
+            carregouBase64 = true;
+          }
+        } else if (m.blob && m.entityType && m.entityId) {
+          blobsPendentes.push(m);
+        }
+      }
+      if (blobsPendentes.length > 0) {
+        await this.hidratarBlobsMediaEmSegundoPlano(blobsPendentes);
+      } else if (carregouBase64 && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('sge_dados_atualizados_remoto'));
+      }
+    } catch {}
+  }
+
   private async hidratarBlobsMediaEmSegundoPlano(blobsPendentes: StoredMediaEntry[]): Promise<void> {
     if (!blobsPendentes || blobsPendentes.length === 0) return;
     let mudouMidia = false;
@@ -742,28 +774,19 @@ class OfflineStorageEngine {
 
         let mudouAlgumDado = false;
 
-        // Ler lojas em paralelo numa única fase rápida (evita loops síncronos de FileReader antes dos dados principais)
-        const [allIdbEntities, funcsIdb, medias] = await Promise.all([
+        // Fase 1 rápida: ler apenas entidades textuais e funcionários sem bloquear em blobs de fotografia
+        const [allIdbEntities, funcsIdb] = await Promise.all([
           typeof localStorage !== 'undefined'
             ? this.lerTodosDoIndexedDB<{ key: string; value: string; updatedAt?: string }>(STORE_ENTITIES)
             : Promise.resolve([]),
-          this.lerTodosDoIndexedDB<any>(STORE_FUNCIONARIOS),
-          this.lerTodosDoIndexedDB<StoredMediaEntry>(STORE_MEDIA)
+          this.lerTodosDoIndexedDB<any>(STORE_FUNCIONARIOS)
         ]);
-
-        const blobsPendentes: StoredMediaEntry[] = [];
-        for (const m of medias) {
-          if (m.base64 && m.entityType && m.entityId) {
-            this.mediaCache.set(`${m.entityType}:${m.entityId}`, m.base64);
-          } else if (m.blob && m.entityType && m.entityId) {
-            blobsPendentes.push(m);
-          }
-        }
 
         // Restaurar TODAS as chaves sge_* espelhadas no IndexedDB caso o localStorage esteja vazio, desatualizado ou tenha excedido a quota
         if (typeof localStorage !== 'undefined') {
           const lsTimestamps = this.obterTimestampsLocalStorage();
           let pendRecValue: string | null = null;
+          let pendRecUpdatedAt = 0;
           for (const rec of allIdbEntities) {
             try {
               if (!rec || !rec.key || !rec.key.startsWith('sge_') || rec.key === 'sge_ls_timestamps') {
@@ -771,6 +794,7 @@ class OfflineStorageEngine {
               }
               if (rec.key === 'sge_pending_sync_queue') {
                 pendRecValue = rec.value;
+                pendRecUpdatedAt = rec.updatedAt ? Date.parse(rec.updatedAt) || 0 : 0;
                 continue;
               }
               const curVal = localStorage.getItem(rec.key);
@@ -808,18 +832,23 @@ class OfflineStorageEngine {
             } catch {}
           }
 
-          // Restaurar e mesclar fila de pendências já lida no batch acima (zero consulta extra ao IDB)
+          // Restaurar e mesclar fila de pendências respeitando timestamps para nunca ressuscitar fila já limpa
           try {
-            if (pendRecValue) {
+            const lsRaw = localStorage.getItem('sge_pending_sync_queue');
+            const tLsPend = lsTimestamps['sge_pending_sync_queue'] ? Date.parse(lsTimestamps['sge_pending_sync_queue']) || 0 : 0;
+            const lsLimpaMaisRecente = lsRaw === '[]' && tLsPend >= pendRecUpdatedAt;
+            if (pendRecValue && !lsLimpaMaisRecente) {
               const idbQueue = JSON.parse(pendRecValue);
-              if (Array.isArray(idbQueue) && idbQueue.length > 0) {
-                const lsRaw = localStorage.getItem('sge_pending_sync_queue');
-                const lsQueue: PendingSyncItem[] = lsRaw ? JSON.parse(lsRaw) : [];
+              const lsQueue: PendingSyncItem[] = lsRaw && lsRaw !== 'undefined' && lsRaw !== 'null' ? JSON.parse(lsRaw) : [];
+              const idbTemItens = Array.isArray(idbQueue) && idbQueue.length > 0 && pendRecUpdatedAt >= tLsPend;
+              if (idbTemItens || (Array.isArray(lsQueue) && lsQueue.length > 0)) {
                 const merged = new Map<string, PendingSyncItem>();
-                for (const p of idbQueue) {
-                  if (p && p.entidade) {
-                    const key = `${p.entidade.toLowerCase()}::${p.docId || p.dados?.id || p.id}`;
-                    merged.set(key, p);
+                if (Array.isArray(idbQueue) && (pendRecUpdatedAt >= tLsPend || lsRaw === null)) {
+                  for (const p of idbQueue) {
+                    if (p && p.entidade) {
+                      const key = `${p.entidade.toLowerCase()}::${p.docId || p.dados?.id || p.id}`;
+                      merged.set(key, p);
+                    }
                   }
                 }
                 if (Array.isArray(lsQueue)) {
@@ -940,11 +969,14 @@ class OfflineStorageEngine {
           window.dispatchEvent(new CustomEvent('sge_dados_atualizados_remoto'));
         }
 
-        // Converter Blobs de fotos sem base64 apenas em segundo plano/tempo ocioso
-        if (blobsPendentes.length > 0) {
-          setTimeout(() => {
-            this.hidratarBlobsMediaEmSegundoPlano(blobsPendentes).catch(() => {});
-          }, 300);
+        // Fase 2 diferida: carregar fotografias (STORE_MEDIA) em tempo ocioso sem travar a abertura inicial
+        const agendarMidias = () => {
+          this.hidratarTodasMidiasEmSegundoPlano().catch(() => {});
+        };
+        if (typeof window !== 'undefined' && typeof (window as any).requestIdleCallback === 'function') {
+          (window as any).requestIdleCallback(agendarMidias, { timeout: 2200 });
+        } else {
+          setTimeout(agendarMidias, 1200);
         }
 
         return mudouAlgumDado;
@@ -1388,15 +1420,13 @@ class OfflineStorageEngine {
 
   private persistirPendencias(list: PendingSyncItem[], lastAddedItem?: PendingSyncItem): void {
     this.pendingQueueMemory = list;
+    const nowIso = new Date().toISOString();
     const serialized = JSON.stringify(list);
+    this.marcarTimestampLocalStorage('sge_pending_sync_queue', nowIso);
     this.gravarChaveNoIndexedDB('sge_pending_sync_queue', serialized);
     try {
       if (typeof localStorage !== 'undefined') {
-        if (list.length === 0) {
-          localStorage.removeItem('sge_pending_sync_queue');
-        } else {
-          localStorage.setItem('sge_pending_sync_queue', serialized);
-        }
+        localStorage.setItem('sge_pending_sync_queue', serialized);
       }
     } catch {
       // Fallback caso QuotaExceededError no localStorage: compactar agressivamente todos os itens
@@ -1575,6 +1605,63 @@ class OfflineStorageEngine {
       const filtrada = atual.filter(p => !(p.entidade.toLowerCase() === entidadeNorm && (p.docId || p.dados?.id) === docId));
       if (filtrada.length !== atual.length) {
         this.persistirPendencias(filtrada);
+      }
+    } catch {}
+  }
+
+  public removerPendenciasEmLote(
+    idsParaRemover: string[],
+    docKeysParaRemover?: Array<{ entidade: string; docId: string; timestampLimite?: string }>
+  ): void {
+    try {
+      const idSet = new Set((idsParaRemover || []).filter(Boolean));
+      const docKeyMap = new Map<string, string | undefined>();
+      for (const dk of docKeysParaRemover || []) {
+        if (dk?.entidade && dk?.docId) {
+          docKeyMap.set(`${dk.entidade.toLowerCase()}::${dk.docId}`, dk.timestampLimite);
+        }
+      }
+      if (idSet.size === 0 && docKeyMap.size === 0) return;
+
+      const atual = this.obterPendencias();
+      const filtrada = atual.filter((p) => {
+        if (idSet.has(p.id)) return false;
+        const ent = (p.entidade || '').toLowerCase();
+        const dId = p.docId || p.dados?.id;
+        if (ent && dId) {
+          const composite = `${ent}::${dId}`;
+          if (docKeyMap.has(composite)) {
+            const limite = docKeyMap.get(composite);
+            // Só remove se não foi substituído por uma mutação ainda mais recente
+            if (!limite || !p.timestamp || p.timestamp <= limite) {
+              return false;
+            }
+          }
+        }
+        return true;
+      });
+      if (filtrada.length !== atual.length) {
+        this.persistirPendencias(filtrada);
+      }
+    } catch {}
+  }
+
+  public atualizarTentativasPendencias(
+    updates: Array<{ id: string; tentativas: number; ultimoErro?: string }>
+  ): void {
+    if (!updates || updates.length === 0) return;
+    try {
+      const updMap = new Map(updates.map(u => [u.id, u]));
+      const atual = this.obterPendencias();
+      let changed = false;
+      const proxima = atual.map((p) => {
+        const u = updMap.get(p.id);
+        if (!u) return p;
+        changed = true;
+        return { ...p, tentativas: u.tentativas, ultimoErro: u.ultimoErro };
+      });
+      if (changed) {
+        this.persistirPendencias(proxima);
       }
     } catch {}
   }

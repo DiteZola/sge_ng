@@ -3,49 +3,409 @@
  * Conforme Normas Oficiais do Ministério da Educação da República de Angola (MED)
  */
 
-import { 
-  Aluno, 
-  Turma, 
-  Disciplina, 
-  NotaTrimestralConsolidada, 
-  ComissaoJuri, 
-  CriterioJuri, 
-  CondicaoCriterio, 
-  MembroComissaoJuri, 
+import {
+  Aluno,
+  Turma,
+  Disciplina,
+  NotaTrimestralConsolidada,
+  ComissaoJuri,
+  CriterioJuri,
+  CondicaoCriterio,
+  MembroComissaoJuri,
   AtribuicaoDocente,
   Escola,
-  AtaJuri
+  AtaJuri,
+  PresencaAlunoItem,
+  RegraCalculoMAC,
+  PeriodoLetivoConfig,
+  RegimePeriodosLetivos
 } from '../types';
-import { obterInformacaoEscala } from './macEngine';
+import {
+  obterInformacaoEscala,
+  normalizarNomeDisc,
+  obterDisciplinasDaClasseComCurso,
+  extrairNumeroPeriodo,
+  resolverTrimestresEsperadosScope,
+  calcularValorDisciplinaPeriodo
+} from './macEngine';
+
+export interface AnaliseDisciplinaAlunoJuri {
+  disciplinaId: string;
+  disciplinaNome: string;
+  mac: number | null;
+  npp: number | null;
+  npt: number | null;
+  mt1: number | null;
+  mt2: number | null;
+  mt3: number | null;
+  exame: number | null;
+  notaBase: number | null;
+  notaEfetiva: number;
+  alteradaPeloJuri: boolean;
+  emFalta: boolean;
+  positiva: boolean;
+  notaMinimaAprovacao: number;
+}
+
+export interface AnaliseJuriOpcoes {
+  presencasAlunos?: PresencaAlunoItem[];
+  regrasMAC?: RegraCalculoMAC[];
+  nppAtivo?: boolean;
+  periodosConfig?: PeriodoLetivoConfig[];
+  regimePeriodos?: RegimePeriodosLetivos;
+  comissao?: ComissaoJuri;
+}
+
+export interface DadosCalculadosJuri {
+  mediaGeral: number;
+  percentagemAproveitamento: number;
+  disciplinasPositivas: number;
+  disciplinasNegativas: number;
+  disciplinasEmFalta: number;
+  notaMinima: number;
+  totalDisciplinas: number;
+  temNotasLancadas: boolean;
+  frequenciaPercentual: number;
+  totalChamadas: number;
+  faltasJustificadas: number;
+  faltasInjustificadas: number;
+}
 
 export interface ResultadoAvaliacaoCriterio {
   cumpre: boolean;
   explicacao: string[];
   condicoesNaoCumpridas: string[];
-  dados: {
-    mediaGeral: number;
-    percentagemAproveitamento: number;
-    disciplinasPositivas: number;
-    disciplinasNegativas: number;
-    notaMinima: number;
-    totalDisciplinas: number;
-    frequenciaPercentual: number;
-  };
+  dados: DadosCalculadosJuri;
 }
 
 export interface AnaliseAlunoJuri {
   aluno: Aluno;
   turma?: Turma;
+  disciplinasDetalhadas: AnaliseDisciplinaAlunoJuri[];
   criteriosCumpridos: { criterio: CriterioJuri; explicacao: string[] }[];
   criteriosNaoCumpridos: { criterio: CriterioJuri; condicoesNaoCumpridas: string[] }[];
-  dadosCalculados: ResultadoAvaliacaoCriterio['dados'];
-  dados: ResultadoAvaliacaoCriterio['dados'];
+  dadosCalculados: DadosCalculadosJuri;
+  dados: DadosCalculadosJuri;
+  situacaoPrevia: 'Aprovado Directo' | 'Recurso / Deliberação' | 'Retenção Sugerida' | 'Sem Notas';
+  sugestaoAutomatica: 'Aprovar' | 'Recurso' | 'Nao_Aprovar';
   temConflitoInteresse: boolean;
   professoresConflito: string[];
   pendencias: string[];
 }
 
+export interface ResumoTurmaJuri {
+  turmaId: string;
+  turmaNome: string;
+  classe: string;
+  curso: string;
+  totalAlunos: number;
+  aprovadosDirectos: number;
+  emDeliberacaoOuRecurso: number;
+  naoAprovados: number;
+  deliberados: number;
+  pendentes: number;
+  conflitos: number;
+  mediaTurma: number;
+  frequenciaMedia: number;
+  alunos: AnaliseAlunoJuri[];
+}
+
+export interface ResumoDisciplinaJuri {
+  disciplinaId: string;
+  disciplinaNome: string;
+  totalAlunos: number;
+  positivas: number;
+  negativas: number;
+  emFaltaZero: number;
+  alteradasJuri: number;
+  mediaDisciplina: number;
+  taxaAprovacao: number;
+  taxaInsucesso: number;
+  alunosAbaixoCorte: Array<{
+    analise: AnaliseAlunoJuri;
+    detalhe: AnaliseDisciplinaAlunoJuri;
+  }>;
+}
+
+function normalizarClasseJuri(cls?: string): string {
+  const s = String(cls || '').trim().toLowerCase();
+  if (!s) return '';
+  if (s.includes('inicia')) return 'iniciação';
+  const m = s.match(/(\d{1,2})/);
+  return m ? `${m[1]}ª` : s;
+}
+
+function resolverFiltroPeriodoJuri(periodo?: string): '1' | '2' | '3' | 'anual' {
+  const s = String(periodo || '').trim().toLowerCase();
+  if (!s) return 'anual';
+  if (s.includes('anual') || s.includes('final') || s.includes('exame') || s.startsWith('3') || s.startsWith('iii')) {
+    return 'anual';
+  }
+  if (s.startsWith('1') || s.startsWith('iº') || s.startsWith('i ')) return '1';
+  if (s.startsWith('2') || s.startsWith('ii')) return '2';
+  return 'anual';
+}
+
 export class JuryEngine {
+  /**
+   * Calcula todas as notas disciplinares, média exata (ausentes = 0) e frequência real de um estudante
+   */
+  static calcularPerfilAcademicoAluno(
+    aluno: Aluno,
+    turma: Turma | undefined,
+    disciplinas: Disciplina[],
+    todasNotas: NotaTrimestralConsolidada[],
+    opcoes?: AnaliseJuriOpcoes,
+    trimestresEsperadosTurma?: Array<1 | 2 | 3>,
+    turmaTemNotas?: boolean,
+    exameEsperadoTurma?: boolean
+  ): {
+    dados: DadosCalculadosJuri;
+    disciplinasDetalhadas: AnaliseDisciplinaAlunoJuri[];
+  } {
+    const comissao = opcoes?.comissao;
+    const anoAlvo = comissao?.anoLectivo || turma?.anoLectivo || aluno.anoLectivo;
+    const classeAlvo = turma?.classe || comissao?.classe || aluno.classeId || '';
+    const escala = obterInformacaoEscala(classeAlvo, turma?.nivelEnsino);
+    const nppAtivo = opcoes?.nppAtivo ?? true;
+    const regimePeriodos = opcoes?.regimePeriodos ?? 'Trimestral';
+    const periodosConfig = opcoes?.periodosConfig ?? [];
+    const periodoFiltro = resolverFiltroPeriodoJuri(comissao?.periodo);
+
+    const regras = opcoes?.regrasMAC || [];
+    const regra =
+      regras.find(
+        (r) =>
+          (!comissao?.escolaId || r.escolaId === comissao.escolaId) &&
+          normalizarClasseJuri(r.classe) === normalizarClasseJuri(classeAlvo)
+      ) || regras[0];
+
+    const notaCorteAprovacao = regra?.notaMinimaAprovacao ?? escala.notaAprovacao;
+
+    // Notas consolidadas do aluno estritamente no ano letivo e escola da comissão
+    const notasAluno = todasNotas.filter((n) => {
+      if (n.alunoId !== aluno.id) return false;
+      if (comissao?.escolaId && comissao.escolaId !== 'todas' && n.escolaId && n.escolaId !== comissao.escolaId) {
+        return false;
+      }
+      if (anoAlvo && n.anoLectivo && n.anoLectivo !== anoAlvo) {
+        return false;
+      }
+      if (periodoFiltro !== 'anual') {
+        const p = extrairNumeroPeriodo(n.trimestre);
+        return String(p ?? n.trimestre) === periodoFiltro;
+      }
+      return true;
+    });
+
+    // Disciplinas curriculares da classe/curso + quaisquer disciplinas com notas ou alterações do Júri
+    const discsCurriculares = obterDisciplinasDaClasseComCurso(
+      disciplinas,
+      classeAlvo,
+      turma ? [turma] : []
+    );
+    const discMap = new Map<string, { id: string; nome: string; norm: string }>();
+    for (const d of discsCurriculares) {
+      const norm = normalizarNomeDisc(d.nome);
+      const key = d.id || norm;
+      if (key && !discMap.has(key)) {
+        discMap.set(key, { id: d.id, nome: d.nome, norm });
+      }
+    }
+
+    const delibAluno = comissao?.deliberacoes?.[aluno.id];
+    for (const n of notasAluno) {
+      const normN = normalizarNomeDisc(n.disciplinaNome);
+      const existente = Array.from(discMap.values()).find(
+        (v) => (n.disciplinaId && v.id === n.disciplinaId) || (normN && v.norm === normN)
+      );
+      if (!existente) {
+        const dCatalogo = disciplinas.find(
+          (d) => d.id === n.disciplinaId || (normN && normalizarNomeDisc(d.nome) === normN)
+        );
+        const id = dCatalogo?.id || n.disciplinaId || normN;
+        const nome = dCatalogo?.nome || n.disciplinaNome || 'Disciplina';
+        if (id) {
+          discMap.set(id, { id, nome, norm: normalizarNomeDisc(nome) });
+        }
+      }
+    }
+
+    for (const alt of delibAluno?.notasAlteradas || []) {
+      const normA = normalizarNomeDisc(alt.disciplinaNome);
+      const existente = Array.from(discMap.values()).find(
+        (v) => (alt.disciplinaId && v.id === alt.disciplinaId) || (normA && v.norm === normA)
+      );
+      if (!existente && (alt.disciplinaId || alt.disciplinaNome)) {
+        const id = alt.disciplinaId || normA;
+        discMap.set(id, { id, nome: alt.disciplinaNome || 'Disciplina', norm: normA });
+      }
+    }
+
+    const trimestresEsperados =
+      trimestresEsperadosTurma && trimestresEsperadosTurma.length > 0
+        ? trimestresEsperadosTurma
+        : resolverTrimestresEsperadosScope(notasAluno, periodosConfig, regimePeriodos, periodoFiltro);
+
+    const exameEsperado =
+      exameEsperadoTurma ??
+      (periodoFiltro === 'anual' && notasAluno.some((n) => typeof n.notaExame === 'number' && !isNaN(n.notaExame)));
+
+    const alunoTemAlgumaNota = notasAluno.length > 0 || (delibAluno?.notasAlteradas?.length ?? 0) > 0;
+    const temNotasNoContexto = Boolean(turmaTemNotas || alunoTemAlgumaNota);
+
+    const disciplinasDetalhadas: AnaliseDisciplinaAlunoJuri[] = [];
+
+    discMap.forEach((dInfo) => {
+      const recsDisc = notasAluno.filter(
+        (n) =>
+          (dInfo.id && n.disciplinaId === dInfo.id) ||
+          (dInfo.norm && normalizarNomeDisc(n.disciplinaNome) === dInfo.norm)
+      );
+
+      const getRecTri = (t: 1 | 2 | 3) => recsDisc.find((r) => extrairNumeroPeriodo(r.trimestre) === t);
+      const r1 = getRecTri(1);
+      const r2 = getRecTri(2);
+      const r3 = getRecTri(3);
+      const recMaisRecente = r3 || r2 || r1 || recsDisc[recsDisc.length - 1];
+
+      const extrairMT = (r?: NotaTrimestralConsolidada): number | null => {
+        if (!r) return null;
+        if (typeof r.mediaTrimestral === 'number' && !isNaN(r.mediaTrimestral)) return r.mediaTrimestral;
+        if (typeof r.notaFinal === 'number' && !isNaN(r.notaFinal)) return r.notaFinal;
+        return null;
+      };
+
+      const notaBase =
+        recsDisc.length > 0
+          ? calcularValorDisciplinaPeriodo(
+              recsDisc,
+              periodoFiltro,
+              classeAlvo,
+              regra,
+              nppAtivo,
+              regimePeriodos,
+              periodosConfig,
+              trimestresEsperados,
+              exameEsperado
+            )
+          : null;
+
+      const altJuri = delibAluno?.notasAlteradas?.find(
+        (na) =>
+          na.disciplinaId === dInfo.id ||
+          (na.disciplinaNome && normalizarNomeDisc(na.disciplinaNome) === dInfo.norm)
+      );
+
+      const alteradaPeloJuri = Boolean(altJuri && typeof altJuri.novaNota === 'number' && !isNaN(altJuri.novaNota));
+      const emFalta = notaBase === null && !alteradaPeloJuri;
+      const notaEfetiva = alteradaPeloJuri
+        ? Math.min(escala.escalaMaxima, Math.max(0, Number(altJuri!.novaNota)))
+        : notaBase !== null && !isNaN(notaBase)
+          ? Math.min(escala.escalaMaxima, Math.max(0, notaBase))
+          : 0;
+
+      const ptVal = recMaisRecente
+        ? typeof recMaisRecente.npt === 'number'
+          ? recMaisRecente.npt
+          : typeof recMaisRecente.provaTrimestral === 'number'
+            ? recMaisRecente.provaTrimestral
+            : null
+        : null;
+
+      disciplinasDetalhadas.push({
+        disciplinaId: dInfo.id,
+        disciplinaNome: dInfo.nome,
+        mac: typeof recMaisRecente?.mac === 'number' ? recMaisRecente.mac : null,
+        npp: nppAtivo && typeof recMaisRecente?.npp === 'number' ? recMaisRecente.npp : null,
+        npt: ptVal,
+        mt1: extrairMT(r1),
+        mt2: extrairMT(r2),
+        mt3: extrairMT(r3),
+        exame: typeof r3?.notaExame === 'number' ? r3.notaExame : typeof recMaisRecente?.notaExame === 'number' ? recMaisRecente.notaExame : null,
+        notaBase,
+        notaEfetiva,
+        alteradaPeloJuri,
+        emFalta,
+        positiva: temNotasNoContexto ? notaEfetiva >= notaCorteAprovacao : false,
+        notaMinimaAprovacao: notaCorteAprovacao
+      });
+    });
+
+    const totalDisciplinas = disciplinasDetalhadas.length;
+    let somaNotas = 0;
+    let positivas = 0;
+    let negativas = 0;
+    let emFaltaCount = 0;
+    let minNota = totalDisciplinas > 0 && temNotasNoContexto ? escala.escalaMaxima : 0;
+
+    if (temNotasNoContexto && totalDisciplinas > 0) {
+      disciplinasDetalhadas.forEach((d) => {
+        somaNotas += d.notaEfetiva;
+        if (d.emFalta) emFaltaCount++;
+        if (d.notaEfetiva >= notaCorteAprovacao) {
+          positivas++;
+        } else {
+          negativas++;
+        }
+        if (d.notaEfetiva < minNota) {
+          minNota = d.notaEfetiva;
+        }
+      });
+    } else {
+      minNota = 0;
+    }
+
+    const mediaGeral =
+      temNotasNoContexto && totalDisciplinas > 0
+        ? Math.round((somaNotas / totalDisciplinas) * 10) / 10
+        : 0;
+
+    const percentagemAproveitamento =
+      temNotasNoContexto && totalDisciplinas > 0
+        ? Math.round((positivas / totalDisciplinas) * 100)
+        : 0;
+
+    // Cálculo real de frequência escolar a partir dos registos de presença do aluno
+    const presencasDoAluno = (opcoes?.presencasAlunos || []).filter((p) => {
+      if (p.alunoId !== aluno.id) return false;
+      if (anoAlvo && p.anoLectivo && p.anoLectivo !== anoAlvo) return false;
+      return true;
+    });
+    const totalChamadas = presencasDoAluno.length;
+    let presentes = 0;
+    let faltasJustificadas = 0;
+    let faltasInjustificadas = 0;
+    presencasDoAluno.forEach((p) => {
+      if (p.estado === 'Presente') presentes++;
+      else if (p.estado === 'Falta_Justificada') faltasJustificadas++;
+      else if (p.estado === 'Falta_Injustificada') faltasInjustificadas++;
+    });
+
+    const frequenciaPercentual =
+      totalChamadas > 0
+        ? Math.round(((presentes + faltasJustificadas) / totalChamadas) * 100)
+        : 100;
+
+    return {
+      dados: {
+        mediaGeral,
+        percentagemAproveitamento,
+        disciplinasPositivas: positivas,
+        disciplinasNegativas: negativas,
+        disciplinasEmFalta: emFaltaCount,
+        notaMinima: minNota,
+        totalDisciplinas,
+        temNotasLancadas: temNotasNoContexto,
+        frequenciaPercentual,
+        totalChamadas,
+        faltasJustificadas,
+        faltasInjustificadas
+      },
+      disciplinasDetalhadas
+    };
+  }
+
   /**
    * Avalia um aluno contra um critério configurável do Júri
    */
@@ -54,63 +414,26 @@ export class JuryEngine {
     turma: Turma | undefined,
     disciplinas: Disciplina[],
     todasNotas: NotaTrimestralConsolidada[],
-    criterio: CriterioJuri
+    criterio: CriterioJuri,
+    opcoes?: AnaliseJuriOpcoes,
+    perfilPreCalculado?: {
+      dados: DadosCalculadosJuri;
+      disciplinasDetalhadas: AnaliseDisciplinaAlunoJuri[];
+    }
   ): ResultadoAvaliacaoCriterio {
     const escala = obterInformacaoEscala(turma?.classe, turma?.nivelEnsino);
-    const notasAluno = todasNotas.filter(n => n.alunoId === aluno.id);
+    const perfil =
+      perfilPreCalculado ||
+      this.calcularPerfilAcademicoAluno(aluno, turma, disciplinas, todasNotas, opcoes);
 
-    // Calcular estatísticas do aluno
-    let somaNotas = 0;
-    let disciplinasComNota = 0;
-    let positivas = 0;
-    let negativas = 0;
-    let minNota = 999;
-
-    const notasPorDisciplinaNome: Record<string, number> = {};
-
-    notasAluno.forEach(n => {
-      const disc = disciplinas.find(d => d.id === n.disciplinaId);
-      const discNome = disc?.nome || 'Disciplina';
-      const notaValor = n.notaFinal || n.mac || 0;
-      
-      notasPorDisciplinaNome[discNome.toLowerCase()] = notaValor;
-      somaNotas += notaValor;
-      disciplinasComNota++;
-
-      if (notaValor >= escala.notaAprovacao) {
-        positivas++;
-      } else {
-        negativas++;
-      }
-
-      if (notaValor < minNota) {
-        minNota = notaValor;
-      }
-    });
-
-    if (disciplinasComNota === 0) {
-      minNota = 0;
-    }
-
-    const totalDisciplinas = disciplinasComNota > 0 ? disciplinasComNota : (disciplinas.length || 1);
-    const mediaGeral = disciplinasComNota > 0 ? Math.round(somaNotas / disciplinasComNota) : 0;
-    
-    // Percentagem de aproveitamento (positivas / total)
-    const percentagemAproveitamento = totalDisciplinas > 0 
-      ? Math.round((positivas / totalDisciplinas) * 100) 
-      : 0;
-
-    const frequenciaPercentual = 98; // Base de assiduidade padrão
-
-    const dados = {
+    const { dados, disciplinasDetalhadas } = perfil;
+    const {
       mediaGeral,
       percentagemAproveitamento,
       disciplinasPositivas: positivas,
       disciplinasNegativas: negativas,
-      notaMinima: minNota === 999 ? 0 : minNota,
-      totalDisciplinas,
       frequenciaPercentual
-    };
+    } = dados;
 
     const explicacao: string[] = [];
     const condicoesNaoCumpridas: string[] = [];
@@ -118,78 +441,120 @@ export class JuryEngine {
     let algumOU_Cumprido = false;
     let temCondicaoOU = false;
 
-    // Avaliar cada condição do critério
-    criterio.condicoes.forEach((cond, idx) => {
+    criterio.condicoes.forEach((cond: CondicaoCriterio) => {
       let condicaoPassou = false;
       let detalheCondicao = '';
 
-      switch (cond.campo) {
-        case 'percentagem':
-          if (cond.operador === 'between' && cond.valorMin !== undefined && cond.valorMax !== undefined) {
-            condicaoPassou = percentagemAproveitamento >= cond.valorMin && percentagemAproveitamento <= cond.valorMax;
-            detalheCondicao = `Aproveitamento entre ${cond.valorMin}% e ${cond.valorMax}% (atual: ${percentagemAproveitamento}%)`;
-          } else if (cond.operador === '>=' && cond.valorMin !== undefined) {
-            condicaoPassou = percentagemAproveitamento >= cond.valorMin;
-            detalheCondicao = `Aproveitamento >= ${cond.valorMin}% (atual: ${percentagemAproveitamento}%)`;
-          } else if (cond.operador === '<=' && cond.valorMax !== undefined) {
-            condicaoPassou = percentagemAproveitamento <= cond.valorMax;
-            detalheCondicao = `Aproveitamento <= ${cond.valorMax}% (atual: ${percentagemAproveitamento}%)`;
-          }
-          break;
+      const avaliarIntervalo = (valor: number, rotulo: string, sufixo = ''): { ok: boolean; msg: string } => {
+        if (cond.operador === 'between' && cond.valorMin !== undefined && cond.valorMax !== undefined) {
+          return {
+            ok: valor >= cond.valorMin && valor <= cond.valorMax,
+            msg: `${rotulo} entre ${cond.valorMin}${sufixo} e ${cond.valorMax}${sufixo} (atual: ${valor}${sufixo})`
+          };
+        }
+        if (cond.operador === '>=' && cond.valorMin !== undefined) {
+          return {
+            ok: valor >= cond.valorMin,
+            msg: `${rotulo} >= ${cond.valorMin}${sufixo} (atual: ${valor}${sufixo})`
+          };
+        }
+        if (cond.operador === '<=' && (cond.valorMax !== undefined || cond.valorMin !== undefined)) {
+          const lim = cond.valorMax ?? cond.valorMin ?? 0;
+          return {
+            ok: valor <= lim,
+            msg: `${rotulo} <= ${lim}${sufixo} (atual: ${valor}${sufixo})`
+          };
+        }
+        if (cond.operador === '==' && (cond.valorMin !== undefined || cond.valorMax !== undefined)) {
+          const alvo = cond.valorMin ?? cond.valorMax ?? 0;
+          return {
+            ok: valor === alvo,
+            msg: `${rotulo} = ${alvo}${sufixo} (atual: ${valor}${sufixo})`
+          };
+        }
+        return { ok: false, msg: `${rotulo} sem limites configurados (atual: ${valor}${sufixo})` };
+      };
 
-        case 'media':
-          if (cond.operador === '>=' && cond.valorMin !== undefined) {
-            condicaoPassou = mediaGeral >= cond.valorMin;
-            detalheCondicao = `Média geral >= ${cond.valorMin} valores (atual: ${mediaGeral})`;
-          } else if (cond.operador === '<=' && cond.valorMax !== undefined) {
-            condicaoPassou = mediaGeral <= cond.valorMax;
-            detalheCondicao = `Média geral <= ${cond.valorMax} valores (atual: ${mediaGeral})`;
-          } else if (cond.operador === 'between' && cond.valorMin !== undefined && cond.valorMax !== undefined) {
-            condicaoPassou = mediaGeral >= cond.valorMin && mediaGeral <= cond.valorMax;
-            detalheCondicao = `Média geral entre ${cond.valorMin} e ${cond.valorMax} (atual: ${mediaGeral})`;
+      if (!dados.temNotasLancadas && cond.campo !== 'frequencia') {
+        condicaoPassou = false;
+        detalheCondicao = `${cond.campo}: sem notas lançadas no sistema`;
+      } else {
+        switch (cond.campo) {
+          case 'percentagem': {
+            const res = avaliarIntervalo(percentagemAproveitamento, 'Aproveitamento', '%');
+            condicaoPassou = res.ok;
+            detalheCondicao = res.msg;
+            break;
           }
-          break;
 
-        case 'disciplinas_positivas':
-          if (cond.valorMin !== undefined) {
-            condicaoPassou = positivas >= cond.valorMin;
-            detalheCondicao = `Pelo menos ${cond.valorMin} disciplinas positivas (atual: ${positivas})`;
+          case 'media': {
+            const res = avaliarIntervalo(mediaGeral, 'Média geral', 'v');
+            condicaoPassou = res.ok;
+            detalheCondicao = res.msg;
+            break;
           }
-          break;
 
-        case 'disciplinas_negativas':
-          if (cond.valorMax !== undefined) {
-            condicaoPassou = negativas <= cond.valorMax;
-            detalheCondicao = `No máximo ${cond.valorMax} disciplinas negativas (atual: ${negativas})`;
+          case 'disciplinas_positivas': {
+            const res = avaliarIntervalo(positivas, 'Disciplinas positivas');
+            condicaoPassou = res.ok;
+            detalheCondicao = res.msg;
+            break;
           }
-          break;
 
-        case 'nota_minima':
-          if (cond.valorMin !== undefined) {
-            condicaoPassou = dados.notaMinima >= cond.valorMin;
-            detalheCondicao = `Nota mínima em qualquer disciplina >= ${cond.valorMin} (atual: ${dados.notaMinima})`;
+          case 'disciplinas_negativas': {
+            if (cond.operador === '<=' && cond.valorMax === undefined && cond.valorMin !== undefined) {
+              condicaoPassou = negativas <= cond.valorMin;
+              detalheCondicao = `Disciplinas negativas <= ${cond.valorMin} (atual: ${negativas})`;
+            } else {
+              const res = avaliarIntervalo(negativas, 'Disciplinas negativas');
+              condicaoPassou = res.ok;
+              detalheCondicao = res.msg;
+            }
+            break;
           }
-          break;
 
-        case 'disciplina_especifica':
-          if (cond.disciplinaNome) {
-            const notaDisc = notasPorDisciplinaNome[cond.disciplinaNome.toLowerCase()] ?? 0;
-            const notaCorte = cond.valorMin ?? escala.notaAprovacao;
-            condicaoPassou = notaDisc >= notaCorte;
-            detalheCondicao = `${cond.disciplinaNome} positiva (>= ${notaCorte}, atual: ${notaDisc})`;
+          case 'nota_minima': {
+            const res = avaliarIntervalo(dados.notaMinima, 'Nota mínima entre todas as disciplinas', 'v');
+            condicaoPassou = res.ok;
+            detalheCondicao = res.msg;
+            break;
           }
-          break;
 
-        case 'frequencia':
-          if (cond.valorMin !== undefined) {
-            condicaoPassou = frequenciaPercentual >= cond.valorMin;
-            detalheCondicao = `Frequência escolar >= ${cond.valorMin}% (atual: ${frequenciaPercentual}%)`;
+          case 'disciplina_especifica': {
+            if (cond.disciplinaNome) {
+              const alvoNorm = normalizarNomeDisc(cond.disciplinaNome);
+              const dMatch = disciplinasDetalhadas.find(
+                (d) =>
+                  normalizarNomeDisc(d.disciplinaNome) === alvoNorm ||
+                  (alvoNorm.length >= 4 && normalizarNomeDisc(d.disciplinaNome).includes(alvoNorm))
+              );
+              const notaDisc = dMatch ? dMatch.notaEfetiva : 0;
+              const notaCorte = cond.valorMin ?? escala.notaAprovacao;
+              if (cond.operador === '<=' && cond.valorMax !== undefined) {
+                condicaoPassou = notaDisc <= cond.valorMax;
+                detalheCondicao = `${cond.disciplinaNome} <= ${cond.valorMax}v (atual: ${notaDisc}v)`;
+              } else if (cond.operador === 'between' && cond.valorMin !== undefined && cond.valorMax !== undefined) {
+                condicaoPassou = notaDisc >= cond.valorMin && notaDisc <= cond.valorMax;
+                detalheCondicao = `${cond.disciplinaNome} entre ${cond.valorMin}v e ${cond.valorMax}v (atual: ${notaDisc}v)`;
+              } else {
+                condicaoPassou = notaDisc >= notaCorte;
+                detalheCondicao = `${cond.disciplinaNome} >= ${notaCorte}v (atual: ${notaDisc}v${dMatch?.emFalta ? ' - ausente = 0' : ''})`;
+              }
+            }
+            break;
           }
-          break;
 
-        default:
-          condicaoPassou = true;
-          detalheCondicao = 'Condição geral satisfeita';
+          case 'frequencia': {
+            const res = avaliarIntervalo(frequenciaPercentual, 'Frequência escolar', '%');
+            condicaoPassou = res.ok;
+            detalheCondicao = res.msg;
+            break;
+          }
+
+          default:
+            condicaoPassou = true;
+            detalheCondicao = 'Condição geral satisfeita';
+        }
       }
 
       if (cond.operadorLogico === 'NAO') {
@@ -205,14 +570,14 @@ export class JuryEngine {
       }
 
       if (condicaoPassou) {
-        explicacao.push(`✓ ${detalheCondicao}`);
+        explicacao.push(detalheCondicao);
       } else {
-        condicoesNaoCumpridas.push(`✗ ${detalheCondicao}`);
+        condicoesNaoCumpridas.push(detalheCondicao);
       }
     });
 
-    const cumpre = temCondicaoOU 
-      ? (todosE_Cumpridos || algumOU_Cumprido) 
+    const cumpre = temCondicaoOU
+      ? todosE_Cumpridos || algumOU_Cumprido
       : todosE_Cumpridos;
 
     return {
@@ -232,11 +597,11 @@ export class JuryEngine {
     atribuicoes: AtribuicaoDocente[]
   ): { temConflito: boolean; turmasDisciplinas: string[]; aviso: string } {
     const turmasDisciplinasDoMembro = atribuicoes.filter(
-      a => a.professorId === membro.usuarioId && a.turmaId === aluno.turmaId
+      (a) => a.professorId === membro.usuarioId && a.turmaId === aluno.turmaId
     );
 
     const temConflito = turmasDisciplinasDoMembro.length > 0;
-    const disciplinas = turmasDisciplinasDoMembro.map(a => a.disciplinaId);
+    const disciplinas = turmasDisciplinasDoMembro.map((a) => a.disciplinaId);
 
     const aviso = temConflito
       ? `Atenção: O membro ${membro.nome} (${membro.funcao}) é professor do aluno na turma ${aluno.turmaId}. Conforme normas do MED, não pode ser o único validador da decisão.`
@@ -250,7 +615,7 @@ export class JuryEngine {
   }
 
   /**
-   * Processa a análise de todos os alunos da comissão
+   * Processa a análise de todos os alunos ativos da comissão usando o motor exato (missing = 0)
    */
   static analisarAlunosComissao(
     comissao: ComissaoJuri,
@@ -258,36 +623,111 @@ export class JuryEngine {
     turmas: Turma[],
     disciplinas: Disciplina[],
     notasConsolidadas: NotaTrimestralConsolidada[],
-    atribuicoes: AtribuicaoDocente[]
+    atribuicoes: AtribuicaoDocente[],
+    opcoes?: Omit<AnaliseJuriOpcoes, 'comissao'>
   ): AnaliseAlunoJuri[] {
-    const turmasPermitidas = comissao.turmasIds && comissao.turmasIds.length > 0
-      ? comissao.turmasIds
-      : (comissao.turmaId ? [comissao.turmaId] : []);
+    const turmasPermitidas =
+      comissao.turmasIds && comissao.turmasIds.length > 0
+        ? comissao.turmasIds
+        : comissao.turmaId
+          ? [comissao.turmaId]
+          : [];
 
-    const alunosEscopo = todosAlunos.filter(a => 
-      a.escolaId === comissao.escolaId && 
-      (turmasPermitidas.length === 0 || turmasPermitidas.includes(a.turmaId))
-    );
+    const classeComissaoNorm = normalizarClasseJuri(comissao.classe);
 
-    const criteriosAtivos = (comissao.criterios || []).filter(c => c.ativo !== false);
+    const alunosEscopo = todosAlunos.filter((a) => {
+      if (a.escolaId !== comissao.escolaId) return false;
+      if (a.estado === 'Desistente' || a.estado === 'Transferido') return false;
+      if (turmasPermitidas.length > 0) {
+        return turmasPermitidas.includes(a.turmaId);
+      }
+      if (classeComissaoNorm) {
+        const tAl = turmas.find((t) => t.id === a.turmaId);
+        const clAlNorm = normalizarClasseJuri(tAl?.classe || a.classeId);
+        return clAlNorm === classeComissaoNorm;
+      }
+      return true;
+    });
 
-    return alunosEscopo.map(aluno => {
-      const turma = turmas.find(t => t.id === aluno.turmaId);
+    const criteriosAtivos = (comissao.criterios || []).filter((c) => c.ativo !== false);
+    const periodoFiltro = resolverFiltroPeriodoJuri(comissao.periodo);
+    const regimePeriodos = opcoes?.regimePeriodos ?? 'Trimestral';
+    const periodosConfig = opcoes?.periodosConfig ?? [];
+
+    // Contexto por turma (para saber quais turmas têm notas lançadas, períodos esperados e exame esperado)
+    const notasPorTurma = new Map<string, NotaTrimestralConsolidada[]>();
+    const alunosPorTurma = new Map<string, Set<string>>();
+    alunosEscopo.forEach((al) => {
+      const set = alunosPorTurma.get(al.turmaId) || new Set<string>();
+      set.add(al.id);
+      alunosPorTurma.set(al.turmaId, set);
+    });
+
+    notasConsolidadas.forEach((n) => {
+      if (comissao.escolaId && comissao.escolaId !== 'todas' && n.escolaId && n.escolaId !== comissao.escolaId) return;
+      if (comissao.anoLectivo && n.anoLectivo && n.anoLectivo !== comissao.anoLectivo) return;
+      if (periodoFiltro !== 'anual') {
+        const p = extrairNumeroPeriodo(n.trimestre);
+        if (String(p ?? n.trimestre) !== periodoFiltro) return;
+      }
+      let tId = n.turmaId;
+      if (!tId) {
+        for (const [turmaKey, setIds] of alunosPorTurma.entries()) {
+          if (setIds.has(n.alunoId)) {
+            tId = turmaKey;
+            break;
+          }
+        }
+      }
+      if (!tId) return;
+      const arr = notasPorTurma.get(tId) || [];
+      arr.push(n);
+      notasPorTurma.set(tId, arr);
+    });
+
+    const opcoesCompletas: AnaliseJuriOpcoes = {
+      ...opcoes,
+      comissao
+    };
+
+    return alunosEscopo.map((aluno) => {
+      const turma = turmas.find((t) => t.id === aluno.turmaId);
+      const notasTurma = notasPorTurma.get(aluno.turmaId) || [];
+      const turmaTemNotas = notasTurma.length > 0;
+      const trimestresTurma = resolverTrimestresEsperadosScope(
+        notasTurma,
+        periodosConfig,
+        regimePeriodos,
+        periodoFiltro
+      );
+      const exameEsperadoTurma =
+        periodoFiltro === 'anual' &&
+        notasTurma.some((n) => typeof n.notaExame === 'number' && !isNaN(n.notaExame));
+
+      const perfil = this.calcularPerfilAcademicoAluno(
+        aluno,
+        turma,
+        disciplinas,
+        notasConsolidadas,
+        opcoesCompletas,
+        trimestresTurma,
+        turmaTemNotas,
+        exameEsperadoTurma
+      );
+
       const criteriosCumpridos: { criterio: CriterioJuri; explicacao: string[] }[] = [];
       const criteriosNaoCumpridos: { criterio: CriterioJuri; condicoesNaoCumpridas: string[] }[] = [];
-      let ultimosDados: ResultadoAvaliacaoCriterio['dados'] = {
-        mediaGeral: 0,
-        percentagemAproveitamento: 0,
-        disciplinasPositivas: 0,
-        disciplinasNegativas: 0,
-        notaMinima: 0,
-        totalDisciplinas: 0,
-        frequenciaPercentual: 100
-      };
 
-      criteriosAtivos.forEach(crit => {
-        const res = this.avaliarAlunoContraCriterio(aluno, turma, disciplinas, notasConsolidadas, crit);
-        ultimosDados = res.dados;
+      criteriosAtivos.forEach((crit) => {
+        const res = this.avaliarAlunoContraCriterio(
+          aluno,
+          turma,
+          disciplinas,
+          notasConsolidadas,
+          crit,
+          opcoesCompletas,
+          perfil
+        );
         if (res.cumpre) {
           criteriosCumpridos.push({ criterio: crit, explicacao: res.explicacao });
         } else {
@@ -295,11 +735,10 @@ export class JuryEngine {
         }
       });
 
-      // Checar conflito com qualquer membro do júri
       const professoresConflito: string[] = [];
       let temConflitoGeral = false;
 
-      (comissao.membros || []).forEach(m => {
+      (comissao.membros || []).forEach((m) => {
         const conf = this.verificarConflitoInteresse(m, aluno, atribuicoes);
         if (conf.temConflito) {
           temConflitoGeral = true;
@@ -307,10 +746,34 @@ export class JuryEngine {
         }
       });
 
-      // Identificar pendências
+      const escala = obterInformacaoEscala(turma?.classe || comissao.classe, turma?.nivelEnsino);
+      let situacaoPrevia: AnaliseAlunoJuri['situacaoPrevia'] = 'Sem Notas';
+      let sugestaoAutomatica: AnaliseAlunoJuri['sugestaoAutomatica'] = 'Recurso';
+
+      if (!perfil.dados.temNotasLancadas) {
+        situacaoPrevia = 'Sem Notas';
+        sugestaoAutomatica = 'Nao_Aprovar';
+      } else if (perfil.dados.disciplinasNegativas === 0 && perfil.dados.mediaGeral >= escala.notaAprovacao) {
+        situacaoPrevia = 'Aprovado Directo';
+        sugestaoAutomatica = 'Aprovar';
+      } else if (
+        perfil.dados.disciplinasNegativas <= 2 ||
+        criteriosCumpridos.some((c) => c.criterio.finalidade === 'Recurso' || c.criterio.finalidade === 'Aprovacao')
+      ) {
+        situacaoPrevia = 'Recurso / Deliberação';
+        sugestaoAutomatica = criteriosCumpridos.some((c) => c.criterio.finalidade === 'Aprovacao')
+          ? 'Aprovar'
+          : 'Recurso';
+      } else {
+        situacaoPrevia = 'Retenção Sugerida';
+        sugestaoAutomatica = 'Nao_Aprovar';
+      }
+
       const pendencias: string[] = [];
-      if (ultimosDados.totalDisciplinas === 0) {
-        pendencias.push('Sem notas trimestrais lançadas no sistema');
+      if (!perfil.dados.temNotasLancadas) {
+        pendencias.push('Sem notas consolidadas lançadas no período');
+      } else if (perfil.dados.disciplinasEmFalta > 0) {
+        pendencias.push(`${perfil.dados.disciplinasEmFalta} disciplina(s) sem lançamento (contabilizadas como 0)`);
       }
       if (!comissao.deliberacoes || !comissao.deliberacoes[aluno.id]) {
         pendencias.push('Deliberação da Comissão de Júri pendente');
@@ -319,15 +782,149 @@ export class JuryEngine {
       return {
         aluno,
         turma,
+        disciplinasDetalhadas: perfil.disciplinasDetalhadas,
         criteriosCumpridos,
         criteriosNaoCumpridos,
-        dadosCalculados: ultimosDados,
-        dados: ultimosDados,
+        dadosCalculados: perfil.dados,
+        dados: perfil.dados,
+        situacaoPrevia,
+        sugestaoAutomatica,
         temConflitoInteresse: temConflitoGeral,
         professoresConflito,
         pendencias
       };
     });
+  }
+
+  /**
+   * Agrupa as análises por Turma para revisão e deliberação por turma
+   */
+  static agruparAnalisePorTurma(
+    comissao: ComissaoJuri | undefined,
+    analises: AnaliseAlunoJuri[],
+    turmas: Turma[]
+  ): ResumoTurmaJuri[] {
+    const mapa = new Map<string, AnaliseAlunoJuri[]>();
+    analises.forEach((a) => {
+      const tid = a.turma?.id || a.aluno.turmaId || 'sem_turma';
+      const arr = mapa.get(tid) || [];
+      arr.push(a);
+      mapa.set(tid, arr);
+    });
+
+    const resumos: ResumoTurmaJuri[] = [];
+    mapa.forEach((alunosTurma, turmaId) => {
+      const turmaObj = alunosTurma[0]?.turma || turmas.find((t) => t.id === turmaId);
+      const totalAlunos = alunosTurma.length;
+      let aprovadosDirectos = 0;
+      let emDeliberacaoOuRecurso = 0;
+      let naoAprovados = 0;
+      let deliberados = 0;
+      let conflitos = 0;
+      let somaMedias = 0;
+      let somaFreq = 0;
+
+      alunosTurma.forEach((a) => {
+        if (a.situacaoPrevia === 'Aprovado Directo') aprovadosDirectos++;
+        else if (a.situacaoPrevia === 'Recurso / Deliberação') emDeliberacaoOuRecurso++;
+        else naoAprovados++;
+
+        if (comissao?.deliberacoes?.[a.aluno.id]) deliberados++;
+        if (a.temConflitoInteresse) conflitos++;
+        somaMedias += a.dados.mediaGeral;
+        somaFreq += a.dados.frequenciaPercentual;
+      });
+
+      resumos.push({
+        turmaId,
+        turmaNome: turmaObj?.nome || 'Turma sem nome',
+        classe: turmaObj?.classe || comissao?.classe || '—',
+        curso: turmaObj?.curso || comissao?.curso || 'Ensino Geral',
+        totalAlunos,
+        aprovadosDirectos,
+        emDeliberacaoOuRecurso,
+        naoAprovados,
+        deliberados,
+        pendentes: totalAlunos - deliberados,
+        conflitos,
+        mediaTurma: totalAlunos > 0 ? Math.round((somaMedias / totalAlunos) * 10) / 10 : 0,
+        frequenciaMedia: totalAlunos > 0 ? Math.round(somaFreq / totalAlunos) : 0,
+        alunos: alunosTurma
+      });
+    });
+
+    return resumos.sort((a, b) => a.turmaNome.localeCompare(b.turmaNome, 'pt'));
+  }
+
+  /**
+   * Agrupa as análises por Disciplina para revisão do rendimento e ajuste colegial
+   */
+  static agruparAnalisePorDisciplina(
+    analises: AnaliseAlunoJuri[],
+    disciplinas: Disciplina[]
+  ): ResumoDisciplinaJuri[] {
+    const mapa = new Map<
+      string,
+      {
+        disciplinaId: string;
+        disciplinaNome: string;
+        itens: Array<{ analise: AnaliseAlunoJuri; detalhe: AnaliseDisciplinaAlunoJuri }>;
+      }
+    >();
+
+    analises.forEach((analise) => {
+      analise.disciplinasDetalhadas.forEach((det) => {
+        const key = normalizarNomeDisc(det.disciplinaNome) || det.disciplinaId;
+        if (!key) return;
+        const grupo = mapa.get(key) || {
+          disciplinaId: det.disciplinaId || disciplinas.find((d) => normalizarNomeDisc(d.nome) === key)?.id || key,
+          disciplinaNome: det.disciplinaNome,
+          itens: []
+        };
+        grupo.itens.push({ analise, detalhe: det });
+        mapa.set(key, grupo);
+      });
+    });
+
+    const lista: ResumoDisciplinaJuri[] = [];
+    mapa.forEach((grupo) => {
+      const totalAlunos = grupo.itens.length;
+      let soma = 0;
+      let positivas = 0;
+      let negativas = 0;
+      let emFaltaZero = 0;
+      let alteradasJuri = 0;
+      const alunosAbaixoCorte: Array<{ analise: AnaliseAlunoJuri; detalhe: AnaliseDisciplinaAlunoJuri }> = [];
+
+      grupo.itens.forEach(({ analise, detalhe }) => {
+        soma += detalhe.notaEfetiva;
+        if (detalhe.emFalta) emFaltaZero++;
+        if (detalhe.alteradaPeloJuri) alteradasJuri++;
+        if (detalhe.positiva) {
+          positivas++;
+        } else {
+          negativas++;
+          alunosAbaixoCorte.push({ analise, detalhe });
+        }
+      });
+
+      const taxaAprovacao = totalAlunos > 0 ? Math.round((positivas / totalAlunos) * 100) : 0;
+      lista.push({
+        disciplinaId: grupo.disciplinaId,
+        disciplinaNome: grupo.disciplinaNome,
+        totalAlunos,
+        positivas,
+        negativas,
+        emFaltaZero,
+        alteradasJuri,
+        mediaDisciplina: totalAlunos > 0 ? Math.round((soma / totalAlunos) * 10) / 10 : 0,
+        taxaAprovacao,
+        taxaInsucesso: totalAlunos > 0 ? 100 - taxaAprovacao : 0,
+        alunosAbaixoCorte: alunosAbaixoCorte.sort((a, b) => b.detalhe.notaEfetiva - a.detalhe.notaEfetiva)
+      });
+    });
+
+    return lista.sort((a, b) => b.negativas - a.negativas || a.disciplinaNome.localeCompare(b.disciplinaNome, 'pt'));
   }
 
   /**
@@ -346,26 +943,30 @@ export class JuryEngine {
     const pendencias: string[] = [];
 
     // 1. Notas completas
-    const alunosSemNotas = analises.filter(a => a.dadosCalculados.totalDisciplinas === 0);
-    const notasCompletas = alunosSemNotas.length === 0;
+    const alunosSemNotas = analises.filter((a) => !a.dadosCalculados.temNotasLancadas || a.dadosCalculados.totalDisciplinas === 0);
+    const notasCompletas = analises.length > 0 && alunosSemNotas.length === 0;
     checklist.push({
       item: 'Notas Completas e Consolidadas',
       ok: notasCompletas,
-      detalhe: notasCompletas 
-        ? 'Todas as pautas possuem notas lançadas' 
-        : `${alunosSemNotas.length} alunos com notas ausentes`
+      detalhe: analises.length === 0
+        ? 'Nenhum estudante enquadrado no escopo da comissão'
+        : notasCompletas
+          ? 'Todas as pautas possuem notas lançadas (disciplinas sem nota contabilizadas como 0)'
+          : `${alunosSemNotas.length} aluno(s) sem notas lançadas no período`
     });
-    if (!notasCompletas) {
-      pendencias.push(`${alunosSemNotas.length} alunos não possuem notas no período.`);
+    if (analises.length === 0) {
+      pendencias.push('Não existem alunos abrangidos pelas turmas selecionadas desta comissão.');
+    } else if (!notasCompletas) {
+      pendencias.push(`${alunosSemNotas.length} alunos não possuem notas lançadas no período.`);
     }
 
     // 2. Critérios definidos
-    const criteriosOk = (comissao.criterios || []).length > 0;
+    const criteriosOk = (comissao.criterios || []).filter((c) => c.ativo !== false).length > 0;
     checklist.push({
       item: 'Critérios de Avaliação Homologados',
       ok: criteriosOk,
-      detalhe: criteriosOk 
-        ? `${comissao.criterios?.length} critérios configurados e ativos` 
+      detalhe: criteriosOk
+        ? `${(comissao.criterios || []).filter((c) => c.ativo !== false).length} critérios configurados e ativos`
         : 'Nenhum critério foi configurado para a comissão'
     });
     if (!criteriosOk) {
@@ -373,54 +974,68 @@ export class JuryEngine {
     }
 
     // 3. Deliberações registradas
-    const alunosSemDeliberacao = analises.filter(a => !comissao.deliberacoes || !comissao.deliberacoes[a.aluno.id]);
-    const deliberacoesOk = alunosSemDeliberacao.length === 0;
+    const alunosSemDeliberacao = analises.filter((a) => !comissao.deliberacoes || !comissao.deliberacoes[a.aluno.id]);
+    const deliberacoesOk = analises.length > 0 && alunosSemDeliberacao.length === 0;
     checklist.push({
       item: 'Deliberações Registadas para Todos os Casos',
       ok: deliberacoesOk,
-      detalhe: deliberacoesOk 
-        ? 'Todos os alunos abrangidos possuem deliberação registada' 
+      detalhe: deliberacoesOk
+        ? 'Todos os alunos abrangidos possuem deliberação registada'
         : `${alunosSemDeliberacao.length} alunos sem deliberação registada`
     });
-    if (!deliberacoesOk) {
+    if (analises.length > 0 && !deliberacoesOk) {
       pendencias.push(`Existem ${alunosSemDeliberacao.length} alunos sem deliberação formal do Júri.`);
     }
 
-    // 4. Conflitos de Interesse resolvidos (nenhuma decisão solitária por membro conflitante)
-    let conflitoImpedindo = false;
-    analises.forEach(a => {
+    // 4. Conflitos de Interesse resolvidos (exige colegialidade com >= 2 pareceres se decidido por docente em conflito)
+    let conflitosImpedindo = 0;
+    analises.forEach((a) => {
       const delib = comissao.deliberacoes?.[a.aluno.id];
-      if (delib && a.temConflitoInteresse && delib.deliberadoPor) {
-        // Se foi deliberado unicamente pelo professor em conflito
-        const membroConflitante = a.professoresConflito.some(p => p.includes(delib.deliberadoPor));
-        if (membroConflitante && (!delib.pareceres || delib.pareceres.length <= 1)) {
-          conflitoImpedindo = true;
-          pendencias.push(`Conflito de Interesse: Aluno ${a.aluno.nomeCompleto} foi deliberado exclusivamente pelo professor titular.`);
+      if (delib && a.temConflitoInteresse) {
+        const autorNorm = normalizarNomeDisc(delib.deliberadoPor);
+        const membroConflitante = (comissao.membros || []).some((m) => {
+          const ehConf = a.professoresConflito.some((p) => normalizarNomeDisc(p).includes(normalizarNomeDisc(m.nome)));
+          if (!ehConf) return false;
+          return (
+            delib.conflitoInteresseDetectado ||
+            (autorNorm && normalizarNomeDisc(m.nome) && autorNorm.includes(normalizarNomeDisc(m.nome)))
+          );
+        });
+        const pareceresUnicos = new Set((delib.pareceres || []).map((p) => p.membroId || p.membroNome)).size;
+        if (membroConflitante && pareceresUnicos < 2) {
+          conflitosImpedindo++;
+          pendencias.push(
+            `Conflito de Interesse: ${a.aluno.nomeCompleto} necessita de pelo menos 2 pareceres colegiais (atualmente ${pareceresUnicos}).`
+          );
         }
       }
     });
 
     checklist.push({
       item: 'Conflitos de Interesse Auditados',
-      ok: !conflitoImpedindo,
-      detalhe: !conflitoImpedindo 
-        ? 'Nenhuma deliberação unipessoal com conflito de interesse' 
-        : 'Existem casos deliberados exclusivamente por docentes com conflito'
+      ok: conflitosImpedindo === 0,
+      detalhe:
+        conflitosImpedindo === 0
+          ? 'Nenhuma deliberação unipessoal com conflito de interesse'
+          : `${conflitosImpedindo} caso(s) com conflito aguardando parecer conjunto (mín. 2 membros)`
     });
 
     // 5. Presidência e Secretariado Definidos
-    const composicaoOk = !!(comissao.presidenteId || comissao.membros?.some(m => m.funcao === 'Presidente')) &&
-                         !!(comissao.secretarioId || comissao.membros?.some(m => m.funcao === 'Secretario'));
+    const composicaoOk =
+      !!(comissao.presidenteId || comissao.membros?.some((m) => m.funcao === 'Presidente')) &&
+      !!(comissao.secretarioId || comissao.membros?.some((m) => m.funcao === 'Secretario'));
     checklist.push({
       item: 'Quórum e Funções Formais (Presidente & Secretário)',
       ok: composicaoOk,
-      detalhe: composicaoOk ? 'Presidente e Secretário formalmente designados' : 'Falta definir Presidente ou Secretário da Comissão'
+      detalhe: composicaoOk
+        ? 'Presidente e Secretário formalmente designados'
+        : 'Falta definir Presidente ou Secretário da Comissão'
     });
     if (!composicaoOk) {
       pendencias.push('Comissão sem Presidente ou Secretário formalmente atribuídos.');
     }
 
-    const podeValidar = checklist.every(c => c.ok) && pendencias.length === 0;
+    const podeValidar = checklist.every((c) => c.ok) && pendencias.length === 0;
 
     return {
       podeValidar,
@@ -449,7 +1064,7 @@ export class JuryEngine {
     let recurso = 0;
     let especiais = 0;
 
-    analises.forEach(a => {
+    analises.forEach((a) => {
       const delib = comissao.deliberacoes?.[a.aluno.id]?.decisao;
       if (delib === 'Aprovar') aprovados++;
       else if (delib === 'Nao_Aprovar') reprovados++;
@@ -457,15 +1072,18 @@ export class JuryEngine {
       else especiais++;
     });
 
-    const membrosPresentes = (comissao.membros || []).map(m => ({
+    const membrosPresentes = (comissao.membros || []).map((m) => ({
       nome: m.nome,
       funcao: m.funcao,
       cargoOriginal: m.cargoOriginal
     }));
 
-    const presidenteNome = comissao.membros?.find(m => m.funcao === 'Presidente')?.nome || 'Presidente do Júri';
-    const secretarioNome = comissao.membros?.find(m => m.funcao === 'Secretario')?.nome || 'Secretário do Júri';
-    const vogais = comissao.membros?.filter(m => m.funcao === 'Membro').map(m => m.nome) || [];
+    const presidenteNome = comissao.membros?.find((m) => m.funcao === 'Presidente')?.nome || 'Presidente do Júri';
+    const secretarioNome = comissao.membros?.find((m) => m.funcao === 'Secretario')?.nome || 'Secretário do Júri';
+    const vogais =
+      comissao.membros
+        ?.filter((m) => m.funcao === 'Membro' || m.funcao === '1º Vogal' || m.funcao === '2º Vogal' || m.funcao === 'Vogal')
+        .map((m) => m.nome) || [];
 
     const numeroAta = `ATA-JURI-${comissao.numeroSessao?.replace(/[^0-9]/g, '') || '01'}/${comissao.anoLectivo}`;
 
