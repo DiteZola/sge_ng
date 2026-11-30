@@ -23,6 +23,7 @@ import { PeriodNotificationBell } from './PeriodNotificationBell';
 import { dbService } from '../services/storage';
 import { InsigniaAngola } from '../constants/insignia';
 import { useTheme } from '../services/themeService';
+import { usuarioPodeVerMensagem } from '../utils/messageVisibility';
 
 interface HeaderProps {
   escola: Escola;
@@ -97,10 +98,19 @@ export const Header: React.FC<HeaderProps> = ({
     .join('')
     .toUpperCase() || 'SG';
 
+  const atribuicoesEscolaHdr = dbService.getAtribuicoes(escola?.id);
+  const turmasEscolaHdr = dbService.getTurmas().filter(t => !escola?.id || t.escolaId === escola.id);
+  const alunosEscolaHdr = dbService.getAlunos(escola?.id);
   const msgsVisiveisCount = dbService.obterMensagens().filter(m =>
     m.escolaId === escola?.id &&
     !m.lida &&
-    (isAdminGeral || (m.remetentePapel !== 'AdminGeral' && m.destinatarioId !== 'admin-geral'))
+    m.remetenteId !== currentUser?.id &&
+    usuarioPodeVerMensagem(m, currentUser, {
+      atribuicoes: atribuicoesEscolaHdr,
+      turmas: turmasEscolaHdr,
+      alunos: alunosEscolaHdr,
+      incluirRemetente: false
+    })
   ).length;
 
   return (

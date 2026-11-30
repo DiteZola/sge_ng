@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef, startTransition, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef, startTransition, lazy, Suspense, Profiler } from 'react';
 import { ShieldCheck, ShieldAlert, ArrowLeft, LifeBuoy, LogOut } from 'lucide-react';
 import { dbService, DEFAULT_ADMIN_GERAL_PRODUCAO, STORAGE_KEYS } from './services/storage';
 import { getCachedRawMarker } from './services/localCache';
@@ -35,6 +35,7 @@ import { Footer } from './components/Footer';
 import { notificationService } from './services/notificationService';
 import { useTheme } from './services/themeService';
 import { VersionUpdateBanner } from './components/VersionUpdateBanner';
+import { onModuleProfilerRender } from './services/renderProfiler';
 
 const EmptyWidgetFallback: React.FC<any> = () => null;
 
@@ -178,37 +179,40 @@ class ModuleChunkErrorBoundary extends React.Component<
   }
 }
 
-// Lazy-loading resiliente dos módulos pesados + pré-carregamento em background para funcionamento 100% offline
-const DashboardView = lazyResilient(() => import('./components/DashboardView').then(m => ({ default: m.DashboardView })), 'Painel Principal');
-const AcademicManagementView = lazyResilient(() => import('./components/AcademicManagementView').then(m => ({ default: m.AcademicManagementView })), 'Gestão Académica');
-const EvaluationMacView = lazyResilient(() => import('./components/EvaluationMacView').then(m => ({ default: m.EvaluationMacView })), 'Avaliações e Notas');
-const StudentsView = lazyResilient(() => import('./components/StudentsView').then(m => ({ default: m.StudentsView })), 'Estudantes');
-const HumanResourcesView = lazyResilient(() => import('./components/HumanResourcesView').then(m => ({ default: m.HumanResourcesView })), 'Recursos Humanos');
-const PrintingDocumentsView = lazyResilient(() => import('./components/PrintingDocumentsView').then(m => ({ default: m.PrintingDocumentsView })), 'Documentos Oficiais');
-const CommunicationLibraryView = lazyResilient(() => import('./components/CommunicationLibraryView').then(m => ({ default: m.CommunicationLibraryView })), 'Comunicação & Biblioteca');
-const SystemAuditBackupView = lazyResilient(() => import('./components/SystemAuditBackupView').then(m => ({ default: m.SystemAuditBackupView })), 'Sistema & Auditoria');
+// Lazy-loading granular e resiliente:
+// Apenas módulos nucleares de uso contínuo pré-carregam em tempo ocioso; módulos secundários (Património, Férias, Estoque, etc.) só carregam quando o utilizador aceder à respetiva aba.
+const DashboardView = lazyResilient(() => import('./components/DashboardView').then(m => ({ default: m.DashboardView })), 'Painel Principal', true);
+const AcademicManagementView = lazyResilient(() => import('./components/AcademicManagementView').then(m => ({ default: m.AcademicManagementView })), 'Gestão Académica', true);
+const EvaluationMacView = lazyResilient(() => import('./components/EvaluationMacView').then(m => ({ default: m.EvaluationMacView })), 'Avaliações e Notas', true);
+const StudentsView = lazyResilient(() => import('./components/StudentsView').then(m => ({ default: m.StudentsView })), 'Estudantes', true);
+const CommunicationLibraryView = lazyResilient(() => import('./components/CommunicationLibraryView').then(m => ({ default: m.CommunicationLibraryView })), 'Comunicação & Biblioteca', true);
+
+// Módulos secundários e administrativos — carregamento estritamente sob demanda (TTI rápido)
+const HumanResourcesView = lazyResilient(() => import('./components/HumanResourcesView').then(m => ({ default: m.HumanResourcesView })), 'Recursos Humanos', false);
+const PrintingDocumentsView = lazyResilient(() => import('./components/PrintingDocumentsView').then(m => ({ default: m.PrintingDocumentsView })), 'Documentos Oficiais', false);
+const SystemAuditBackupView = lazyResilient(() => import('./components/SystemAuditBackupView').then(m => ({ default: m.SystemAuditBackupView })), 'Sistema & Auditoria', false);
 const ArchitectureDocsView = lazyResilient(() => import('./components/ArchitectureDocsView').then(m => ({ default: m.ArchitectureDocsView })), 'Arquitetura', false);
-const AdminGlobalSchoolsView = lazyResilient(() => import('./components/AdminGlobalSchoolsView').then(m => ({ default: m.AdminGlobalSchoolsView })), 'Rede de Escolas');
-const AdministrativeFinanceView = lazyResilient(() => import('./components/AdministrativeFinanceView').then(m => ({ default: m.AdministrativeFinanceView })), 'Finanças & Secretaria');
-const InitialSetupModal = lazyResilient(() => import('./components/InitialSetupModal').then(m => ({ default: m.InitialSetupModal })), 'Configuração Inicial');
-const RealtimeSecurityModal = lazyResilient(() => import('./components/RealtimeSecurityModal').then(m => ({ default: m.RealtimeSecurityModal })), 'Segurança');
-const UserProfileView = lazyResilient(() => import('./components/UserProfileView').then(m => ({ default: m.UserProfileView })), 'Meu Perfil');
-const TechnicalSupportView = lazyResilient(() => import('./components/TechnicalSupportView').then(m => ({ default: m.TechnicalSupportView })), 'Apoio Técnico');
-const PatrimonyView = lazyResilient(() => import('./components/PatrimonyView').then(m => ({ default: m.PatrimonyView })), 'Património');
-const JuryCommissionView = lazyResilient(() => import('./components/JuryCommissionView').then(m => ({ default: m.JuryCommissionView })), 'Comissão de Júri');
-const ScheduleTimetableView = lazyResilient(() => import('./components/ScheduleTimetableView').then(m => ({ default: m.ScheduleTimetableView })), 'Horários');
-const StudentAttendanceReportView = lazyResilient(() => import('./components/StudentAttendanceReportView').then(m => ({ default: m.StudentAttendanceReportView })), 'Assiduidade');
-const StudentPassesView = lazyResilient(() => import('./components/StudentPassesView').then(m => ({ default: m.StudentPassesView })), 'Passes Escolares');
-const ExecutiveDirectionView = lazyResilient(() => import('./components/ExecutiveDirectionView').then(m => ({ default: m.ExecutiveDirectionView })), 'Direção Executiva');
-const SchoolCalendarView = lazyResilient(() => import('./components/SchoolCalendarView').then(m => ({ default: m.SchoolCalendarView })), 'Calendário Escolar');
-const ActivityPlanView = lazyResilient(() => import('./components/ActivityPlanView').then(m => ({ default: m.ActivityPlanView })), 'Plano de Atividades e Eventos');
-const ReportsView = lazyResilient(() => import('./components/ReportsView').then(m => ({ default: m.ReportsView })), 'Relatórios');
-const StatisticsView = lazyResilient(() => import('./components/StatisticsView').then(m => ({ default: m.StatisticsView })), 'Estatísticas');
-const GuidedTourModal = lazyResilient(() => import('./components/GuidedTourModal').then(m => ({ default: m.GuidedTourModal })), 'Guia do Sistema');
-const MinhasFinancasView = lazyResilient(() => import('./components/MinhasFinancasView').then(m => ({ default: m.MinhasFinancasView })), 'Minhas Finanças');
-const ProvasFiscalizacaoView = lazyResilient(() => import('./components/ProvasFiscalizacaoView').then(m => ({ default: m.ProvasFiscalizacaoView })), 'Provas e Fiscalização');
-const CleaningStockView = lazyResilient(() => import('./components/CleaningStockView').then(m => ({ default: m.CleaningStockView })), 'Estoque de Limpeza');
-const VacationMapView = lazyResilient(() => import('./components/VacationMapView').then(m => ({ default: m.VacationMapView })), 'Mapa de Férias');
+const AdminGlobalSchoolsView = lazyResilient(() => import('./components/AdminGlobalSchoolsView').then(m => ({ default: m.AdminGlobalSchoolsView })), 'Rede de Escolas', false);
+const AdministrativeFinanceView = lazyResilient(() => import('./components/AdministrativeFinanceView').then(m => ({ default: m.AdministrativeFinanceView })), 'Finanças & Secretaria', false);
+const InitialSetupModal = lazyResilient(() => import('./components/InitialSetupModal').then(m => ({ default: m.InitialSetupModal })), 'Configuração Inicial', false);
+const RealtimeSecurityModal = lazyResilient(() => import('./components/RealtimeSecurityModal').then(m => ({ default: m.RealtimeSecurityModal })), 'Segurança', false);
+const UserProfileView = lazyResilient(() => import('./components/UserProfileView').then(m => ({ default: m.UserProfileView })), 'Meu Perfil', false);
+const TechnicalSupportView = lazyResilient(() => import('./components/TechnicalSupportView').then(m => ({ default: m.TechnicalSupportView })), 'Apoio Técnico', false);
+const PatrimonyView = lazyResilient(() => import('./components/PatrimonyView').then(m => ({ default: m.PatrimonyView })), 'Património', false);
+const JuryCommissionView = lazyResilient(() => import('./components/JuryCommissionView').then(m => ({ default: m.JuryCommissionView })), 'Comissão de Júri', false);
+const ScheduleTimetableView = lazyResilient(() => import('./components/ScheduleTimetableView').then(m => ({ default: m.ScheduleTimetableView })), 'Horários', false);
+const StudentAttendanceReportView = lazyResilient(() => import('./components/StudentAttendanceReportView').then(m => ({ default: m.StudentAttendanceReportView })), 'Assiduidade', false);
+const StudentPassesView = lazyResilient(() => import('./components/StudentPassesView').then(m => ({ default: m.StudentPassesView })), 'Passes Escolares', false);
+const ExecutiveDirectionView = lazyResilient(() => import('./components/ExecutiveDirectionView').then(m => ({ default: m.ExecutiveDirectionView })), 'Direção Executiva', false);
+const SchoolCalendarView = lazyResilient(() => import('./components/SchoolCalendarView').then(m => ({ default: m.SchoolCalendarView })), 'Calendário Escolar', false);
+const ActivityPlanView = lazyResilient(() => import('./components/ActivityPlanView').then(m => ({ default: m.ActivityPlanView })), 'Plano de Atividades e Eventos', false);
+const ReportsView = lazyResilient(() => import('./components/ReportsView').then(m => ({ default: m.ReportsView })), 'Relatórios', false);
+const StatisticsView = lazyResilient(() => import('./components/StatisticsView').then(m => ({ default: m.StatisticsView })), 'Estatísticas', false);
+const GuidedTourModal = lazyResilient(() => import('./components/GuidedTourModal').then(m => ({ default: m.GuidedTourModal })), 'Guia do Sistema', false);
+const MinhasFinancasView = lazyResilient(() => import('./components/MinhasFinancasView').then(m => ({ default: m.MinhasFinancasView })), 'Minhas Finanças', false);
+const ProvasFiscalizacaoView = lazyResilient(() => import('./components/ProvasFiscalizacaoView').then(m => ({ default: m.ProvasFiscalizacaoView })), 'Provas e Fiscalização', false);
+const CleaningStockView = lazyResilient(() => import('./components/CleaningStockView').then(m => ({ default: m.CleaningStockView })), 'Estoque de Limpeza', false);
+const VacationMapView = lazyResilient(() => import('./components/VacationMapView').then(m => ({ default: m.VacationMapView })), 'Mapa de Férias', false);
 const SystemInitialSetupView = lazyResilient(() => import('./components/SystemInitialSetupView').then(m => ({ default: m.SystemInitialSetupView })), 'Setup Inicial do Sistema', false);
 
 export default function App() {
@@ -2289,51 +2293,55 @@ export default function App() {
             >
               {/* 1. PRINCIPAL */}
               {activeTabEfetiva === 'dashboard' && (
-                <DashboardView
-                  escola={escola}
-                  escolas={escolas}
-                  currentUser={effectiveUser}
-                  alunos={alunosDoAnoActivo}
-                  funcionarios={funcionariosDaEscola}
-                  turmas={turmasDoAnoActivo}
-                  notasConsolidadas={notasConsolidadasDoAnoActivo}
-                  onNavigate={(tab) => setActiveTab(tab)}
-                  onOpenSecurityModal={effectiveUser.role === 'AdminGeral' ? () => setShowSecurityModal(true) : undefined}
-                  onOpenTour={isEncarregadoPortal ? undefined : () => setShowTourModal(true)}
-                />
+                <Profiler id="DashboardView" onRender={onModuleProfilerRender}>
+                  <DashboardView
+                    escola={escola}
+                    escolas={escolas}
+                    currentUser={effectiveUser}
+                    alunos={alunosDoAnoActivo}
+                    funcionarios={funcionariosDaEscola}
+                    turmas={turmasDoAnoActivo}
+                    notasConsolidadas={notasConsolidadasDoAnoActivo}
+                    onNavigate={(tab) => setActiveTab(tab)}
+                    onOpenSecurityModal={effectiveUser.role === 'AdminGeral' ? () => setShowSecurityModal(true) : undefined}
+                    onOpenTour={isEncarregadoPortal ? undefined : () => setShowTourModal(true)}
+                  />
+                </Profiler>
               )}
 
               {/* 2. ACADÊMICO (Ano Letivo, Períodos Letivos, Classes, Cursos, Disciplinas, Turmas, Turnos) */}
               {(activeTab === 'ano_lectivo' || activeTab === 'periodos_letivos' || activeTab === 'classes' || activeTab === 'cursos' || activeTab === 'disciplinas' || activeTab === 'turmas' || activeTab === 'turnos' || activeTab === 'academico') && (
-                <AcademicManagementView
-                  escola={escola}
-                  turmas={turmasDoAnoActivo}
-                  disciplinas={disciplinasDoAnoActivo}
-                  atribuicoes={atribuicoesDoAnoActivo}
-                  funcionarios={funcionariosDaEscola}
-                  juris={jurisDoAnoActivo}
-                  onSalvarEscola={handleSalvarEscola}
-                  onSalvarTurma={handleSalvarTurma}
-                  onEliminarTurma={handleEliminarTurma}
-                  onSalvarDisciplina={handleSalvarDisciplina}
-                  onRecarregarDisciplinas={() => setDisciplinas(dbService.obterDisciplinas())}
-                  onEliminarDisciplina={handleEliminarDisciplina}
-                  onLimparDisciplinas={handleLimparTodasDisciplinas}
-                  onSalvarAtribuicao={handleSalvarAtribuicao}
-                  onRemoverAtribuicao={handleRemoverAtribuicao}
-                  onSalvarJuri={handleSalvarJuri}
-                  onNavigateToJury={() => setActiveTab('comissao_juri')}
-                  initialSubTab={
-                    activeTab === 'periodos_letivos' ? 'periodos' :
-                    activeTab === 'classes' ? 'classes' :
-                    activeTab === 'cursos' ? 'cursos' :
-                    activeTab === 'disciplinas' ? 'disciplinas' :
-                    activeTab === 'turmas' ? 'turmas' :
-                    activeTab === 'turnos' ? 'turnos' : 'anos'
-                  }
-                  onAnoLectivoAlterado={handleSelectAnoLectivo}
-                  onAnoLectivoEliminado={recarregarDados}
-                />
+                <Profiler id="AcademicManagementView" onRender={onModuleProfilerRender}>
+                  <AcademicManagementView
+                    escola={escola}
+                    turmas={turmasDoAnoActivo}
+                    disciplinas={disciplinasDoAnoActivo}
+                    atribuicoes={atribuicoesDoAnoActivo}
+                    funcionarios={funcionariosDaEscola}
+                    juris={jurisDoAnoActivo}
+                    onSalvarEscola={handleSalvarEscola}
+                    onSalvarTurma={handleSalvarTurma}
+                    onEliminarTurma={handleEliminarTurma}
+                    onSalvarDisciplina={handleSalvarDisciplina}
+                    onRecarregarDisciplinas={() => setDisciplinas(dbService.obterDisciplinas())}
+                    onEliminarDisciplina={handleEliminarDisciplina}
+                    onLimparDisciplinas={handleLimparTodasDisciplinas}
+                    onSalvarAtribuicao={handleSalvarAtribuicao}
+                    onRemoverAtribuicao={handleRemoverAtribuicao}
+                    onSalvarJuri={handleSalvarJuri}
+                    onNavigateToJury={() => setActiveTab('comissao_juri')}
+                    initialSubTab={
+                      activeTab === 'periodos_letivos' ? 'periodos' :
+                      activeTab === 'classes' ? 'classes' :
+                      activeTab === 'cursos' ? 'cursos' :
+                      activeTab === 'disciplinas' ? 'disciplinas' :
+                      activeTab === 'turmas' ? 'turmas' :
+                      activeTab === 'turnos' ? 'turnos' : 'anos'
+                    }
+                    onAnoLectivoAlterado={handleSelectAnoLectivo}
+                    onAnoLectivoEliminado={recarregarDados}
+                  />
+                </Profiler>
               )}
 
               {/* CALENDÁRIO ESCOLAR OFICIAL DO MINISTÉRIO DA EDUCAÇÃO (MED ANGOLA) */}
@@ -2369,14 +2377,16 @@ export default function App() {
 
               {/* GESTÃO DE HORÁRIOS ESCOLARES SEM CONFLITO & NOTIFICAÇÕES A PROFESSORES */}
               {activeTab === 'horarios' && (
-                <ScheduleTimetableView
-                  escola={escola}
-                  currentUser={effectiveUser}
-                  turmas={turmasDoAnoActivo}
-                  disciplinas={disciplinasDoAnoActivo}
-                  funcionarios={funcionariosDaEscola}
-                  atribuicoes={atribuicoesDoAnoActivo}
-                />
+                <Profiler id="ScheduleTimetableView" onRender={onModuleProfilerRender}>
+                  <ScheduleTimetableView
+                    escola={escola}
+                    currentUser={effectiveUser}
+                    turmas={turmasDoAnoActivo}
+                    disciplinas={disciplinasDoAnoActivo}
+                    funcionarios={funcionariosDaEscola}
+                    atribuicoes={atribuicoesDoAnoActivo}
+                  />
+                </Profiler>
               )}
 
               {/* FICHAS DE PRESENÇAS DOS ALUNOS E PROFESSORES (MANUAL & QR + IMPRESSÃO OFICIAL) */}
@@ -2408,31 +2418,35 @@ export default function App() {
 
               {/* 3. GESTÃO: Alunos & Histórico Escolar */}
               {(activeTab === 'alunos' || activeTab === 'estudantes' || activeTab === 'historico_escolar') && (
-                <StudentsView
-                  escola={escola}
-                  currentUser={effectiveUser}
-                  atribuicoes={atribuicoesDoAnoActivo}
-                  alunos={alunosDoAnoActivo}
-                  turmas={turmasDoAnoActivo}
-                  initialSubTab={activeTab === 'historico_escolar' ? 'historico' : undefined}
-                  onSalvarAluno={handleSalvarAluno}
-                  onExcluirAluno={handleExcluirAluno}
-                />
+                <Profiler id="StudentsView" onRender={onModuleProfilerRender}>
+                  <StudentsView
+                    escola={escola}
+                    currentUser={effectiveUser}
+                    atribuicoes={atribuicoesDoAnoActivo}
+                    alunos={alunosDoAnoActivo}
+                    turmas={turmasDoAnoActivo}
+                    initialSubTab={activeTab === 'historico_escolar' ? 'historico' : undefined}
+                    onSalvarAluno={handleSalvarAluno}
+                    onExcluirAluno={handleExcluirAluno}
+                  />
+                </Profiler>
               )}
 
               {/* 3. GESTÃO: Professores, RH */}
               {(activeTab === 'professores' || activeTab === 'rh') && (
-                <HumanResourcesView
-                  escola={escola}
-                  currentUser={effectiveUser}
-                  funcionarios={funcionariosDaEscola}
-                  assiduidade={assiduidadeDoAnoActivo}
-                  onSalvarFuncionario={handleSalvarFuncionario}
-                  onSalvarRegistoAssiduidade={handleSalvarRegistoAssiduidade}
-                  onAtualizarStatusFuncionario={handleAtualizarStatusFuncionario}
-                  onRedefinirSenhaFuncionario={handleRedefinirSenhaDiretor}
-                  onEliminarFuncionario={handleEliminarFuncionario}
-                />
+                <Profiler id="HumanResourcesView" onRender={onModuleProfilerRender}>
+                  <HumanResourcesView
+                    escola={escola}
+                    currentUser={effectiveUser}
+                    funcionarios={funcionariosDaEscola}
+                    assiduidade={assiduidadeDoAnoActivo}
+                    onSalvarFuncionario={handleSalvarFuncionario}
+                    onSalvarRegistoAssiduidade={handleSalvarRegistoAssiduidade}
+                    onAtualizarStatusFuncionario={handleAtualizarStatusFuncionario}
+                    onRedefinirSenhaFuncionario={handleRedefinirSenhaDiretor}
+                    onEliminarFuncionario={handleEliminarFuncionario}
+                  />
+                </Profiler>
               )}
 
               {/* 3.0 PRESIDÊNCIA & DIREÇÃO EXECUTIVA (DESPACHOS, ATAS & DECISÃO) */}
@@ -2450,114 +2464,126 @@ export default function App() {
 
               {/* 3. GESTÃO: Coordenação (MAC / Avaliações) */}
               {(activeTab === 'coordenacao' || activeTab === 'avaliacoes') && (
-                <EvaluationMacView
-                  escola={escola}
-                  currentUser={effectiveUser}
-                  turmas={turmasDoAnoActivo}
-                  atribuicoes={atribuicoesDoAnoActivo}
-                  disciplinas={disciplinasDoAnoActivo}
-                  alunos={alunosDoAnoActivo}
-                  tiposAvaliacao={tiposAvaliacao}
-                  regrasMAC={regrasMAC}
-                  avaliacoes={avaliacoesDoAnoActivo}
-                  notas={notasAvaliacoesDoAnoActivo}
-                  notasConsolidadas={notasConsolidadasDoAnoActivo}
-                  solicitacoes={solicitacoesDoAnoActivo}
-                  onSalvarTipoAvaliacao={handleSalvarTipoAvaliacao}
-                  onSalvarRegraMAC={handleSalvarRegraMAC}
-                  onSalvarAvaliacao={handleSalvarAvaliacao}
-                  onExcluirAvaliacao={handleExcluirAvaliacao}
-                  onSalvarNota={handleSalvarNota}
-                  onSalvarNotaConsolidada={handleSalvarNotaConsolidada}
-                  onSalvarSolicitacao={handleSalvarSolicitacao}
-                />
+                <Profiler id="EvaluationMacView" onRender={onModuleProfilerRender}>
+                  <EvaluationMacView
+                    escola={escola}
+                    currentUser={effectiveUser}
+                    turmas={turmasDoAnoActivo}
+                    atribuicoes={atribuicoesDoAnoActivo}
+                    disciplinas={disciplinasDoAnoActivo}
+                    alunos={alunosDoAnoActivo}
+                    tiposAvaliacao={tiposAvaliacao}
+                    regrasMAC={regrasMAC}
+                    avaliacoes={avaliacoesDoAnoActivo}
+                    notas={notasAvaliacoesDoAnoActivo}
+                    notasConsolidadas={notasConsolidadasDoAnoActivo}
+                    solicitacoes={solicitacoesDoAnoActivo}
+                    onSalvarTipoAvaliacao={handleSalvarTipoAvaliacao}
+                    onSalvarRegraMAC={handleSalvarRegraMAC}
+                    onSalvarAvaliacao={handleSalvarAvaliacao}
+                    onExcluirAvaliacao={handleExcluirAvaliacao}
+                    onSalvarNota={handleSalvarNota}
+                    onSalvarNotaConsolidada={handleSalvarNotaConsolidada}
+                    onSalvarSolicitacao={handleSalvarSolicitacao}
+                  />
+                </Profiler>
               )}
 
               {/* 3.1 GESTÃO & DELIBERAÇÃO: Comissão de Júri Oficial do SGE */}
               {activeTab === 'comissao_juri' && (
-                <JuryCommissionView
-                  escola={escola}
-                  currentUser={effectiveUser}
-                  comissoes={jurisDoAnoActivo}
-                  turmas={turmasDoAnoActivo}
-                  disciplinas={disciplinasDoAnoActivo}
-                  alunos={alunosDoAnoActivo}
-                  notasConsolidadas={notasConsolidadasDoAnoActivo}
-                  atribuicoes={atribuicoesDoAnoActivo}
-                  funcionarios={funcionariosDaEscola}
-                  onSalvarComissao={handleSalvarJuri}
-                  onEliminarComissao={handleEliminarJuri}
-                  onVoltarParaPainel={() => setActiveTab('dashboard')}
-                />
+                <Profiler id="JuryCommissionView" onRender={onModuleProfilerRender}>
+                  <JuryCommissionView
+                    escola={escola}
+                    currentUser={effectiveUser}
+                    comissoes={jurisDoAnoActivo}
+                    turmas={turmasDoAnoActivo}
+                    disciplinas={disciplinasDoAnoActivo}
+                    alunos={alunosDoAnoActivo}
+                    notasConsolidadas={notasConsolidadasDoAnoActivo}
+                    atribuicoes={atribuicoesDoAnoActivo}
+                    funcionarios={funcionariosDaEscola}
+                    onSalvarComissao={handleSalvarJuri}
+                    onEliminarComissao={handleEliminarJuri}
+                    onVoltarParaPainel={() => setActiveTab('dashboard')}
+                  />
+                </Profiler>
               )}
 
               {/* 4. DOCUMENTOS: Declarações, Certificados, Pautas, Boletins, Termos de Exame */}
               {(activeTab === 'declaracoes' || activeTab === 'certificados' || activeTab === 'pautas' || activeTab === 'boletins' || activeTab === 'termos_exame' || activeTab === 'documentos') && (
-                <PrintingDocumentsView
-                  escola={escola}
-                  currentUser={effectiveUser}
-                  atribuicoes={atribuicoesDaEscola}
-                  alunos={alunosDaEscola}
-                  turmas={turmasDaEscola}
-                  disciplinas={disciplinasDaEscola}
-                  notasConsolidadas={notasConsolidadasDaEscola}
-                  notasAvaliacoes={notasAvaliacoesDaEscola}
-                  avaliacoes={avaliacoesDaEscola}
-                  initialDocType={
-                    activeTab === 'pautas' ? 'pautas' :
-                    activeTab === 'certificados' ? 'certificado_ciclo' :
-                    activeTab === 'declaracoes' ? 'declaracao_notas' :
-                    activeTab === 'boletins' ? 'boletim_oficial' :
-                    activeTab === 'termos_exame' ? 'termos_exame' : undefined
-                  }
-                />
+                <Profiler id="PrintingDocumentsView" onRender={onModuleProfilerRender}>
+                  <PrintingDocumentsView
+                    escola={escola}
+                    currentUser={effectiveUser}
+                    atribuicoes={atribuicoesDaEscola}
+                    alunos={alunosDaEscola}
+                    turmas={turmasDaEscola}
+                    disciplinas={disciplinasDaEscola}
+                    notasConsolidadas={notasConsolidadasDaEscola}
+                    notasAvaliacoes={notasAvaliacoesDaEscola}
+                    avaliacoes={avaliacoesDaEscola}
+                    initialDocType={
+                      activeTab === 'pautas' ? 'pautas' :
+                      activeTab === 'certificados' ? 'certificado_ciclo' :
+                      activeTab === 'declaracoes' ? 'declaracao_notas' :
+                      activeTab === 'boletins' ? 'boletim_oficial' :
+                      activeTab === 'termos_exame' ? 'termos_exame' : undefined
+                    }
+                  />
+                </Profiler>
               )}
 
               {/* 4.1 RELATÓRIOS OFICIAIS & BALANÇOS MED */}
               {activeTab === 'relatorios' && (
-                <ReportsView
-                  escola={escola}
-                  escolas={escolas}
-                  currentUser={effectiveUser}
-                  turmas={effectiveUser.role === 'AdminGeral' ? turmas : turmasDoAnoActivo}
-                  alunos={effectiveUser.role === 'AdminGeral' ? alunos : alunosDoAnoActivo}
-                  disciplinas={effectiveUser.role === 'AdminGeral' ? disciplinas : disciplinasDoAnoActivo}
-                  notasConsolidadas={effectiveUser.role === 'AdminGeral' ? notasConsolidadas : notasConsolidadasDoAnoActivo}
-                  funcionarios={effectiveUser.role === 'AdminGeral' ? funcionarios.filter(f => f.role !== 'AdminGeral') : funcionariosDaEscola}
-                  atribuicoes={effectiveUser.role === 'AdminGeral' ? atribuicoes : atribuicoesDoAnoActivo}
-                  onMudarEscola={(escId) => handleSelectEscola(escId)}
-                />
+                <Profiler id="ReportsView" onRender={onModuleProfilerRender}>
+                  <ReportsView
+                    escola={escola}
+                    escolas={escolas}
+                    currentUser={effectiveUser}
+                    turmas={effectiveUser.role === 'AdminGeral' ? turmas : turmasDoAnoActivo}
+                    alunos={effectiveUser.role === 'AdminGeral' ? alunos : alunosDoAnoActivo}
+                    disciplinas={effectiveUser.role === 'AdminGeral' ? disciplinas : disciplinasDoAnoActivo}
+                    notasConsolidadas={effectiveUser.role === 'AdminGeral' ? notasConsolidadas : notasConsolidadasDoAnoActivo}
+                    funcionarios={effectiveUser.role === 'AdminGeral' ? funcionarios.filter(f => f.role !== 'AdminGeral') : funcionariosDaEscola}
+                    atribuicoes={effectiveUser.role === 'AdminGeral' ? atribuicoes : atribuicoesDoAnoActivo}
+                    onMudarEscola={(escId) => handleSelectEscola(escId)}
+                  />
+                </Profiler>
               )}
 
               {/* 4.2 ESTATÍSTICAS & ANALYTICS */}
               {activeTab === 'estatisticas' && (
-                <StatisticsView
-                  escola={escola}
-                  escolas={escolas}
-                  currentUser={effectiveUser}
-                  turmas={effectiveUser.role === 'AdminGeral' ? turmas : turmasDoAnoActivo}
-                  alunos={effectiveUser.role === 'AdminGeral' ? alunos : alunosDoAnoActivo}
-                  disciplinas={effectiveUser.role === 'AdminGeral' ? disciplinas : disciplinasDoAnoActivo}
-                  notasConsolidadas={effectiveUser.role === 'AdminGeral' ? notasConsolidadas : notasConsolidadasDoAnoActivo}
-                  funcionarios={effectiveUser.role === 'AdminGeral' ? funcionarios.filter(f => f.role !== 'AdminGeral') : funcionariosDaEscola}
-                  atribuicoes={effectiveUser.role === 'AdminGeral' ? atribuicoes : atribuicoesDoAnoActivo}
-                  onMudarEscola={(escId) => handleSelectEscola(escId)}
-                />
+                <Profiler id="StatisticsView" onRender={onModuleProfilerRender}>
+                  <StatisticsView
+                    escola={escola}
+                    escolas={escolas}
+                    currentUser={effectiveUser}
+                    turmas={effectiveUser.role === 'AdminGeral' ? turmas : turmasDoAnoActivo}
+                    alunos={effectiveUser.role === 'AdminGeral' ? alunos : alunosDoAnoActivo}
+                    disciplinas={effectiveUser.role === 'AdminGeral' ? disciplinas : disciplinasDoAnoActivo}
+                    notasConsolidadas={effectiveUser.role === 'AdminGeral' ? notasConsolidadas : notasConsolidadasDoAnoActivo}
+                    funcionarios={effectiveUser.role === 'AdminGeral' ? funcionarios.filter(f => f.role !== 'AdminGeral') : funcionariosDaEscola}
+                    atribuicoes={effectiveUser.role === 'AdminGeral' ? atribuicoes : atribuicoesDoAnoActivo}
+                    onMudarEscola={(escId) => handleSelectEscola(escId)}
+                  />
+                </Profiler>
               )}
 
               {/* 5. FINANCEIRO: Pagamentos e Relatórios Financeiros */}
               {(activeTab === 'pagamentos' || activeTab === 'relatorios_financeiros' || activeTab === 'financeiro') && (
-                <AdministrativeFinanceView
-                  escola={escola}
-                  currentUser={effectiveUser}
-                  alunos={alunosDoAnoActivo}
-                  turmas={turmasDoAnoActivo}
-                  onSalvarAluno={handleSalvarAluno}
-                  initialSubTab={
-                    activeTab === 'pagamentos' ? 'pagamentos' :
-                    activeTab === 'relatorios_financeiros' ? 'relatorios' : 'visao_geral'
-                  }
-                />
+                <Profiler id="AdministrativeFinanceView" onRender={onModuleProfilerRender}>
+                  <AdministrativeFinanceView
+                    escola={escola}
+                    currentUser={effectiveUser}
+                    alunos={alunosDoAnoActivo}
+                    turmas={turmasDoAnoActivo}
+                    onSalvarAluno={handleSalvarAluno}
+                    initialSubTab={
+                      activeTab === 'pagamentos' ? 'pagamentos' :
+                      activeTab === 'relatorios_financeiros' ? 'relatorios' : 'visao_geral'
+                    }
+                  />
+                </Profiler>
               )}
 
               {/* 5.1 FINANÇAS PESSOAIS DO UTILIZADOR (PRIVADO E ISOLADO POR UTILIZADOR) */}

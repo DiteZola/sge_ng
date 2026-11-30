@@ -352,7 +352,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             porDisc.set(k, list);
           });
 
-          const obrigatorias = turmaAluno ? obterDisciplinasDaClasseComCurso(disciplinasAno, classeEfetiva, [turmaAluno]) : [];
+          const finalFechadoDash = periodosConfig.some(
+            p => Number(p.numero) === (regimePeriodos === 'Semestral' ? 2 : 3) && p.estado === 'Fechado'
+          );
+          const obrigatorias =
+            finalFechadoDash && turmaAluno
+              ? obterDisciplinasDaClasseComCurso(disciplinasAno, classeEfetiva, [turmaAluno])
+              : [];
           const discKeys = new Set<string>(Array.from(porDisc.keys()));
           obrigatorias.forEach(d => { if (d.id) discKeys.add(d.id); });
           notasTurma.forEach(n => {
@@ -448,19 +454,35 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const regrasMACDash = useMemo(() => dbService.obterRegrasMAC(), [syncTick]);
   const jurisTodasDash = useMemo(() => dbService.getJuris(), [syncTick]);
 
+  const disciplinasEscolaDash = useMemo(
+    () => dbService.getDisciplinas(escola.id, escola.anoLectivoActivo),
+    [escola.id, escola.anoLectivoActivo, syncTick]
+  );
+  const regimePeriodosDash = useMemo(
+    () => dbService.getRegimePeriodosAtivo(escola.id, escola.anoLectivoActivo),
+    [escola.id, escola.anoLectivoActivo, syncTick]
+  );
+  const periodosConfigDash = useMemo(
+    () => dbService.getPeriodosLetivos(escola.id, escola.anoLectivoActivo),
+    [escola.id, escola.anoLectivoActivo, syncTick]
+  );
+
   const resumoPautaEscola = useMemo(() => {
     return calcularAproveitamentoPautaGeralAlunos({
       alunos,
       notasConsolidadas,
       turmas,
+      disciplinas: disciplinasEscolaDash,
       regrasMAC: regrasMACDash,
       juris: jurisTodasDash,
       trimestreFiltro: 'anual',
       anoLectivo: escola.anoLectivoActivo || 'todos',
       nppAtivo: escola.nppAtivo !== false,
+      regimePeriodos: regimePeriodosDash,
+      periodosConfig: periodosConfigDash,
       escolaId: escola.id
     });
-  }, [alunos, notasConsolidadas, turmas, regrasMACDash, jurisTodasDash, escola.anoLectivoActivo, escola.nppAtivo, escola.id]);
+  }, [alunos, notasConsolidadas, turmas, disciplinasEscolaDash, regrasMACDash, jurisTodasDash, escola.anoLectivoActivo, escola.nppAtivo, regimePeriodosDash, periodosConfigDash, escola.id]);
 
   const taxaAprovacaoEscola = resumoPautaEscola.taxaAprovacao;
 
@@ -486,11 +508,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         alunos: alunosEsc,
         notasConsolidadas: todasNotasConsolidadas,
         turmas: turmasEsc,
+        disciplinas: dbService.getDisciplinas(esc.id, esc.anoLectivoActivo),
         regrasMAC: regrasMACDash,
         juris: jurisTodasDash,
         trimestreFiltro: 'anual',
         anoLectivo: esc.anoLectivoActivo || 'todos',
         nppAtivo: esc.nppAtivo !== false,
+        regimePeriodos: dbService.getRegimePeriodosAtivo(esc.id, esc.anoLectivoActivo),
+        periodosConfig: dbService.getPeriodosLetivos(esc.id, esc.anoLectivoActivo),
         escolaId: esc.id
       });
       if (resEsc.totalAvaliados > 0) {
@@ -574,11 +599,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         alunos: alunosEsc,
         notasConsolidadas: todasNotasConsolidadas,
         turmas: turmasEsc,
+        disciplinas: dbService.getDisciplinas(esc.id, esc.anoLectivoActivo),
         regrasMAC: regrasMACDash,
         juris: jurisTodasDash,
         trimestreFiltro: 'anual',
         anoLectivo: esc.anoLectivoActivo || 'todos',
         nppAtivo: esc.nppAtivo !== false,
+        regimePeriodos: dbService.getRegimePeriodosAtivo(esc.id, esc.anoLectivoActivo),
+        periodosConfig: dbService.getPeriodosLetivos(esc.id, esc.anoLectivoActivo),
         escolaId: esc.id
       });
       const countEscNotas = resEscPauta.totalAvaliados;

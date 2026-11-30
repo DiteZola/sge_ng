@@ -568,6 +568,11 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
     let suficiente = 0;
     let insuficiente = 0;
 
+    const escopoFechadoStat =
+      triFiltroCanonical === 'anual'
+        ? periodosConfigStat.some(p => Number(p.numero) === (regimePeriodosStat === 'Semestral' ? 2 : 3) && p.estado === 'Fechado')
+        : periodosConfigStat.some(p => String(p.numero) === triFiltroCanonical && p.estado === 'Fechado');
+
     const turmasComNotasSet = new Set<string>(
       notasFiltradas.map(n => n.turmaId || alunosFiltrados.find(a => a.id === n.alunoId)?.turmaId || '').filter(Boolean)
     );
@@ -597,9 +602,12 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
         arr.push(n);
         porDisc.set(k, arr);
       });
-      const obrigatorias = turma ? obterDisciplinasDaClasseComCurso(disciplinasPermitidas, classeAl, [turma]) : [];
       const discKeys = new Set<string>(Array.from(porDisc.keys()));
-      obrigatorias.forEach(d => { if (d.id) discKeys.add(d.id); });
+      if (escopoFechadoStat && turma) {
+        obterDisciplinasDaClasseComCurso(disciplinasPermitidas, classeAl, [turma]).forEach(d => {
+          if (d.id) discKeys.add(d.id);
+        });
+      }
       notasTurma.forEach(n => {
         const k = (n.disciplinaId || normalizarNomeDisc(n.disciplinaNome)).trim();
         if (k) discKeys.add(k);
@@ -817,7 +825,11 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
         const turmaTemNotasGeral = notasTurma.length > 0;
         const obrigatoriaTurma = obterDisciplinasDaClasseComCurso(disciplinasPermitidas, t.classe, [t]).some(d => d.id === disc.id);
 
-        if (!discTemNotasNaTurma && !(turmaTemNotasGeral && obrigatoriaTurma)) return;
+        const escopoFechadoDisc =
+          triFiltroCanonical === 'anual'
+            ? periodosConfigStat.some(p => Number(p.numero) === (regimePeriodosStat === 'Semestral' ? 2 : 3) && p.estado === 'Fechado')
+            : periodosConfigStat.some(p => String(p.numero) === triFiltroCanonical && p.estado === 'Fechado');
+        if (!discTemNotasNaTurma && !(escopoFechadoDisc && turmaTemNotasGeral && obrigatoriaTurma)) return;
 
         const trimestresEsperados = resolverTrimestresEsperadosScope(notasTurma, periodosConfigStat, regimePeriodosStat, triFiltroCanonical);
         const exameEsperado = triFiltroCanonical === 'anual' && notasTurma.some(n => typeof n.notaExame === 'number' && !isNaN(n.notaExame));
@@ -1051,7 +1063,12 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
         const notasTurma = notasFiltradas.filter(n => n.turmaId === t.id || alunosTurma.some(a => a.id === n.alunoId));
         const discTemNotas = notasTurma.some(n => n.disciplinaId === disc.id || normalizarNomeDisc(n.disciplinaNome) === normalizarNomeDisc(disc.nome));
         const turmaTemNotas = notasTurma.length > 0;
-        if (!discTemNotas && !turmaTemNotas) return;
+        const obrigatoriaTurma = obterDisciplinasDaClasseComCurso(disciplinasPermitidas, t.classe, [t]).some(d => d.id === disc.id);
+        const escopoFechadoDet =
+          triFiltroCanonical === 'anual'
+            ? periodosConfigStat.some(p => Number(p.numero) === (regimePeriodosStat === 'Semestral' ? 2 : 3) && p.estado === 'Fechado')
+            : periodosConfigStat.some(p => String(p.numero) === triFiltroCanonical && p.estado === 'Fechado');
+        if (!discTemNotas && !(escopoFechadoDet && turmaTemNotas && obrigatoriaTurma)) return;
 
         const trimestresEsperados = resolverTrimestresEsperadosScope(notasTurma, periodosConfigStat, regimePeriodosStat, triFiltroCanonical);
         const exameEsperado = triFiltroCanonical === 'anual' && notasTurma.some(n => typeof n.notaExame === 'number' && !isNaN(n.notaExame));

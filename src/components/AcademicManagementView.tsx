@@ -398,6 +398,12 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
   const [atribCoordPedagogico, setAtribCoordPedagogico] = useState(false);
   const [atribCoordCustomTipo, setAtribCoordCustomTipo] = useState('');
 
+  // Atribuição Rápida — Ensino Primário (Monodocência: 1 Classe + 1 Turma -> Todas as Disciplinas numa só vez)
+  const [atribPrimarioProfId, setAtribPrimarioProfId] = useState('');
+  const [atribPrimarioClasse, setAtribPrimarioClasse] = useState('');
+  const [atribPrimarioTurmaId, setAtribPrimarioTurmaId] = useState('');
+  const [atribPrimarioCoordenador, setAtribPrimarioCoordenador] = useState(true);
+
   // Coordenações Pedagógicas por Nível de Ensino (Primário, Iº Ciclo, IIº Ciclo)
   const [coordenacoesList, setCoordenacoesList] = useState<CoordenacaoEscolar[]>(() =>
     dbService.getCoordenacoes(escola.id, escola.anoLectivoActivo)
@@ -1062,6 +1068,127 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
     setAtribCoordPedagogico(false);
     setAtribCoordCustomTipo('');
     setShowAtribuicaoModal(true);
+  };
+
+  const turmasEnsinoPrimario = useMemo(
+    () => turmasDoAnoActivo.filter(t => isEnsinoPrimario(t.classe)),
+    [turmasDoAnoActivo]
+  );
+
+  const classesPrimarioDisponiveis = useMemo(
+    () =>
+      Array.from(new Set(turmasEnsinoPrimario.map(t => t.classe))).sort((a, b) =>
+        a.localeCompare(b, 'pt', { numeric: true })
+      ),
+    [turmasEnsinoPrimario]
+  );
+
+  const turmasPrimarioFiltradas = useMemo(() => {
+    if (!atribPrimarioClasse) return turmasEnsinoPrimario;
+    return turmasEnsinoPrimario.filter(
+      t => normalizarClasse(t.classe) === normalizarClasse(atribPrimarioClasse)
+    );
+  }, [turmasEnsinoPrimario, atribPrimarioClasse]);
+
+  const turmaPrimarioSelecionada = useMemo(
+    () => turmasPrimarioFiltradas.find(t => t.id === atribPrimarioTurmaId) || null,
+    [turmasPrimarioFiltradas, atribPrimarioTurmaId]
+  );
+
+  const disciplinasTurmaPrimarioSel = useMemo(() => {
+    if (!turmaPrimarioSelecionada) return [];
+    return getDisciplinasDaTurma(disciplinas, turmaPrimarioSelecionada);
+  }, [disciplinas, turmaPrimarioSelecionada]);
+
+  const handleAtribuirEnsinoPrimarioTurmaCompleta = (e: React.FormEvent) => {
+    e.preventDefault();
+    const funcObj = funcionariosParaAtribuicao.find(f => f.id === atribPrimarioProfId);
+    if (!funcObj) {
+      setFeedbackMsg({ tipo: 'erro', texto: 'Selecione o docente titular do Ensino Primário.' });
+      return;
+    }
+    if (!turmaPrimarioSelecionada) {
+      setFeedbackMsg({ tipo: 'erro', texto: 'Selecione a classe e turma do Ensino Primário.' });
+      return;
+    }
+    if (disciplinasTurmaPrimarioSel.length === 0) {
+      setFeedbackMsg({
+        tipo: 'erro',
+        texto: `Nenhuma disciplina encontrada para ${turmaPrimarioSelecionada.classe} • ${turmaPrimarioSelecionada.nome}. Cadastre ou inicialize as disciplinas do Ensino Primário primeiro.`
+      });
+      return;
+    }
+
+    const anoAtivo = escola.anoLectivoActivo || '';
+    let criadas = 0;
+
+    disciplinasTurmaPrimarioSel.forEach((discObj, dIdx) => {
+      const jaExiste = atribuicoesDoAnoActivo.some(
+        a =>
+          a.professorId === funcObj.id &&
+          a.turmaId === turmaPrimarioSelecionada.id &&
+          a.disciplinaId === discObj.id
+      );
+      if (jaExiste) return;
+
+      const nova: AtribuicaoDocente = {
+        id: `atrib-prim-${Date.now()}-${dIdx}-${Math.random().toString(36).slice(2, 6)}`,
+        escolaId: escola.id,
+        professorId: funcObj.id,
+        professorNome: funcObj.nomeCompleto,
+        turmaId: turmaPrimarioSelecionada.id,
+        turmaNome: turmaPrimarioSelecionada.nome,
+        classe: turmaPrimarioSelecionada.classe,
+        disciplinaId: discObj.id,
+        disciplinaNome: discObj.nome,
+        ehCoordenadorTurma: atribPrimarioCoordenador && dIdx === 0,
+        anoLectivo: anoAtivo
+      };
+      onSalvarAtribuicao(nova);
+      criadas++;
+    });
+
+    if (atribPrimarioCoordenador) {
+      if (turmaPrimarioSelecionada.coordenadorId !== funcObj.id) {
+        onSalvarTurma({ ...turmaPrimarioSelecionada, coordenadorId: funcObj.id });
+      }
+      const coordExistente = coordenacoesList.some(
+        c =>
+          c.anoLectivo === anoAtivo &&
+          c.tipoCoordenacao === 'Coordenador de Turma' &&
+          (c.funcionarioId || c.professorId) === funcObj.id &&
+          c.turmaId === turmaPrimarioSelecionada.id
+      );
+      if (!coordExistente) {
+        dbService.salvarCoordenacao({
+          id: `coord-turma-${turmaPrimarioSelecionada.id}-${funcObj.id}`,
+          escolaId: escola.id,
+          anoLectivo: anoAtivo,
+          nivelEnsino: 'Primario',
+          tipoCoordenacao: 'Coordenador de Turma',
+          funcionarioId: funcObj.id,
+          funcionarioNome: funcObj.nomeCompleto,
+          classe: turmaPrimarioSelecionada.classe,
+          turmaId: turmaPrimarioSelecionada.id,
+          turmaNome: turmaPrimarioSelecionada.nome,
+          turno: turmaPrimarioSelecionada.turno,
+          ativo: true,
+          criadoPorNome: currentUser?.nomeCompleto || 'Direção',
+          criadoEm: new Date().toISOString()
+        });
+        setCoordenacoesList(dbService.getCoordenacoes(escola.id, anoAtivo));
+      }
+    }
+
+    setAtribPrimarioProfId('');
+    setAtribPrimarioTurmaId('');
+    setFeedbackMsg({
+      tipo: criadas > 0 ? 'sucesso' : 'erro',
+      texto:
+        criadas > 0
+          ? `Prof. ${funcObj.nomeCompleto} atribuído em regime de monodocência a todas as ${criadas} disciplina(s) de ${turmaPrimarioSelecionada.classe} • ${turmaPrimarioSelecionada.nome}!`
+          : `${funcObj.nomeCompleto} já ocupa todas as disciplinas de ${turmaPrimarioSelecionada.classe} • ${turmaPrimarioSelecionada.nome}.`
+    });
   };
 
   // 3. ATRIBUIÇÃO UNIFICADA EM LOTE ("DE UMA SÓ VEZ": Classes, Cursos IIº Ciclo, Turmas, Disciplinas e Coordenações)
@@ -3058,6 +3185,118 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
             </div>
           </div>
 
+          {/* Atribuição Direta — Ensino Primário (Monodocência: 1 Classe + 1 Turma => Todas as Disciplinas da Turma) */}
+          {turmasEnsinoPrimario.length > 0 && (
+            <form
+              onSubmit={handleAtribuirEnsinoPrimarioTurmaCompleta}
+              className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-4 space-y-3 shadow-2xs"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-xs font-black text-emerald-950 flex items-center space-x-1.5">
+                    <Sparkles className="w-4 h-4 text-emerald-600" />
+                    <span>Atribuição Rápida — Ensino Primário (Classe &amp; Turma de Uma Só Vez)</span>
+                  </h4>
+                  <p className="text-[11px] text-emerald-800">
+                    Selecione o professor, a classe e a turma do Ensino Primário: o docente passa a ocupar automaticamente todas as disciplinas dessa turma.
+                  </p>
+                </div>
+                {turmaPrimarioSelecionada && (
+                  <span className="px-2.5 py-1 bg-emerald-100 text-emerald-900 border border-emerald-300 rounded-lg text-[11px] font-black shrink-0">
+                    {disciplinasTurmaPrimarioSel.length} disciplina(s) vinculada(s)
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                <div>
+                  <label className="block font-bold text-emerald-950 mb-1 text-[11px]">Docente Titular *</label>
+                  <select
+                    value={atribPrimarioProfId}
+                    onChange={(e) => setAtribPrimarioProfId(e.target.value)}
+                    required
+                    className="w-full px-2.5 py-2 border border-emerald-300 rounded-lg bg-white font-semibold"
+                  >
+                    <option value="">Selecionar docente...</option>
+                    {funcionariosParaAtribuicao.map((p, idx) => (
+                      <option key={`prim-prof-${p.id}-${idx}`} value={p.id}>
+                        {p.nomeCompleto} ({p.cargo})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-emerald-950 mb-1 text-[11px]">Classe (Primário)</label>
+                  <select
+                    value={atribPrimarioClasse}
+                    onChange={(e) => {
+                      const cls = e.target.value;
+                      setAtribPrimarioClasse(cls);
+                      setAtribPrimarioTurmaId('');
+                    }}
+                    className="w-full px-2.5 py-2 border border-emerald-300 rounded-lg bg-white font-semibold"
+                  >
+                    <option value="">Todas do Primário</option>
+                    {classesPrimarioDisponiveis.map(cls => (
+                      <option key={`prim-cls-${cls}`} value={cls}>{cls}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-emerald-950 mb-1 text-[11px]">Turma do Primário *</label>
+                  <select
+                    value={atribPrimarioTurmaId}
+                    onChange={(e) => setAtribPrimarioTurmaId(e.target.value)}
+                    required
+                    className="w-full px-2.5 py-2 border border-emerald-300 rounded-lg bg-white font-semibold"
+                  >
+                    <option value="">Selecionar turma...</option>
+                    {turmasPrimarioFiltradas.map(t => (
+                      <option key={`prim-turma-${t.id}`} value={t.id}>
+                        {t.classe} • {t.nome} ({t.turno})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex flex-col justify-between gap-2">
+                  <label className="flex items-center space-x-2 text-[11px] font-bold text-emerald-950 cursor-pointer pt-1">
+                    <input
+                      type="checkbox"
+                      checked={atribPrimarioCoordenador}
+                      onChange={(e) => setAtribPrimarioCoordenador(e.target.checked)}
+                      className="rounded text-emerald-600"
+                    />
+                    <span>Coordenador / Regente da Turma</span>
+                  </label>
+                  <button
+                    type="submit"
+                    className="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs cursor-pointer flex items-center justify-center space-x-1.5 shadow-2xs"
+                  >
+                    <UserCheck className="w-4 h-4" />
+                    <span>Atribuir Todas as Disciplinas</span>
+                  </button>
+                </div>
+              </div>
+
+              {turmaPrimarioSelecionada && disciplinasTurmaPrimarioSel.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  <span className="text-[10px] font-bold uppercase text-emerald-900 mr-1">Disciplinas que serão ocupadas:</span>
+                  {disciplinasTurmaPrimarioSel.map(d => (
+                    <span
+                      key={`prim-disc-${d.id}`}
+                      className="px-2 py-0.5 bg-white border border-emerald-200 rounded-md text-[10px] font-semibold text-emerald-900"
+                    >
+                      {d.nome}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </form>
+          )}
+
           <div className="bg-white rounded-2xl border border-gray-200 overflow-hidden shadow-xs">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
@@ -4361,8 +4600,15 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
                               type="checkbox"
                               checked={sel}
                               onChange={(e) => {
-                                if (e.target.checked) setAtribTurmasSel(prev => [...prev, t.id]);
-                                else setAtribTurmasSel(prev => prev.filter(x => x !== t.id));
+                                const proxTurmas = e.target.checked
+                                  ? [...atribTurmasSel, t.id]
+                                  : atribTurmasSel.filter(x => x !== t.id);
+                                setAtribTurmasSel(proxTurmas);
+                                // No Ensino Primário, ao marcar uma turma e ainda não haver disciplinas marcadas, ocupa todas as disciplinas dessa turma automaticamente
+                                if (e.target.checked && isEnsinoPrimario(t.classe) && atribDiscIds.length === 0) {
+                                  const discsPrim = getDisciplinasDaTurma(disciplinas, t).map(d => d.id);
+                                  if (discsPrim.length > 0) setAtribDiscIds(discsPrim);
+                                }
                               }}
                               className="rounded text-blue-600"
                             />

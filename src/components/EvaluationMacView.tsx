@@ -529,10 +529,11 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
   const isDirecaoAuditavel = currentUser.role === 'DiretorGeral' || currentUser.role === 'SubdiretorPedagogico';
 
   // Registos de auditoria de notas alteradas pela Direção / Subdireção Pedagógica
+  // Apenas a Direção vê todos os registos; docentes e outros perfis veem estritamente os das suas disciplinas
   const [registosAuditoriaDirecao, setRegistosAuditoriaDirecao] = useState<RegistroAlteracaoNotaDirecao[]>(() => {
     try {
       return dbService.getRegistosAlteracoesNotas(
-        isProfessor ? currentUser.id : undefined,
+        !isDirecao ? currentUser.id : undefined,
         escola.id,
         escola.anoLectivoActivo
       );
@@ -545,7 +546,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
     try {
       setRegistosAuditoriaDirecao(
         dbService.getRegistosAlteracoesNotas(
-          isProfessor ? currentUser.id : undefined,
+          !isDirecao ? currentUser.id : undefined,
           escola.id,
           escola.anoLectivoActivo
         )

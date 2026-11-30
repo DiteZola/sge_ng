@@ -132,7 +132,12 @@ export const PeriodNotificationBell: React.FC<PeriodNotificationBellProps> = ({
       const item = (e as CustomEvent<NotificacaoSistemaItem>).detail;
       if (!item) return;
       if (item.escolaId !== 'global' && item.escolaId !== escola.id && escola.id !== 'todas') return;
-      if (item.destinatarioUserId && item.destinatarioUserId !== currentUser.id) return;
+      const ehPessoal = item.categoria === 'ALTERACAO_NOTA_DIRECAO' || item.categoria === 'SOLICITACAO_NOTA';
+      if (ehPessoal) {
+        if (!item.destinatarioUserId || item.destinatarioUserId !== currentUser.id) return;
+      } else if (item.destinatarioUserId && item.destinatarioUserId !== currentUser.id) {
+        return;
+      }
 
       setToastAtivo(item);
       if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
@@ -156,7 +161,7 @@ export const PeriodNotificationBell: React.FC<PeriodNotificationBellProps> = ({
 
     const handleAlteracaoNotaDirecao = (e: Event) => {
       const reg = (e as CustomEvent<RegistroAlteracaoNotaDirecao>).detail;
-      if (reg) {
+      if (reg && reg.professorId === currentUser.id && reg.lidoPeloProfessor !== true) {
         notificationService.processarAlteracaoNotaDirecao(reg, currentUser, true);
       }
     };
@@ -165,7 +170,9 @@ export const PeriodNotificationBell: React.FC<PeriodNotificationBellProps> = ({
       try {
         const pendentes = dbService.getRegistosAlteracoesNotas(currentUser.id, escola.id);
         pendentes.forEach((reg) => {
-          notificationService.processarAlteracaoNotaDirecao(reg, currentUser, true);
+          if (reg.professorId === currentUser.id && reg.lidoPeloProfessor !== true) {
+            notificationService.processarAlteracaoNotaDirecao(reg, currentUser, true);
+          }
         });
       } catch {}
     };

@@ -83,7 +83,7 @@ define(['./workbox-9b522e38'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "index.html",
-    "revision": "0ef86b6706fee3885ab423b8b668099a"
+    "revision": "3019a22e68ae6fa045d550dc22d66c58"
   }, {
     "url": "404.html",
     "revision": "28d8535f15b28105aca9899eef77ccc5"
@@ -124,7 +124,7 @@ define(['./workbox-9b522e38'], (function (workbox) { 'use strict';
     "url": "apple-touch-icon.png",
     "revision": "80f4d91273c38518c75fd2e474d0cc75"
   }, {
-    "url": "assets/index-DB7hzpK9.css",
+    "url": "assets/index-DDapWK3V.css",
     "revision": null
   }, {
     "url": "assets/workbox-window.prod.es5-Bd17z0YL.js",
@@ -142,7 +142,7 @@ define(['./workbox-9b522e38'], (function (workbox) { 'use strict';
     "url": "assets/vendor-firebase-Dfr8U4TP.js",
     "revision": null
   }, {
-    "url": "assets/storage-C_iAUqxl.js",
+    "url": "assets/storage-D3Go3xR7.js",
     "revision": null
   }, {
     "url": "assets/rolldown-runtime-hePW80VL.js",
@@ -154,34 +154,34 @@ define(['./workbox-9b522e38'], (function (workbox) { 'use strict';
     "url": "assets/purify.es-Bvo9QlJ8.js",
     "revision": null
   }, {
-    "url": "assets/periodicBackupService-BO75jxnq.js",
+    "url": "assets/periodicBackupService-Dy2RL68A.js",
     "revision": null
   }, {
-    "url": "assets/pautaExcelExporter-3xCXYBCF.js",
+    "url": "assets/pautaExcelExporter-DeTydW58.js",
     "revision": null
   }, {
-    "url": "assets/offlineStorage-Db1NtaV5.js",
+    "url": "assets/offlineStorage-DxuytJXc.js",
     "revision": null
   }, {
     "url": "assets/index.es-CCVB7FyY.js",
     "revision": null
   }, {
-    "url": "assets/index-BFPRtQIF.js",
+    "url": "assets/index-B5wSuEYt.js",
     "revision": null
   }, {
     "url": "assets/imageCompressor-BY9DaNCq.js",
     "revision": null
   }, {
-    "url": "assets/firebaseSyncEngine-BPjqIc_t.js",
+    "url": "assets/firebaseSyncEngine-DApM4YRf.js",
     "revision": null
   }, {
     "url": "assets/financialAnalytics-CJ4IoUaD.js",
     "revision": null
   }, {
-    "url": "assets/enrollmentProgression-Cq0LPpxb.js",
+    "url": "assets/enrollmentProgression-CYA8r4gs.js",
     "revision": null
   }, {
-    "url": "assets/directorHelper-BVYlrXDf.js",
+    "url": "assets/directorHelper-Ng2uZrqe.js",
     "revision": null
   }, {
     "url": "assets/dateFormat-QE49f7CD.js",
@@ -190,118 +190,121 @@ define(['./workbox-9b522e38'], (function (workbox) { 'use strict';
     "url": "assets/curriculoAngola-B4nTxMn0.js",
     "revision": null
   }, {
-    "url": "assets/VacationMapView-DbE2PMTB.js",
+    "url": "assets/academicHierarchyService-LFA5gbUv.js",
     "revision": null
   }, {
-    "url": "assets/UserProfileView-DfUuUITL.js",
+    "url": "assets/VacationMapView-DI_XY_Ls.js",
     "revision": null
   }, {
-    "url": "assets/TechnicalSupportView-D1v7YaoI.js",
+    "url": "assets/UserProfileView-DykNvQlE.js",
     "revision": null
   }, {
-    "url": "assets/SystemInitialSetupView-CLa-qDHQ.js",
+    "url": "assets/TechnicalSupportView-DGzWI8qT.js",
     "revision": null
   }, {
-    "url": "assets/SystemAuditBackupView-DB6VdivR.js",
+    "url": "assets/SystemInitialSetupView-WzMLsHQi.js",
     "revision": null
   }, {
-    "url": "assets/SyncProgressBarAndNotification-rHhRY-CK.js",
+    "url": "assets/SystemAuditBackupView-CEzDtZd4.js",
     "revision": null
   }, {
-    "url": "assets/StudentsView-R-nKYCw5.js",
+    "url": "assets/SyncProgressBarAndNotification-DJzkNWzD.js",
     "revision": null
   }, {
-    "url": "assets/StudentRankingSection-CMwcXqQv.js",
+    "url": "assets/StudentsView-D7O1jI1F.js",
     "revision": null
   }, {
-    "url": "assets/StudentPassesView-CEEXIL-N.js",
+    "url": "assets/StudentRankingSection-DLNBhKm2.js",
     "revision": null
   }, {
-    "url": "assets/StudentClassListPdfDocument-D82tHwSC.js",
+    "url": "assets/StudentPassesView-C4kRxSk2.js",
     "revision": null
   }, {
-    "url": "assets/StudentAttendanceReportView-B9NMR819.js",
+    "url": "assets/StudentClassListPdfDocument-D9VgatcV.js",
     "revision": null
   }, {
-    "url": "assets/StatisticsView-CHitqbeu.js",
+    "url": "assets/StudentAttendanceReportView-ZL9ZBeVr.js",
     "revision": null
   }, {
-    "url": "assets/SchoolPassCard-CBCDmDBq.js",
+    "url": "assets/StatisticsView-DgtYHymv.js",
     "revision": null
   }, {
-    "url": "assets/SchoolCalendarView-DPMgpIXw.js",
+    "url": "assets/SchoolPassCard-nWDKuDx4.js",
     "revision": null
   }, {
-    "url": "assets/ScheduleTimetableView-DP26UoIT.js",
+    "url": "assets/SchoolCalendarView-CmgfUDN-.js",
     "revision": null
   }, {
-    "url": "assets/ReportsView-CHqnCh5s.js",
+    "url": "assets/ScheduleTimetableView-CCP_9eZy.js",
     "revision": null
   }, {
-    "url": "assets/RealtimeSecurityModal-D2yNRA3A.js",
+    "url": "assets/ReportsView-CBx4dWI9.js",
     "revision": null
   }, {
-    "url": "assets/ProvasFiscalizacaoView-D4cV6O5q.js",
+    "url": "assets/RealtimeSecurityModal-Dw5Lg_-5.js",
     "revision": null
   }, {
-    "url": "assets/PrintingDocumentsView-BussSzki.js",
+    "url": "assets/ProvasFiscalizacaoView-mfu8l-WX.js",
     "revision": null
   }, {
-    "url": "assets/PatrimonyView-BDqmtY7q.js",
+    "url": "assets/PrintingDocumentsView-HUQKdzIL.js",
     "revision": null
   }, {
-    "url": "assets/ParentStudentReportView-yOMT5mhZ.js",
+    "url": "assets/PatrimonyView-BOWyUpuC.js",
     "revision": null
   }, {
-    "url": "assets/PWAInstallNotification-DO0y24vO.js",
+    "url": "assets/ParentStudentReportView-ByJbF1Dn.js",
+    "revision": null
+  }, {
+    "url": "assets/PWAInstallNotification-DLTAwoGC.js",
     "revision": null
   }, {
     "url": "assets/ModalJustificarFaltaFuncionario-DrApwDIC.js",
     "revision": null
   }, {
-    "url": "assets/MinhasFinancasView-5CAcPkMx.js",
+    "url": "assets/MinhasFinancasView-BvGIkg43.js",
     "revision": null
   }, {
     "url": "assets/LocationPicker-DmfRv0ot.js",
     "revision": null
   }, {
-    "url": "assets/LegalPoliciesModal-DHQaiIp-.js",
+    "url": "assets/LegalPoliciesModal-COs8Rvi9.js",
     "revision": null
   }, {
-    "url": "assets/JuryCommissionView-D66adJui.js",
+    "url": "assets/JuryCommissionView-CBsuJubE.js",
     "revision": null
   }, {
     "url": "assets/InitialSetupModal-DODZKRGq.js",
     "revision": null
   }, {
-    "url": "assets/HumanResourcesView-DydCL1bs.js",
+    "url": "assets/HumanResourcesView-BumXU8Tu.js",
     "revision": null
   }, {
     "url": "assets/GuidedTourModal-DnWLhNEv.js",
     "revision": null
   }, {
-    "url": "assets/FeeReceiptsA4Sheet-o5z6uodz.js",
+    "url": "assets/FeeReceiptsA4Sheet-CQt_VW34.js",
     "revision": null
   }, {
-    "url": "assets/ExecutiveDirectionView-lq4VDLn5.js",
+    "url": "assets/ExecutiveDirectionView-DQ6B5zc3.js",
     "revision": null
   }, {
-    "url": "assets/EvaluationMacView-DMHyMhBk.js",
+    "url": "assets/EvaluationMacView-DPZ2Xalo.js",
     "revision": null
   }, {
-    "url": "assets/DocumentTemplateConfigModal-Da2RFXsX.js",
+    "url": "assets/DocumentTemplateConfigModal-YNKRKNjX.js",
     "revision": null
   }, {
-    "url": "assets/DashboardView-C8qBdObD.js",
+    "url": "assets/DashboardView-DdhFOm8E.js",
     "revision": null
   }, {
-    "url": "assets/CookieConsentBanner-1HxtcJZA.js",
+    "url": "assets/CookieConsentBanner-CJsnVEkF.js",
     "revision": null
   }, {
-    "url": "assets/CommunicationLibraryView-C61lqWa-.js",
+    "url": "assets/CommunicationLibraryView-BAKdJL0Z.js",
     "revision": null
   }, {
-    "url": "assets/CleaningStockView-DXiV0GY6.js",
+    "url": "assets/CleaningStockView-Bpg-SVDC.js",
     "revision": null
   }, {
     "url": "assets/ArchitectureDocsView-BlIJakSF.js",
@@ -310,16 +313,16 @@ define(['./workbox-9b522e38'], (function (workbox) { 'use strict';
     "url": "assets/AngolaDateInput-_-ghvKZQ.js",
     "revision": null
   }, {
-    "url": "assets/AdministrativeFinanceView-NPembEA3.js",
+    "url": "assets/AdministrativeFinanceView-v14jrjic.js",
     "revision": null
   }, {
-    "url": "assets/AdminGlobalSchoolsView-BFl3MOP-.js",
+    "url": "assets/AdminGlobalSchoolsView-C8DTZmmt.js",
     "revision": null
   }, {
-    "url": "assets/ActivityPlanView-CpzVVLCL.js",
+    "url": "assets/ActivityPlanView-DlctUpmZ.js",
     "revision": null
   }, {
-    "url": "assets/AcademicManagementView-BRJHDF4I.js",
+    "url": "assets/AcademicManagementView-Bx8BrXq-.js",
     "revision": null
   }], {});
   workbox.cleanupOutdatedCaches();

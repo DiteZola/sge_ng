@@ -87,8 +87,10 @@ export function resolverProfessoresAtribuidosDisciplina(
   };
 
   const idsProfessores = new Set<string>();
-  const atribuicoes = dbService.getAtribuicoes ? dbService.getAtribuicoes() : [];
+  const atribuicoes = dbService.getAtribuicoes ? dbService.getAtribuicoes(escolaId) : [];
   for (const a of atribuicoes) {
+    if (escolaId && a.escolaId && a.escolaId !== escolaId) continue;
+    if (anoLectivo && a.anoLectivo && a.anoLectivo !== anoLectivo) continue;
     if (a.turmaId === turmaId && correspondeDisciplina(a.disciplinaId, a.disciplinaNome)) {
       if (a.professorId) idsProfessores.add(a.professorId);
     }
@@ -97,6 +99,8 @@ export function resolverProfessoresAtribuidosDisciplina(
   try {
     const horarios = dbService.obterHorarios ? dbService.obterHorarios(escolaId, anoLectivo) : [];
     for (const h of horarios) {
+      if (escolaId && h.escolaId && h.escolaId !== escolaId) continue;
+      if (anoLectivo && h.anoLectivo && h.anoLectivo !== anoLectivo) continue;
       if (h.turmaId === turmaId && correspondeDisciplina(h.disciplinaId, h.disciplinaNome)) {
         if (h.professorId) idsProfessores.add(h.professorId);
       }

@@ -8386,6 +8386,12 @@ export const dbService = {
       taxaExameRecurso: 4500,
       diaLimitePagamento: 10,
       multaAtrasoPercentual: 10,
+      taxasFaltaInjustificada: {
+        ativo: true,
+        valorPadraoKz: 0,
+        porNivel: { Primario: 0, ICiclo: 0, IICiclo: 0 },
+        porClasse: {}
+      },
       ibanEscola: '',
       bancoNome: 'BFA / BAI'
     };
@@ -9387,7 +9393,7 @@ export const dbService = {
     const { ids } = getAdminGeralIdsAndNomes();
     return todos.filter(r => {
       if (ocultarAdmin && (r.alteradoPorRole === 'AdminGeral' || (r.alteradoPorId && ids.has(r.alteradoPorId)))) return false;
-      if (professorId && r.professorId !== professorId) return false;
+      if (professorId !== undefined && (!r.professorId || r.professorId !== professorId)) return false;
       if (escolaId && escolaId !== 'todas' && r.escolaId !== escolaId) return false;
       if (anoLectivo && anoLectivo !== 'todos' && r.anoLectivo && r.anoLectivo !== anoLectivo) return false;
       return true;
@@ -9411,10 +9417,11 @@ export const dbService = {
       `Nota de ${regComTs.tipoNota} do estudante "${regComTs.alunoNome}" (Turma ${regComTs.turmaNome}, ${regComTs.classe}, ${regComTs.disciplinaNome}) retificada de ${regComTs.notaAnterior} para ${regComTs.novaNota} por ${regComTs.alteradoPorNome} (${regComTs.alteradoPorRole}). Motivo: "${regComTs.motivoJustificativa}". Professor titular: ${regComTs.professorNome}.`
     );
 
-    // 2. Notificar automaticamente o professor titular apenas quando não for intervenção silenciosa do AdminGeral
-    if (regComTs.alteradoPorRole !== 'AdminGeral') {
+    // 2. Notificar EXCLUSIVAMENTE o professor atribuído à disciplina (nunca enviar se professorId estiver vazio)
+    const professorTitularId = (regComTs.professorId || '').trim();
+    if (regComTs.alteradoPorRole !== 'AdminGeral' && professorTitularId !== '') {
       try {
-        const profNotif = dbService.getFuncionarios(regComTs.escolaId).find(f => f.id === regComTs.professorId);
+        const profNotif = dbService.getFuncionarios(regComTs.escolaId).find(f => f.id === professorTitularId);
         const alunoNotif = dbService.getAlunos(regComTs.escolaId).find(a => a.id === regComTs.alunoId);
         const saudacaoProf = profNotif?.genero === 'F' ? 'Estimada Colega' : 'Estimado Colega';
         const artigoEstudante = alunoNotif?.genero === 'F' ? 'da estudante' : 'do estudante';
@@ -9428,7 +9435,7 @@ export const dbService = {
           remetenteCargo: regComTs.alteradoPorRole === 'DiretorGeral' ? 'Diretor Geral' : 'Subdiretor Pedagógico',
           tipo: 'DIRECTA',
           destinatarioTipo: 'Individual',
-          destinatarioId: regComTs.professorId,
+          destinatarioId: professorTitularId,
           destinatarioNome: regComTs.professorNome,
           titulo: `Aviso de Alteração de Nota: ${regComTs.alunoNome} (${regComTs.disciplinaNome} - ${regComTs.turmaNome})`,
           assunto: 'Alteração Executiva de Nota pela Direção',

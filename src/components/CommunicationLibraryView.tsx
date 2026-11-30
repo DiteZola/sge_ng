@@ -41,6 +41,7 @@ import { firebaseSyncEngine } from '../services/firebaseSyncEngine';
 import { TODAS_CLASSES_OFICIAIS_MED } from '../services/academicHierarchyService';
 import { QrScannerModal } from './QrScannerModal';
 import { antiSpamService } from '../services/antiSpamService';
+import { usuarioPodeVerMensagem, ordenarMensagensMaisRecentesPrimeiro } from '../utils/messageVisibility';
 
 interface CommunicationLibraryViewProps {
   escola: Escola;
@@ -145,38 +146,24 @@ export const CommunicationLibraryView: React.FC<CommunicationLibraryViewProps> =
   };
 
   const isAdminGeral = currentUser.role === 'AdminGeral';
-  const mensagensVisiveis = isAdminGeral
-    ? mensagens
-    : mensagens.filter(m =>
-        m.remetentePapel !== 'AdminGeral' &&
-        m.destinatarioId !== 'admin-geral' &&
-        !(m.remetenteCargo || '').toLowerCase().includes('administrador geral') &&
-        !((m.remetenteId || '').toLowerCase().includes('admin-geral'))
-      );
+  const atribuicoesEscola = useMemo(() => dbService.getAtribuicoes(escola.id), [escola.id, mensagens]);
+  const mensagensVisiveis = useMemo(
+    () =>
+      mensagens.filter(m =>
+        usuarioPodeVerMensagem(m, currentUser, {
+          atribuicoes: atribuicoesEscola,
+          turmas,
+          alunos,
+          incluirRemetente: true
+        })
+      ),
+    [mensagens, currentUser, atribuicoesEscola, turmas, alunos]
+  );
 
-  const totalNaoLidas = mensagensVisiveis.filter(m => !m.lida).length;
+  const totalNaoLidas = mensagensVisiveis.filter(m => !m.lida && m.remetenteId !== currentUser.id).length;
   const totalLidas = mensagensVisiveis.filter(m => !!m.lida).length;
 
   const roleNorm = (currentUser.role || '').toLowerCase();
-  const ehDirecaoOuAdmin = isAdminGeral || [
-    'diretorgeral',
-    'subdiretorpedagogico',
-    'subdiretoradministrativo',
-    'subdirectoradministrativo'
-  ].includes(roleNorm);
-  const ehSecretariaOuFin = [
-    'secretaria',
-    'chefesecretaria',
-    'secretario',
-    'secretarioescolar',
-    'tesoureiro'
-  ].includes(roleNorm);
-  const ehCoordenador = [
-    'coordenadorpedagogico',
-    'coordenadorturno',
-    'coordenadordisciplina'
-  ].includes(roleNorm);
-  const ehDocente = currentUser.role === 'Professor' || Boolean(currentUser.ehProfessor) || ehCoordenador;
 
   const areasExistentesEscola = useMemo(() => {
     const padrao = [
@@ -202,9 +189,9 @@ export const CommunicationLibraryView: React.FC<CommunicationLibraryViewProps> =
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt', { numeric: true }));
   }, [turmas]);
 
-  // Separação oficial: Comunicados vs Mensagens Diretas (com filtragem por público-alvo)
+  // Separação oficial: Comunicados vs Mensagens Diretas (visibilidade estrita por grupo-alvo e ordenação mais recentes primeiro)
   const comunicadosLista = useMemo(() => {
-    return mensagensVisiveis.filter(m => {
+    const filtrados = mensagensVisiveis.filter(m => {
       const ehComunicado =
         m.tipo === 'GERAL' ||
         m.tipo === 'GRUPO' ||
@@ -215,61 +202,29 @@ export const CommunicationLibraryView: React.FC<CommunicationLibraryViewProps> =
         m.destinatarioTipo === 'Area' ||
         m.destinatarioTipo === 'Secretaria';
       if (!ehComunicado) return false;
-      if (ehDirecaoOuAdmin || m.remetenteId === currentUser.id) return true;
+      return !m.destinatarioId || m.destinatarioTipo !== 'Individual';
+    });
+    return ordenarMensagensMaisRecentesPrimeiro(filtrados);
+  }, [mensagensVisiveis]);
 
-      const dest = m.destinatarioTipo || (m.tipo === 'GERAL' ? 'Todos' : 'Todos');
-      if (dest === 'Todos') return true;
-      if (dest === 'Encarregados') {
-        return currentUser.role === 'Encarregado' || ehDocente || ehSecretariaOuFin;
-      }
-      if (dest === 'Docentes') {
-        return ehDocente;
-      }
-      if (dest === 'Funcionarios') {
-        return currentUser.role !== 'Encarregado';
-      }
-      if (dest === 'Secretaria') {
-        return ehSecretariaOuFin;
-      }
-      if (dest === 'Area') {
-        const alvo = (m.areaDestino || '').trim().toLowerCase();
-        if (!alvo) return currentUser.role !== 'Encarregado';
-        const meuContexto = [
-          currentUser.departamento,
-          currentUser.especialidade,
-          currentUser.cargo,
-          currentUser.role
-        ]
-          .filter(Boolean)
-          .join(' ')
-          .toLowerCase();
-        return (
-          meuContexto.includes(alvo) ||
-          (alvo.includes('docente') && ehDocente) ||
-          (alvo.includes('pedag') && (ehCoordenador || roleNorm.includes('pedag'))) ||
-          (alvo.includes('secretaria') && ehSecretariaOuFin) ||
-          (alvo.includes('tesouraria') && roleNorm === 'tesoureiro') ||
-          (alvo.includes('biblioteca') && roleNorm === 'bibliotecario') ||
-          (alvo.includes('tic') && roleNorm === 'tecnicoti')
-        );
-      }
+  const mensagensDiretasLista = useMemo(() => {
+    const filtradas = mensagensVisiveis.filter(m =>
+      m.tipo === 'DIRECTA' ||
+      m.destinatarioTipo === 'Individual' ||
+      Boolean(m.destinatarioId)
+    );
+    return ordenarMensagensMaisRecentesPrimeiro(filtradas);
+  }, [mensagensVisiveis]);
+
+  const itensExibidos = useMemo(() => {
+    const base = activeTab === 'comunicados' ? comunicadosLista : mensagensDiretasLista;
+    const filtrados = base.filter(m => {
+      if (filtroMensagens === 'nao_lidas') return !m.lida;
+      if (filtroMensagens === 'lidas') return !!m.lida;
       return true;
     });
-  }, [mensagensVisiveis, ehDirecaoOuAdmin, currentUser, ehDocente, ehSecretariaOuFin, ehCoordenador, roleNorm]);
-
-  const mensagensDiretasLista = mensagensVisiveis.filter(m =>
-    m.tipo === 'DIRECTA' ||
-    m.destinatarioTipo === 'Individual' ||
-    m.destinatarioId === currentUser.id ||
-    m.remetenteId === currentUser.id ||
-    (isAdminGeral && m.destinatarioId === 'admin-geral')
-  );
-
-  const itensExibidos = (activeTab === 'comunicados' ? comunicadosLista : mensagensDiretasLista).filter(m => {
-    if (filtroMensagens === 'nao_lidas') return !m.lida;
-    if (filtroMensagens === 'lidas') return !!m.lida;
-    return true;
-  });
+    return ordenarMensagensMaisRecentesPrimeiro(filtrados);
+  }, [activeTab, comunicadosLista, mensagensDiretasLista, filtroMensagens]);
 
   // Estado envio de mensagem / comunicado
   const [tipoDestino, setTipoDestino] = useState<'Todos' | 'Encarregados' | 'Docentes' | 'Funcionarios' | 'Area' | 'Secretaria' | 'Individual'>('Todos');
@@ -754,186 +709,11 @@ export const CommunicationLibraryView: React.FC<CommunicationLibraryViewProps> =
         </button>
       </div>
 
-      {/* 1. COMUNICADOS OFICIAIS OU MENSAGENS DIRETAS */}
+      {/* 1. COMUNICADOS OFICIAIS OU MENSAGENS DIRETAS (COMPOSIÇÃO EM CIMA, MENSAGENS MAIS RECENTES EM CIMA) */}
       {(activeTab === 'comunicados' || activeTab === 'mensagens_diretas') && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            {/* Caixa de Entrada */}
-            <div className="lg:col-span-2 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-100 pb-2">
-                <div className="flex items-center space-x-2">
-                  {activeTab === 'comunicados' ? (
-                    <Bell className="w-4 h-4 text-blue-600" />
-                  ) : (
-                    <Mail className="w-4 h-4 text-emerald-600" />
-                  )}
-                  <h3 className="font-bold text-gray-900 text-sm">
-                    {activeTab === 'comunicados'
-                      ? 'Circulares & Despachos Oficiais'
-                      : (isAdminGeral ? 'Conversas Diretas & Linha com Admin Geral' : 'Conversas Diretas & Direção')}
-                  </h3>
-                </div>
-
-                {/* Botão Marcar Todas como Lidas */}
-                {totalNaoLidas > 0 && onMarcarTodasComoLidas && (
-                  <button
-                    type="button"
-                    onClick={onMarcarTodasComoLidas}
-                    className="flex items-center space-x-1.5 px-3 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg text-xs font-bold transition-all cursor-pointer shadow-2xs"
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5 text-blue-600" />
-                    <span>Marcar todas como lidas</span>
-                  </button>
-                )}
-              </div>
-
-              {/* Filtro de Abas: Todas, Não Lidas, Lidas */}
-              <div className="flex items-center space-x-2 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setFiltroMensagens('todas')}
-                  className={`px-3 py-1.5 rounded-lg font-bold transition-all cursor-pointer flex items-center space-x-1.5 ${
-                    filtroMensagens === 'todas'
-                      ? 'bg-blue-600 text-white shadow-2xs'
-                      : 'bg-gray-100 hover:bg-gray-200 text-gray-700'
-                  }`}
-                >
-                  <MessageSquare className="w-3.5 h-3.5" />
-                  <span>Todas ({activeTab === 'comunicados' ? comunicadosLista.length : mensagensDiretasLista.length})</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setFiltroMensagens('nao_lidas')}
-                  className={`px-3 py-1.5 rounded-lg font-bold transition-all cursor-pointer flex items-center space-x-1.5 ${
-                    filtroMensagens === 'nao_lidas'
-                      ? 'bg-amber-600 text-white shadow-2xs'
-                      : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200'
-                  }`}
-                >
-                  <Mail className="w-3.5 h-3.5 text-amber-500" />
-                  <span>Não Lidas ({itensExibidos.filter(m => !m.lida).length})</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setFiltroMensagens('lidas')}
-                  className={`px-3 py-1.5 rounded-lg font-bold transition-all cursor-pointer flex items-center space-x-1.5 ${
-                    filtroMensagens === 'lidas'
-                      ? 'bg-emerald-700 text-white shadow-2xs'
-                      : 'bg-gray-100 hover:bg-gray-200 text-gray-700'
-                  }`}
-                >
-                  <MailOpen className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>Lidas</span>
-                </button>
-              </div>
-
-              {/* Lista de Mensagens / Comunicados */}
-              <div className="space-y-3">
-                {itensExibidos.length === 0 ? (
-                  <div className="text-center py-8 bg-gray-50 rounded-xl border border-dashed border-gray-200 text-gray-500 text-xs">
-                    {activeTab === 'comunicados' 
-                      ? 'Nenhum comunicado oficial ativo no momento.' 
-                      : (isAdminGeral
-                        ? 'Nenhuma mensagem direta trocada com utilizadores ou com a Administração Geral.'
-                        : 'Nenhuma mensagem direta trocada.')}
-                  </div>
-                ) : (
-                  itensExibidos.map((msg) => {
-                    const naoLida = !msg.lida;
-
-                    return (
-                      <div 
-                        key={msg.id} 
-                        className={`rounded-xl p-4 shadow-2xs space-y-2 transition-all border ${
-                          naoLida 
-                            ? 'bg-blue-50/40 border-blue-300 ring-1 ring-blue-200' 
-                            : 'bg-white border-gray-200'
-                        }`}
-                      >
-                        <div className="flex justify-between items-start gap-2">
-                          <div className="space-y-1">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                                msg.destinatarioId === 'admin-geral' || msg.remetentePapel === 'AdminGeral'
-                                  ? 'bg-purple-100 text-purple-900 border-purple-300 font-black'
-                                  : msg.destinatarioTipo === 'Encarregados'
-                                    ? 'bg-emerald-100 text-emerald-900 border-emerald-200'
-                                    : 'bg-blue-100 text-blue-800 border-blue-200'
-                              }`}>
-                                {msg.destinatarioId === 'admin-geral'
-                                  ? 'Para: Administrador Geral'
-                                  : (msg.escopoEnvioLabel || (
-                                      msg.destinatarioTipo === 'Todos'
-                                        ? 'Geral para Todos'
-                                        : msg.destinatarioTipo === 'Area'
-                                          ? `Área: ${msg.areaDestino || 'Departamento'}`
-                                          : msg.destinatarioTipo === 'Funcionarios'
-                                            ? 'Funcionários em Geral'
-                                            : msg.destinatarioTipo === 'Encarregados'
-                                              ? 'Encarregados de Educação'
-                                              : msg.destinatarioTipo
-                                    ))}
-                              </span>
-
-                              {(msg.urgente || msg.prioridade === 'Urgente' || msg.prioridade === 'Critica') && (
-                                <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-red-600 text-white shadow-2xs flex items-center space-x-1">
-                                  <AlertTriangle className="w-3 h-3" />
-                                  <span>{msg.origemModulo === 'Biblioteca' ? 'URGENTE • BIBLIOTECA' : 'URGENTE'}</span>
-                                </span>
-                              )}
-
-                              {naoLida ? (
-                                <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-amber-500 text-white shadow-2xs flex items-center space-x-1">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                                  <span>Novo • Não Lido</span>
-                                </span>
-                              ) : (
-                                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">
-                                  Visualizado
-                                </span>
-                              )}
-                            </div>
-                            <h4 className="font-bold text-gray-900 text-sm mt-1">{msg.assunto || msg.titulo}</h4>
-                          </div>
-
-                          <div className="flex flex-col items-end gap-1.5 shrink-0">
-                            <span className="text-[10px] text-gray-400 font-mono">
-                              {new Date(msg.criadaEm || msg.dataHora || Date.now()).toLocaleDateString('pt-AO')}
-                            </span>
-
-                            {naoLida && onMarcarComoLida && (
-                              <button
-                                type="button"
-                                onClick={() => onMarcarComoLida(msg.id)}
-                                className="flex items-center space-x-1 px-2.5 py-1 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 rounded-lg text-[10px] font-bold transition-all shadow-2xs cursor-pointer"
-                                title="Marcar este item como lido"
-                              >
-                                <CheckCheck className="w-3 h-3 text-emerald-600" />
-                                <span>Marcar como lida</span>
-                              </button>
-                            )}
-                          </div>
-                        </div>
-
-                        <p className="text-xs text-gray-700 leading-relaxed whitespace-pre-wrap">{msg.conteudo}</p>
-
-                        <div className="pt-2 border-t border-gray-100 flex items-center justify-between text-[11px] text-gray-500">
-                          <span className="font-medium text-gray-700">Por: {msg.remetenteNome} ({msg.remetenteCargo})</span>
-                          <span className="flex items-center text-green-700 font-medium">
-                            <CheckCheck className="h-3.5 w-3.5 mr-1 text-green-600" />
-                            Entregue
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-
-          {/* Formulário Novo Comunicado ou Mensagem Direta */}
-          <div className="bg-white border-2 border-blue-600 rounded-xl p-5 shadow-xs space-y-4 h-fit">
+        <div className="flex flex-col space-y-6">
+          {/* Formulário Novo Comunicado ou Mensagem Direta (SEMPRE EM CIMA) */}
+          <div className="bg-white border-2 border-blue-600 rounded-xl p-5 shadow-xs space-y-4">
             <div className="flex items-center space-x-2">
               <Send className="h-5 w-5 text-blue-600" />
               <h3 className="font-bold text-gray-900 text-sm">
@@ -957,122 +737,143 @@ export const CommunicationLibraryView: React.FC<CommunicationLibraryViewProps> =
                   onChange={(e) => setHpMsgTrap(e.target.value)}
                 />
               </div>
-              {activeTab === 'comunicados' ? (
-                <div className="space-y-2.5">
-                  <div>
-                    <label className="font-semibold text-gray-700 block mb-1">Destinatários do Comunicado</label>
-                    <select
-                      value={tipoDestino}
-                      onChange={(e) => {
-                        const val = e.target.value as any;
-                        setTipoDestino(val);
-                        if (val !== 'Encarregados') {
-                          setClasseDestino('');
-                          setTurmaIdDestino('');
-                        }
-                      }}
-                      className="w-full p-2 border border-gray-300 rounded font-medium focus:ring-2 focus:ring-blue-600 focus:outline-none bg-white"
-                    >
-                      <option value="Todos">Toda a Comunidade Escolar</option>
-                      <option value="Encarregados">Encarregados de Educação (Pais)</option>
-                      <option value="Docentes">Professores (Corpo Docente)</option>
-                      <option value="Funcionarios">Funcionários em Geral (Todo o Pessoal)</option>
-                      <option value="Area">Membros de uma Determinada Área / Setor</option>
-                      <option value="Secretaria">Secretaria &amp; Administração</option>
-                    </select>
-                  </div>
 
-                  {tipoDestino === 'Area' && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {activeTab === 'comunicados' ? (
+                  <div className="space-y-2.5">
                     <div>
-                      <label className="font-semibold text-gray-700 block mb-1">Área / Setor Destinatário</label>
+                      <label className="font-semibold text-gray-700 block mb-1">Destinatários do Comunicado</label>
                       <select
-                        value={areaDestino}
-                        onChange={(e) => setAreaDestino(e.target.value)}
-                        className="w-full p-2 border border-blue-300 bg-blue-50/40 rounded font-semibold focus:ring-2 focus:ring-blue-600 focus:outline-none"
+                        value={tipoDestino}
+                        onChange={(e) => {
+                          const val = e.target.value as any;
+                          setTipoDestino(val);
+                          if (val !== 'Encarregados') {
+                            setClasseDestino('');
+                            setTurmaIdDestino('');
+                          }
+                        }}
+                        className="w-full p-2 border border-gray-300 rounded font-medium focus:ring-2 focus:ring-blue-600 focus:outline-none bg-white"
                       >
-                        {areasExistentesEscola.map(ar => (
-                          <option key={ar} value={ar}>{ar}</option>
-                        ))}
+                        <option value="Todos">Toda a Comunidade Escolar</option>
+                        <option value="Encarregados">Encarregados de Educação (Pais)</option>
+                        <option value="Docentes">Professores (Corpo Docente)</option>
+                        <option value="Funcionarios">Funcionários em Geral (Todo o Pessoal)</option>
+                        <option value="Area">Membros de uma Determinada Área / Setor</option>
+                        <option value="Secretaria">Secretaria &amp; Administração</option>
                       </select>
                     </div>
-                  )}
 
-                  {tipoDestino === 'Encarregados' && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-2.5 rounded-lg bg-emerald-50/60 border border-emerald-200">
+                    {tipoDestino === 'Area' && (
                       <div>
-                        <label className="font-semibold text-emerald-950 block mb-1 text-[11px]">Classe (Opcional)</label>
+                        <label className="font-semibold text-gray-700 block mb-1">Área / Setor Destinatário</label>
                         <select
-                          value={classeDestino}
-                          onChange={(e) => {
-                            setClasseDestino(e.target.value);
-                            setTurmaIdDestino('');
-                          }}
-                          className="w-full p-1.5 border border-emerald-300 rounded bg-white text-[11px] font-semibold"
+                          value={areaDestino}
+                          onChange={(e) => setAreaDestino(e.target.value)}
+                          className="w-full p-2 border border-blue-300 bg-blue-50/40 rounded font-semibold focus:ring-2 focus:ring-blue-600 focus:outline-none"
                         >
-                          <option value="">Todas as Classes</option>
-                          {classesDisponiveisMsg.map(c => (
-                            <option key={c} value={c}>{c}</option>
+                          {areasExistentesEscola.map(ar => (
+                            <option key={ar} value={ar}>{ar}</option>
                           ))}
                         </select>
                       </div>
-                      <div>
-                        <label className="font-semibold text-emerald-950 block mb-1 text-[11px]">Turma (Opcional)</label>
-                        <select
-                          value={turmaIdDestino}
-                          onChange={(e) => setTurmaIdDestino(e.target.value)}
-                          className="w-full p-1.5 border border-emerald-300 rounded bg-white text-[11px] font-semibold"
-                        >
-                          <option value="">Todas as Turmas</option>
-                          {turmasParaDestinoEncarregado.map(t => (
-                            <option key={t.id} value={t.id}>{t.classe} • {t.nome}</option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div>
-                  <label className="font-semibold text-gray-700 block mb-1">Destinatário</label>
-                  <select
-                    value={destinatarioId}
-                    onChange={(e) => setDestinatarioId(e.target.value)}
-                    required
-                    className="w-full p-2 border border-gray-300 rounded font-medium focus:ring-2 focus:ring-blue-600 focus:outline-none bg-white"
-                  >
-                    <option value="">Selecione o destinatário...</option>
-                    {funcionarios
-                      .filter(f =>
-                        f.id !== currentUser.id &&
-                        f.role !== 'AdminGeral' &&
-                        (isAdminGeral || f.escolaId === escola.id)
-                      )
-                      .map((f, fIdx) => (
-                        <option key={`${f.id}-${f.escolaId || ''}-${fIdx}`} value={f.id}>
-                          {f.nomeCompleto} ({f.cargo || f.role})
-                        </option>
-                      ))}
-                  </select>
-                </div>
-              )}
+                    )}
 
-              <div>
-                <label className="font-semibold text-gray-700 block mb-1">Assunto</label>
-                <input
-                  type="text"
-                  required
-                  value={assunto}
-                  onChange={(e) => setAssunto(e.target.value)}
-                  placeholder={activeTab === 'comunicados' ? "Ex: Reunião Pedagógica Trimestral" : "Ex: Solicitação de suporte / Dúvida operacional"}
-                  className="w-full p-2 border border-gray-300 rounded focus:ring-2 focus:ring-blue-600 focus:outline-none font-medium"
-                />
+                    {tipoDestino === 'Encarregados' && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-2.5 rounded-lg bg-emerald-50/60 border border-emerald-200">
+                        <div>
+                          <label className="font-semibold text-emerald-950 block mb-1 text-[11px]">Classe (Opcional)</label>
+                          <select
+                            value={classeDestino}
+                            onChange={(e) => {
+                              setClasseDestino(e.target.value);
+                              setTurmaIdDestino('');
+                            }}
+                            className="w-full p-1.5 border border-emerald-300 rounded bg-white text-[11px] font-semibold"
+                          >
+                            <option value="">Todas as Classes</option>
+                            {classesDisponiveisMsg.map(c => (
+                              <option key={c} value={c}>{c}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="font-semibold text-emerald-950 block mb-1 text-[11px]">Turma (Opcional)</label>
+                          <select
+                            value={turmaIdDestino}
+                            onChange={(e) => setTurmaIdDestino(e.target.value)}
+                            className="w-full p-1.5 border border-emerald-300 rounded bg-white text-[11px] font-semibold"
+                          >
+                            <option value="">Todas as Turmas</option>
+                            {turmasParaDestinoEncarregado.map(t => (
+                              <option key={t.id} value={t.id}>{t.classe} • {t.nome}</option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div>
+                    <label className="font-semibold text-gray-700 block mb-1">Destinatário</label>
+                    <select
+                      value={destinatarioId}
+                      onChange={(e) => setDestinatarioId(e.target.value)}
+                      required
+                      className="w-full p-2 border border-gray-300 rounded font-medium focus:ring-2 focus:ring-blue-600 focus:outline-none bg-white"
+                    >
+                      <option value="">Selecione o destinatário...</option>
+                      {funcionarios
+                        .filter(f =>
+                          f.id !== currentUser.id &&
+                          f.role !== 'AdminGeral' &&
+                          (isAdminGeral || f.escolaId === escola.id)
+                        )
+                        .map((f, fIdx) => (
+                          <option key={`${f.id}-${f.escolaId || ''}-${fIdx}`} value={f.id}>
+                            {f.nomeCompleto} ({f.cargo || f.role})
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                )}
+
+                <div className="space-y-2.5">
+                  <div>
+                    <label className="font-semibold text-gray-700 block mb-1">Assunto</label>
+                    <input
+                      type="text"
+                      required
+                      value={assunto}
+                      onChange={(e) => setAssunto(e.target.value)}
+                      placeholder={activeTab === 'comunicados' ? "Ex: Reunião Pedagógica Trimestral" : "Ex: Solicitação de suporte / Dúvida operacional"}
+                      className="w-full p-2 border border-gray-300 rounded focus:ring-2 focus:ring-blue-600 focus:outline-none font-medium"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="font-semibold text-gray-700 block mb-1">Prioridade de Notificação (Service Worker)</label>
+                    <select
+                      value={prioridadeMsg}
+                      onChange={(e) => setPrioridadeMsg(e.target.value as 'Normal' | 'Urgente')}
+                      className={`w-full p-2 border rounded font-bold focus:ring-2 focus:outline-none ${
+                        prioridadeMsg === 'Urgente'
+                          ? 'border-red-400 bg-red-50 text-red-900 focus:ring-red-600'
+                          : 'border-gray-300 bg-white text-gray-800 focus:ring-blue-600'
+                      }`}
+                    >
+                      <option value="Normal">Normal (Caixa de Entrada)</option>
+                      <option value="Urgente">Urgente (Alerta Push + Som no Staff)</option>
+                    </select>
+                  </div>
+                </div>
               </div>
 
               <div>
                 <label className="font-semibold text-gray-700 block mb-1">Conteúdo</label>
                 <textarea
                   required
-                  rows={4}
+                  rows={3}
                   value={conteudo}
                   onChange={(e) => setConteudo(e.target.value)}
                   placeholder={activeTab === 'comunicados' ? "Digite os termos do comunicado oficial..." : "Digite a mensagem direta..."}
@@ -1080,30 +881,191 @@ export const CommunicationLibraryView: React.FC<CommunicationLibraryViewProps> =
                 />
               </div>
 
-              <div>
-                <label className="font-semibold text-gray-700 block mb-1">Prioridade de Notificação (Service Worker)</label>
-                <select
-                  value={prioridadeMsg}
-                  onChange={(e) => setPrioridadeMsg(e.target.value as 'Normal' | 'Urgente')}
-                  className={`w-full p-2 border rounded font-bold focus:ring-2 focus:outline-none ${
-                    prioridadeMsg === 'Urgente'
-                      ? 'border-red-400 bg-red-50 text-red-900 focus:ring-red-600'
-                      : 'border-gray-300 bg-white text-gray-800 focus:ring-blue-600'
-                  }`}
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  className="px-5 py-2 font-bold text-xs text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors flex items-center justify-center space-x-1.5 cursor-pointer shadow-xs"
                 >
-                  <option value="Normal">Normal (Caixa de Entrada)</option>
-                  <option value="Urgente">Urgente (Alerta Push + Som no Staff)</option>
-                </select>
+                  <Send className="h-4 w-4" />
+                  <span>{activeTab === 'comunicados' ? 'Publicar Comunicado' : 'Enviar Mensagem Direta'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+
+          {/* Caixa de Entrada (NOVAS MENSAGENS EM CIMA, MAIS ANTIGAS POR BAIXO) */}
+          <div className="space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-100 pb-2">
+              <div className="flex items-center space-x-2">
+                {activeTab === 'comunicados' ? (
+                  <Bell className="w-4 h-4 text-blue-600" />
+                ) : (
+                  <Mail className="w-4 h-4 text-emerald-600" />
+                )}
+                <h3 className="font-bold text-gray-900 text-sm">
+                  {activeTab === 'comunicados'
+                    ? 'Circulares & Despachos Oficiais'
+                    : (isAdminGeral ? 'Conversas Diretas & Linha com Admin Geral' : 'Conversas Diretas & Direção')}
+                </h3>
               </div>
 
+              {/* Botão Marcar Todas como Lidas */}
+              {totalNaoLidas > 0 && onMarcarTodasComoLidas && (
+                <button
+                  type="button"
+                  onClick={onMarcarTodasComoLidas}
+                  className="flex items-center space-x-1.5 px-3 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-lg text-xs font-bold transition-all cursor-pointer shadow-2xs"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5 text-blue-600" />
+                  <span>Marcar todas como lidas</span>
+                </button>
+              )}
+            </div>
+
+            {/* Filtro de Abas: Todas, Não Lidas, Lidas */}
+            <div className="flex items-center space-x-2 text-xs">
               <button
-                type="submit"
-                className="w-full py-2 font-bold text-xs text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors flex items-center justify-center space-x-1.5 cursor-pointer shadow-xs"
+                type="button"
+                onClick={() => setFiltroMensagens('todas')}
+                className={`px-3 py-1.5 rounded-lg font-bold transition-all cursor-pointer flex items-center space-x-1.5 ${
+                  filtroMensagens === 'todas'
+                    ? 'bg-blue-600 text-white shadow-2xs'
+                    : 'bg-gray-100 hover:bg-gray-200 text-gray-700'
+                }`}
               >
-                <Send className="h-4 w-4" />
-                <span>{activeTab === 'comunicados' ? 'Publicar Comunicado' : 'Enviar Mensagem Direta'}</span>
+                <MessageSquare className="w-3.5 h-3.5" />
+                <span>Todas ({activeTab === 'comunicados' ? comunicadosLista.length : mensagensDiretasLista.length})</span>
               </button>
-            </form>
+
+              <button
+                type="button"
+                onClick={() => setFiltroMensagens('nao_lidas')}
+                className={`px-3 py-1.5 rounded-lg font-bold transition-all cursor-pointer flex items-center space-x-1.5 ${
+                  filtroMensagens === 'nao_lidas'
+                    ? 'bg-amber-600 text-white shadow-2xs'
+                    : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200'
+                }`}
+              >
+                <Mail className="w-3.5 h-3.5 text-amber-500" />
+                <span>Não Lidas ({(activeTab === 'comunicados' ? comunicadosLista : mensagensDiretasLista).filter(m => !m.lida).length})</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setFiltroMensagens('lidas')}
+                className={`px-3 py-1.5 rounded-lg font-bold transition-all cursor-pointer flex items-center space-x-1.5 ${
+                  filtroMensagens === 'lidas'
+                    ? 'bg-emerald-700 text-white shadow-2xs'
+                    : 'bg-gray-100 hover:bg-gray-200 text-gray-700'
+                }`}
+              >
+                <MailOpen className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Lidas</span>
+              </button>
+            </div>
+
+            {/* Lista de Mensagens / Comunicados */}
+            <div className="space-y-3">
+              {itensExibidos.length === 0 ? (
+                <div className="text-center py-8 bg-gray-50 rounded-xl border border-dashed border-gray-200 text-gray-500 text-xs">
+                  {activeTab === 'comunicados'
+                    ? 'Nenhum comunicado oficial ativo para o seu grupo no momento.'
+                    : (isAdminGeral
+                      ? 'Nenhuma mensagem direta trocada com utilizadores ou com a Administração Geral.'
+                      : 'Nenhuma mensagem direta trocada.')}
+                </div>
+              ) : (
+                itensExibidos.map((msg) => {
+                  const naoLida = !msg.lida;
+
+                  return (
+                    <div
+                      key={msg.id}
+                      className={`rounded-xl p-4 shadow-2xs space-y-2 transition-all border ${
+                        naoLida
+                          ? 'bg-blue-50/40 border-blue-300 ring-1 ring-blue-200'
+                          : 'bg-white border-gray-200'
+                      }`}
+                    >
+                      <div className="flex justify-between items-start gap-2">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                              msg.destinatarioId === 'admin-geral' || msg.remetentePapel === 'AdminGeral'
+                                ? 'bg-purple-100 text-purple-900 border-purple-300 font-black'
+                                : msg.destinatarioTipo === 'Encarregados'
+                                  ? 'bg-emerald-100 text-emerald-900 border-emerald-200'
+                                  : 'bg-blue-100 text-blue-800 border-blue-200'
+                            }`}>
+                              {msg.destinatarioId === 'admin-geral'
+                                ? 'Para: Administrador Geral'
+                                : (msg.escopoEnvioLabel || (
+                                    msg.destinatarioTipo === 'Todos'
+                                      ? 'Geral para Todos'
+                                      : msg.destinatarioTipo === 'Area'
+                                        ? `Área: ${msg.areaDestino || 'Departamento'}`
+                                        : msg.destinatarioTipo === 'Funcionarios'
+                                          ? 'Funcionários em Geral'
+                                          : msg.destinatarioTipo === 'Encarregados'
+                                            ? 'Encarregados de Educação'
+                                            : msg.destinatarioTipo
+                                  ))}
+                            </span>
+
+                            {(msg.urgente || msg.prioridade === 'Urgente' || msg.prioridade === 'Critica') && (
+                              <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-red-600 text-white shadow-2xs flex items-center space-x-1">
+                                <AlertTriangle className="w-3 h-3" />
+                                <span>{msg.origemModulo === 'Biblioteca' ? 'URGENTE • BIBLIOTECA' : 'URGENTE'}</span>
+                              </span>
+                            )}
+
+                            {naoLida ? (
+                              <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-amber-500 text-white shadow-2xs flex items-center space-x-1">
+                                <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                                <span>Novo • Não Lido</span>
+                              </span>
+                            ) : (
+                              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">
+                                Visualizado
+                              </span>
+                            )}
+                          </div>
+                          <h4 className="font-bold text-gray-900 text-sm mt-1">{msg.assunto || msg.titulo}</h4>
+                        </div>
+
+                        <div className="flex flex-col items-end gap-1.5 shrink-0">
+                          <span className="text-[10px] text-gray-400 font-mono">
+                            {new Date(msg.criadaEm || msg.dataHora || Date.now()).toLocaleDateString('pt-AO')}
+                          </span>
+
+                          {naoLida && onMarcarComoLida && (
+                            <button
+                              type="button"
+                              onClick={() => onMarcarComoLida(msg.id)}
+                              className="flex items-center space-x-1 px-2.5 py-1 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 rounded-lg text-[10px] font-bold transition-all shadow-2xs cursor-pointer"
+                              title="Marcar este item como lido"
+                            >
+                              <CheckCheck className="w-3 h-3 text-emerald-600" />
+                              <span>Marcar como lida</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <p className="text-xs text-gray-700 leading-relaxed whitespace-pre-wrap">{msg.conteudo}</p>
+
+                      <div className="pt-2 border-t border-gray-100 flex items-center justify-between text-[11px] text-gray-500">
+                        <span className="font-medium text-gray-700">Por: {msg.remetenteNome} ({msg.remetenteCargo})</span>
+                        <span className="flex items-center text-green-700 font-medium">
+                          <CheckCheck className="h-3.5 w-3.5 mr-1 text-green-600" />
+                          Entregue
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
           </div>
         </div>
       )}

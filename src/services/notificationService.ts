@@ -14,6 +14,7 @@ import {
 import { dbService } from './storage';
 import { appUpdateService } from './appUpdateService';
 import { normalizarClasse } from './academicHierarchyService';
+import { usuarioPodeVerMensagem } from '../utils/messageVisibility';
 
 const STORAGE_NOTIF_LIST = 'sge_notificacoes_sistema_v1';
 const STORAGE_NOTIF_PREFS = 'sge_notificacoes_sw_prefs_v1';
@@ -756,7 +757,10 @@ class NotificationService {
       return lista.filter((n) => {
         if (!n) return false;
         const escOk = !escolaId || escolaId === 'todas' || n.escolaId === escolaId || n.escolaId === 'global';
-        const userOk = !n.destinatarioUserId || !userId || n.destinatarioUserId === userId;
+        const ehPessoal = n.categoria === 'ALTERACAO_NOTA_DIRECAO' || n.categoria === 'SOLICITACAO_NOTA';
+        const userOk = ehPessoal
+          ? Boolean(n.destinatarioUserId && userId && n.destinatarioUserId === userId)
+          : (!n.destinatarioUserId || !userId || n.destinatarioUserId === userId);
         return escOk && userOk;
       });
     } catch {
@@ -793,7 +797,10 @@ class NotificationService {
       const lista: NotificacaoSistemaItem[] = raw ? JSON.parse(raw) : [];
       const atualizada = lista.map((n) => {
         const escOk = !escolaId || escolaId === 'todas' || n.escolaId === escolaId || n.escolaId === 'global';
-        const userOk = !n.destinatarioUserId || !userId || n.destinatarioUserId === userId;
+        const ehPessoal = n.categoria === 'ALTERACAO_NOTA_DIRECAO' || n.categoria === 'SOLICITACAO_NOTA';
+        const userOk = ehPessoal
+          ? Boolean(n.destinatarioUserId && userId && n.destinatarioUserId === userId)
+          : (!n.destinatarioUserId || !userId || n.destinatarioUserId === userId);
         return escOk && userOk ? { ...n, lida: true } : n;
       });
       localStorage.setItem(STORAGE_NOTIF_LIST, JSON.stringify(atualizada));
@@ -1368,33 +1375,14 @@ class NotificationService {
       return;
     }
 
-    const destOk =
-      msg.destinatarioId === currentUser.id ||
-      msg.destinatarioTipo === 'Todos' ||
-      msg.destinatarioTipo === 'Funcionarios' ||
-      (msg.destinatarioTipo === 'Docentes' &&
-        (currentUser.ehProfessor ||
-          currentUser.role === 'Professor' ||
-          currentUser.role === 'CoordenadorPedagogico' ||
-          currentUser.role === 'CoordenadorTurno' ||
-          currentUser.role === 'CoordenadorDisciplina')) ||
-      (msg.destinatarioTipo === 'Secretaria' &&
-        [
-          'DiretorGeral',
-          'SubdiretorPedagogico',
-          'SubdiretorAdministrativo',
-          'SubdirectorAdministrativo',
-          'ChefeSecretaria',
-          'Secretario',
-          'SecretarioEscolar',
-          'Secretaria',
-          'Bibliotecario'
-        ].includes(currentUser.role)) ||
-      (msg.destinatarioTipo === 'Encarregados' && currentUser.role === 'Encarregado') ||
-      (msg.destinatarioTipo === 'Area' && Boolean(msg.areaDestino)) ||
-      (!msg.destinatarioId && !msg.destinatarioTipo && STAFF_GERAL_ROLES.has(currentUser.role));
-
-    if (!destOk && currentUser.role !== 'AdminGeral') {
+    const escolaEscopoMsg = msg.escolaId || currentUser.escolaId;
+    const podeVer = usuarioPodeVerMensagem(msg, currentUser, {
+      atribuicoes: dbService.getAtribuicoes(escolaEscopoMsg),
+      turmas: dbService.getTurmas().filter(t => !escolaEscopoMsg || t.escolaId === escolaEscopoMsg),
+      alunos: dbService.getAlunos(escolaEscopoMsg),
+      incluirRemetente: false
+    });
+    if (!podeVer) {
       return;
     }
 
@@ -1444,9 +1432,37 @@ class NotificationService {
   ) {
     if (!reg || !reg.id || !currentUser?.id) return;
     if (reg.alteradoPorRole === 'AdminGeral') return;
-    if (reg.professorId !== currentUser.id) return;
+    if (!reg.professorId || reg.professorId.trim() === '' || reg.professorId !== currentUser.id) return;
     if (reg.lidoPeloProfessor === true) return;
     if (reg.alteradoPorId === currentUser.id) return;
+
+    // Confirmar que o professor atual leciona efetivamente a disciplina/turma quando existem atribuições/horários carregados
+    try {
+      const atribsTurmaDisc = dbService
+        .getAtribuicoes(reg.escolaId)
+        .filter(
+          (a) =>
+            a.turmaId === reg.turmaId &&
+            (a.disciplinaId === reg.disciplinaId ||
+              (a.disciplinaNome || '').trim().toLowerCase() === (reg.disciplinaNome || '').trim().toLowerCase())
+        );
+      const horariosTurmaDisc = dbService
+        .obterHorarios(reg.escolaId, reg.anoLectivo)
+        .filter(
+          (h) =>
+            h.turmaId === reg.turmaId &&
+            (h.disciplinaId === reg.disciplinaId ||
+              (h.disciplinaNome || '').trim().toLowerCase() === (reg.disciplinaNome || '').trim().toLowerCase())
+        );
+      if (atribsTurmaDisc.length > 0 || horariosTurmaDisc.length > 0) {
+        const ehProfessorDaDisciplina =
+          atribsTurmaDisc.some((a) => a.professorId === currentUser.id) ||
+          horariosTurmaDisc.some((h) => h.professorId === currentUser.id);
+        if (!ehProfessorDaDisciplina) return;
+      }
+    } catch {
+      // prosseguir apenas com correspondência estrita de professorId === currentUser.id
+    }
 
     const key = `alt_nota_${reg.id}`;
     if (forcarAlerta && this.seenKeys.has(key)) return;

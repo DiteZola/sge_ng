@@ -819,10 +819,25 @@ export function calcularAproveitamentoPautaGeralAlunos(params: {
     );
   };
 
+  const notaTemValorReal = (n: NotaTrimestralConsolidada): boolean => {
+    const campos = [
+      n.mac,
+      n.npp,
+      n.npt,
+      n.provaTrimestral,
+      n.mediaTrimestral,
+      n.notaFinal,
+      n.notaExame
+    ];
+    return campos.some((v) => typeof v === 'number' && !isNaN(v));
+  };
+
   // Cache de disciplinas esperadas e períodos esperados por turma
   const contextoTurmaCache = new Map<string, {
     temNotasTurma: boolean;
     discKeys: string[];
+    discKeysComNotas: string[];
+    exigirTodasDisciplinas: boolean;
     discNomesNorm: Map<string, Set<string>>;
     trimestresEsperados: Array<1 | 2 | 3>;
     exameEsperado: boolean;
@@ -834,9 +849,9 @@ export function calcularAproveitamentoPautaGeralAlunos(params: {
     if (cached) return cached;
 
     const notasTurma = notasPorTurma.get(turmaId) || [];
-    const temNotasTurma = notasTurma.length > 0;
     const discNomesNorm = new Map<string, Set<string>>();
     const discKeysSet = new Set<string>();
+    const discKeysComNotasSet = new Set<string>();
     const nomeParaChave = new Map<string, string>();
 
     if (disciplinas.length > 0 && turmaAl) {
@@ -866,7 +881,31 @@ export function calcularAproveitamentoPautaGeralAlunos(params: {
         discNomesNorm.get(key)?.add(nn);
         nomeParaChave.set(nn, key);
       }
+      if (key && notaTemValorReal(n)) {
+        discKeysComNotasSet.add(key);
+      }
     });
+
+    const temNotasTurma = discKeysComNotasSet.size > 0;
+
+    const maxPeriodoRegime = regimePeriodos === 'Semestral' ? 2 : 3;
+    const periodoFinalFechado = periodosConfig.some(
+      (p) => Number(p.numero) === maxPeriodoRegime && p.estado === 'Fechado'
+    );
+    const periodoEspecificoFechado =
+      trimestreFiltro !== 'anual' &&
+      periodosConfig.some(
+        (p) => Number(p.numero) === Number(trimestreFiltro) && p.estado === 'Fechado'
+      );
+    const pautaTurmaValidada =
+      trimestreFiltro === 'anual' &&
+      juris.some(
+        (j) =>
+          (j.pautaHomologada || j.estado === 'Validada') &&
+          (!anoLectivo || anoLectivo === 'todos' || !j.anoLectivo || j.anoLectivo === anoLectivo) &&
+          (j.turmasIds?.includes(turmaId) || (classeAl && j.classe === classeAl))
+      );
+    const exigirTodasDisciplinas = periodoFinalFechado || periodoEspecificoFechado || pautaTurmaValidada;
 
     const trimestresEsperados = resolverTrimestresEsperadosScope(
       notasTurma,
@@ -879,6 +918,8 @@ export function calcularAproveitamentoPautaGeralAlunos(params: {
     const ctx = {
       temNotasTurma,
       discKeys: Array.from(discKeysSet),
+      discKeysComNotas: Array.from(discKeysComNotasSet),
+      exigirTodasDisciplinas,
       discNomesNorm,
       trimestresEsperados,
       exameEsperado
@@ -952,9 +993,14 @@ export function calcularAproveitamentoPautaGeralAlunos(params: {
       }
     });
 
-    // Onde devia ter notas numa turma que já possui avaliações lançadas e o aluno não tiver, considera-se 0
-    if (ctxTurma.temNotasTurma && ctxTurma.discKeys.length > 0) {
-      ctxTurma.discKeys.forEach((dKey) => {
+    // Taxa de aproveitamento progressiva até ao final do ano letivo:
+    // - Nas disciplinas em que já há notas lançadas na turma, alunos sem nota recebem 0;
+    // - Quando o período alvo / período final está fechado (ou pauta homologada), exige todas as disciplinas obrigatórias da classe com 0 para ausentes.
+    const chavesObrigatorias = ctxTurma.exigirTodasDisciplinas
+      ? ctxTurma.discKeys
+      : ctxTurma.discKeysComNotas;
+    if (ctxTurma.temNotasTurma && chavesObrigatorias.length > 0) {
+      chavesObrigatorias.forEach((dKey) => {
         if (!mediasPorDisc.has(dKey)) {
           mediasPorDisc.set(dKey, 0);
         }

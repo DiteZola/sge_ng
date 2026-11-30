@@ -990,6 +990,13 @@ export interface ItemEmolumentoConfig {
   dataCriacao: string;
 }
 
+export interface TaxasFaltaInjustificadaConfig {
+  ativo?: boolean;
+  valorPadraoKz?: number;
+  porNivel?: Partial<Record<'Primario' | 'ICiclo' | 'IICiclo', number>>;
+  porClasse?: Record<string, number>;
+}
+
 export interface ConfiguracaoFinanceiraEscola {
   escolaId: string;
   propinasPorClasse: Record<string, number>; // Ex: { "Iniciação": 8000, "7ª": 12000, "10ª": 16000 }
@@ -1003,6 +1010,7 @@ export interface ConfiguracaoFinanceiraEscola {
   taxaExameRecurso: number;
   diaLimitePagamento: number; // ex: dia 10 de cada mês
   multaAtrasoPercentual: number; // ex: 10%
+  taxasFaltaInjustificada?: TaxasFaltaInjustificadaConfig;
   ibanEscola?: string;
   bancoNome?: string;
   delegacoesCobranca?: DelegacaoCobrancaFinanceira[];

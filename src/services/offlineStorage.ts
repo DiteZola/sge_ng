@@ -832,44 +832,52 @@ class OfflineStorageEngine {
             } catch {}
           }
 
-          // Restaurar e mesclar fila de pendências respeitando timestamps para nunca ressuscitar fila já limpa
+          // Restaurar fila de pendências respeitando timestamps para nunca ressuscitar itens já sincronizados/removidos
           try {
             const lsRaw = localStorage.getItem('sge_pending_sync_queue');
             const tLsPend = lsTimestamps['sge_pending_sync_queue'] ? Date.parse(lsTimestamps['sge_pending_sync_queue']) || 0 : 0;
-            const lsLimpaMaisRecente = lsRaw === '[]' && tLsPend >= pendRecUpdatedAt;
-            if (pendRecValue && !lsLimpaMaisRecente) {
+            const lsTemSnapshotValido = lsRaw !== null && lsRaw !== 'undefined' && lsRaw !== 'null';
+            const lsQueue: PendingSyncItem[] = lsTemSnapshotValido ? JSON.parse(lsRaw!) : [];
+            const lsAutoritativo = lsTemSnapshotValido && (tLsPend >= pendRecUpdatedAt || !pendRecValue);
+
+            if (lsAutoritativo) {
+              if (Array.isArray(lsQueue)) {
+                this.pendingQueueMemory = lsQueue;
+                // Manter IndexedDB alinhado se o localStorage estiver mais atualizado
+                if (tLsPend > pendRecUpdatedAt && pendRecValue) {
+                  this.gravarChaveNoIndexedDB('sge_pending_sync_queue', JSON.stringify(lsQueue));
+                }
+              }
+            } else if (pendRecValue) {
               const idbQueue = JSON.parse(pendRecValue);
-              const lsQueue: PendingSyncItem[] = lsRaw && lsRaw !== 'undefined' && lsRaw !== 'null' ? JSON.parse(lsRaw) : [];
-              const idbTemItens = Array.isArray(idbQueue) && idbQueue.length > 0 && pendRecUpdatedAt >= tLsPend;
-              if (idbTemItens || (Array.isArray(lsQueue) && lsQueue.length > 0)) {
-                const merged = new Map<string, PendingSyncItem>();
-                if (Array.isArray(idbQueue) && (pendRecUpdatedAt >= tLsPend || lsRaw === null)) {
-                  for (const p of idbQueue) {
-                    if (p && p.entidade) {
-                      const key = `${p.entidade.toLowerCase()}::${p.docId || p.dados?.id || p.id}`;
+              const merged = new Map<string, PendingSyncItem>();
+              if (Array.isArray(idbQueue)) {
+                for (const p of idbQueue) {
+                  if (p && p.entidade) {
+                    const key = `${p.entidade.toLowerCase()}::${p.docId || p.dados?.id || p.id}`;
+                    merged.set(key, p);
+                  }
+                }
+              }
+              if (Array.isArray(lsQueue)) {
+                for (const p of lsQueue) {
+                  if (p && p.entidade) {
+                    const key = `${p.entidade.toLowerCase()}::${p.docId || p.dados?.id || p.id}`;
+                    const prev = merged.get(key);
+                    if (!prev || (p.timestamp && (!prev.timestamp || p.timestamp >= prev.timestamp))) {
                       merged.set(key, p);
                     }
                   }
                 }
-                if (Array.isArray(lsQueue)) {
-                  for (const p of lsQueue) {
-                    if (p && p.entidade) {
-                      const key = `${p.entidade.toLowerCase()}::${p.docId || p.dados?.id || p.id}`;
-                      const prev = merged.get(key);
-                      if (!prev || (p.timestamp && (!prev.timestamp || p.timestamp >= prev.timestamp))) {
-                        merged.set(key, p);
-                      }
-                    }
-                  }
-                }
-                const mergedList = Array.from(merged.values());
-                this.pendingQueueMemory = mergedList;
-                try {
-                  localStorage.setItem('sge_pending_sync_queue', JSON.stringify(mergedList));
-                } catch {}
-                if (typeof window !== 'undefined' && mergedList.length > 0) {
-                  window.dispatchEvent(new CustomEvent('sge_pending_sync_changed', { detail: { total: mergedList.length } }));
-                }
+              }
+              const mergedList = Array.from(merged.values());
+              this.pendingQueueMemory = mergedList;
+              try {
+                localStorage.setItem('sge_pending_sync_queue', JSON.stringify(mergedList));
+                this.marcarTimestampLocalStorage('sge_pending_sync_queue', new Date(pendRecUpdatedAt || Date.now()).toISOString());
+              } catch {}
+              if (typeof window !== 'undefined' && mergedList.length > 0) {
+                window.dispatchEvent(new CustomEvent('sge_pending_sync_changed', { detail: { total: mergedList.length } }));
               }
             }
           } catch {}

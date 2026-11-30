@@ -61,7 +61,8 @@ import {
   CategoriaPatrimonio,
   DelegacaoCobrancaFinanceira,
   TipoEmolumento,
-  ItemEmolumentoConfig
+  ItemEmolumentoConfig,
+  PresencaAlunoItem
 } from '../types';
 import { dbService } from '../services/storage';
 import { InsigniaAngola } from '../constants/insignia';
@@ -145,12 +146,34 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
   const [emolumentosCustomizados, setEmolumentosCustomizados] = useState<ItemEmolumentoConfig[]>(() => 
     dbService.getEmolumentosPersonalizados(escola.id)
   );
+  const [presencasAlunos, setPresencasAlunos] = useState<PresencaAlunoItem[]>(() =>
+    dbService.obterPresencasAlunos()
+  );
   const [configSistema, setConfigSistema] = useState(() => dbService.getConfiguracaoSistema());
   useEffect(() => {
-    const syncConfig = () => setConfigSistema(dbService.getConfiguracaoSistema());
+    const syncConfig = () => {
+      setConfigSistema(dbService.getConfiguracaoSistema());
+      setPresencasAlunos(dbService.obterPresencasAlunos());
+      setTransacoes(dbService.getTransacoesFinanceiras(escola.id, escola.anoLectivoActivo));
+      setConfigFinanceira(dbService.getConfiguracaoFinanceira(escola.id));
+    };
+    const handleLocalWrite = (e: Event) => {
+      const key = (e as CustomEvent<{ key?: string }>).detail?.key;
+      if (key === 'sge_presencas_alunos') {
+        setPresencasAlunos(dbService.obterPresencasAlunos());
+      } else if (key === 'sge_configuracoes_financeiras') {
+        setConfigFinanceira(dbService.getConfiguracaoFinanceira(escola.id));
+      } else if (key === 'sge_transacoes_financeiras') {
+        setTransacoes(dbService.getTransacoesFinanceiras(escola.id, escola.anoLectivoActivo));
+      }
+    };
     window.addEventListener('sge_dados_atualizados_remoto', syncConfig);
-    return () => window.removeEventListener('sge_dados_atualizados_remoto', syncConfig);
-  }, []);
+    window.addEventListener('sge_local_write', handleLocalWrite);
+    return () => {
+      window.removeEventListener('sge_dados_atualizados_remoto', syncConfig);
+      window.removeEventListener('sge_local_write', handleLocalWrite);
+    };
+  }, [escola.id, escola.anoLectivoActivo]);
 
   // Recarrega todos os dados financeiros sempre que o Diretor alternar o ano lectivo ou a escola ativa
   useEffect(() => {
@@ -160,6 +183,7 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
     setConfigFinanceira(dbService.getConfiguracaoFinanceira(escola.id));
     setEmolumentosCustomizados(dbService.getEmolumentosPersonalizados(escola.id));
     setDelegacoesLista(dbService.getDelegacoesCobranca(escola.id));
+    setPresencasAlunos(dbService.obterPresencasAlunos());
     setRecibosMatriculaPorFolha(dbService.getRecibosMatriculaPorFolhaA4(escola.id));
     setRecibosEmolumentosPorFolha(dbService.getRecibosEmolumentosPorFolhaA4(escola.id));
   }, [escola.id, escola.anoLectivoActivo]);
@@ -291,6 +315,58 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
     return Number(emol.valorPadraoKz || 0);
   };
 
+  const resolverTaxaFaltaInjustificada = (classeAluno?: string): number => {
+    const cfg = configFinanceira.taxasFaltaInjustificada;
+    if (!cfg || cfg.ativo === false) return 0;
+    const cls = (classeAluno || '').trim();
+    if (cls && cfg.porClasse) {
+      if (Number(cfg.porClasse[cls]) > 0) return Number(cfg.porClasse[cls]);
+      const matchKey = Object.keys(cfg.porClasse).find(k => normalizarClasse(k) === normalizarClasse(cls));
+      if (matchKey && Number(cfg.porClasse[matchKey]) > 0) return Number(cfg.porClasse[matchKey]);
+    }
+    const nivel = getNivelAcademicoClasse(cls);
+    const valNivel = Number(cfg.porNivel?.[nivel] || 0);
+    if (valNivel > 0) return valNivel;
+    return Number(cfg.valorPadraoKz || 0);
+  };
+
+  const contarFaltasInjustificadasAluno = (aluno: Aluno): number => {
+    const anoActivo = (escola.anoLectivoActivo || '').trim();
+    return presencasAlunos.filter(p => {
+      if (p.alunoId !== aluno.id) return false;
+      if (p.estado !== 'Falta_Injustificada') return false;
+      if (escola.id !== 'todas' && p.escolaId && p.escolaId !== escola.id) return false;
+      if (anoActivo && p.anoLectivo && p.anoLectivo !== anoActivo) return false;
+      return true;
+    }).length;
+  };
+
+  const obterEmolumentoVirtualFaltas = (alunoIdSel: string): ItemEmolumentoConfig | null => {
+    if (!alunoIdSel) return null;
+    const alunoSel = alunos.find(a => a.id === alunoIdSel);
+    if (!alunoSel) return null;
+    const turmaSel = turmas.find(t => t.id === alunoSel.turmaId);
+    const clsKey = alunoSel.classeId || turmaSel?.classe || '';
+    const qtdFaltas = contarFaltasInjustificadasAluno(alunoSel);
+    const taxaUnit = resolverTaxaFaltaInjustificada(clsKey);
+    const previstoFaltas = Math.round(qtdFaltas * taxaUnit * 100) / 100;
+    if (previstoFaltas <= 0) return null;
+    return {
+      id: 'emol-falta-injustificada',
+      escolaId: escola.id,
+      nome: 'Taxa de Falta Injustificada',
+      descricao: `${qtdFaltas} falta(s) injustificada(s) × ${taxaUnit.toLocaleString('pt-AO')} Kz (${clsKey || formatarLabelNivel(getNivelAcademicoClasse(clsKey))})`,
+      valorPadraoKz: previstoFaltas,
+      periodicidade: 'Por_Solicitacao',
+      classesAbrangidas: ['Todas'],
+      niveisAcademicos: ['Todos'],
+      obrigatorio: true,
+      permitirPagamentoParcial: true,
+      ativo: true,
+      dataCriacao: new Date().toISOString()
+    };
+  };
+
   // Catálogo estrito: reconhece APENAS emolumentos efetivamente cadastrados pela Direção da escola
   const emolumentosAtivosRegistrados = useMemo(
     () => emolumentosCustomizados.filter(e => e.ativo !== false && e.nome?.trim()),
@@ -358,7 +434,7 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
   }, [alunoSelecionadoPagamento, turmas]);
 
   const emolumentosAplicaveisAoAluno = useMemo(() => {
-    return emolumentosAtivosRegistrados.filter(em => {
+    const base = emolumentosAtivosRegistrados.filter(em => {
       if (isUsuarioDelegado && minhaDelegacao) {
         const permitido = minhaDelegacao.emolumentosPermitidos.some(
           p => p.toLowerCase() === em.nome.trim().toLowerCase()
@@ -370,7 +446,12 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
       }
       return true;
     });
-  }, [emolumentosAtivosRegistrados, isUsuarioDelegado, minhaDelegacao, classeAlunoPagamento]);
+    const virtFaltas = pagAlunoId ? obterEmolumentoVirtualFaltas(pagAlunoId) : null;
+    if (virtFaltas) {
+      return [...base, virtFaltas];
+    }
+    return base;
+  }, [emolumentosAtivosRegistrados, isUsuarioDelegado, minhaDelegacao, classeAlunoPagamento, pagAlunoId, presencasAlunos, configFinanceira.taxasFaltaInjustificada]);
 
   useEffect(() => {
     if (emolumentosAplicaveisAoAluno.length === 0) {
@@ -434,7 +515,9 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
     const alunoSel = alunos.find(a => a.id === alunoIdSel);
     const turmaSel = alunoSel ? turmas.find(t => t.id === alunoSel.turmaId) : undefined;
     const clsKey = alunoSel?.classeId || turmaSel?.classe || '';
-    const valorPrevisto = valorBaseEmolumentoParaClasse(emol, clsKey);
+    const valorPrevisto = emol.id === 'emol-falta-injustificada'
+      ? Number(emol.valorPadraoKz || 0)
+      : valorBaseEmolumentoParaClasse(emol, clsKey);
     if (!alunoIdSel) return { valorPrevisto, jaPago: 0, saldoRestante: valorPrevisto };
 
     const ehMensal = emol.periodicidade === 'Mensal' || emol.nome.toLowerCase().includes('propina');
@@ -738,6 +821,8 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
         saldoDevedor: 0,
         mesesCompletosPagos: 0,
         temPagamentoParcial: false,
+        faltasInjustificadasCount: 0,
+        dividaFaltasInjustificadasKz: 0,
         itensPendentes: [] as Array<{
           emolumento: ItemEmolumentoConfig;
           previstoTotal: number;
@@ -822,6 +907,51 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
       }
     });
 
+    // Sincronização automática: Taxa por Faltas Injustificadas do aluno (Classe / Nível Académico)
+    const faltasInjustificadasCount = contarFaltasInjustificadasAluno(aluno);
+    const taxaFaltaUnit = resolverTaxaFaltaInjustificada(classeKey);
+    const previstoFaltas = Math.round(faltasInjustificadasCount * taxaFaltaUnit * 100) / 100;
+    let dividaFaltasInjustificadasKz = 0;
+
+    if (previstoFaltas > 0) {
+      const pagamentosFaltas = transacoesLista.filter(
+        t =>
+          t.status === 'Confirmado' &&
+          t.alunoId === aluno.id &&
+          (t.emolumentoId === 'emol-falta-injustificada' ||
+            t.tipo.trim().toLowerCase() === 'taxa de falta injustificada')
+      );
+      const pagoFaltas = Math.round(pagamentosFaltas.reduce((acc, t) => acc + (t.valorTotalKz || t.valorKz || 0), 0) * 100) / 100;
+      valorAnualTotal += previstoFaltas;
+      totalPagoAplicavel += Math.min(pagoFaltas, previstoFaltas);
+      dividaFaltasInjustificadasKz = Math.max(0, Math.round((previstoFaltas - pagoFaltas) * 100) / 100);
+
+      if (dividaFaltasInjustificadasKz > 0.01) {
+        if (pagoFaltas > 0.01) temPagamentoParcial = true;
+        itensPendentes.push({
+          emolumento: {
+            id: 'emol-falta-injustificada',
+            escolaId: escola.id,
+            nome: 'Taxa de Falta Injustificada',
+            descricao: `${faltasInjustificadasCount} falta(s) injustificada(s) × ${taxaFaltaUnit.toLocaleString('pt-AO')} Kz`,
+            valorPadraoKz: previstoFaltas,
+            periodicidade: 'Por_Solicitacao',
+            classesAbrangidas: ['Todas'],
+            niveisAcademicos: ['Todos'],
+            obrigatorio: true,
+            permitirPagamentoParcial: true,
+            ativo: true,
+            dataCriacao: new Date().toISOString()
+          },
+          previstoTotal: previstoFaltas,
+          pago: pagoFaltas,
+          restante: dividaFaltasInjustificadasKz,
+          proximaParcela: dividaFaltasInjustificadasKz,
+          parcial: pagoFaltas > 0.01
+        });
+      }
+    }
+
     const saldoBruto = valorAnualTotal - totalPagoAplicavel;
     const saldoAnualRestante = saldoBruto <= 0.01 ? 0 : Math.round(saldoBruto * 100) / 100;
     if (itensPendentes.length > 0) {
@@ -829,7 +959,7 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
     }
 
     const mesesCompletosPagos = valorMensalidadeRef > 0 ? Math.floor((totalPagoAplicavel + 0.01) / valorMensalidadeRef) : 0;
-    const quitouTotalidade = emolumentosAluno.length > 0 && valorAnualTotal > 0 && saldoAnualRestante <= 0;
+    const quitouTotalidade = (emolumentosAluno.length > 0 || previstoFaltas > 0) && valorAnualTotal > 0 && saldoAnualRestante <= 0;
     const temRegraObrigatoria = valorAnualTotal > 0;
 
     const ehDevedor =
@@ -849,6 +979,8 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
       saldoDevedor: saldoAnualRestante > 0 ? saldoAnualRestante : faltaPagarParcelaAtual,
       mesesCompletosPagos,
       temPagamentoParcial,
+      faltasInjustificadasCount,
+      dividaFaltasInjustificadasKz,
       itensPendentes,
       ehDevedor
     };
@@ -925,7 +1057,7 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
     }, 0);
   }, [devedores, transacoes, emolumentosAtivosRegistrados, mesesPropinasConfigurados]);
 
-  // Submissão de Novo Pagamento (Apenas Emolumentos Cadastrados + Suporte Total / Parcial)
+  // Submissão de Novo Pagamento (Apenas Emolumentos Cadastrados + Taxa por Faltas Injustificadas)
   const handleRegistrarPagamento = (e: React.FormEvent) => {
     e.preventDefault();
     const aluno = alunos.find(a => a.id === pagAlunoId);
@@ -934,14 +1066,19 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
       return;
     }
 
-    if (emolumentosAtivosRegistrados.length === 0) {
+    const emolVirtualFaltas = obterEmolumentoVirtualFaltas(aluno.id);
+    if (emolumentosAtivosRegistrados.length === 0 && !emolVirtualFaltas) {
       notificar('Não existem emolumentos cadastrados nesta escola. Cadastre primeiro na aba Emolumentos.');
       return;
     }
 
+    const candidatos = emolVirtualFaltas
+      ? [...emolumentosAtivosRegistrados, emolVirtualFaltas]
+      : emolumentosAtivosRegistrados;
+
     const emolConfig =
-      (pagEmolumentoId ? emolumentosAtivosRegistrados.find(em => em.id === pagEmolumentoId) : undefined) ||
-      emolumentosAtivosRegistrados.find(em => em.nome.trim().toLowerCase() === String(pagTipo || '').trim().toLowerCase());
+      (pagEmolumentoId ? candidatos.find(em => em.id === pagEmolumentoId) : undefined) ||
+      candidatos.find(em => em.nome.trim().toLowerCase() === String(pagTipo || '').trim().toLowerCase());
 
     if (!emolConfig) {
       notificar('Selecione um emolumento oficialmente cadastrado no sistema.');
@@ -2099,7 +2236,12 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
                           <div className="text-[10px] text-emerald-700 font-semibold">
                             Já pagou: {det.totalPagoPropinas.toLocaleString('pt-AO')} Kz
                           </div>
-                          {det.itensPendentes.slice(0, 2).map(it => (
+                          {det.faltasInjustificadasCount > 0 && det.dividaFaltasInjustificadasKz > 0 && (
+                            <div className="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded px-1.5 py-0.5 inline-block">
+                              {det.faltasInjustificadasCount} falta(s) injustificada(s) • {det.dividaFaltasInjustificadasKz.toLocaleString('pt-AO')} Kz
+                            </div>
+                          )}
+                          {det.itensPendentes.slice(0, 3).map(it => (
                             <div key={it.emolumento.id} className="text-[10px] text-gray-600">
                               • {it.emolumento.nome}: falta <strong>{it.restante.toLocaleString('pt-AO')} Kz</strong>
                             </div>
@@ -2604,6 +2746,120 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
                   onChange={(e) => setConfigFinanceira({ ...configFinanceira, taxaCartaoEstudante: Number(e.target.value) })}
                   className="w-full p-2 border border-gray-300 rounded-lg text-xs font-bold"
                 />
+              </div>
+            </div>
+          </div>
+
+          {/* Taxa por Falta Injustificada (Por Nível Académico ou Classe — Sincronizado com Assiduidade) */}
+          <div className="space-y-3 pt-3 border-t border-gray-100 bg-rose-50/40 p-4 rounded-xl border border-rose-200">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h4 className="text-xs font-black text-rose-950 uppercase tracking-wider">
+                  Taxa por Falta Injustificada (Assiduidade ↔ Dívidas do Aluno)
+                </h4>
+                <p className="text-[11px] text-rose-800">
+                  Cada falta injustificada registada nas turmas multiplica-se pela taxa da respetiva Classe (ou Nível Académico, se a classe estiver a 0) e reflete automaticamente na dívida do aluno.
+                </p>
+              </div>
+              <label className="inline-flex items-center space-x-2 text-xs font-bold text-rose-950 cursor-pointer shrink-0 bg-white px-3 py-1.5 rounded-lg border border-rose-200">
+                <input
+                  type="checkbox"
+                  checked={configFinanceira.taxasFaltaInjustificada?.ativo !== false}
+                  onChange={(e) =>
+                    setConfigFinanceira(prev => ({
+                      ...prev,
+                      taxasFaltaInjustificada: {
+                        ...(prev.taxasFaltaInjustificada || {}),
+                        ativo: e.target.checked
+                      }
+                    }))
+                  }
+                  className="rounded text-rose-600 focus:ring-rose-500"
+                />
+                <span>Cobrança Automática Ativa</span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="p-2.5 bg-white border border-rose-200 rounded-xl space-y-1">
+                <label className="block text-[11px] font-bold text-gray-800">Valor Padrão Geral (Kz / falta)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={configFinanceira.taxasFaltaInjustificada?.valorPadraoKz ?? 0}
+                  onChange={(e) => {
+                    const val = Math.max(0, Number(e.target.value) || 0);
+                    setConfigFinanceira(prev => ({
+                      ...prev,
+                      taxasFaltaInjustificada: {
+                        ...(prev.taxasFaltaInjustificada || { ativo: true }),
+                        valorPadraoKz: val
+                      }
+                    }));
+                  }}
+                  className="w-full p-2 border border-gray-300 rounded-lg text-xs font-black text-rose-700"
+                />
+              </div>
+
+              {([
+                { key: 'Primario' as const, label: 'Nível: Ensino Primário (Kz)' },
+                { key: 'ICiclo' as const, label: 'Nível: Iº Ciclo (7ª–9ª) (Kz)' },
+                { key: 'IICiclo' as const, label: 'Nível: IIº Ciclo (10ª–13ª) (Kz)' }
+              ]).map((nv) => (
+                <div key={`falta-niv-${nv.key}`} className="p-2.5 bg-white border border-rose-200 rounded-xl space-y-1">
+                  <label className="block text-[11px] font-bold text-gray-800">{nv.label}</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={configFinanceira.taxasFaltaInjustificada?.porNivel?.[nv.key] ?? 0}
+                    onChange={(e) => {
+                      const val = Math.max(0, Number(e.target.value) || 0);
+                      setConfigFinanceira(prev => ({
+                        ...prev,
+                        taxasFaltaInjustificada: {
+                          ...(prev.taxasFaltaInjustificada || { ativo: true }),
+                          porNivel: {
+                            ...(prev.taxasFaltaInjustificada?.porNivel || {}),
+                            [nv.key]: val
+                          }
+                        }
+                      }));
+                    }}
+                    className="w-full p-2 border border-gray-300 rounded-lg text-xs font-bold text-gray-900"
+                  />
+                </div>
+              ))}
+            </div>
+
+            <div className="space-y-1.5">
+              <span className="block text-[11px] font-bold text-rose-900">
+                Valor Específico por Classe (Kz / falta — se 0, utiliza o valor do respetivo Nível Académico):
+              </span>
+              <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2">
+                {todasClasses.map(cls => (
+                  <div key={`falta-cls-${cls}`} className="p-2 bg-white border border-rose-100 rounded-lg space-y-1">
+                    <label className="block text-[10px] font-bold text-gray-700">{cls === 'Iniciação' ? cls : `${cls} Classe`}</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={configFinanceira.taxasFaltaInjustificada?.porClasse?.[cls] ?? 0}
+                      onChange={(e) => {
+                        const val = Math.max(0, Number(e.target.value) || 0);
+                        setConfigFinanceira(prev => ({
+                          ...prev,
+                          taxasFaltaInjustificada: {
+                            ...(prev.taxasFaltaInjustificada || { ativo: true }),
+                            porClasse: {
+                              ...(prev.taxasFaltaInjustificada?.porClasse || {}),
+                              [cls]: val
+                            }
+                          }
+                        }));
+                      }}
+                      className="w-full p-1.5 border border-gray-300 rounded text-xs font-bold text-slate-900"
+                    />
+                  </div>
+                ))}
               </div>
             </div>
           </div>
@@ -3712,7 +3968,9 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
                     const al = alunos.find(a => a.id === idAluno);
                     const tr = al ? turmas.find(tm => tm.id === al.turmaId) : undefined;
                     const cls = al?.classeId || tr?.classe || '';
-                    const validos = emolumentosAtivosRegistrados.filter(em => emolumentoAplicaAoAluno(em, cls));
+                    const virt = obterEmolumentoVirtualFaltas(idAluno);
+                    const baseValidos = emolumentosAtivosRegistrados.filter(em => emolumentoAplicaAoAluno(em, cls));
+                    const validos = virt ? [...baseValidos, virt] : baseValidos;
                     const alvo = validos.find(em => em.id === pagEmolumentoId) || validos[0] || null;
                     if (alvo) {
                       setPagEmolumentoId(alvo.id);
@@ -3769,7 +4027,7 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
                     ) : (
                       emolumentosAplicaveisAoAluno.map(em => (
                         <option key={em.id} value={em.id}>
-                          {em.nome} ({valorBaseEmolumentoParaClasse(em, classeAlunoPagamento).toLocaleString('pt-AO')} Kz)
+                          {em.nome} ({(em.id === 'emol-falta-injustificada' ? Number(em.valorPadraoKz || 0) : valorBaseEmolumentoParaClasse(em, classeAlunoPagamento)).toLocaleString('pt-AO')} Kz)
                         </option>
                       ))
                     )}
