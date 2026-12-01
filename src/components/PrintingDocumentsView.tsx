@@ -55,7 +55,9 @@ import {
   resolverNomesDisciplinasPorClasseECurso,
   isProfessorCoordenadorTurma,
   getDisciplinasPermitidasProfessor,
-  getNivelEnsinoPorClasse
+  getNivelEnsinoPorClasse,
+  resolverDisciplinaCanonicalNoContexto,
+  normalizarTextoComparacaoDisciplina
 } from '../services/academicHierarchyService';
 import { ordenarClassesMED } from '../utils/enrollmentProgression';
 import { sanitizeSearchInput, safeSearchMatch } from '../utils/securitySanitizer';
@@ -805,33 +807,70 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
     return Array.from(map.values());
   }, [disciplinas]);
 
-  const resolverNomeDisciplinaNota = (n: any): string => {
-    if (n?.disciplinaNome && String(n.disciplinaNome).trim()) return String(n.disciplinaNome).trim();
-    const byId = disciplinasCatalogoGlobal.find(d => d.id === n?.disciplinaId);
-    if (byId?.nome) return byId.nome;
-    if (n?.avaliacaoId) {
-      const av = avaliacoesLocal.find(a => a.id === n.avaliacaoId);
-      if (av?.disciplinaNome) return av.disciplinaNome;
-      if (av?.disciplinaId) {
-        const avDisc = disciplinasCatalogoGlobal.find(d => d.id === av.disciplinaId);
-        if (avDisc?.nome) return avDisc.nome;
-      }
-    }
+  const resolverNomeDisciplinaNota = (
+    n: any,
+    classeCtx?: string,
+    cursoCtx?: string,
+    anoCtx?: string
+  ): string => {
+    const tNota = n?.turmaId ? turmas.find(t => t.id === n.turmaId) : undefined;
+    const cls = classeCtx || tNota?.classe || n?.classeId || n?.classe;
+    const cur = cursoCtx || (isSegundoCiclo(cls) ? tNota?.curso : undefined);
+    const ano = anoCtx || n?.anoLectivo || selectedAnoLectivo;
+
+    const av = n?.avaliacaoId ? avaliacoesLocal.find(a => a.id === n.avaliacaoId) : undefined;
+    const candId = n?.disciplinaId || av?.disciplinaId;
+    const candNome = (n?.disciplinaNome && String(n.disciplinaNome).trim()) || av?.disciplinaNome || '';
+
+    const canon = resolverDisciplinaCanonicalNoContexto({
+      disciplinas: disciplinasDoAnoDocumento.length > 0 ? disciplinasDoAnoDocumento : disciplinasCatalogoGlobal,
+      disciplinaId: candId,
+      disciplinaNome: candNome,
+      classe: cls,
+      curso: cur,
+      escolaId: escola.id,
+      anoLectivo: ano
+    }) || resolverDisciplinaCanonicalNoContexto({
+      disciplinas: disciplinasCatalogoGlobal,
+      disciplinaId: candId,
+      disciplinaNome: candNome,
+      classe: cls,
+      curso: cur,
+      escolaId: escola.id,
+      anoLectivo: ano
+    });
+
+    if (canon?.nome) return canon.nome;
+    if (candNome) return candNome;
     return '';
   };
 
-  const notaCorrespondeDisciplina = (n: any, disc: { id?: string; nome: string }): boolean => {
+  const notaCorrespondeDisciplina = (n: any, disc: { id?: string; nome: string }, classeCtx?: string, cursoCtx?: string): boolean => {
     if (!n) return false;
     if (disc.id && n.disciplinaId && n.disciplinaId === disc.id) return true;
     const alvoNorm = normalizarNomeDisciplina(disc.nome);
+    const alvoCompact = normalizarTextoComparacaoDisciplina(disc.nome);
     if (!alvoNorm) return false;
-    const notaDiscNome = normalizarNomeDisciplina(resolverNomeDisciplinaNota(n));
-    if (!notaDiscNome) return false;
-    if (notaDiscNome === alvoNorm) return true;
-    if (notaDiscNome.length >= 6 && alvoNorm.length >= 6) {
-      return notaDiscNome.includes(alvoNorm) || alvoNorm.includes(notaDiscNome);
+
+    const canonNota = resolverDisciplinaCanonicalNoContexto({
+      disciplinas: disciplinasDoAnoDocumento.length > 0 ? disciplinasDoAnoDocumento : disciplinasCatalogoGlobal,
+      disciplinaId: n.disciplinaId,
+      disciplinaNome: n.disciplinaNome,
+      classe: classeCtx,
+      curso: cursoCtx,
+      escolaId: escola.id,
+      anoLectivo: n.anoLectivo || selectedAnoLectivo
+    });
+    if (canonNota) {
+      if (disc.id && canonNota.id === disc.id) return true;
+      if (normalizarNomeDisciplina(canonNota.nome) === alvoNorm) return true;
+      if (normalizarTextoComparacaoDisciplina(canonNota.nome) === alvoCompact) return true;
     }
-    return false;
+
+    const notaDiscNome = normalizarNomeDisciplina(resolverNomeDisciplinaNota(n, classeCtx, cursoCtx));
+    const notaDiscCompact = normalizarTextoComparacaoDisciplina(notaDiscNome);
+    if (!notaDiscNome) return false;
+    return notaDiscNome === alvoNorm || (notaDiscCompact !== '' && notaDiscCompact === alvoCompact);
   };
 
   const obterDisciplinasParaAlunoEClasse = (
@@ -858,25 +897,44 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
 
     if (!aluno) return base;
 
+    const anoAl = ctxAl?.anoLectivo || selectedAnoLectivo || aluno.anoLectivo || aluno.anoMatricula || turmaAl?.anoLectivo;
+    const existentesIds = new Set(base.map(d => d.id).filter(Boolean));
     const existentesNorm = new Set(base.map(d => normalizarNomeDisciplina(d.nome)));
+    const existentesCompact = new Set(base.map(d => normalizarTextoComparacaoDisciplina(d.nome)));
     const adicionarSeFalta = (nome?: string, discId?: string) => {
-      const limpo = (nome || '').trim();
-      const norm = normalizarNomeDisciplina(limpo);
-      if (!limpo || !norm || existentesNorm.has(norm)) return;
+      const canon = resolverDisciplinaCanonicalNoContexto({
+        disciplinas: disciplinasDoAnoDocumento.length > 0 ? disciplinasDoAnoDocumento : disciplinasCatalogoGlobal,
+        disciplinaId: discId,
+        disciplinaNome: nome,
+        classe: cl,
+        curso: cur,
+        escolaId: escola.id,
+        anoLectivo: anoAl
+      });
+      // Se o sistema já possui disciplinas cadastradas para a classe/curso e esta nota pertence a uma disciplina registada em OUTRO curso/classe incompatível, não contaminar o documento
+      if (canon && canon.id && existentesIds.has(canon.id)) return;
+      const nomeEfetivo = (canon?.nome || nome || '').trim();
+      const norm = normalizarNomeDisciplina(nomeEfetivo);
+      const compact = normalizarTextoComparacaoDisciplina(nomeEfetivo);
+      if (!nomeEfetivo || !norm || existentesNorm.has(norm) || (compact && existentesCompact.has(compact))) return;
+      if (filtradas.length > 0 && canon) {
+        const naListaStrict = filtradas.some(f => f.id === canon.id || normalizarNomeDisciplina(f.nome) === norm);
+        if (!naListaStrict) return;
+      }
       existentesNorm.add(norm);
-      const fromCatalog = disciplinasCatalogoGlobal.find(d => d.id === discId || normalizarNomeDisciplina(d.nome) === norm);
+      if (compact) existentesCompact.add(compact);
+      if (canon?.id) existentesIds.add(canon.id);
       base.push(
-        fromCatalog || ({
+        canon || ({
           id: discId || `extra-${norm.replace(/\s+/g, '-')}`,
-          nome: limpo,
-          sigla: limpo.substring(0, 4).toUpperCase(),
+          nome: nomeEfetivo,
+          sigla: nomeEfetivo.substring(0, 4).toUpperCase(),
           escolaId: escola.id
         } as Disciplina)
       );
     };
 
     const alvoNorm = normalizarClasse(cl);
-    const anoAl = ctxAl?.anoLectivo || selectedAnoLectivo || aluno.anoLectivo || aluno.anoMatricula || turmaAl?.anoLectivo;
     const isClasseAtualAl = alvoNorm === normalizarClasse(ctxAl?.classe || turmaAl?.classe || aluno.classeId || '');
 
     // 1) Disciplinas presentes nas notas consolidadas deste aluno para esta classe/ano
@@ -888,7 +946,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
         ? classeNotaNorm === alvoNorm && (!isClasseAtualAl || !n.anoLectivo || !anoAl || n.anoLectivo === anoAl)
         : (isClasseAtualAl && (!n.anoLectivo || !anoAl || n.anoLectivo === anoAl));
       if (!mesmaClasse) return;
-      adicionarSeFalta(resolverNomeDisciplinaNota(n), n.disciplinaId);
+      adicionarSeFalta(resolverNomeDisciplinaNota(n, cl, cur, anoAl), n.disciplinaId);
     });
 
     // 2) Disciplinas presentes em avaliações brutas lançadas para o aluno nesta classe/turma
@@ -901,7 +959,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
       if (classeAvNorm && alvoNorm && classeAvNorm !== alvoNorm) return;
       if (isClasseAtualAl && av.anoLectivo && anoAl && av.anoLectivo !== anoAl) return;
       if (!classeAvNorm && (!isClasseAtualAl || (av.anoLectivo && anoAl && av.anoLectivo !== anoAl))) return;
-      const nomeAvDisc = av.disciplinaNome || disciplinasCatalogoGlobal.find(d => d.id === av.disciplinaId)?.nome;
+      const nomeAvDisc = resolverNomeDisciplinaNota(av, cl, cur, anoAl);
       adicionarSeFalta(nomeAvDisc, av.disciplinaId);
     });
 
@@ -909,7 +967,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
     const histAl = dbService.getHistoricoEscolarCompleto(aluno.id);
     const histCls = histAl?.classes?.find(c => normalizarClasse(c.classe) === alvoNorm && (!isClasseAtualAl || !anoAl || !c.anoLectivo || c.anoLectivo === anoAl))
       || histAl?.classes?.find(c => normalizarClasse(c.classe) === alvoNorm);
-    histCls?.notasDisciplinas?.forEach(nd => adicionarSeFalta(nd.disciplinaNome));
+    histCls?.notasDisciplinas?.forEach(nd => adicionarSeFalta(nd.disciplinaNome, (nd as any).disciplinaId));
 
     return ordenarDisciplinas(base, cl, cur);
   };
@@ -956,44 +1014,53 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
             escolaId: escola.id
           } as Disciplina));
 
+    const existentesIds = new Set(base.map(d => d.id).filter(Boolean));
     const existentesNorm = new Set(base.map(d => normalizarNomeDisciplina(d.nome)));
+    const existentesCompact = new Set(base.map(d => normalizarTextoComparacaoDisciplina(d.nome)));
     const alunosIdsTurma = new Set(alunosDaTurma.map(a => a.id));
+
+    const tentarAdicionarDoc = (rawDiscId?: string, rawDiscNome?: string, anoItem?: string) => {
+      const canon = resolverDisciplinaCanonicalNoContexto({
+        disciplinas: disciplinasDoAnoDocumento.length > 0 ? disciplinasDoAnoDocumento : disciplinasCatalogoGlobal,
+        disciplinaId: rawDiscId,
+        disciplinaNome: rawDiscNome,
+        classe: classeEfetivaDocumento,
+        curso: cursoEfetivoDocumento,
+        escolaId: escola.id,
+        anoLectivo: anoItem || turmaSelecionada?.anoLectivo || selectedAnoLectivo
+      });
+      if (canon?.id && existentesIds.has(canon.id)) return;
+      const nome = (canon?.nome || rawDiscNome || '').trim();
+      const norm = normalizarNomeDisciplina(nome);
+      const compact = normalizarTextoComparacaoDisciplina(nome);
+      if (!nome || !norm || existentesNorm.has(norm) || (compact && existentesCompact.has(compact))) return;
+      if (filtradas.length > 0 && canon) {
+        const naListaStrict = filtradas.some(f => f.id === canon.id || normalizarNomeDisciplina(f.nome) === norm);
+        if (!naListaStrict) return;
+      }
+      existentesNorm.add(norm);
+      if (compact) existentesCompact.add(compact);
+      if (canon?.id) existentesIds.add(canon.id);
+      base.push(
+        canon || ({
+          id: rawDiscId || `doc-extra-${norm}`,
+          nome,
+          sigla: nome.substring(0, 4).toUpperCase(),
+          escolaId: escola.id
+        } as Disciplina)
+      );
+    };
+
     notasConsolidadas.forEach(n => {
       if (n.turmaId !== turmaSelecionada?.id && !alunosIdsTurma.has(n.alunoId)) return;
       if (turmaSelecionada?.anoLectivo && n.anoLectivo && n.anoLectivo !== turmaSelecionada.anoLectivo) return;
-      const nome = resolverNomeDisciplinaNota(n);
-      const norm = normalizarNomeDisciplina(nome);
-      if (nome && norm && !existentesNorm.has(norm)) {
-        existentesNorm.add(norm);
-        const cat = disciplinasCatalogoGlobal.find(d => d.id === n.disciplinaId || normalizarNomeDisciplina(d.nome) === norm);
-        base.push(
-          cat || ({
-            id: n.disciplinaId || `doc-extra-${norm}`,
-            nome,
-            sigla: nome.substring(0, 4).toUpperCase(),
-            escolaId: escola.id
-          } as Disciplina)
-        );
-      }
+      tentarAdicionarDoc(n.disciplinaId, resolverNomeDisciplinaNota(n, classeEfetivaDocumento, cursoEfetivoDocumento), n.anoLectivo);
     });
 
     avaliacoesLocal.forEach(av => {
       if (turmaSelecionada?.id && av.turmaId !== turmaSelecionada.id) return;
       if (turmaSelecionada?.anoLectivo && av.anoLectivo && av.anoLectivo !== turmaSelecionada.anoLectivo) return;
-      const nome = av.disciplinaNome || disciplinasCatalogoGlobal.find(d => d.id === av.disciplinaId)?.nome || '';
-      const norm = normalizarNomeDisciplina(nome);
-      if (nome && norm && !existentesNorm.has(norm)) {
-        existentesNorm.add(norm);
-        const cat = disciplinasCatalogoGlobal.find(d => d.id === av.disciplinaId || normalizarNomeDisciplina(d.nome) === norm);
-        base.push(
-          cat || ({
-            id: av.disciplinaId || `doc-av-${norm}`,
-            nome,
-            sigla: nome.substring(0, 4).toUpperCase(),
-            escolaId: escola.id
-          } as Disciplina)
-        );
-      }
+      tentarAdicionarDoc(av.disciplinaId, resolverNomeDisciplinaNota(av, classeEfetivaDocumento, cursoEfetivoDocumento), av.anoLectivo);
     });
 
     const ordenadoBase = ordenarDisciplinas(base, classeEfetivaDocumento, cursoEfetivoDocumento);
@@ -1173,15 +1240,15 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
 
     const obterMacAoVivoTrimestre = (triTarget: '1' | '2' | '3'): { mac: number | null; totalAvaliacoes: number } => {
       const correspondeAvDisc = (av: AvaliacaoCriada) => {
-        const avDiscNome = av.disciplinaNome || disciplinasCatalogoGlobal.find(d => d.id === av.disciplinaId)?.nome || '';
+        if (av.disciplinaId && disc.id && av.disciplinaId === disc.id) return true;
+        const avNomeCanon = resolverNomeDisciplinaNota(av, alvoNorm || classeAtualAlNorm, turmaAl?.curso, anoAluno);
         const alvoNormDisc = normalizarNomeDisciplina(disc.nome);
-        const avNormDisc = normalizarNomeDisciplina(avDiscNome);
+        const avNormDisc = normalizarNomeDisciplina(avNomeCanon);
+        const alvoCompactDisc = normalizarTextoComparacaoDisciplina(disc.nome);
+        const avCompactDisc = normalizarTextoComparacaoDisciplina(avNomeCanon);
         return (
-          (av.disciplinaId && disc.id && av.disciplinaId === disc.id) ||
-          (alvoNormDisc !== '' && avNormDisc !== '' && (
-            avNormDisc === alvoNormDisc ||
-            (avNormDisc.length >= 6 && alvoNormDisc.length >= 6 && (avNormDisc.includes(alvoNormDisc) || alvoNormDisc.includes(avNormDisc)))
-          ))
+          (alvoNormDisc !== '' && avNormDisc === alvoNormDisc) ||
+          (alvoCompactDisc !== '' && avCompactDisc === alvoCompactDisc)
         );
       };
 

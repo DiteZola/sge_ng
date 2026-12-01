@@ -157,7 +157,12 @@ export const VersionUpdateBanner: React.FC = () => {
           const keys = await caches.keys().catch(() => []);
           await Promise.all(
             keys
-              .filter((k) => !k.includes('google-fonts') && !k.includes('gstatic-fonts'))
+              .filter(
+                (k) =>
+                  !k.includes('google-fonts') &&
+                  !k.includes('gstatic-fonts') &&
+                  !k.includes('workbox-precache')
+              )
               .map((k) => caches.delete(k).catch(() => {}))
           );
         }

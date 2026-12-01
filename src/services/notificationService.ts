@@ -655,25 +655,43 @@ class NotificationService {
     try {
       const origin = window.location.origin;
       const collected = new Set<string>(Array.isArray(urls) ? urls : []);
+      const maybeAdd = (rawUrl?: string | null) => {
+        if (!rawUrl) return;
+        let full = rawUrl;
+        try {
+          full = new URL(rawUrl, window.location.href).href;
+        } catch {
+          return;
+        }
+        if (!full.startsWith(origin)) return;
+        const pathPart = full.slice(origin.length);
+        if (
+          pathPart.startsWith('/api/') ||
+          pathPart.startsWith('/src/') ||
+          pathPart.startsWith('/@') ||
+          pathPart.startsWith('/node_modules/') ||
+          full.includes('.hot-update.') ||
+          full.includes('version.json') ||
+          full.includes('?v=') ||
+          full.includes('?t=')
+        ) {
+          return;
+        }
+        collected.add(full);
+      };
+
       if (typeof performance !== 'undefined' && typeof performance.getEntriesByType === 'function') {
         const entries = performance.getEntriesByType('resource') as PerformanceResourceTiming[];
         for (const e of entries) {
-          if (!e?.name || !e.name.startsWith(origin)) continue;
-          const pathPart = e.name.slice(origin.length);
-          if (
-            pathPart.startsWith('/api/') ||
-            pathPart.startsWith('/src/') ||
-            pathPart.startsWith('/@') ||
-            pathPart.startsWith('/node_modules/') ||
-            e.name.includes('.hot-update.') ||
-            e.name.includes('version.json') ||
-            e.name.includes('?v=') ||
-            e.name.includes('?t=')
-          ) {
-            continue;
-          }
-          collected.add(e.name);
+          maybeAdd(e?.name);
         }
+      }
+      if (typeof document !== 'undefined') {
+        document
+          .querySelectorAll('script[src], link[rel="modulepreload"][href], link[rel="stylesheet"][href]')
+          .forEach((el) => {
+            maybeAdd(el.getAttribute('src') || el.getAttribute('href'));
+          });
       }
       if (collected.size === 0) return;
       const payload = { type: 'SGE_WARM_CACHE', urls: Array.from(collected) };
@@ -681,6 +699,10 @@ class NotificationService {
         navigator.serviceWorker.controller.postMessage(payload);
       } else if (this.swRegistration?.active) {
         this.swRegistration.active.postMessage(payload);
+      } else {
+        navigator.serviceWorker.ready
+          .then((reg) => reg?.active?.postMessage(payload))
+          .catch(() => {});
       }
     } catch {}
   }

@@ -496,6 +496,143 @@ export function disciplinaPertenceAoCurso(d: Disciplina, cursoNorm: string): boo
   return true;
 }
 
+export function normalizarNomeSimplesDisciplina(nome?: string | null): string {
+  return String(nome || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[.\-_()\/]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function normalizarTextoComparacaoDisciplina(nome?: string | null): string {
+  return normalizarNomeSimplesDisciplina(nome)
+    .replace(/\b(de|da|do|das|dos|e|em|a|o)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Resolve de forma canónica uma disciplina registada na escola tendo em conta
+ * estritamente o contexto (Escola, Ano Letivo, Classe e Curso no IIº Ciclo).
+ * Previne alteração indevida de nomes após atualizações e evita disparidade entre
+ * o Painel (Disciplinas em Destaque / Menor Rendimento) e os Documentos Oficiais.
+ */
+export function resolverDisciplinaCanonicalNoContexto(params: {
+  disciplinas: Disciplina[];
+  disciplinaId?: string | null;
+  disciplinaNome?: string | null;
+  classe?: string | null;
+  curso?: string | null;
+  escolaId?: string | null;
+  anoLectivo?: string | null;
+}): Disciplina | null {
+  const {
+    disciplinas,
+    disciplinaId,
+    disciplinaNome,
+    classe,
+    curso,
+    escolaId,
+    anoLectivo
+  } = params;
+
+  if (!disciplinas || disciplinas.length === 0) return null;
+
+  const idClean = String(disciplinaId || '').trim();
+  const nomeSimples = normalizarNomeSimplesDisciplina(disciplinaNome);
+  const nomeCompact = normalizarTextoComparacaoDisciplina(disciplinaNome);
+  if (!idClean && !nomeSimples) return null;
+
+  // 1. Escopo por escola
+  const porEscola = escolaId
+    ? disciplinas.filter(d => !d.escolaId || d.escolaId === escolaId)
+    : disciplinas;
+  const baseEscola = porEscola.length > 0 ? porEscola : disciplinas;
+
+  // 2. Escopo por ano letivo (preferir ano ativo quando houver registos desse ano)
+  const anoTrim = String(anoLectivo || '').trim();
+  const porAno = anoTrim && anoTrim !== 'todos'
+    ? baseEscola.filter(d => d.anoLectivo === anoTrim)
+    : [];
+  const baseAno = porAno.length > 0
+    ? [...porAno, ...baseEscola.filter(d => !d.anoLectivo)]
+    : baseEscola;
+
+  const classeNorm = classe ? normalizarClasse(classe) : '';
+  const cursoValido = classeNorm && isSegundoCiclo(classeNorm) && curso && curso !== 'TODOS' && curso !== 'Geral'
+    ? curso.trim()
+    : undefined;
+  const cursoNorm = cursoValido ? cursoValido.toLowerCase() : '';
+
+  const candidatasContexto = classeNorm
+    ? filtrarDisciplinasDaClasse(baseAno, classeNorm, cursoValido)
+    : baseAno;
+
+  const buscarPorLista = (lista: Disciplina[]): Disciplina | undefined => {
+    if (lista.length === 0) return undefined;
+    if (idClean) {
+      const exatoId = lista.find(d => (d.id || '').trim() === idClean);
+      if (exatoId) return exatoId;
+    }
+    if (nomeSimples) {
+      const exatoNome = lista.find(d => normalizarNomeSimplesDisciplina(d.nome) === nomeSimples);
+      if (exatoNome) return exatoNome;
+      const compactMatch = lista.find(d => normalizarTextoComparacaoDisciplina(d.nome) === nomeCompact);
+      if (compactMatch) return compactMatch;
+      const siglaMatch = lista.find(d => d.sigla && normalizarNomeSimplesDisciplina(d.sigla) === nomeSimples);
+      if (siglaMatch) return siglaMatch;
+    }
+    return undefined;
+  };
+
+  // Prioridade 1: Correspondência exata dentro das disciplinas registadas da Classe + Curso
+  const matchContexto = buscarPorLista(candidatasContexto);
+  if (matchContexto) return matchContexto;
+
+  // Se o ID existir noutra coleção/ano da escola (ex: após replicação de ano/atualização),
+  // cruzar o nome original desse ID com a lista canónica da Classe + Curso
+  if (idClean) {
+    const porIdGlobal = baseEscola.find(d => (d.id || '').trim() === idClean) || disciplinas.find(d => (d.id || '').trim() === idClean);
+    if (porIdGlobal) {
+      const nomeOriginalNorm = normalizarNomeSimplesDisciplina(porIdGlobal.nome);
+      const nomeOriginalCompact = normalizarTextoComparacaoDisciplina(porIdGlobal.nome);
+      const equivalContexto = candidatasContexto.find(
+        d => normalizarNomeSimplesDisciplina(d.nome) === nomeOriginalNorm ||
+             normalizarTextoComparacaoDisciplina(d.nome) === nomeOriginalCompact
+      );
+      if (equivalContexto) return equivalContexto;
+
+      // Validar compatibilidade estrita de classe e curso antes de aceitar registo global
+      const classesGlob = Array.isArray(porIdGlobal.classes) && porIdGlobal.classes.length > 0
+        ? porIdGlobal.classes.map(normalizarClasse)
+        : porIdGlobal.classe
+          ? [normalizarClasse(porIdGlobal.classe)]
+          : [];
+      const classeCompativel = !classeNorm || classesGlob.length === 0 || classesGlob.includes(classeNorm);
+      const cursoCompativel = !cursoNorm || !isSegundoCiclo(classeNorm) || disciplinaPertenceAoCurso(porIdGlobal, cursoNorm);
+      if (classeCompativel && cursoCompativel) {
+        return porIdGlobal;
+      }
+    }
+  }
+
+  // Prioridade 2 (apenas se não houver classe especificada ou se compatível com classe+curso):
+  const candidatasCompat = baseAno.filter(d => {
+    const classesDisc = Array.isArray(d.classes) && d.classes.length > 0
+      ? d.classes.map(normalizarClasse)
+      : d.classe
+        ? [normalizarClasse(d.classe)]
+        : [];
+    const okClasse = !classeNorm || classesDisc.length === 0 || classesDisc.includes(classeNorm);
+    const okCurso = !cursoNorm || !isSegundoCiclo(classeNorm) || disciplinaPertenceAoCurso(d, cursoNorm);
+    return okClasse && okCurso;
+  });
+
+  return buscarPorLista(candidatasCompat) || null;
+}
+
 /**
  * Filtro estrito e infalível de disciplinas por classe e curso para Documentos, Pautas, Boletins, Histórico Escolar e Termos.
  * Garante que cada classe e curso exibe exclusivamente as disciplinas a ela vinculadas, preservando rigorosamente

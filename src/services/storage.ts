@@ -214,8 +214,8 @@ export const DEFAULT_ANOS_CONFIGS: AnoLectivoConfig[] = [
     estado: 'Aberto',
     trimestres: [
       { trimestre: '1', nome: 'Iº Trimestre', dataInicio: '2025-09-01', dataFim: '2025-12-19', estado: 'Aberto' },
-      { trimestre: '2', nome: 'IIº Trimestre', dataInicio: '2026-01-05', dataFim: '2026-04-10', estado: 'Fechado' },
-      { trimestre: '3', nome: 'IIIº Trimestre', dataInicio: '2026-04-27', dataFim: '2026-07-31', estado: 'Fechado' }
+      { trimestre: '2', nome: 'IIº Trimestre', dataInicio: '2026-01-05', dataFim: '2026-04-10', estado: 'Aberto' },
+      { trimestre: '3', nome: 'IIIº Trimestre', dataInicio: '2026-04-27', dataFim: '2026-07-31', estado: 'Aberto' }
     ],
     descricao: 'Ano Letivo Oficial Ativo do Sistema de Gestão Escolar (MED Angola)',
     criadoEm: '2025-08-15'
@@ -574,35 +574,36 @@ async function normalizarEPersistirFuncionarioAsync(
   rawFotoInput: unknown,
   pularSyncPerfilSeNaoAlterouFoto: boolean = false
 ): Promise<void> {
+  let fotoFinal: string = typeof funcInicial.fotoUrl === 'string' ? funcInicial.fotoUrl : '';
   try {
-    let fotoFinal: string = typeof funcInicial.fotoUrl === 'string' ? funcInicial.fotoUrl : '';
-
     const precisaConverter =
       (typeof Blob !== 'undefined' && rawFotoInput instanceof Blob) ||
       (typeof rawFotoInput === 'string' && (rawFotoInput.startsWith('blob:') || (rawFotoInput.startsWith('data:image') && rawFotoInput.length > 130000)));
 
     if (rawFotoInput === '' || rawFotoInput === null) {
       fotoFinal = '';
-      await offlineStorage.salvarMidia('funcionario', funcInicial.id, '', funcInicial.atualizadoEm);
+      await offlineStorage.salvarMidia('funcionario', funcInicial.id, '', funcInicial.atualizadoEm).catch(() => {});
     } else if (precisaConverter) {
-      const convertida = await offlineStorage.converterFonteParaBase64Portatil(rawFotoInput, 460, 0.80);
+      const convertida = await offlineStorage.converterFonteParaBase64Portatil(rawFotoInput, 460, 0.80).catch(() => '');
       if (convertida) {
         fotoFinal = convertida;
       } else if (fotoFinal.startsWith('blob:')) {
         fotoFinal = '';
       }
     }
+  } catch (err) {
+    console.warn('[Storage] Aviso ao normalizar foto do funcionário:', err);
+  }
 
-    const funcFinal: Funcionario = {
-      ...funcInicial,
-      fotoUrl: fotoFinal,
-      atualizadoEm: funcInicial.atualizadoEm || new Date().toISOString()
-    };
+  const funcFinal: Funcionario = {
+    ...funcInicial,
+    fotoUrl: fotoFinal,
+    atualizadoEm: funcInicial.atualizadoEm || new Date().toISOString()
+  };
 
-    // 1. Persistir em IndexedDB (store funcionarios + store media_blobs com Base64 e Blob)
-    await offlineStorage.salvarFuncionarioNoIndexedDB(funcFinal);
+  try {
+    await offlineStorage.salvarFuncionarioNoIndexedDB(funcFinal).catch(() => {});
 
-    // 2. Atualizar localStorage e sessão ativa caso a foto tenha sido convertida/comprimida
     const fotoMudou = fotoFinal !== funcInicial.fotoUrl;
     if (fotoMudou) {
       const funcs = getLocal<Funcionario[]>(STORAGE_KEYS.FUNCIONARIOS, []);
@@ -625,12 +626,11 @@ async function normalizarEPersistirFuncionarioAsync(
       }
     }
 
-    // 3. Enviar diretamente para o Firebase Firestore (evita duplicação quando já foi sincronizado em batch atómico e a foto não mudou)
     if (!pularSyncPerfilSeNaoAlterouFoto || fotoMudou) {
       await firebaseSyncEngine.salvarPerfilUsuario(funcFinal);
     }
   } catch (err) {
-    console.warn('[Storage] Falha ao normalizar/sincronizar foto do funcionário:', err);
+    console.warn('[Storage] Falha ao sincronizar funcionário:', err);
   }
 }
 
@@ -638,35 +638,38 @@ async function normalizarEPersistirFotoAlunoAsync(
   alunoInicial: Aluno,
   rawFotoInput: unknown
 ): Promise<void> {
+  let fotoFinal: string = typeof alunoInicial.fotoUrl === 'string' ? alunoInicial.fotoUrl : '';
   try {
-    let fotoFinal: string = typeof alunoInicial.fotoUrl === 'string' ? alunoInicial.fotoUrl : '';
-
     if (rawFotoInput === '' || rawFotoInput === null) {
       fotoFinal = '';
-      await offlineStorage.salvarMidia('aluno', alunoInicial.id, '', alunoInicial.atualizadoEm);
+      await offlineStorage.salvarMidia('aluno', alunoInicial.id, '', alunoInicial.atualizadoEm).catch(() => {});
     } else if (
       (typeof Blob !== 'undefined' && rawFotoInput instanceof Blob) ||
       (typeof rawFotoInput === 'string' && (rawFotoInput.startsWith('blob:') || (rawFotoInput.startsWith('data:image') && rawFotoInput.length > 130000)))
     ) {
-      const convertida = await offlineStorage.converterFonteParaBase64Portatil(rawFotoInput, 460, 0.80);
+      const convertida = await offlineStorage.converterFonteParaBase64Portatil(rawFotoInput, 460, 0.80).catch(() => '');
       if (convertida) {
         fotoFinal = convertida;
       } else if (fotoFinal.startsWith('blob:')) {
         fotoFinal = '';
       }
       if (fotoFinal) {
-        await offlineStorage.salvarMidia('aluno', alunoInicial.id, fotoFinal, alunoInicial.atualizadoEm);
+        await offlineStorage.salvarMidia('aluno', alunoInicial.id, fotoFinal, alunoInicial.atualizadoEm).catch(() => {});
       }
     } else if (fotoFinal) {
-      await offlineStorage.salvarMidia('aluno', alunoInicial.id, fotoFinal, alunoInicial.atualizadoEm);
+      await offlineStorage.salvarMidia('aluno', alunoInicial.id, fotoFinal, alunoInicial.atualizadoEm).catch(() => {});
     }
+  } catch (err) {
+    console.warn('[Storage] Aviso ao normalizar foto do aluno:', err);
+  }
 
-    const alunoFinal: Aluno = {
-      ...alunoInicial,
-      fotoUrl: fotoFinal,
-      atualizadoEm: alunoInicial.atualizadoEm || new Date().toISOString()
-    };
+  const alunoFinal: Aluno = {
+    ...alunoInicial,
+    fotoUrl: fotoFinal,
+    atualizadoEm: alunoInicial.atualizadoEm || new Date().toISOString()
+  };
 
+  try {
     if (fotoFinal !== alunoInicial.fotoUrl) {
       const alunos = getLocal<Aluno[]>(STORAGE_KEYS.ALUNOS, DEFAULT_ALUNOS);
       const idx = alunos.findIndex(a => a.id === alunoFinal.id);
@@ -681,7 +684,7 @@ async function normalizarEPersistirFotoAlunoAsync(
 
     await firebaseSyncEngine.salvarAluno(alunoFinal);
   } catch (err) {
-    console.warn('[Storage] Falha ao normalizar/sincronizar foto do aluno:', err);
+    console.warn('[Storage] Falha ao sincronizar aluno:', err);
   }
 }
 
@@ -2534,10 +2537,11 @@ export const dbService = {
 
     const slugRotulo = rotuloLimpo.replace(/[^0-9a-zA-Z]/g, '-');
     const id = targetEscolaId ? `ano-${targetEscolaId}-${slugRotulo}` : `ano-${slugRotulo}`;
+    const estadoDefaultPeriodos: 'Aberto' | 'Fechado' = statusAno === 'Fechado' ? 'Fechado' : 'Aberto';
     const trimestresPadrao: PeriodoTrimestre[] = trimestres || [
-      { trimestre: '1', nome: 'Iº Trimestre', dataInicio: inicio, dataFim: `${rotuloLimpo.split('/')[0] || anoIniFallback}-12-19`, estado: 'Aberto' },
-      { trimestre: '2', nome: 'IIº Trimestre', dataInicio: `${rotuloLimpo.split('/')[1] || anoFimFallback}-01-05`, dataFim: `${rotuloLimpo.split('/')[1] || anoFimFallback}-04-10`, estado: 'Fechado' },
-      { trimestre: '3', nome: 'IIIº Trimestre', dataInicio: `${rotuloLimpo.split('/')[1] || anoFimFallback}-04-27`, dataFim: fim, estado: 'Fechado' }
+      { trimestre: '1', nome: 'Iº Trimestre', dataInicio: inicio, dataFim: `${rotuloLimpo.split('/')[0] || anoIniFallback}-12-19`, estado: estadoDefaultPeriodos },
+      { trimestre: '2', nome: 'IIº Trimestre', dataInicio: `${rotuloLimpo.split('/')[1] || anoFimFallback}-01-05`, dataFim: `${rotuloLimpo.split('/')[1] || anoFimFallback}-04-10`, estado: estadoDefaultPeriodos },
+      { trimestre: '3', nome: 'IIIº Trimestre', dataInicio: `${rotuloLimpo.split('/')[1] || anoFimFallback}-04-27`, dataFim: fim, estado: estadoDefaultPeriodos }
     ];
 
     const novoAno: AnoLectivoConfig = {
@@ -2647,7 +2651,7 @@ export const dbService = {
           nome: '2º Semestre',
           dataInicio: `${anoFim}-02-23`,
           dataFim: fim,
-          estado: 'Fechado',
+          estado: 'Aberto',
           pesoPercentual: 50,
           bloquearLancamentoSeFechado: false
         }
@@ -2675,7 +2679,7 @@ export const dbService = {
         nome: '2º Trimestre',
         dataInicio: `${anoFim}-01-05`,
         dataFim: `${anoFim}-04-10`,
-        estado: 'Fechado',
+        estado: 'Aberto',
         pesoPercentual: 33.3,
         bloquearLancamentoSeFechado: false
       },
@@ -2687,7 +2691,7 @@ export const dbService = {
         nome: '3º Trimestre',
         dataInicio: `${anoFim}-04-27`,
         dataFim: fim,
-        estado: 'Fechado',
+        estado: 'Aberto',
         pesoPercentual: 33.4,
         bloquearLancamentoSeFechado: false
       }

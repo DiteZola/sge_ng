@@ -78,9 +78,9 @@ export default defineConfig(() => {
         manifest: false,
         includeAssets: [],
         workbox: {
-          maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
+          maximumFileSizeToCacheInBytes: 24 * 1024 * 1024,
           importScripts: ['./sw-notifications.js'],
-          // Pre-cache completo do shell e módulos da aplicação para garantir funcionamento 100% offline-first em raiz e /documentos
+          // Pre-cache integral do shell, todos os módulos da aplicação e bibliotecas de PDF/Excel para uso 100% offline sem consentimento prévio
           globPatterns: [
             'index.html',
             '404.html',
@@ -90,14 +90,10 @@ export default defineConfig(() => {
             'sitemap.xml',
             '*.{ico,png,svg}',
             '**/*.css',
-            'assets/*.js'
+            'assets/**/*.{js,css,woff2}'
           ],
           globIgnores: [
-            '**/version.json',
-            '**/vendor-xlsx*.js',
-            '**/vendor-pdf*.js',
-            '**/pdfGenerator*.js',
-            '**/QrScannerModal*.js'
+            '**/version.json'
           ],
           navigateFallback: 'index.html',
           navigateFallbackDenylist: [/robots\.txt$/i, /sitemap\.xml$/i, /version\.json$/i],
@@ -110,12 +106,12 @@ export default defineConfig(() => {
               handler: 'NetworkOnly',
             },
             {
-              urlPattern: /\/assets\/.*\.(js|css|woff2?)(\?.*)?$/i,
+              urlPattern: /.*\.(js|css|woff2?)(\?.*)?$/i,
               handler: 'StaleWhileRevalidate',
               options: {
                 cacheName: 'sge-modules-runtime-cache',
                 expiration: {
-                  maxEntries: 80,
+                  maxEntries: 250,
                   maxAgeSeconds: 60 * 60 * 24 * 30,
                 },
                 cacheableResponse: {

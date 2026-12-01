@@ -670,11 +670,11 @@ self.addEventListener('message', (event) => {
     event.waitUntil(checkAndDispatchDueReminders());
   }
 
-  if (payload.type === 'SGE_WARM_CACHE' && Array.isArray(payload.urls) && !IS_WORKBOX) {
+  if (payload.type === 'SGE_WARM_CACHE' && Array.isArray(payload.urls)) {
     event.waitUntil(
       (async () => {
         const cache = await caches.open(SGE_APP_SHELL_CACHE);
-        const runtime = await caches.open(SGE_RUNTIME_CACHE);
+        const runtime = await caches.open(IS_WORKBOX ? 'sge-modules-runtime-cache' : SGE_RUNTIME_CACHE);
         const uniqueUrls = Array.from(new Set(payload.urls)).filter((u) => {
           if (typeof u !== 'string' || !u.startsWith(self.location.origin)) return false;
           try {
@@ -688,7 +688,7 @@ self.addEventListener('message', (event) => {
             try {
               const parsed = new URL(u);
               const targetCache = isImmutableOrStaticAsset(parsed) ? runtime : cache;
-              const existing = await targetCache.match(u);
+              const existing = await caches.match(u);
               if (existing) return;
               const res = await fetch(u);
               if (res && res.ok) {

@@ -179,41 +179,50 @@ class ModuleChunkErrorBoundary extends React.Component<
   }
 }
 
-// Lazy-loading granular e resiliente:
-// Apenas módulos nucleares de uso contínuo pré-carregam em tempo ocioso; módulos secundários (Património, Férias, Estoque, etc.) só carregam quando o utilizador aceder à respetiva aba.
+// Lazy-loading granular no arranque (TTI ultra-rápido), seguido de pré-carregamento silencioso e automático de TODOS os módulos em segundo plano para disponibilidade 100% offline sem consentimento
 const DashboardView = lazyResilient(() => import('./components/DashboardView').then(m => ({ default: m.DashboardView })), 'Painel Principal', true);
 const AcademicManagementView = lazyResilient(() => import('./components/AcademicManagementView').then(m => ({ default: m.AcademicManagementView })), 'Gestão Académica', true);
 const EvaluationMacView = lazyResilient(() => import('./components/EvaluationMacView').then(m => ({ default: m.EvaluationMacView })), 'Avaliações e Notas', true);
 const StudentsView = lazyResilient(() => import('./components/StudentsView').then(m => ({ default: m.StudentsView })), 'Estudantes', true);
 const CommunicationLibraryView = lazyResilient(() => import('./components/CommunicationLibraryView').then(m => ({ default: m.CommunicationLibraryView })), 'Comunicação & Biblioteca', true);
 
-// Módulos secundários e administrativos — carregamento estritamente sob demanda (TTI rápido)
-const HumanResourcesView = lazyResilient(() => import('./components/HumanResourcesView').then(m => ({ default: m.HumanResourcesView })), 'Recursos Humanos', false);
-const PrintingDocumentsView = lazyResilient(() => import('./components/PrintingDocumentsView').then(m => ({ default: m.PrintingDocumentsView })), 'Documentos Oficiais', false);
-const SystemAuditBackupView = lazyResilient(() => import('./components/SystemAuditBackupView').then(m => ({ default: m.SystemAuditBackupView })), 'Sistema & Auditoria', false);
-const ArchitectureDocsView = lazyResilient(() => import('./components/ArchitectureDocsView').then(m => ({ default: m.ArchitectureDocsView })), 'Arquitetura', false);
-const AdminGlobalSchoolsView = lazyResilient(() => import('./components/AdminGlobalSchoolsView').then(m => ({ default: m.AdminGlobalSchoolsView })), 'Rede de Escolas', false);
-const AdministrativeFinanceView = lazyResilient(() => import('./components/AdministrativeFinanceView').then(m => ({ default: m.AdministrativeFinanceView })), 'Finanças & Secretaria', false);
-const InitialSetupModal = lazyResilient(() => import('./components/InitialSetupModal').then(m => ({ default: m.InitialSetupModal })), 'Configuração Inicial', false);
-const RealtimeSecurityModal = lazyResilient(() => import('./components/RealtimeSecurityModal').then(m => ({ default: m.RealtimeSecurityModal })), 'Segurança', false);
-const UserProfileView = lazyResilient(() => import('./components/UserProfileView').then(m => ({ default: m.UserProfileView })), 'Meu Perfil', false);
-const TechnicalSupportView = lazyResilient(() => import('./components/TechnicalSupportView').then(m => ({ default: m.TechnicalSupportView })), 'Apoio Técnico', false);
-const PatrimonyView = lazyResilient(() => import('./components/PatrimonyView').then(m => ({ default: m.PatrimonyView })), 'Património', false);
-const JuryCommissionView = lazyResilient(() => import('./components/JuryCommissionView').then(m => ({ default: m.JuryCommissionView })), 'Comissão de Júri', false);
-const ScheduleTimetableView = lazyResilient(() => import('./components/ScheduleTimetableView').then(m => ({ default: m.ScheduleTimetableView })), 'Horários', false);
-const StudentAttendanceReportView = lazyResilient(() => import('./components/StudentAttendanceReportView').then(m => ({ default: m.StudentAttendanceReportView })), 'Assiduidade', false);
-const StudentPassesView = lazyResilient(() => import('./components/StudentPassesView').then(m => ({ default: m.StudentPassesView })), 'Passes Escolares', false);
-const ExecutiveDirectionView = lazyResilient(() => import('./components/ExecutiveDirectionView').then(m => ({ default: m.ExecutiveDirectionView })), 'Direção Executiva', false);
-const SchoolCalendarView = lazyResilient(() => import('./components/SchoolCalendarView').then(m => ({ default: m.SchoolCalendarView })), 'Calendário Escolar', false);
-const ActivityPlanView = lazyResilient(() => import('./components/ActivityPlanView').then(m => ({ default: m.ActivityPlanView })), 'Plano de Atividades e Eventos', false);
-const ReportsView = lazyResilient(() => import('./components/ReportsView').then(m => ({ default: m.ReportsView })), 'Relatórios', false);
-const StatisticsView = lazyResilient(() => import('./components/StatisticsView').then(m => ({ default: m.StatisticsView })), 'Estatísticas', false);
-const GuidedTourModal = lazyResilient(() => import('./components/GuidedTourModal').then(m => ({ default: m.GuidedTourModal })), 'Guia do Sistema', false);
-const MinhasFinancasView = lazyResilient(() => import('./components/MinhasFinancasView').then(m => ({ default: m.MinhasFinancasView })), 'Minhas Finanças', false);
-const ProvasFiscalizacaoView = lazyResilient(() => import('./components/ProvasFiscalizacaoView').then(m => ({ default: m.ProvasFiscalizacaoView })), 'Provas e Fiscalização', false);
-const CleaningStockView = lazyResilient(() => import('./components/CleaningStockView').then(m => ({ default: m.CleaningStockView })), 'Estoque de Limpeza', false);
-const VacationMapView = lazyResilient(() => import('./components/VacationMapView').then(m => ({ default: m.VacationMapView })), 'Mapa de Férias', false);
-const SystemInitialSetupView = lazyResilient(() => import('./components/SystemInitialSetupView').then(m => ({ default: m.SystemInitialSetupView })), 'Setup Inicial do Sistema', false);
+// Todos os módulos secundários e administrativos pré-carregam silenciosamente após a primeira pintura (offline garantido)
+const HumanResourcesView = lazyResilient(() => import('./components/HumanResourcesView').then(m => ({ default: m.HumanResourcesView })), 'Recursos Humanos', true);
+const PrintingDocumentsView = lazyResilient(() => import('./components/PrintingDocumentsView').then(m => ({ default: m.PrintingDocumentsView })), 'Documentos Oficiais', true);
+const SystemAuditBackupView = lazyResilient(() => import('./components/SystemAuditBackupView').then(m => ({ default: m.SystemAuditBackupView })), 'Sistema & Auditoria', true);
+const ArchitectureDocsView = lazyResilient(() => import('./components/ArchitectureDocsView').then(m => ({ default: m.ArchitectureDocsView })), 'Arquitetura', true);
+const AdminGlobalSchoolsView = lazyResilient(() => import('./components/AdminGlobalSchoolsView').then(m => ({ default: m.AdminGlobalSchoolsView })), 'Rede de Escolas', true);
+const AdministrativeFinanceView = lazyResilient(() => import('./components/AdministrativeFinanceView').then(m => ({ default: m.AdministrativeFinanceView })), 'Finanças & Secretaria', true);
+const InitialSetupModal = lazyResilient(() => import('./components/InitialSetupModal').then(m => ({ default: m.InitialSetupModal })), 'Configuração Inicial', true);
+const RealtimeSecurityModal = lazyResilient(() => import('./components/RealtimeSecurityModal').then(m => ({ default: m.RealtimeSecurityModal })), 'Segurança', true);
+const UserProfileView = lazyResilient(() => import('./components/UserProfileView').then(m => ({ default: m.UserProfileView })), 'Meu Perfil', true);
+const TechnicalSupportView = lazyResilient(() => import('./components/TechnicalSupportView').then(m => ({ default: m.TechnicalSupportView })), 'Apoio Técnico', true);
+const PatrimonyView = lazyResilient(() => import('./components/PatrimonyView').then(m => ({ default: m.PatrimonyView })), 'Património', true);
+const JuryCommissionView = lazyResilient(() => import('./components/JuryCommissionView').then(m => ({ default: m.JuryCommissionView })), 'Comissão de Júri', true);
+const ScheduleTimetableView = lazyResilient(() => import('./components/ScheduleTimetableView').then(m => ({ default: m.ScheduleTimetableView })), 'Horários', true);
+const StudentAttendanceReportView = lazyResilient(() => import('./components/StudentAttendanceReportView').then(m => ({ default: m.StudentAttendanceReportView })), 'Assiduidade', true);
+const StudentPassesView = lazyResilient(() => import('./components/StudentPassesView').then(m => ({ default: m.StudentPassesView })), 'Passes Escolares', true);
+const ExecutiveDirectionView = lazyResilient(() => import('./components/ExecutiveDirectionView').then(m => ({ default: m.ExecutiveDirectionView })), 'Direção Executiva', true);
+const SchoolCalendarView = lazyResilient(() => import('./components/SchoolCalendarView').then(m => ({ default: m.SchoolCalendarView })), 'Calendário Escolar', true);
+const ActivityPlanView = lazyResilient(() => import('./components/ActivityPlanView').then(m => ({ default: m.ActivityPlanView })), 'Plano de Atividades e Eventos', true);
+const ReportsView = lazyResilient(() => import('./components/ReportsView').then(m => ({ default: m.ReportsView })), 'Relatórios', true);
+const StatisticsView = lazyResilient(() => import('./components/StatisticsView').then(m => ({ default: m.StatisticsView })), 'Estatísticas', true);
+const GuidedTourModal = lazyResilient(() => import('./components/GuidedTourModal').then(m => ({ default: m.GuidedTourModal })), 'Guia do Sistema', true);
+const MinhasFinancasView = lazyResilient(() => import('./components/MinhasFinancasView').then(m => ({ default: m.MinhasFinancasView })), 'Minhas Finanças', true);
+const ProvasFiscalizacaoView = lazyResilient(() => import('./components/ProvasFiscalizacaoView').then(m => ({ default: m.ProvasFiscalizacaoView })), 'Provas e Fiscalização', true);
+const CleaningStockView = lazyResilient(() => import('./components/CleaningStockView').then(m => ({ default: m.CleaningStockView })), 'Estoque de Limpeza', true);
+const VacationMapView = lazyResilient(() => import('./components/VacationMapView').then(m => ({ default: m.VacationMapView })), 'Mapa de Férias', true);
+const SystemInitialSetupView = lazyResilient(() => import('./components/SystemInitialSetupView').then(m => ({ default: m.SystemInitialSetupView })), 'Setup Inicial do Sistema', true);
+
+// Pré-carregar também utilitários dinâmicos pesados (PDF, Excel e Leitor QR) após todos os módulos
+PRELOAD_MODULE_IMPORTERS.push(
+  () => import('./components/QrScannerModal'),
+  () => import('./utils/pdfGenerator'),
+  () => import('./utils/pautaExcelExporter'),
+  () => import('xlsx'),
+  () => import('jspdf'),
+  () => import('html2canvas')
+);
 
 export default function App() {
   const { isDark } = useTheme();
@@ -690,52 +699,60 @@ export default function App() {
     };
   }, [recarregarDados, setActiveTab]);
 
-  // Pré-carregamento silencioso de módulos lazy offline em tempo ocioso (1 módulo por intervalo para não competir com o arranque)
+  // Pré-carregamento silencioso e automático de TODOS os módulos no dispositivo (sem consentimento), sem competir com o TTI inicial
   useEffect(() => {
-    if (!isAuthenticated) {
-      return;
-    }
     let ativo = true;
     let preloadEmCurso = false;
+    let nextIdx = 0;
 
     const precarregarModulosOffline = () => {
-      if (!ativo || preloadEmCurso || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
-      const conn = typeof navigator !== 'undefined' ? (navigator as any).connection : null;
-      const redeLenta = conn?.effectiveType === 'slow-2g' || conn?.effectiveType === '2g';
-      if (conn?.saveData || redeLenta) {
+      if (!ativo || preloadEmCurso) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      if (nextIdx >= PRELOAD_MODULE_IMPORTERS.length) {
         notificationService.warmOfflineCache();
         return;
       }
+
       preloadEmCurso = true;
-      const runBatch = (idx: number) => {
+      const BATCH_SIZE = 3;
+
+      const runBatch = () => {
         if (!ativo || (typeof navigator !== 'undefined' && !navigator.onLine)) {
           preloadEmCurso = false;
           return;
         }
-        if (idx >= PRELOAD_MODULE_IMPORTERS.length) {
+        if (nextIdx >= PRELOAD_MODULE_IMPORTERS.length) {
+          preloadEmCurso = false;
           notificationService.warmOfflineCache();
           return;
         }
-        const fn = PRELOAD_MODULE_IMPORTERS[idx];
-        Promise.resolve(fn ? fn().catch(() => null) : null).finally(() => {
-          if (ativo) {
-            setTimeout(() => runBatch(idx + 1), 900);
+        const slice = PRELOAD_MODULE_IMPORTERS.slice(nextIdx, nextIdx + BATCH_SIZE);
+        nextIdx += slice.length;
+        Promise.allSettled(slice.map((fn) => (fn ? fn().catch(() => null) : Promise.resolve(null)))).finally(() => {
+          if (!ativo) return;
+          if (nextIdx % 9 === 0 || nextIdx >= PRELOAD_MODULE_IMPORTERS.length) {
+            notificationService.warmOfflineCache();
           }
+          setTimeout(runBatch, 180);
         });
       };
+
       if (typeof (window as any).requestIdleCallback === 'function') {
-        (window as any).requestIdleCallback(() => runBatch(0), { timeout: 4000 });
+        (window as any).requestIdleCallback(() => runBatch(), { timeout: 2000 });
       } else {
-        runBatch(0);
+        setTimeout(runBatch, 120);
       }
     };
 
-    const startTimer = setTimeout(precarregarModulosOffline, 5000);
+    const delayMs = isAuthenticated ? 1200 : 1800;
+    const startTimer = setTimeout(precarregarModulosOffline, delayMs);
     window.addEventListener('online', precarregarModulosOffline);
+    window.addEventListener('sge_rede_status_changed', precarregarModulosOffline);
     return () => {
       ativo = false;
       clearTimeout(startTimer);
       window.removeEventListener('online', precarregarModulosOffline);
+      window.removeEventListener('sge_rede_status_changed', precarregarModulosOffline);
     };
   }, [isAuthenticated]);
 

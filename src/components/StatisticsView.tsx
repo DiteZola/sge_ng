@@ -54,7 +54,8 @@ import {
   calcularValorDisciplinaPeriodo,
   obterDisciplinasDaClasseComCurso,
   normalizarNomeDisc,
-  resolverTrimestresEsperadosScope
+  resolverTrimestresEsperadosScope,
+  isPeriodoGenuinamenteFechado
 } from '../services/macEngine';
 import { hojeAngolano, formatarDataHoraAngolana } from '../utils/dateFormat';
 
@@ -517,6 +518,8 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
 
   const regrasMAC = useMemo(() => dbService.obterRegrasMAC(), []);
   const jurisTodos = useMemo(() => dbService.getJuris(), []);
+  const avaliacoesStat = useMemo(() => dbService.getAvaliacoes(), []);
+  const notasAvStat = useMemo(() => dbService.getNotas(), []);
   const nppAtivoEfetivo = isVisaoRedeTodas ? true : escolaExibida.nppAtivo !== false;
   const triFiltroCanonical: '1' | '2' | '3' | 'anual' =
     filtroTrimestre === '1' || filtroTrimestre === '2' || filtroTrimestre === '3' ? filtroTrimestre : 'anual';
@@ -541,6 +544,8 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
     const resumoPauta = calcularAproveitamentoPautaGeralAlunos({
       alunos: alunosFiltrados,
       notasConsolidadas: notasFiltradas,
+      avaliacoes: avaliacoesStat,
+      notas: notasAvStat,
       turmas: turmasFiltradas,
       disciplinas: disciplinasPermitidas,
       regrasMAC,
@@ -570,8 +575,8 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
 
     const escopoFechadoStat =
       triFiltroCanonical === 'anual'
-        ? periodosConfigStat.some(p => Number(p.numero) === (regimePeriodosStat === 'Semestral' ? 2 : 3) && p.estado === 'Fechado')
-        : periodosConfigStat.some(p => String(p.numero) === triFiltroCanonical && p.estado === 'Fechado');
+        ? isPeriodoGenuinamenteFechado((regimePeriodosStat === 'Semestral' ? 2 : 3) as 1 | 2 | 3, periodosConfigStat, notasFiltradas, regimePeriodosStat)
+        : isPeriodoGenuinamenteFechado(Number(triFiltroCanonical) as 1 | 2 | 3, periodosConfigStat, notasFiltradas, regimePeriodosStat);
 
     const turmasComNotasSet = new Set<string>(
       notasFiltradas.map(n => n.turmaId || alunosFiltrados.find(a => a.id === n.alunoId)?.turmaId || '').filter(Boolean)
@@ -671,6 +676,8 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
       const resCls = calcularAproveitamentoPautaGeralAlunos({
         alunos: alunosCls,
         notasConsolidadas: notasFiltradas,
+        avaliacoes: avaliacoesStat,
+        notas: notasAvStat,
         turmas: turmasCls,
         disciplinas: disciplinasPermitidas,
         regrasMAC,
@@ -688,6 +695,8 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
         alunosDaClasse: alunosCls,
         disciplinas: disciplinasPermitidas,
         notasConsolidadas: notasFiltradas,
+        avaliacoes: avaliacoesStat,
+        notas: notasAvStat,
         regrasMAC,
         juris: jurisTodos,
         trimestreFiltro: triFiltroCanonical,
@@ -714,7 +723,7 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
         totalDisciplinasNecessarias: resMediaCls.totalDisciplinasNecessarias
       };
     }).sort((a, b) => a.classe.localeCompare(b.classe, 'pt-AO', { numeric: true }));
-  }, [turmasFiltradas, alunosFiltrados, notasFiltradas, disciplinasPermitidas, regrasMAC, jurisTodos, triFiltroCanonical, anoFiltroCanonical, nppAtivoEfetivo, isVisaoRedeTodas, escolaExibida.id, escolaExibida.anoLectivoActivo]);
+  }, [turmasFiltradas, alunosFiltrados, notasFiltradas, avaliacoesStat, notasAvStat, disciplinasPermitidas, regrasMAC, jurisTodos, triFiltroCanonical, anoFiltroCanonical, nppAtivoEfetivo, isVisaoRedeTodas, escolaExibida.id, escolaExibida.anoLectivoActivo]);
 
   // Ranking de Turmas — Alinhado com Pautas Gerais e Ausentes = 0
   const rankingTurmas = useMemo(() => {
@@ -723,6 +732,8 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
       const resTurma = calcularAproveitamentoPautaGeralAlunos({
         alunos: alunosTurma,
         notasConsolidadas: notasFiltradas,
+        avaliacoes: avaliacoesStat,
+        notas: notasAvStat,
         turmas: [t],
         disciplinas: disciplinasPermitidas,
         regrasMAC,
@@ -872,6 +883,8 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
       const resTurma = calcularAproveitamentoPautaGeralAlunos({
         alunos: alunosDaTurma,
         notasConsolidadas: notasFiltradas,
+        avaliacoes: avaliacoesStat,
+        notas: notasAvStat,
         turmas: [t],
         disciplinas: disciplinasPermitidas,
         regrasMAC,
@@ -886,6 +899,8 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
       const resM = calcularAproveitamentoPautaGeralAlunos({
         alunos: alunosDaTurma.filter(a => a.genero === 'M'),
         notasConsolidadas: notasFiltradas,
+        avaliacoes: avaliacoesStat,
+        notas: notasAvStat,
         turmas: [t],
         disciplinas: disciplinasPermitidas,
         regrasMAC,
@@ -900,6 +915,8 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
       const resF = calcularAproveitamentoPautaGeralAlunos({
         alunos: alunosDaTurma.filter(a => a.genero === 'F'),
         notasConsolidadas: notasFiltradas,
+        avaliacoes: avaliacoesStat,
+        notas: notasAvStat,
         turmas: [t],
         disciplinas: disciplinasPermitidas,
         regrasMAC,
@@ -1248,6 +1265,8 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
       const resEsc = calcularAproveitamentoPautaGeralAlunos({
         alunos: alunosEsc,
         notasConsolidadas: notasBase.filter(n => !n.escolaId || n.escolaId === esc.id || alunosEsc.some(a => a.id === n.alunoId)),
+        avaliacoes: avaliacoesStat,
+        notas: notasAvStat,
         turmas: turmasEsc,
         regrasMAC,
         juris: jurisTodos,
@@ -1284,7 +1303,7 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
         assiduidadePct
       };
     });
-  }, [isAdminGeral, escolas, propTurmas, propAlunos, propNotas, propFuncionarios, filtroAno, filtroTrimestre, filtroTurno, filtroCiclo, filtroCurso, filtroSala, filtroClasse, regrasMAC, jurisTodos, triFiltroCanonical, anoFiltroCanonical]);
+  }, [isAdminGeral, escolas, propTurmas, propAlunos, propNotas, propFuncionarios, filtroAno, filtroTrimestre, filtroTurno, filtroCiclo, filtroCurso, filtroSala, filtroClasse, regrasMAC, jurisTodos, avaliacoesStat, notasAvStat, triFiltroCanonical, anoFiltroCanonical]);
 
   // Rendimento Agregado por Curso & Área de Formação (Exclusivo IIº Ciclo — Coerente com Pautas Gerais)
   const rendimentoPorCurso = useMemo(() => {
@@ -1318,6 +1337,8 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
         const resC = calcularAproveitamentoPautaGeralAlunos({
           alunos: g.alunosCurso,
           notasConsolidadas: notasFiltradas,
+          avaliacoes: avaliacoesStat,
+          notas: notasAvStat,
           turmas: g.turmasCurso,
           regrasMAC,
           juris: jurisTodos,

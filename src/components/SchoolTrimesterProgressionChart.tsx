@@ -26,7 +26,8 @@ import { dbService } from '../services/storage';
 import {
   obterInformacaoEscala,
   calcularNotaTrimestralDinamica,
-  calcularMACEstudante
+  calcularMACEstudante,
+  isPeriodoGenuinamenteFechado
 } from '../services/macEngine';
 
 interface SchoolTrimesterProgressionChartProps {
@@ -294,11 +295,14 @@ export const SchoolTrimesterProgressionChart: React.FC<SchoolTrimesterProgressio
         const alunosTurma = alunosEscola.filter(a => a.turmaId === grupo.turmaId && a.estado !== 'Desistente' && a.estado !== 'Transferido');
 
         if (alunosTurma.length > 0 && regra) {
+          const triFechadoChart = isPeriodoGenuinamenteFechado(grupo.tri, periodosCfg, notasConsolidadas, regimeAtual);
           alunosTurma.forEach(al => {
             const chavePar = `${al.id}__${grupo.disciplinaId}`;
             if (buckets[grupo.tri].paresRegistrados.has(chavePar)) return;
             const resMac = calcularMACEstudante(al.id, grupo.avs, todasNotas, regra, turmaObj?.nivelEnsino || 'ICiclo', classeRef);
-            const mtVivo = calcularNotaTrimestralDinamica(resMac.macCalculada, undefined, undefined, regra, grupo.tri, classeRef, nppAtivo).mediaTrimestral;
+            const mtVivo = triFechadoChart
+              ? calcularNotaTrimestralDinamica(resMac.macCalculada, undefined, undefined, regra, grupo.tri, classeRef, nppAtivo).mediaTrimestral
+              : resMac.macCalculada;
             registarNota(grupo.tri, mtVivo, al.id, grupo.disciplinaId, grupo.turmaId);
           });
         }

@@ -220,6 +220,13 @@ class FirebaseSyncEngine {
         };
       } catch {}
     }
+    if (typeof window !== 'undefined') {
+      offlineStorage.hidratarArmazenamentoDoIndexedDB().then(() => {
+        if (this.canUseFirestore() && offlineStorage.obterTotalPendentes() > 0) {
+          this.processarPendenciasOffline().catch(() => {});
+        }
+      }).catch(() => {});
+    }
   }
 
   public atualizarProgresso(percentual: number, etapa: string) {
@@ -1021,6 +1028,31 @@ class FirebaseSyncEngine {
           const totalTrabalho = pendentes.length;
           let processadosRonda = 0;
 
+          const conectividadeOk = await this.verificarConectividadeReal(false).catch(() => false);
+          const deveDescartarErro = (msg: string, acao: string, tentativas: number): boolean => {
+            const lower = (msg || '').toLowerCase();
+            if (acao === 'ELIMINAR' && lower.includes('not-found')) return true;
+            if (
+              (lower.includes('invalid-argument') ||
+                lower.includes('failed-precondition') ||
+                lower.includes('out-of-range') ||
+                lower.includes('data-loss')) &&
+              tentativas >= 2
+            ) {
+              return true;
+            }
+            if ((lower.includes('permission-denied') || lower.includes('unauthenticated')) && tentativas >= 3) {
+              return true;
+            }
+            if (conectividadeOk && !lower.includes('timeout') && !lower.includes('unavailable') && tentativas >= 4) {
+              return true;
+            }
+            if (conectividadeOk && tentativas >= 6) {
+              return true;
+            }
+            return false;
+          };
+
           // 1) Processar grupos padrão em lotes enxutos (25 docs/lote) removendo da fila imediatamente após cada commit
           const groupEntries = Array.from(padraoUpsertGroups.values());
           for (const grp of groupEntries) {
@@ -1099,10 +1131,10 @@ class FirebaseSyncEngine {
                       this.registrarErroPermissao(r[0].reason);
                     }
                     const novasTentativas = (entry.pend.tentativas || 0) + 1;
-                    // Descartar apenas se erro de esquema permanente repetido (ex: invalid-argument > 4x), nunca por rede/timeout
-                    if (reasonMsg.includes('invalid-argument') && novasTentativas >= 4) {
+                    if (deveDescartarErro(reasonMsg, entry.pend.acao || 'ATUALIZAR', novasTentativas)) {
                       syncedPendIds.push(entry.pend.id);
                       chunkSyncedIds.push(entry.pend.id);
+                      chunkDocKeys.push({ entidade: grp.col, docId: entry.docId, timestampLimite: entry.pend.timestamp });
                     } else {
                       chunkRetries.push({ id: entry.pend.id, tentativas: novasTentativas, ultimoErro: reasonMsg });
                       retryUpdates.push({ id: entry.pend.id, tentativas: novasTentativas, ultimoErro: reasonMsg });
@@ -1149,9 +1181,14 @@ class FirebaseSyncEngine {
             const registrarFalhaEspecial = (pItem: typeof pendentes[number], reason: any) => {
               const msg = String(reason?.code || reason?.message || reason || 'erro');
               const tent = (pItem.tentativas || 0) + 1;
-              if (msg.includes('invalid-argument') && tent >= 4) {
+              if (deveDescartarErro(msg, pItem.acao || 'ATUALIZAR', tent)) {
                 syncedPendIds.push(pItem.id);
                 fatiaSyncedIds.push(pItem.id);
+                const colE = (pItem.entidade || '').toLowerCase();
+                const dIdE = pItem.docId || pItem.dados?.id;
+                if (colE && dIdE) {
+                  fatiaDocKeys.push({ entidade: colE, docId: dIdE, timestampLimite: pItem.timestamp });
+                }
               } else {
                 fatiaRetries.push({ id: pItem.id, tentativas: tent, ultimoErro: msg });
                 retryUpdates.push({ id: pItem.id, tentativas: tent, ultimoErro: msg });
@@ -1169,6 +1206,7 @@ class FirebaseSyncEngine {
                     if (okEsc) {
                       syncedPendIds.push(p.id);
                       fatiaSyncedIds.push(p.id);
+                      fatiaDocKeys.push({ entidade: col, docId, timestampLimite: p.timestamp });
                       totalSyncedCount++;
                     } else {
                       registrarFalhaEspecial(p, 'eliminar-escola-falhou');
@@ -1211,6 +1249,7 @@ class FirebaseSyncEngine {
                       if (okCfg) {
                         syncedPendIds.push(p.id);
                         fatiaSyncedIds.push(p.id);
+                        fatiaDocKeys.push({ entidade: col, docId, timestampLimite: p.timestamp });
                         totalSyncedCount++;
                       } else {
                         registrarFalhaEspecial(p, 'config-falhou');
@@ -1529,9 +1568,14 @@ class FirebaseSyncEngine {
     getIdFn: (item: T) => string = (item) => item.id,
     onLocalToPush?: (itensParaSubir: T[]) => void
   ): T[] {
-    const pendentes = offlineStorage.obterPendencias().filter(p => p.entidade === colecao);
+    const pendentes = offlineStorage.obterPendencias().filter(p => (p.entidade || '').toLowerCase() === colecao.toLowerCase());
     const pendingDeleteIds = new Set(pendentes.filter(p => p.acao === 'ELIMINAR').map(p => p.docId || p.dados?.id).filter(Boolean));
     const pendingUpsertIds = new Set(pendentes.filter(p => p.acao !== 'ELIMINAR').map(p => p.docId || p.dados?.id).filter(Boolean));
+    const pendingByDocId = new Map<string, typeof pendentes[number]>();
+    for (const p of pendentes) {
+      const pDocId = p.docId || p.dados?.id;
+      if (pDocId) pendingByDocId.set(pDocId, p);
+    }
 
     const locaisRaw = safeParseJson<T[]>(localStorage.getItem(storageKey), []);
     const locaisValidos = filterValid ? locaisRaw.filter(filterValid) : locaisRaw;
@@ -1547,6 +1591,44 @@ class FirebaseSyncEngine {
     for (const r of remotosValidos) {
       const id = getIdFn(r);
       if (id) mapRemote.set(id, r);
+    }
+
+    // Reconciliar pendências quando já foram confirmadas no servidor (!fromCache) para nunca ficarem presas na fila online
+    if (!fromCache && pendentes.length > 0) {
+      const reconciledPendIds: string[] = [];
+      const reconciledDocKeys: Array<{ entidade: string; docId: string; timestampLimite?: string }> = [];
+      for (const p of pendentes) {
+        const pDocId = p.docId || p.dados?.id;
+        if (!pDocId) {
+          reconciledPendIds.push(p.id);
+          continue;
+        }
+        if (p.acao === 'ELIMINAR') {
+          if (!mapRemote.has(pDocId)) {
+            reconciledPendIds.push(p.id);
+            reconciledDocKeys.push({ entidade: colecao, docId: pDocId, timestampLimite: p.timestamp });
+            pendingDeleteIds.delete(pDocId);
+          }
+          continue;
+        }
+        const remoteDoc = mapRemote.get(pDocId);
+        if (remoteDoc) {
+          const tRemoteSync = remoteDoc.sincronizadoEm ? Date.parse(String(remoteDoc.sincronizadoEm)) : NaN;
+          const tRemoteAtu = remoteDoc.atualizadoEm ? Date.parse(String(remoteDoc.atualizadoEm)) : NaN;
+          const tRemote = !isNaN(tRemoteSync) ? tRemoteSync : tRemoteAtu;
+          const tPendDados = p.dados?.atualizadoEm ? Date.parse(String(p.dados.atualizadoEm)) : NaN;
+          const tPend = !isNaN(tPendDados) ? tPendDados : (p.timestamp ? Date.parse(String(p.timestamp)) : NaN);
+          if (!isNaN(tRemote) && !isNaN(tPend) && tRemote >= tPend) {
+            reconciledPendIds.push(p.id);
+            reconciledDocKeys.push({ entidade: colecao, docId: pDocId, timestampLimite: p.timestamp });
+            pendingUpsertIds.delete(pDocId);
+            pendingByDocId.delete(pDocId);
+          }
+        }
+      }
+      if (reconciledPendIds.length > 0) {
+        offlineStorage.removerPendenciasEmLote(reconciledPendIds, reconciledDocKeys);
+      }
     }
 
     const jaSincronizouAntes = localStorage.getItem(`sge_remote_synced_${colecao}`) === 'true';
