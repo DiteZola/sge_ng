@@ -1269,12 +1269,12 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
               </p>
             </div>
             <span className="text-xs px-2.5 py-1 bg-purple-50 dark:bg-purple-950/60 text-purple-800 dark:text-purple-200 font-bold rounded-lg border border-purple-200 dark:border-purple-800">
-              {dbService.getRegistosAlteracoesNotas(currentUser.id, escola?.id).length} Registo(s)
+              {dbService.getRegistosAlteracoesNotas(currentUser.id, escola?.id, escola?.anoLectivoActivo).length} Registo(s)
             </span>
           </div>
 
           {(() => {
-            const logsProf = dbService.getRegistosAlteracoesNotas(currentUser.id, escola?.id);
+            const logsProf = dbService.getRegistosAlteracoesNotas(currentUser.id, escola?.id, escola?.anoLectivoActivo);
             if (logsProf.length === 0) {
               return (
                 <div className="p-6 text-center bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-dashed border-slate-200 dark:border-slate-700">

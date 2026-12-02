@@ -97,15 +97,15 @@ export const SchoolTrimesterProgressionChart: React.FC<SchoolTrimesterProgressio
     regimePeriodos
   } = useMemo(() => {
     const todasDisciplinas = propsDisciplinas || dbService.getDisciplinas(escola.id, anoLectivoAtivo);
-    const todasAvaliacoes = propsAvaliacoes || dbService.getAvaliacoes();
-    const todasNotas = propsNotasEstudantes || dbService.getNotas();
+    const todasAvaliacoes = propsAvaliacoes || dbService.getAvaliacoes(escola.id, anoLectivoAtivo);
+    const todasNotas = propsNotasEstudantes || dbService.getNotas(escola.id, anoLectivoAtivo);
     const regimeAtual = dbService.getRegimePeriodosAtivo(escola.id, anoLectivoAtivo);
     const periodosCfg = dbService.getPeriodosLetivos(escola.id, anoLectivoAtivo);
 
     const turmasEscola = turmas.filter(t => {
       if (t.escolaId && t.escolaId !== escola.id) return false;
       const anoT = extrairAnoLectivoRegistro(t);
-      if (anoLectivoAtivo && anoT && anoT !== anoLectivoAtivo) return false;
+      if (anoLectivoAtivo && anoT !== anoLectivoAtivo) return false;
       return true;
     });
     const turmasById = new Map<string, Turma>(turmasEscola.map(t => [t.id, t]));
@@ -114,7 +114,7 @@ export const SchoolTrimesterProgressionChart: React.FC<SchoolTrimesterProgressio
     const alunosEscola = alunos.filter(a => {
       if (a.escolaId && a.escolaId !== escola.id) return false;
       const anoA = extrairAnoLectivoRegistro(a) || extrairAnoLectivoRegistro(turmasTodasById.get(a.turmaId));
-      if (anoLectivoAtivo && anoA && anoA !== anoLectivoAtivo) return false;
+      if (anoLectivoAtivo && anoA !== anoLectivoAtivo) return false;
       return true;
     });
     const alunosById = new Map<string, Aluno>(alunosEscola.map(a => [a.id, a]));

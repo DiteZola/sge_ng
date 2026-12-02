@@ -33,9 +33,14 @@ import {
   DollarSign,
   Edit2,
   Trophy,
-  Receipt
+  Receipt,
+  UserPlus,
+  Archive,
+  ArchiveRestore,
+  Eye
 } from 'lucide-react';
 import { StudentRankingSection } from './StudentRankingSection';
+import { StudentProfile360View } from './StudentProfile360View';
 import { 
   Aluno, 
   Turma, 
@@ -50,7 +55,8 @@ import {
   DividasAnoHistorico,
   Escola,
   NotaMultiAno,
-  Funcionario
+  Funcionario,
+  ConsultaAdmissao
 } from '../types';
 import * as XLSX from 'xlsx';
 import { dbService } from '../services/storage';
@@ -110,11 +116,14 @@ interface StudentsViewProps {
   escola?: Escola;
   alunos: Aluno[];
   turmas: Turma[];
-  initialSubTab?: 'lista' | 'ranking' | 'historico';
+  initialSubTab?: 'lista' | 'ranking' | 'historico' | 'consultas' | 'arquivo';
   currentUser?: Funcionario;
   atribuicoes?: any[];
   onSalvarAluno: (aluno: Aluno) => void;
   onExcluirAluno: (id: string) => void;
+  onIrParaFinanceiro?: (subTab: 'pagamentos' | 'cobranca_rapida', alunoId?: string) => void;
+  onIrParaNotas?: () => void;
+  onIrParaDocumentos?: (docTab: 'boletins' | 'declaracoes' | 'passes_escolares') => void;
 }
 
 // Matriz oficial do currículo do Ministério da Educação de Angola por ciclo e classe
@@ -232,7 +241,10 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   currentUser,
   atribuicoes,
   onSalvarAluno,
-  onExcluirAluno
+  onExcluirAluno,
+  onIrParaFinanceiro,
+  onIrParaNotas,
+  onIrParaDocumentos
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [configSistema, setConfigSistema] = useState(() => dbService.getConfiguracaoSistema());
@@ -302,8 +314,8 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   };
 
   const atribuicoesTodas = useMemo(() => {
-    return atribuicoes || (dbService.getAtribuicoes ? dbService.getAtribuicoes() : []);
-  }, [atribuicoes]);
+    return atribuicoes || (dbService.getAtribuicoes ? dbService.getAtribuicoes(escola.id, escola.anoLectivoActivo) : []);
+  }, [atribuicoes, escola.id, escola.anoLectivoActivo]);
 
   const horariosTodos = useMemo(() => {
     return dbService.obterHorarios(escola.id, escola.anoLectivoActivo);
@@ -352,14 +364,47 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   const [selectedSalaFilter, setSelectedSalaFilter] = useState('TODAS');
   const [selectedCursoFilter, setSelectedCursoFilter] = useState('TODOS');
   const [selectedEstadoFilter, setSelectedEstadoFilter] = useState('TODOS');
-  const [abaAtiva, setAbaAtiva] = useState<'lista' | 'ranking' | 'historico'>(
+  const [abaAtiva, setAbaAtiva] = useState<'lista' | 'ranking' | 'historico' | 'consultas' | 'arquivo'>(
     initialSubTab === 'historico' && isProfessor ? 'lista' : (initialSubTab || 'lista')
   );
   const [showListaNominalModal, setShowListaNominalModal] = useState(false);
+  const [perfilAluno360, setPerfilAluno360] = useState<Aluno | null>(null);
+  const [consultasLista, setConsultasLista] = useState<ConsultaAdmissao[]>(() =>
+    dbService.getConsultasAdmissao(escola.id, escola.anoLectivoActivo)
+  );
+  const [consultaOrigemConversaoId, setConsultaOrigemConversaoId] = useState<string | null>(null);
+  const [showConsultaModal, setShowConsultaModal] = useState(false);
+  const [consultaBusca, setConsultaBusca] = useState('');
+  const [consultaFiltroEstado, setConsultaFiltroEstado] = useState<string>('TODOS');
+  const [consNome, setConsNome] = useState('');
+  const [consGenero, setConsGenero] = useState<Genero>('M');
+  const [consDataNasc, setConsDataNasc] = useState('');
+  const [consClasse, setConsClasse] = useState('1ª');
+  const [consCurso, setConsCurso] = useState('');
+  const [consTurno, setConsTurno] = useState('Manhã');
+  const [consEncarregado, setConsEncarregado] = useState('');
+  const [consTelefone, setConsTelefone] = useState('');
+  const [consEmail, setConsEmail] = useState('');
+  const [consOrigem, setConsOrigem] = useState<'Presencial' | 'Telefone' | 'WhatsApp' | 'Indicação' | 'Online'>('Presencial');
+  const [consObs, setConsObs] = useState('');
+  const [arquivoBusca, setArquivoBusca] = useState('');
+  const [arquivoFiltroTipo, setArquivoFiltroTipo] = useState<'TODOS' | 'ARQUIVADOS' | 'FINALISTAS_ATIVOS'>('TODOS');
+
+  useEffect(() => {
+    setConsultasLista(dbService.getConsultasAdmissao(escola.id, escola.anoLectivoActivo));
+  }, [escola.id, escola.anoLectivoActivo]);
+
+  useEffect(() => {
+    if (perfilAluno360) {
+      const atualizado = alunosOriginais.find(a => a.id === perfilAluno360.id);
+      if (atualizado) setPerfilAluno360(atualizado);
+    }
+  }, [alunosOriginais]);
 
   useEffect(() => {
     if (initialSubTab) {
       setAbaAtiva(initialSubTab === 'historico' && isProfessor ? 'lista' : initialSubTab);
+      setPerfilAluno360(null);
     }
   }, [initialSubTab, isProfessor]);
 
@@ -374,6 +419,12 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   // Sincronização automática quando o Diretor ou Administrador altera o ano lectivo activo no cabeçalho ou muda de escola
   useEffect(() => {
     setSelectedAnoLectivoFilter(escola.anoLectivoActivo || 'TODOS');
+    setSelectedClasseFilter('TODAS');
+    setSelectedTurmaFilter('TODAS');
+    setSelectedSalaFilter('TODAS');
+    setSelectedCursoFilter('TODOS');
+    setTurmaId('');
+    setConfirmTurmaId('');
     setModalAnoLectivo(escola.anoLectivoActivo || '');
     setConfirmAnoLectivo(escola.anoLectivoActivo || '');
   }, [escola.id, escola.anoLectivoActivo]);
@@ -661,7 +712,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   // Turmas filtradas pelo ano letivo e pela classe selecionada
   const turmasDoAnoFiltro = useMemo(() => {
     if (selectedAnoLectivoFilter === 'TODOS') return turmas;
-    return turmas.filter(t => !t.anoLectivo || t.anoLectivo === selectedAnoLectivoFilter);
+    return turmas.filter(t => t.anoLectivo === selectedAnoLectivoFilter);
   }, [turmas, selectedAnoLectivoFilter]);
 
   const turmasDoFiltro = selectedClasseFilter === 'TODAS'
@@ -687,9 +738,9 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
 
   // Turmas para o modal de matrícula filtradas pela classe e ano letivo do modal
   const turmasDoModal = useMemo(() => {
-    const turmasDoAnoModal = turmas.filter(t => !t.anoLectivo || t.anoLectivo === modalAnoLectivo);
+    const turmasDoAnoModal = turmas.filter(t => !modalAnoLectivo || t.anoLectivo === modalAnoLectivo);
     const porClasse = getTurmasPorClasse(turmasDoAnoModal, modalClasse);
-    return porClasse.length > 0 ? porClasse : getTurmasPorClasse(turmas, modalClasse);
+    return porClasse.length > 0 ? porClasse : turmasDoAnoModal;
   }, [turmas, modalAnoLectivo, modalClasse]);
 
   const turmaSelecionadaModal = turmas.find(t => t.id === turmaId) || turmasDoModal[0];
@@ -713,7 +764,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
 
   const turmasAnoConfirmacao = useMemo(() => {
     if (!anoConfirmacaoEfetivo) return turmas;
-    return turmas.filter(t => !t.anoLectivo || t.anoLectivo === anoConfirmacaoEfetivo);
+    return turmas.filter(t => t.anoLectivo === anoConfirmacaoEfetivo);
   }, [turmas, anoConfirmacaoEfetivo]);
 
   const classesConfiguradasEscola = useMemo(
@@ -828,8 +879,8 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   ]);
 
   const mapaAvaliacaoConfirmacao = useMemo(() => {
-    const notas = showConfirmacaoModal ? dbService.getNotasConsolidadas() : [];
-    const juris = showConfirmacaoModal ? dbService.getJuris() : [];
+    const notas = showConfirmacaoModal ? dbService.getNotasConsolidadas(escola.id) : [];
+    const juris = showConfirmacaoModal ? dbService.getJuris(escola.id) : [];
     const map = new Map<string, AvaliacaoProgressaoAluno>();
     if (!showConfirmacaoModal) return map;
 
@@ -851,6 +902,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     return map;
   }, [
     showConfirmacaoModal,
+    escola.id,
     alunos,
     turmas,
     anoConfirmacaoEfetivo,
@@ -873,7 +925,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   const turmasOrigemAutoConfirmacao = useMemo(() => {
     const base = !autoAnoOrigem
       ? turmasOriginais
-      : turmasOriginais.filter(t => !t.anoLectivo || t.anoLectivo === autoAnoOrigem);
+      : turmasOriginais.filter(t => t.anoLectivo === autoAnoOrigem);
     return [...base].sort((a, b) => a.nome.localeCompare(b.nome, 'pt', { numeric: true, sensitivity: 'base' }));
   }, [turmasOriginais, autoAnoOrigem]);
 
@@ -881,7 +933,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     const alvo = autoAnoDestino || escola.anoLectivoActivo || '';
     const base = !alvo
       ? turmasOriginais
-      : turmasOriginais.filter(t => !t.anoLectivo || t.anoLectivo === alvo);
+      : turmasOriginais.filter(t => t.anoLectivo === alvo);
     return [...base].sort((a, b) => a.nome.localeCompare(b.nome, 'pt', { numeric: true, sensitivity: 'base' }));
   }, [turmasOriginais, autoAnoDestino, escola.anoLectivoActivo]);
 
@@ -917,8 +969,8 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
       return [];
     }
     const anoDestinoEfetivo = autoAnoDestino || escola.anoLectivoActivo || '';
-    const notasCons = dbService.getNotasConsolidadas();
-    const juris = dbService.getJuris();
+    const notasCons = dbService.getNotasConsolidadas(escola.id, autoAnoOrigem || undefined);
+    const juris = dbService.getJuris(escola.id, autoAnoOrigem || undefined);
     const classesDestinoDisp = ordenarClassesMED(turmasDestinoAutoConfirmacao.map(t => t.classe));
 
     const candidatos = alunosOriginais.filter(al => {
@@ -1056,7 +1108,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     const classeDoAluno = turmaDoAluno ? normalizarClasse(turmaDoAluno.classe) : normalizarClasse(a.classeId);
     const salaDoAluno = turmaDoAluno?.sala || '';
     const cursoDoAluno = turmaDoAluno?.curso || a.curso || '';
-    const anoDoAluno = a.anoLectivo || a.anoMatricula || turmaDoAluno?.anoLectivo || escola.anoLectivoActivo || '';
+    const anoDoAluno = a.anoLectivo || a.anoMatricula || turmaDoAluno?.anoLectivo || '';
 
     // 0. Filtro Coerente de Ano Letivo
     if (selectedAnoLectivoFilter !== 'TODOS') {
@@ -1289,8 +1341,8 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     setNacionalidade('Angolana');
     const anoPadrao = selectedAnoLectivoFilter !== 'TODOS' ? selectedAnoLectivoFilter : (escola.anoLectivoActivo || '');
     setModalAnoLectivo(anoPadrao);
-    const turmasDoAnoPadrao = turmas.filter(t => !t.anoLectivo || t.anoLectivo === anoPadrao);
-    const primeiraTurma = turmasDoAnoPadrao[0] || turmas[0];
+    const turmasDoAnoPadrao = turmas.filter(t => !anoPadrao || t.anoLectivo === anoPadrao);
+    const primeiraTurma = turmasDoAnoPadrao[0];
     const initialClasse = primeiraTurma ? normalizarClasse(primeiraTurma.classe) : '1ª';
     setModalClasse(initialClasse);
     setTurmaId(primeiraTurma?.id || '');
@@ -1531,6 +1583,20 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
 
     onSalvarAluno(novoAluno);
 
+    if (consultaOrigemConversaoId) {
+      const cOrig = consultasLista.find(c => c.id === consultaOrigemConversaoId);
+      if (cOrig) {
+        dbService.salvarConsultaAdmissao({
+          ...cOrig,
+          estado: 'Convertida',
+          convertidoAlunoId: novoAluno.id,
+          atualizadoEm: new Date().toISOString()
+        });
+        setConsultasLista(dbService.getConsultasAdmissao(escola.id, escola.anoLectivoActivo));
+      }
+      setConsultaOrigemConversaoId(null);
+    }
+
     // Auditoria de Ação Delegada
     try {
       const userLogado = dbService.getCurrentUser();
@@ -1578,14 +1644,14 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     if (!al) return;
 
     const anoAlvo = anoDestinoOverride ?? (confirmAnoLectivo || escola.anoLectivoActivo || '');
-    const turmasAno = turmas.filter(t => !t.anoLectivo || t.anoLectivo === anoAlvo);
+    const turmasAno = turmas.filter(t => !anoAlvo || t.anoLectivo === anoAlvo);
     const classesDoAno = ordenarClassesMED(turmasAno.map(t => t.classe));
 
     const avaliacao = avaliarProgressaoAluno({
       aluno: al,
       turmas,
-      notasConsolidadas: dbService.getNotasConsolidadas(),
-      juris: dbService.getJuris(),
+      notasConsolidadas: dbService.getNotasConsolidadas(escola.id),
+      juris: dbService.getJuris(escola.id),
       historicoCompleto: dbService.getHistoricoEscolarCompleto(al.id),
       anoDestino: anoAlvo,
       classesDisponiveisAnoDestino: classesDoAno
@@ -1677,7 +1743,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     const anoOrigemDefault = anosOrig.find(a => a !== anoDestino) || anosOrig[0] || '';
     setAutoAnoOrigem(anoOrigemDefault);
     const turmaOrigemDefault =
-      turmasOriginais.find(t => !anoOrigemDefault || !t.anoLectivo || t.anoLectivo === anoOrigemDefault)?.id || '';
+      turmasOriginais.find(t => !anoOrigemDefault || t.anoLectivo === anoOrigemDefault)?.id || '';
     setAutoTurmaOrigemId(turmaOrigemDefault);
 
     const primeiro = alunosAnosAnteriores[0] || alunos[0];
@@ -1887,10 +1953,11 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
 
   // Exportar Lista Completa de Alunos com Todos os Dados Pessoais, Saúde, Todas as Notas e Médias em Excel (.xlsx)
   const handleExportarAlunosXLSX = () => {
-    const notasCons = dbService.getNotasConsolidadas();
-    const disciplinas = dbService.getDisciplinas(escola.id);
+    const anoExport = selectedAnoLectivoFilter !== 'TODOS' ? selectedAnoLectivoFilter : escola.anoLectivoActivo;
+    const notasCons = dbService.getNotasConsolidadas(escola.id, anoExport);
+    const disciplinas = dbService.getDisciplinas(escola.id, anoExport);
 
-    const linhas = alunos.map((a, idx) => {
+    const linhas = (selectedAnoLectivoFilter !== 'TODOS' ? filteredAlunos : alunos).map((a, idx) => {
       const t = turmas.find(tm => tm.id === a.turmaId);
       
       // Notas do aluno
@@ -3252,6 +3319,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
             type="button"
             onClick={() => {
               setAbaAtiva('historico');
+              setPerfilAluno360(null);
               if (alunos.length > 0 && !alunoHistoricoId) {
                 setAlunoHistoricoId(alunos[0].id);
               }
@@ -3266,9 +3334,423 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
             <span>Histórico Escolar &amp; Dossiê de Ocorrências</span>
           </button>
         )}
+
+        {!isProfessor && (
+          <button
+            type="button"
+            onClick={() => {
+              setAbaAtiva('consultas');
+              setPerfilAluno360(null);
+            }}
+            className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center space-x-2 ${
+              abaAtiva === 'consultas'
+                ? 'bg-blue-700 text-white shadow-xs'
+                : 'bg-blue-50 text-blue-900 border border-blue-200 hover:bg-blue-100'
+            }`}
+          >
+            <UserPlus className="h-4 w-4" />
+            <span>Consultas de Admissão ({consultasLista.length})</span>
+          </button>
+        )}
+
+        {!isProfessor && (
+          <button
+            type="button"
+            onClick={() => {
+              setAbaAtiva('arquivo');
+              setPerfilAluno360(null);
+            }}
+            className={`px-4 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center space-x-2 ${
+              abaAtiva === 'arquivo'
+                ? 'bg-slate-800 text-white shadow-xs'
+                : 'bg-slate-100 text-slate-800 border border-slate-300 hover:bg-slate-200'
+            }`}
+          >
+            <Archive className="h-4 w-4" />
+            <span>Arquivo de Finalistas</span>
+          </button>
+        )}
       </div>
 
-      {abaAtiva === 'ranking' ? (
+      {perfilAluno360 ? (
+        <StudentProfile360View
+          escola={escola}
+          aluno={perfilAluno360}
+          turmas={turmasOriginais}
+          currentUser={currentUser}
+          podeVerDocIdentAluno={podeVerDocIdentAluno}
+          podeVerContactoAluno={podeVerContactoAluno}
+          podeVerPropinaAluno={podeVerPropinaAluno}
+          onVoltar={() => setPerfilAluno360(null)}
+          onSalvarAluno={(alAtualizado) => {
+            onSalvarAluno(alAtualizado);
+            setPerfilAluno360(alAtualizado);
+          }}
+          onEditar={(al) => handleOpenEdit(al)}
+          onAbrirHistorico={(al) => handleOpenHistoricoModal(al)}
+          onIrParaFinanceiro={onIrParaFinanceiro}
+          onIrParaNotas={onIrParaNotas}
+          onIrParaDocumentos={onIrParaDocumentos}
+        />
+      ) : abaAtiva === 'consultas' ? (
+        <div className="space-y-4">
+          <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-3">
+              <div>
+                <h3 className="text-base font-black text-gray-900 flex items-center gap-2">
+                  <UserPlus className="w-5 h-5 text-blue-600" />
+                  <span>Consultas de Admissão &amp; Pré-Candidaturas ({escola.anoLectivoActivo})</span>
+                </h3>
+                <p className="text-xs text-gray-500">
+                  Registe pedidos de vaga e converta em matrícula oficial num clique.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setConsNome('');
+                  setConsGenero('M');
+                  setConsDataNasc('2012-01-01');
+                  setConsClasse('1ª');
+                  setConsCurso('');
+                  setConsTurno('Manhã');
+                  setConsEncarregado('');
+                  setConsTelefone('+244 9');
+                  setConsEmail('');
+                  setConsOrigem('Presencial');
+                  setConsObs('');
+                  setShowConsultaModal(true);
+                }}
+                className="px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Nova Consulta de Admissão</span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="relative flex-1 min-w-[220px]">
+                <Search className="w-4 h-4 text-gray-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  value={consultaBusca}
+                  onChange={(e) => setConsultaBusca(e.target.value)}
+                  placeholder="Pesquisar candidato, encarregado ou telefone..."
+                  className="w-full pl-9 pr-3 py-2 text-xs border border-gray-300 rounded-xl"
+                />
+              </div>
+              <select
+                value={consultaFiltroEstado}
+                onChange={(e) => setConsultaFiltroEstado(e.target.value)}
+                className="p-2 text-xs font-bold border border-gray-300 rounded-xl bg-white"
+              >
+                <option value="TODOS">Todos os Estados</option>
+                <option value="Nova">Nova</option>
+                <option value="Em_Analise">Em Análise</option>
+                <option value="Agendada">Agendada</option>
+                <option value="Convertida">Convertida</option>
+                <option value="Desistiu">Desistiu</option>
+              </select>
+            </div>
+
+            <div className="overflow-x-auto border border-gray-200 rounded-xl">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-gray-50 text-gray-600 font-bold uppercase text-[10px] border-b border-gray-200">
+                  <tr>
+                    <th className="py-2.5 px-3">Candidato</th>
+                    <th className="py-2.5 px-3">Classe / Turno</th>
+                    <th className="py-2.5 px-3">Encarregado / Contacto</th>
+                    <th className="py-2.5 px-3">Origem / Data</th>
+                    <th className="py-2.5 px-3 text-center">Estado</th>
+                    <th className="py-2.5 px-3 text-right">Ações</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {consultasLista
+                    .filter(c => consultaFiltroEstado === 'TODOS' || c.estado === consultaFiltroEstado)
+                    .filter(c => {
+                      const t = consultaBusca.toLowerCase().trim();
+                      if (!t) return true;
+                      return (
+                        c.nomeCandidato.toLowerCase().includes(t) ||
+                        c.nomeEncarregado.toLowerCase().includes(t) ||
+                        c.telefone.toLowerCase().includes(t)
+                      );
+                    })
+                    .map(c => (
+                      <tr key={c.id} className="hover:bg-gray-50/70">
+                        <td className="py-2.5 px-3 font-bold text-gray-900">{c.nomeCandidato}</td>
+                        <td className="py-2.5 px-3">
+                          <span className="font-bold">{c.classePretendida}</span>
+                          {c.cursoPretendido && <span className="text-[10px] text-purple-700 block">{c.cursoPretendido}</span>}
+                          <span className="text-[10px] text-gray-500">{c.turnoPreferido || 'Manhã'}</span>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <div className="font-semibold">{c.nomeEncarregado}</div>
+                          <div className="text-[11px] font-mono text-gray-500">{c.telefone}</div>
+                        </td>
+                        <td className="py-2.5 px-3 text-gray-600">
+                          <div>{c.origemContato || 'Presencial'}</div>
+                          <div className="text-[10px] text-gray-400">{formatarDataAngolana(c.dataConsulta, 'curto')}</div>
+                        </td>
+                        <td className="py-2.5 px-3 text-center">
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                            c.estado === 'Convertida' ? 'bg-emerald-100 text-emerald-800' :
+                            c.estado === 'Desistiu' ? 'bg-rose-100 text-rose-800' :
+                            'bg-amber-100 text-amber-800'
+                          }`}>
+                            {c.estado}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            {c.estado !== 'Convertida' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  handleOpenCreate();
+                                  setNomeCompleto(c.nomeCandidato);
+                                  setGenero(c.genero);
+                                  if (c.dataNascimento) setDataNascimento(c.dataNascimento);
+                                  setModalClasse(normalizarClasse(c.classePretendida));
+                                  if (c.cursoPretendido) setModalCurso(c.cursoPretendido);
+                                  setNomeEncarregado(c.nomeEncarregado);
+                                  setTelefoneEncarregado(c.telefone);
+                                  if (c.email) setEncarregadoEmail(c.email);
+                                  setConsultaOrigemConversaoId(c.id);
+                                }}
+                                className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold cursor-pointer"
+                              >
+                                Converter em Matrícula
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                dbService.eliminarConsultaAdmissao(c.id);
+                                setConsultasLista(dbService.getConsultasAdmissao(escola.id, escola.anoLectivoActivo));
+                              }}
+                              className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg cursor-pointer"
+                              title="Eliminar consulta"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  {consultasLista.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-gray-500">
+                        Nenhuma consulta de admissão registada neste ano letivo.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {showConsultaModal && (
+            <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+              <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-gray-200 space-y-4">
+                <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+                  <h3 className="text-sm font-black text-gray-900">Registar Consulta de Admissão</h3>
+                  <button type="button" onClick={() => setShowConsultaModal(false)} className="text-gray-400 hover:text-gray-700 cursor-pointer">✕</button>
+                </div>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!consNome.trim() || !consEncarregado.trim()) return;
+                    const nova: ConsultaAdmissao = {
+                      id: `cons-${Date.now()}`,
+                      escolaId: escola.id,
+                      anoLectivo: escola.anoLectivoActivo || '',
+                      nomeCandidato: consNome.trim(),
+                      genero: consGenero,
+                      dataNascimento: consDataNasc || undefined,
+                      classePretendida: consClasse,
+                      cursoPretendido: isSegundoCiclo(consClasse) ? consCurso : undefined,
+                      turnoPreferido: consTurno,
+                      nomeEncarregado: consEncarregado.trim(),
+                      telefone: consTelefone.trim(),
+                      email: consEmail.trim() || undefined,
+                      origemContato: consOrigem,
+                      estado: 'Nova',
+                      observacoes: consObs.trim() || undefined,
+                      dataConsulta: new Date().toISOString().split('T')[0],
+                      registadoPorNome: currentUser?.nomeCompleto
+                    };
+                    dbService.salvarConsultaAdmissao(nova);
+                    setConsultasLista(dbService.getConsultasAdmissao(escola.id, escola.anoLectivoActivo));
+                    setShowConsultaModal(false);
+                  }}
+                  className="space-y-3 text-xs"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="sm:col-span-2">
+                      <label className="block font-bold text-gray-700 mb-1">Nome do Candidato *</label>
+                      <input type="text" required value={consNome} onChange={(e) => setConsNome(e.target.value)} className="w-full p-2 border border-gray-300 rounded-lg" />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-gray-700 mb-1">Género</label>
+                      <select value={consGenero} onChange={(e) => setConsGenero(e.target.value as Genero)} className="w-full p-2 border border-gray-300 rounded-lg bg-white">
+                        <option value="M">Masculino</option>
+                        <option value="F">Feminino</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-bold text-gray-700 mb-1">Classe Pretendida</label>
+                      <select value={consClasse} onChange={(e) => setConsClasse(e.target.value)} className="w-full p-2 border border-gray-300 rounded-lg bg-white">
+                        {TODAS_CLASSES_HISTORICO.map(cl => <option key={cl} value={cl}>{cl}</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-bold text-gray-700 mb-1">Encarregado *</label>
+                      <input type="text" required value={consEncarregado} onChange={(e) => setConsEncarregado(e.target.value)} className="w-full p-2 border border-gray-300 rounded-lg" />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-gray-700 mb-1">Telefone / WhatsApp *</label>
+                      <input type="text" required value={consTelefone} onChange={(e) => setConsTelefone(e.target.value)} className="w-full p-2 border border-gray-300 rounded-lg" />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-gray-700 mb-1">Origem do Contacto</label>
+                      <select value={consOrigem} onChange={(e) => setConsOrigem(e.target.value as any)} className="w-full p-2 border border-gray-300 rounded-lg bg-white">
+                        <option value="Presencial">Presencial</option>
+                        <option value="WhatsApp">WhatsApp</option>
+                        <option value="Telefone">Telefone</option>
+                        <option value="Indicação">Indicação</option>
+                        <option value="Online">Online</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-bold text-gray-700 mb-1">Turno Preferido</label>
+                      <select value={consTurno} onChange={(e) => setConsTurno(e.target.value)} className="w-full p-2 border border-gray-300 rounded-lg bg-white">
+                        <option value="Manhã">Manhã</option>
+                        <option value="Tarde">Tarde</option>
+                        <option value="Noite">Noite</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div className="flex justify-end gap-2 pt-2">
+                    <button type="button" onClick={() => setShowConsultaModal(false)} className="px-4 py-2 bg-gray-100 rounded-lg font-bold cursor-pointer">Cancelar</button>
+                    <button type="submit" className="px-4 py-2 bg-blue-700 text-white rounded-lg font-bold cursor-pointer">Guardar Consulta</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : abaAtiva === 'arquivo' ? (
+        <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-3">
+            <div>
+              <h3 className="text-base font-black text-gray-900 flex items-center gap-2">
+                <Archive className="w-5 h-5 text-slate-700" />
+                <span>Arquivo de Finalistas, Concluintes &amp; Transferidos</span>
+              </h3>
+              <p className="text-xs text-gray-500">
+                Estudantes arquivados, finalistas (6ª, 9ª, 12ª, 13ª Classes) ou transferidos no ano letivo {escola.anoLectivoActivo}.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={arquivoBusca}
+                onChange={(e) => setArquivoBusca(e.target.value)}
+                placeholder="Pesquisar nome ou matrícula..."
+                className="p-2 text-xs border border-gray-300 rounded-xl w-52"
+              />
+              <select
+                value={arquivoFiltroTipo}
+                onChange={(e) => setArquivoFiltroTipo(e.target.value as any)}
+                className="p-2 text-xs font-bold border border-gray-300 rounded-xl bg-white"
+              >
+                <option value="TODOS">Todos (Arquivados + Finalistas)</option>
+                <option value="ARQUIVADOS">Apenas Arquivados / Saídas</option>
+                <option value="FINALISTAS_ATIVOS">Classes Finais (6ª, 9ª, 12ª, 13ª)</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto border border-gray-200 rounded-xl">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-gray-50 text-gray-600 font-bold uppercase text-[10px] border-b border-gray-200">
+                <tr>
+                  <th className="py-2.5 px-3">Estudante</th>
+                  <th className="py-2.5 px-3">Classe / Turma</th>
+                  <th className="py-2.5 px-3">Estado Arquivo</th>
+                  <th className="py-2.5 px-3">Data Saída / Conclusão</th>
+                  <th className="py-2.5 px-3 text-right">Ações</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {alunos
+                  .filter(a => {
+                    const tr = turmas.find(t => t.id === a.turmaId);
+                    const cls = normalizarClasse(a.classeId || tr?.classe || '');
+                    const ehFinal = ['6ª', '9ª', '12ª', '13ª'].includes(cls);
+                    const ehArq = a.estadoArquivo === 'Arquivado' || a.estadoArquivo === 'Finalista' || a.estadoArquivo === 'Transferido' || a.estado === 'Transferido' || a.estado === 'Desistente';
+                    if (arquivoFiltroTipo === 'ARQUIVADOS' && !ehArq) return false;
+                    if (arquivoFiltroTipo === 'FINALISTAS_ATIVOS' && !ehFinal) return false;
+                    if (arquivoFiltroTipo === 'TODOS' && !ehArq && !ehFinal) return false;
+                    const t = arquivoBusca.toLowerCase().trim();
+                    if (t && !a.nomeCompleto.toLowerCase().includes(t) && !a.codigoMatricula.toLowerCase().includes(t)) return false;
+                    return true;
+                  })
+                  .map(al => {
+                    const tr = turmas.find(t => t.id === al.turmaId);
+                    const jaArq = al.estadoArquivo === 'Arquivado' || al.estadoArquivo === 'Finalista';
+                    return (
+                      <tr key={`arq-${al.id}`} className="hover:bg-gray-50/70">
+                        <td className="py-2.5 px-3">
+                          <button type="button" onClick={() => setPerfilAluno360(al)} className="font-bold text-blue-700 hover:underline text-left cursor-pointer">
+                            {al.nomeCompleto}
+                          </button>
+                          <div className="text-[10px] font-mono text-gray-500">{al.codigoMatricula}</div>
+                        </td>
+                        <td className="py-2.5 px-3 font-semibold">{al.classeId || tr?.classe} {tr ? `· ${tr.nome}` : ''}</td>
+                        <td className="py-2.5 px-3">
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${jaArq ? 'bg-slate-200 text-slate-800' : 'bg-emerald-100 text-emerald-800'}`}>
+                            {al.estadoArquivo || al.estado}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 text-gray-600">{al.dataConclusaoOuSaida ? formatarDataAngolana(al.dataConclusaoOuSaida, 'curto') : '—'}</td>
+                        <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setPerfilAluno360(al)}
+                              className="px-2.5 py-1 bg-blue-50 text-blue-700 border border-blue-200 rounded-lg text-[11px] font-bold cursor-pointer"
+                            >
+                              Ficha 360°
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onSalvarAluno({
+                                  ...al,
+                                  estadoArquivo: jaArq ? 'Ativo' : 'Finalista',
+                                  dataConclusaoOuSaida: jaArq ? undefined : new Date().toISOString().split('T')[0],
+                                  atualizadoEm: new Date().toISOString()
+                                })
+                              }
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                                jaArq ? 'bg-amber-50 text-amber-800 border border-amber-200' : 'bg-slate-800 text-white'
+                              }`}
+                            >
+                              {jaArq ? 'Restaurar' : 'Marcar Finalista'}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : abaAtiva === 'ranking' ? (
         <StudentRankingSection 
           escola={escola} 
           alunos={alunos} 
@@ -4383,7 +4865,14 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                     </div>
                   )}
                   <div>
-                    <h3 className="text-xs font-bold text-gray-900 leading-snug">{aluno.nomeCompleto}</h3>
+                    <button
+                      type="button"
+                      onClick={() => setPerfilAluno360(aluno)}
+                      className="text-xs font-bold text-gray-900 hover:text-blue-700 leading-snug text-left cursor-pointer"
+                      title="Abrir Perfil 360° do Estudante"
+                    >
+                      {aluno.nomeCompleto}
+                    </button>
                     <p className="text-[11px] text-gray-500 font-mono">{aluno.codigoMatricula}</p>
                     <span className="text-[10px] text-blue-700 font-semibold">{generoInfo.artigoDefinido} Estudante</span>
                   </div>
@@ -4490,6 +4979,15 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
               )}
 
               <div className="flex flex-wrap justify-end gap-1.5 pt-2 border-t border-gray-100">
+                <button
+                  type="button"
+                  onClick={() => setPerfilAluno360(aluno)}
+                  className="px-2.5 py-1 text-xs font-bold text-blue-800 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg inline-flex items-center space-x-1 cursor-pointer"
+                  title="Abrir Perfil Completo 360° do Estudante"
+                >
+                  <Eye className="h-3 w-3 text-blue-600" />
+                  <span>Ficha 360°</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -4841,7 +5339,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                       onChange={(e) => {
                         const novoAno = e.target.value;
                         setModalAnoLectivo(novoAno);
-                        const turmasDoNovoAno = turmas.filter(t => !t.anoLectivo || t.anoLectivo === novoAno);
+                        const turmasDoNovoAno = turmas.filter(t => !novoAno || t.anoLectivo === novoAno);
                         const porCls = getTurmasPorClasse(turmasDoNovoAno, modalClasse);
                         if (porCls.length > 0) {
                           setTurmaId(porCls[0].id);
@@ -4881,7 +5379,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                       onChange={(e) => {
                         const novaClasse = e.target.value;
                         setModalClasse(novaClasse);
-                        const turmasDoAnoAtual = turmas.filter(t => !t.anoLectivo || t.anoLectivo === modalAnoLectivo);
+                        const turmasDoAnoAtual = turmas.filter(t => !modalAnoLectivo || t.anoLectivo === modalAnoLectivo);
                         const turmasDaNovaCls = getTurmasPorClasse(turmasDoAnoAtual, novaClasse);
                         if (turmasDaNovaCls.length > 0) {
                           setTurmaId(turmasDaNovaCls[0].id);
@@ -5328,7 +5826,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                       onChange={e => {
                         const novoAno = e.target.value;
                         setAutoAnoOrigem(novoAno);
-                        const matchT = turmasOriginais.find(t => !novoAno || !t.anoLectivo || t.anoLectivo === novoAno);
+                        const matchT = turmasOriginais.find(t => !novoAno || t.anoLectivo === novoAno);
                         setAutoTurmaOrigemId(matchT?.id || '');
                         setAutoOverridesTurma({});
                       }}
@@ -5363,7 +5861,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                             a =>
                               a.turmaId === t.id &&
                               a.estado !== 'Transferido' &&
-                              (!autoAnoOrigem || !a.anoLectivo || a.anoLectivo === autoAnoOrigem)
+                              (!autoAnoOrigem || (a.anoLectivo || a.anoMatricula) === autoAnoOrigem)
                           ).length;
                           return (
                             <option key={`auto-t-orig-${t.id}`} value={t.id}>

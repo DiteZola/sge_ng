@@ -36,8 +36,12 @@ export const ParentStudentReportView: React.FC<ParentStudentReportViewProps> = (
   onFechar,
   modoModal = false
 }) => {
-  // Obter turma do aluno
-  const turma = propsTurma || dbService.getTurmas().find(t => t.id === aluno.turmaId && (t.escolaId === aluno.escolaId || t.escolaId === escola.id));
+  // Obter turma do aluno no ano letivo correspondente
+  const anoTurmaPreferido = aluno.anoLectivo || aluno.anoMatricula || escola.anoLectivoActivo || undefined;
+  const turma =
+    propsTurma ||
+    dbService.getTurmas(escola.id, anoTurmaPreferido).find(t => t.id === aluno.turmaId) ||
+    dbService.getTurmas(escola.id).find(t => t.id === aluno.turmaId);
   const classeNome = aluno.classeId || turma?.classe || 'Não definida';
   const ehSegundoCiclo = isSegundoCiclo(classeNome);
   const cursoNome = ehSegundoCiclo ? (turma?.curso || aluno.curso || '') : '';
@@ -46,13 +50,15 @@ export const ParentStudentReportView: React.FC<ParentStudentReportViewProps> = (
 
   const anoRef = aluno.anoLectivo || aluno.anoMatricula || turma?.anoLectivo || escola.anoLectivoActivo || '';
 
-  // Obter notas consolidadas do aluno no ano lectivo
-  const todasNotas = propsNotas || dbService.getNotasConsolidadas();
-  const notasAluno = todasNotas.filter(n => n.alunoId === aluno.id && (!anoRef || !n.anoLectivo || n.anoLectivo === anoRef));
+  // Obter notas consolidadas estritas do aluno no ano lectivo
+  const todasNotas = propsNotas || dbService.getNotasConsolidadas(escola.id, anoRef || undefined);
+  const notasAluno = todasNotas.filter(n => n.alunoId === aluno.id && (!anoRef || n.anoLectivo === anoRef));
   const disciplinas = dbService.getDisciplinas(escola.id, anoRef);
 
-  // Calcular assiduidade e faltas reais (priorizando chamadas diárias + notas consolidadas)
-  const presencasAluno = dbService.obterPresencasAlunos().filter(p => p.alunoId === aluno.id && (!anoRef || !p.anoLectivo || p.anoLectivo === anoRef));
+  // Calcular assiduidade e faltas reais (priorizando chamadas diárias + notas consolidadas do ano)
+  const presencasAluno = dbService
+    .obterPresencasAlunos(undefined, undefined, escola.id, anoRef || undefined)
+    .filter(p => p.alunoId === aluno.id && (!anoRef || p.anoLectivo === anoRef));
   const faltasNotas = notasAluno.reduce((acc, n) => acc + (n.faltas || 0), 0);
   const faltasJustificadas = presencasAluno.length > 0
     ? presencasAluno.filter(p => p.estado === 'Falta_Justificada').length

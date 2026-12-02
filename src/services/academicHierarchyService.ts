@@ -551,13 +551,10 @@ export function resolverDisciplinaCanonicalNoContexto(params: {
     : disciplinas;
   const baseEscola = porEscola.length > 0 ? porEscola : disciplinas;
 
-  // 2. Escopo por ano letivo (preferir ano ativo quando houver registos desse ano)
+  // 2. Escopo estrito por ano letivo
   const anoTrim = String(anoLectivo || '').trim();
-  const porAno = anoTrim && anoTrim !== 'todos'
+  const baseAno = anoTrim && anoTrim !== 'todos'
     ? baseEscola.filter(d => d.anoLectivo === anoTrim)
-    : [];
-  const baseAno = porAno.length > 0
-    ? [...porAno, ...baseEscola.filter(d => !d.anoLectivo)]
     : baseEscola;
 
   const classeNorm = classe ? normalizarClasse(classe) : '';

@@ -364,7 +364,7 @@ export const ExecutiveDirectionView: React.FC<ExecutiveDirectionViewProps> = ({
           .assunto { font-size: 11pt; font-style: italic; margin-bottom: 15px; }
           .legal { font-size: 11pt; text-align: justify; margin-bottom: 20px; padding: 10px; background-color: #f9f9f9; border-left: 3px solid #333; }
           .conteudo { text-align: justify; margin: 20px 0; white-space: pre-line; line-height: 1.6; }
-          .data-box { text-align: right; margin: 40px 0 30px; font-size: 12pt; }
+          .data-box { text-align: center; font-weight: bold; margin: 40px 0 30px; font-size: 12pt; }
           .sign-box { margin-top: 50px; text-align: center; }
           .sign-cargo { font-weight: bold; font-size: 11pt; text-transform: uppercase; margin-bottom: 32px; }
           .sign-line { width: 320px; border-top: 1px solid #000; margin: 0 auto 6px; }
@@ -483,6 +483,10 @@ export const ExecutiveDirectionView: React.FC<ExecutiveDirectionViewProps> = ({
 
         <div class="section">
           Nada mais havendo a tratar, foi encerrada a sessão da qual se lavrou a presente ata que, após lida e achada conforme, vai ser assinada por todos os membros do Conselho de Direção.
+        </div>
+
+        <div style="text-align: center; font-weight: bold; margin: 24px 0 18px; font-size: 11.5pt;">
+          ${[escola.municipio, escola.provincia].filter(Boolean).join(', ') || 'Luanda'}, aos ${formatarDataAngolana(reun.data, 'extenso')}.
         </div>
 
         <div class="sign-grid">
@@ -2089,7 +2093,7 @@ export const ExecutiveDirectionView: React.FC<ExecutiveDirectionViewProps> = ({
             {docParaExportar.item.conteudo}
           </div>
 
-          <p className="text-right text-xs pt-4">
+          <p className="text-center font-bold text-xs pt-4">
             Gabinete do Director Geral em {escola.municipio || 'Luanda'}, aos {formatarDataAngolana(docParaExportar.item.dataEmissao, 'extenso')}.
           </p>
 
@@ -2171,6 +2175,10 @@ export const ExecutiveDirectionView: React.FC<ExecutiveDirectionViewProps> = ({
 
           <p className="text-xs text-justify leading-relaxed">
             Nada mais havendo a tratar, foi encerrada a sessão da qual se lavrou a presente ata que, após lida e achada conforme, vai ser assinada pelos membros do Conselho de Direção.
+          </p>
+
+          <p className="text-center font-bold text-xs pt-2">
+            {[escola.municipio, escola.provincia].filter(Boolean).join(', ') || 'Luanda'}, aos {formatarDataAngolana(docParaExportar.item.data, 'extenso')}.
           </p>
 
           <div className="grid grid-cols-2 gap-8 pt-8 text-center text-xs items-end">

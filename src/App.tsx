@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef, startTransition, lazy, Suspense, Profiler } from 'react';
-import { ShieldCheck, ShieldAlert, ArrowLeft, LifeBuoy, LogOut } from 'lucide-react';
+import { ShieldCheck, ShieldAlert, ArrowLeft, LifeBuoy, LogOut, Phone, Mail, MapPin } from 'lucide-react';
 import { dbService, DEFAULT_ADMIN_GERAL_PRODUCAO, STORAGE_KEYS } from './services/storage';
 import { getCachedRawMarker } from './services/localCache';
 import { verificarIntegridadeSistema, SystemIntegrityStatus } from './services/firebaseClient';
@@ -212,6 +212,7 @@ const MinhasFinancasView = lazyResilient(() => import('./components/MinhasFinanc
 const ProvasFiscalizacaoView = lazyResilient(() => import('./components/ProvasFiscalizacaoView').then(m => ({ default: m.ProvasFiscalizacaoView })), 'Provas e Fiscalização', true);
 const CleaningStockView = lazyResilient(() => import('./components/CleaningStockView').then(m => ({ default: m.CleaningStockView })), 'Estoque de Limpeza', true);
 const VacationMapView = lazyResilient(() => import('./components/VacationMapView').then(m => ({ default: m.VacationMapView })), 'Mapa de Férias', true);
+const SalaryPayrollView = lazyResilient(() => import('./components/SalaryPayrollView').then(m => ({ default: m.SalaryPayrollView })), 'Folha Salarial', true);
 const SystemInitialSetupView = lazyResilient(() => import('./components/SystemInitialSetupView').then(m => ({ default: m.SystemInitialSetupView })), 'Setup Inicial do Sistema', true);
 
 // Pré-carregar também utilitários dinâmicos pesados (PDF, Excel e Leitor QR) após todos os módulos
@@ -226,6 +227,22 @@ PRELOAD_MODULE_IMPORTERS.push(
 
 export default function App() {
   const { isDark } = useTheme();
+  const [uiDesignMode, setUiDesignMode] = useState<'classico' | 'moderno_hub'>(() => dbService.getUiDesignMode());
+
+  useEffect(() => {
+    const syncUiDesign = () => {
+      setUiDesignMode(dbService.getUiDesignMode());
+    };
+    window.addEventListener('sge_ui_design_changed', syncUiDesign);
+    window.addEventListener('sge_configuracao_sistema_atualizada', syncUiDesign);
+    window.addEventListener('sge_dados_atualizados_remoto', syncUiDesign);
+    return () => {
+      window.removeEventListener('sge_ui_design_changed', syncUiDesign);
+      window.removeEventListener('sge_configuracao_sistema_atualizada', syncUiDesign);
+      window.removeEventListener('sge_dados_atualizados_remoto', syncUiDesign);
+    };
+  }, []);
+
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
     try {
       return typeof localStorage !== 'undefined' && localStorage.getItem('sge_authenticated') === 'true';
@@ -547,6 +564,7 @@ export default function App() {
 
     // Hidratação imediata do IndexedDB no arranque (tanto online quanto offline) para disponibilidade instantânea
     offlineStorage.hidratarArmazenamentoDoIndexedDB().then((restaurado) => {
+      dbService.normalizarAnosLectivosLegado();
       if (ativo && restaurado) {
         recarregarDados();
         if (dbService.temAdminGeral()) {
@@ -824,8 +842,10 @@ export default function App() {
   const handleSelectAnoLectivo = (ano: string) => {
     dbService.setAnoLectivoActivo(ano, escola?.id);
     const escolaAtiva = dbService.getEscolaAtiva();
-    setEscola({ ...escolaAtiva, anoLectivoActivo: ano });
-    setAnosLectivos(dbService.getAnosLectivos(escolaAtiva?.id));
+    const escAtualizada = { ...escolaAtiva, anoLectivoActivo: ano };
+    setEscolas(dbService.getEscolas());
+    setEscola(escAtualizada);
+    setAnosLectivos(dbService.getAnosLectivos(escAtualizada?.id));
     setTurmas(dbService.obterTurmas());
     setDisciplinas(dbService.obterDisciplinas());
     setAlunos(dbService.obterAlunos());
@@ -836,6 +856,20 @@ export default function App() {
     setJuris(dbService.obterJuris());
     setAssiduidade(dbService.obterAssiduidade());
     setSolicitacoes(dbService.obterSolicitacoes());
+    setMensagens(dbService.obterMensagens());
+    setLogs(dbService.obterLogs());
+    setRegrasMAC(dbService.obterRegrasMAC());
+    setTiposAvaliacao(dbService.obterTiposAvaliacao());
+    if (effectiveUser?.id && escAtualizada?.id) {
+      notificationService.sincronizarAgendaComServiceWorker(escAtualizada, effectiveUser).catch(() => {});
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('sge_ano_lectivo_alterado', {
+          detail: { escolaId: escAtualizada?.id || escola?.id, anoLectivo: ano }
+        })
+      );
+    }
   };
 
   // Alternância de Trimestre
@@ -863,7 +897,9 @@ export default function App() {
       'horarios',
       'presencas',
       'alunos',
+      'consultas_admissao',
       'historico_escolar',
+      'arquivo_finalistas',
       'professores',
       'coordenacao',
       'direcao',
@@ -874,7 +910,13 @@ export default function App() {
       'passes_escolares',
       'termos_exame',
       'pagamentos',
+      'cobranca_rapida',
+      'lembrete_whatsapp',
+      'registo_anulacoes',
+      'receitas_despesas',
       'relatorios_financeiros',
+      'salarios',
+      'relatorio_salarial',
       'minhas_financas',
       'biblioteca',
       'patrimonio',
@@ -915,7 +957,9 @@ export default function App() {
       'horarios',
       'presencas',
       'alunos',
+      'consultas_admissao',
       'historico_escolar',
+      'arquivo_finalistas',
       'professores',
       'coordenacao',
       'comissao_juri',
@@ -927,7 +971,13 @@ export default function App() {
       'passes_escolares',
       'termos_exame',
       'pagamentos',
+      'cobranca_rapida',
+      'lembrete_whatsapp',
+      'registo_anulacoes',
+      'receitas_despesas',
       'relatorios_financeiros',
+      'salarios',
+      'relatorio_salarial',
       'minhas_financas',
       'biblioteca',
       'patrimonio',
@@ -967,7 +1017,9 @@ export default function App() {
       'horarios',
       'presencas',
       'alunos',
+      'consultas_admissao',
       'historico_escolar',
+      'arquivo_finalistas',
       'professores',
       'coordenacao',
       'comissao_juri',
@@ -1006,7 +1058,9 @@ export default function App() {
       'horarios',
       'presencas',
       'alunos',
+      'consultas_admissao',
       'historico_escolar',
+      'arquivo_finalistas',
       'professores',
       'coordenacao',
       'comissao_juri',
@@ -1035,7 +1089,9 @@ export default function App() {
       'calendario_escolar',
       'plano_atividades',
       'alunos',
+      'consultas_admissao',
       'historico_escolar',
+      'arquivo_finalistas',
       'direcao',
       'declaracoes',
       'boletins',
@@ -1043,7 +1099,13 @@ export default function App() {
       'horarios',
       'presencas',
       'pagamentos',
+      'cobranca_rapida',
+      'lembrete_whatsapp',
+      'registo_anulacoes',
+      'receitas_despesas',
       'relatorios_financeiros',
+      'salarios',
+      'relatorio_salarial',
       'minhas_financas',
       'biblioteca',
       'patrimonio',
@@ -1064,7 +1126,9 @@ export default function App() {
       'calendario_escolar',
       'plano_atividades',
       'alunos',
+      'consultas_admissao',
       'historico_escolar',
+      'arquivo_finalistas',
       'direcao',
       'declaracoes',
       'boletins',
@@ -1072,7 +1136,13 @@ export default function App() {
       'horarios',
       'presencas',
       'pagamentos',
+      'cobranca_rapida',
+      'lembrete_whatsapp',
+      'registo_anulacoes',
+      'receitas_despesas',
       'relatorios_financeiros',
+      'salarios',
+      'relatorio_salarial',
       'minhas_financas',
       'biblioteca',
       'patrimonio',
@@ -1122,7 +1192,9 @@ export default function App() {
       'horarios',
       'presencas',
       'alunos',
+      'consultas_admissao',
       'historico_escolar',
+      'arquivo_finalistas',
       'comissao_juri',
       'declaracoes',
       'certificados',
@@ -1131,6 +1203,7 @@ export default function App() {
       'passes_escolares',
       'termos_exame',
       'pagamentos',
+      'cobranca_rapida',
       'minhas_financas',
       'biblioteca',
       'mapa_ferias',
@@ -1156,7 +1229,9 @@ export default function App() {
       'horarios',
       'presencas',
       'alunos',
+      'consultas_admissao',
       'historico_escolar',
+      'arquivo_finalistas',
       'comissao_juri',
       'declaracoes',
       'certificados',
@@ -1165,7 +1240,13 @@ export default function App() {
       'passes_escolares',
       'termos_exame',
       'pagamentos',
+      'cobranca_rapida',
+      'lembrete_whatsapp',
+      'registo_anulacoes',
+      'receitas_despesas',
       'relatorios_financeiros',
+      'salarios',
+      'relatorio_salarial',
       'minhas_financas',
       'biblioteca',
       'mapa_ferias',
@@ -1193,7 +1274,9 @@ export default function App() {
       'horarios',
       'presencas',
       'alunos',
+      'consultas_admissao',
       'historico_escolar',
+      'arquivo_finalistas',
       'comissao_juri',
       'declaracoes',
       'certificados',
@@ -1202,6 +1285,7 @@ export default function App() {
       'passes_escolares',
       'termos_exame',
       'pagamentos',
+      'cobranca_rapida',
       'minhas_financas',
       'biblioteca',
       'mapa_ferias',
@@ -1228,7 +1312,9 @@ export default function App() {
       'horarios',
       'presencas',
       'alunos',
+      'consultas_admissao',
       'historico_escolar',
+      'arquivo_finalistas',
       'professores',
       'coordenacao',
       'comissao_juri',
@@ -1262,7 +1348,9 @@ export default function App() {
       'horarios',
       'presencas',
       'alunos',
+      'consultas_admissao',
       'historico_escolar',
+      'arquivo_finalistas',
       'declaracoes',
       'certificados',
       'pautas',
@@ -1270,7 +1358,13 @@ export default function App() {
       'passes_escolares',
       'termos_exame',
       'pagamentos',
+      'cobranca_rapida',
+      'lembrete_whatsapp',
+      'registo_anulacoes',
+      'receitas_despesas',
       'relatorios_financeiros',
+      'salarios',
+      'relatorio_salarial',
       'minhas_financas',
       'biblioteca',
       'mapa_ferias',
@@ -1304,7 +1398,13 @@ export default function App() {
       'calendario_escolar',
       'plano_atividades',
       'pagamentos',
+      'cobranca_rapida',
+      'lembrete_whatsapp',
+      'registo_anulacoes',
+      'receitas_despesas',
       'relatorios_financeiros',
+      'salarios',
+      'relatorio_salarial',
       'minhas_financas',
       'biblioteca',
       'patrimonio',
@@ -1805,9 +1905,14 @@ export default function App() {
   };
 
   // Verificação de permissão de acesso à aba ativa (inclui apoio técnico para Admin Geral, delegações financeiras e comissões de júri)
-  const isMembroJuriAtivo = juris.some(j => 
-    j.escolaId === escola?.id && 
-    j.estado !== 'Encerrada' && 
+  const escolaIdAtiva = escola?.id || '';
+  const isGlobalNetworkScope = escolaIdAtiva === 'todas';
+  const anoActivo = escola?.anoLectivoActivo || '';
+
+  const isMembroJuriAtivo = juris.some(j =>
+    j.escolaId === escola?.id &&
+    (!anoActivo || j.anoLectivo === anoActivo) &&
+    j.estado !== 'Encerrada' &&
     (j.membros?.some(m => m.usuarioId === currentUser?.id) || j.presidenteId === currentUser?.id || j.secretarioId === currentUser?.id)
   );
 
@@ -1821,18 +1926,18 @@ export default function App() {
     turmas.some(
       t =>
         (!escola?.id || escola.id === 'todas' || t.escolaId === escola.id) &&
-        (!escola?.anoLectivoActivo || t.anoLectivo === escola.anoLectivoActivo) &&
+        (!anoActivo || t.anoLectivo === anoActivo) &&
         t.coordenadorId === effectiveUser.id
     ) ||
     atribuicoes.some(
       a =>
         (!escola?.id || escola.id === 'todas' || a.escolaId === escola.id) &&
-        (!escola?.anoLectivoActivo || a.anoLectivo === escola.anoLectivoActivo) &&
+        (!anoActivo || a.anoLectivo === anoActivo) &&
         a.professorId === effectiveUser.id &&
         Boolean(a.ehCoordenadorTurma)
     );
   const ehCoordenadorEscolarAtivo = dbService
-    .getCoordenacoes(escola?.id, escola?.anoLectivoActivo)
+    .getCoordenacoes(escola?.id, anoActivo)
     .some(c => (c.funcionarioId === effectiveUser.id || c.professorId === effectiveUser.id) && c.ativo !== false);
   const podeAcederDelegacoesDirecao =
     ['DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'ChefeSecretaria', 'Secretaria', 'Secretario', 'SecretarioEscolar', 'AdminGeral'].includes(effectiveUser.role) ||
@@ -1855,7 +1960,7 @@ export default function App() {
           : (temSessaoApoioAdminGeral // Admin Geral em apoio técnico tem acesso aos outros módulos
             || (activeTabEfetiva === 'direcao' && podeAcederDelegacoesDirecao)
             || (activeTabEfetiva === 'plano_atividades' && podeAcederPlanoAtividades)
-            || (activeTabEfetiva === 'pagamentos' && temDelegacaoCobranca) // Acesso por delegação financeira do Diretor
+            || ((activeTabEfetiva === 'pagamentos' || activeTabEfetiva === 'cobranca_rapida') && temDelegacaoCobranca) // Acesso por delegação financeira do Diretor
             || (activeTabEfetiva === 'alunos' && temDelegacaoMatriculas) // Acesso por delegação de matrículas do Diretor
             || (activeTabEfetiva === 'comissao_juri' && isMembroJuriAtivo)
             || activeTabEfetiva === 'minhas_financas'
@@ -1878,10 +1983,6 @@ export default function App() {
         : isAbaPermitidaBase;
 
   // Isolamento Rigoroso de Dados por Escola e Ano Letivo Ativo
-  const escolaIdAtiva = escola?.id || '';
-  const isGlobalNetworkScope = escolaIdAtiva === 'todas';
-  const anoActivo = escola?.anoLectivoActivo || '';
-
   // 1. Alunos estritamente da escola atual
   const alunosDaEscola = useMemo(() => {
     if (!isAuthenticated || !escolaIdAtiva) return [];
@@ -1889,16 +1990,10 @@ export default function App() {
     return alunos.filter(a => a.escolaId === escolaIdAtiva);
   }, [isAuthenticated, alunos, escolaIdAtiva, isGlobalNetworkScope]);
 
-  // 1.1 Alunos confirmados/matriculados no ano letivo ativo
+  // 1.1 Alunos confirmados/matriculados estritamente no ano letivo ativo
   const alunosDoAnoActivo = useMemo(() => {
-    if (!isAuthenticated) return [];
-    if (!anoActivo) {
-      return alunosDaEscola.filter(a => !(a.anoLectivo || a.anoMatricula));
-    }
-    return alunosDaEscola.filter(a => {
-      const ano = a.anoLectivo || a.anoMatricula;
-      return !ano || ano === anoActivo;
-    });
+    if (!isAuthenticated || !anoActivo) return [];
+    return alunosDaEscola.filter(a => (a.anoLectivo || a.anoMatricula) === anoActivo);
   }, [isAuthenticated, alunosDaEscola, anoActivo]);
 
   // 2. Turmas estritamente da escola atual
@@ -1935,9 +2030,8 @@ export default function App() {
   }, [isAuthenticated, disciplinas, escolaIdAtiva, isGlobalNetworkScope]);
 
   const disciplinasDoAnoActivo = useMemo(() => {
-    if (!isAuthenticated) return [];
-    if (!anoActivo) return disciplinasDaEscola.filter(d => !d.anoLectivo);
-    return disciplinasDaEscola.filter(d => !d.anoLectivo || d.anoLectivo === anoActivo);
+    if (!isAuthenticated || !anoActivo) return [];
+    return disciplinasDaEscola.filter(d => d.anoLectivo === anoActivo);
   }, [isAuthenticated, disciplinasDaEscola, anoActivo]);
 
   // 5. Funcionários estritamente da escola atual (excluindo AdminGeral)
@@ -1947,7 +2041,7 @@ export default function App() {
     return funcionarios.filter(f => f.escolaId === escolaIdAtiva && f.role !== 'AdminGeral');
   }, [isAuthenticated, funcionarios, escolaIdAtiva, isGlobalNetworkScope]);
 
-  // 6. Avaliações, Júris, Mensagens, Biblioteca, Assiduidade e Solicitações estritamente da escola atual
+  // 6. Avaliações, Júris, Mensagens, Biblioteca, Assiduidade e Solicitações estritamente da escola atual e ano ativo
   const avaliacoesDaEscola = useMemo(() => {
     if (!isAuthenticated || !escolaIdAtiva) return [];
     if (isGlobalNetworkScope) return avaliacoes;
@@ -1956,7 +2050,7 @@ export default function App() {
 
   const avaliacoesDoAnoActivo = useMemo(() => {
     if (!isAuthenticated || !anoActivo) return [];
-    return avaliacoesDaEscola.filter(av => !av.anoLectivo || av.anoLectivo === anoActivo);
+    return avaliacoesDaEscola.filter(av => av.anoLectivo === anoActivo);
   }, [isAuthenticated, avaliacoesDaEscola, anoActivo]);
 
   const jurisDaEscola = useMemo(() => {
@@ -1967,7 +2061,7 @@ export default function App() {
 
   const jurisDoAnoActivo = useMemo(() => {
     if (!isAuthenticated || !anoActivo) return [];
-    return jurisDaEscola.filter(j => !j.anoLectivo || j.anoLectivo === anoActivo);
+    return jurisDaEscola.filter(j => j.anoLectivo === anoActivo);
   }, [isAuthenticated, jurisDaEscola, anoActivo]);
 
   const mensagensDaEscola = useMemo(() => {
@@ -1975,6 +2069,12 @@ export default function App() {
     if (isGlobalNetworkScope) return mensagens;
     return mensagens.filter(m => m.escolaId === escolaIdAtiva);
   }, [isAuthenticated, mensagens, escolaIdAtiva, isGlobalNetworkScope]);
+
+  const mensagensDoAnoActivo = useMemo(() => {
+    if (!isAuthenticated) return [];
+    if (!anoActivo) return mensagensDaEscola.filter(m => !m.anoLectivo);
+    return mensagensDaEscola.filter(m => m.anoLectivo === anoActivo);
+  }, [isAuthenticated, mensagensDaEscola, anoActivo]);
 
   const livrosDaEscola = useMemo(() => {
     if (!isAuthenticated || !escolaIdAtiva) return [];
@@ -1990,9 +2090,8 @@ export default function App() {
   }, [isAuthenticated, assiduidade, escolaIdAtiva, isGlobalNetworkScope, funcionariosDaEscola]);
 
   const assiduidadeDoAnoActivo = useMemo(() => {
-    if (!isAuthenticated) return [];
-    if (!anoActivo) return assiduidadeDaEscola;
-    return assiduidadeDaEscola.filter(a => !a.anoLectivo || a.anoLectivo === anoActivo);
+    if (!isAuthenticated || !anoActivo) return [];
+    return assiduidadeDaEscola.filter(a => a.anoLectivo === anoActivo);
   }, [isAuthenticated, assiduidadeDaEscola, anoActivo]);
 
   const solicitacoesDaEscola = useMemo(() => {
@@ -2002,12 +2101,11 @@ export default function App() {
   }, [isAuthenticated, solicitacoes, escolaIdAtiva, isGlobalNetworkScope]);
 
   const solicitacoesDoAnoActivo = useMemo(() => {
-    if (!isAuthenticated) return [];
-    if (!anoActivo) return solicitacoesDaEscola;
-    return solicitacoesDaEscola.filter(s => !s.anoLectivo || s.anoLectivo === anoActivo);
+    if (!isAuthenticated || !anoActivo) return [];
+    return solicitacoesDaEscola.filter(s => s.anoLectivo === anoActivo);
   }, [isAuthenticated, solicitacoesDaEscola, anoActivo]);
 
-  // 7. Notas consolidadas de todos os anos da escola (para certificados multi-ano, declarações e documentos) e do ano ativo
+  // 7. Notas consolidadas de todos os anos da escola (exclusivamente para certificados multi-ano e histórico) e do ano ativo
   const notasConsolidadasDaEscola = useMemo(() => {
     if (!isAuthenticated || !escolaIdAtiva) return [];
     if (isGlobalNetworkScope) return notasConsolidadas;
@@ -2018,7 +2116,7 @@ export default function App() {
 
   const notasConsolidadasDoAnoActivo = useMemo(() => {
     if (!isAuthenticated || !escolaIdAtiva || !anoActivo) return [];
-    return notasConsolidadasDaEscola.filter(n => !n.anoLectivo || n.anoLectivo === anoActivo);
+    return notasConsolidadasDaEscola.filter(n => n.anoLectivo === anoActivo);
   }, [isAuthenticated, notasConsolidadasDaEscola, escolaIdAtiva, anoActivo]);
 
   const notasAvaliacoesDaEscola = useMemo(() => {
@@ -2032,7 +2130,7 @@ export default function App() {
   const notasAvaliacoesDoAnoActivo = useMemo(() => {
     if (!isAuthenticated || !anoActivo) return [];
     const avIds = new Set(avaliacoesDoAnoActivo.map(av => av.id));
-    return notasAvaliacoesDaEscola.filter(n => (!n.anoLectivo || n.anoLectivo === anoActivo) && (avIds.size === 0 || avIds.has(n.avaliacaoId) || !n.avaliacaoId));
+    return notasAvaliacoesDaEscola.filter(n => n.anoLectivo === anoActivo && (avIds.size === 0 || avIds.has(n.avaliacaoId) || !n.avaliacaoId));
   }, [isAuthenticated, notasAvaliacoesDaEscola, avaliacoesDoAnoActivo, anoActivo]);
 
   // Ecrã de Verificação Soberana Inicial contra o Firebase (Apenas se utilizador NÃO estiver autenticado)
@@ -2133,7 +2231,9 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen w-full overflow-x-clip bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans selection:bg-blue-100 dark:selection:bg-blue-900/60 selection:text-blue-900 dark:selection:text-blue-100 transition-colors duration-200">
+    <div className={`min-h-screen w-full overflow-x-clip text-slate-900 dark:text-slate-100 flex flex-col font-sans selection:bg-blue-100 dark:selection:bg-blue-900/60 selection:text-blue-900 dark:selection:text-blue-100 transition-colors duration-200 ${
+      uiDesignMode === 'moderno_hub' ? 'bg-[#f3f6fb] dark:bg-slate-950' : 'bg-slate-50 dark:bg-slate-950'
+    }`}>
       {/* Banner persistente de verificação e atualização obrigatória de versão (version.json vs __SGE_APP_VERSION__) */}
       <OptionalWidgetBoundary>
         <VersionUpdateBanner />
@@ -2433,8 +2533,8 @@ export default function App() {
                 />
               )}
 
-              {/* 3. GESTÃO: Alunos & Histórico Escolar */}
-              {(activeTab === 'alunos' || activeTab === 'estudantes' || activeTab === 'historico_escolar') && (
+              {/* 3. GESTÃO: Alunos, Ficha 360°, Consultas de Admissão, Arquivo de Finalistas & Histórico Escolar */}
+              {(activeTab === 'alunos' || activeTab === 'estudantes' || activeTab === 'historico_escolar' || activeTab === 'consultas_admissao' || activeTab === 'arquivo_finalistas') && (
                 <Profiler id="StudentsView" onRender={onModuleProfilerRender}>
                   <StudentsView
                     escola={escola}
@@ -2442,9 +2542,16 @@ export default function App() {
                     atribuicoes={atribuicoesDoAnoActivo}
                     alunos={alunosDoAnoActivo}
                     turmas={turmasDoAnoActivo}
-                    initialSubTab={activeTab === 'historico_escolar' ? 'historico' : undefined}
+                    initialSubTab={
+                      activeTab === 'historico_escolar' ? 'historico' :
+                      activeTab === 'consultas_admissao' ? 'consultas' :
+                      activeTab === 'arquivo_finalistas' ? 'arquivo' : undefined
+                    }
                     onSalvarAluno={handleSalvarAluno}
                     onExcluirAluno={handleExcluirAluno}
+                    onIrParaFinanceiro={(subTab) => setActiveTab(subTab === 'cobranca_rapida' ? 'cobranca_rapida' : 'pagamentos')}
+                    onIrParaNotas={() => setActiveTab('avaliacoes')}
+                    onIrParaDocumentos={(docTab) => setActiveTab(docTab)}
                   />
                 </Profiler>
               )}
@@ -2532,13 +2639,17 @@ export default function App() {
                   <PrintingDocumentsView
                     escola={escola}
                     currentUser={effectiveUser}
-                    atribuicoes={atribuicoesDaEscola}
-                    alunos={alunosDaEscola}
-                    turmas={turmasDaEscola}
-                    disciplinas={disciplinasDaEscola}
-                    notasConsolidadas={notasConsolidadasDaEscola}
-                    notasAvaliacoes={notasAvaliacoesDaEscola}
-                    avaliacoes={avaliacoesDaEscola}
+                    atribuicoes={atribuicoesDoAnoActivo}
+                    alunos={alunosDoAnoActivo}
+                    turmas={turmasDoAnoActivo}
+                    disciplinas={disciplinasDoAnoActivo}
+                    notasConsolidadas={notasConsolidadasDoAnoActivo}
+                    notasAvaliacoes={notasAvaliacoesDoAnoActivo}
+                    avaliacoes={avaliacoesDoAnoActivo}
+                    alunosHistoricoEscola={alunosDaEscola}
+                    turmasHistoricoEscola={turmasDaEscola}
+                    disciplinasHistoricoEscola={disciplinasDaEscola}
+                    notasConsolidadasHistoricoEscola={notasConsolidadasDaEscola}
                     initialDocType={
                       activeTab === 'pautas' ? 'pautas' :
                       activeTab === 'certificados' ? 'certificado_ciclo' :
@@ -2586,8 +2697,8 @@ export default function App() {
                 </Profiler>
               )}
 
-              {/* 5. FINANCEIRO: Pagamentos e Relatórios Financeiros */}
-              {(activeTab === 'pagamentos' || activeTab === 'relatorios_financeiros' || activeTab === 'financeiro') && (
+              {/* 5. FINANCEIRO: Pagamentos, Cobrança Rápida, WhatsApp, Anulações, Receitas vs Despesas e Relatórios */}
+              {(activeTab === 'pagamentos' || activeTab === 'relatorios_financeiros' || activeTab === 'financeiro' || activeTab === 'cobranca_rapida' || activeTab === 'lembrete_whatsapp' || activeTab === 'registo_anulacoes' || activeTab === 'receitas_despesas') && (
                 <Profiler id="AdministrativeFinanceView" onRender={onModuleProfilerRender}>
                   <AdministrativeFinanceView
                     escola={escola}
@@ -2597,10 +2708,24 @@ export default function App() {
                     onSalvarAluno={handleSalvarAluno}
                     initialSubTab={
                       activeTab === 'pagamentos' ? 'pagamentos' :
+                      activeTab === 'cobranca_rapida' ? 'cobranca_rapida' :
+                      activeTab === 'lembrete_whatsapp' ? 'lembrete_whatsapp' :
+                      activeTab === 'registo_anulacoes' ? 'registo_anulacoes' :
+                      activeTab === 'receitas_despesas' ? 'receitas_despesas' :
                       activeTab === 'relatorios_financeiros' ? 'relatorios' : 'visao_geral'
                     }
                   />
                 </Profiler>
+              )}
+
+              {/* 5.0.1 GESTÃO DE SALÁRIOS E FOLHA SALARIAL */}
+              {(activeTab === 'salarios' || activeTab === 'relatorio_salarial') && (
+                <SalaryPayrollView
+                  escola={escola}
+                  currentUser={effectiveUser}
+                  funcionarios={funcionariosDaEscola}
+                  initialTab={activeTab === 'relatorio_salarial' ? 'relatorio' : 'gestao'}
+                />
               )}
 
               {/* 5.1 FINANÇAS PESSOAIS DO UTILIZADOR (PRIVADO E ISOLADO POR UTILIZADOR) */}
@@ -2617,9 +2742,9 @@ export default function App() {
                   escola={escola}
                   currentUser={effectiveUser}
                   funcionarios={funcionariosDaEscola}
-                  alunos={alunosDaEscola}
-                  turmas={turmasDaEscola}
-                  mensagens={mensagensDaEscola}
+                  alunos={alunosDoAnoActivo}
+                  turmas={turmasDoAnoActivo}
+                  mensagens={mensagensDoAnoActivo}
                   livros={livrosDaEscola}
                   initialSubTab={activeTab === 'biblioteca' ? 'biblioteca' : 'comunicados'}
                   onEnviarMensagem={handleEnviarMensagem}
@@ -2737,6 +2862,35 @@ export default function App() {
           )}
         </main>
       </div>
+
+      {/* Barra de Contacto Institucional no Design 2 (apenas dados reais da escola) */}
+      {uiDesignMode === 'moderno_hub' && !isEncarregadoPortal && (escola?.telefone || escola?.email || escola?.municipio || escola?.provincia) && (
+        <div className="bg-[#0b1635] text-slate-300 border-t border-white/10 px-4 py-2 text-[11px] no-print">
+          <div className="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-3">
+            <span className="font-bold text-white truncate">{escola.nomeOficial}</span>
+            <div className="flex flex-wrap items-center gap-4">
+              {escola.telefone && (
+                <span className="inline-flex items-center gap-1.5">
+                  <Phone className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>{escola.telefone}</span>
+                </span>
+              )}
+              {escola.email && (
+                <span className="inline-flex items-center gap-1.5">
+                  <Mail className="w-3.5 h-3.5 text-blue-400" />
+                  <span>{escola.email}</span>
+                </span>
+              )}
+              {(escola.municipio || escola.provincia) && (
+                <span className="inline-flex items-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5 text-amber-400" />
+                  <span>{[escola.municipio, escola.provincia].filter(Boolean).join(' · ')}</span>
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Rodapé Oficial da Aplicação com Copyright, Ano Atual e Desenvolvedor Dite Zola NG */}
       <Footer variant={isDark ? 'dark' : 'light'} />

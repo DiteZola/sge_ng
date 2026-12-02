@@ -31,6 +31,7 @@ class AppUpdateService {
   private swRegistration: ServiceWorkerRegistration | null = null;
   private updateSWFn: ((reloadPage?: boolean) => Promise<void>) | null = null;
   private broadcastChannel: BroadcastChannel | null = null;
+  private checkInFlightPromise: Promise<{ hasUpdate: boolean; state: AppUpdateState }> | null = null;
   private listeners = new Set<(state: AppUpdateState) => void>();
   private state: AppUpdateState = {
     currentVersion: getCurrentBuildVersion(),
@@ -276,6 +277,16 @@ class AppUpdateService {
   }
 
   public async verificarAtualizacaoAgora(): Promise<{ hasUpdate: boolean; state: AppUpdateState }> {
+    if (this.checkInFlightPromise) {
+      return this.checkInFlightPromise;
+    }
+    this.checkInFlightPromise = this.executarVerificacaoAtualizacao().finally(() => {
+      this.checkInFlightPromise = null;
+    });
+    return this.checkInFlightPromise;
+  }
+
+  private async executarVerificacaoAtualizacao(): Promise<{ hasUpdate: boolean; state: AppUpdateState }> {
     const nowIso = new Date().toISOString();
     let hasUpdate = false;
 

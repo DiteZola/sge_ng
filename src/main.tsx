@@ -131,7 +131,12 @@ if (rootEl) {
 // Inicializar hidratação de texto IDB após a primeira pintura; registar SW e atualizações sem competir com o carregamento inicial
 if (typeof window !== 'undefined') {
   const startHydration = () => {
-    import('./services/offlineStorage').then((m) => m.offlineStorage.hidratarArmazenamentoDoIndexedDB()).catch(() => {});
+    import('./services/offlineStorage')
+      .then((m) => m.offlineStorage.hidratarArmazenamentoDoIndexedDB())
+      .then(() => {
+        window.dispatchEvent(new CustomEvent('sge_idb_hydrated'));
+      })
+      .catch(() => {});
   };
   const startWorkersAndUpdates = () => {
     import('./services/appUpdateService').then((m) => m.appUpdateService.inicializar()).catch(() => {});

@@ -382,6 +382,43 @@
         "responsavelId": { "type": "string", "maxLength": 128 }
       },
       "required": ["id", "escolaId", "materialId", "tipo", "quantidade", "data"]
+    },
+    "ConsultaAdmissao": {
+      "title": "ConsultaAdmissao",
+      "description": "Pré-inscrições e consultas de admissão de novos candidatos por escola e ano letivo",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "escolaId": { "type": "string", "maxLength": 128 },
+        "anoLectivo": { "type": "string", "maxLength": 32 },
+        "nomeCandidato": { "type": "string", "maxLength": 200 },
+        "classePretendida": { "type": "string", "maxLength": 40 },
+        "nomeEncarregado": { "type": "string", "maxLength": 200 },
+        "telefone": { "type": "string", "maxLength": 50 },
+        "estado": { "type": "string", "enum": ["Nova", "Em_Analise", "Agendada", "Convertida", "Desistiu"] },
+        "dataConsulta": { "type": "string", "maxLength": 32 }
+      },
+      "required": ["id", "escolaId", "anoLectivo", "nomeCandidato", "classePretendida", "estado", "dataConsulta"]
+    },
+    "RegistoSalario": {
+      "title": "RegistoSalario",
+      "description": "Folha de pagamentos de salários e recibos mensais dos funcionários",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "escolaId": { "type": "string", "maxLength": 128 },
+        "anoLectivo": { "type": "string", "maxLength": 32 },
+        "mesReferencia": { "type": "string", "maxLength": 32 },
+        "funcionarioId": { "type": "string", "maxLength": 128 },
+        "funcionarioNome": { "type": "string", "maxLength": 200 },
+        "cargo": { "type": "string", "maxLength": 120 },
+        "salarioBaseKz": { "type": "number" },
+        "subsidiosKz": { "type": "number" },
+        "descontosKz": { "type": "number" },
+        "liquidoKz": { "type": "number" },
+        "statusPagamento": { "type": "string", "enum": ["Pendente", "Pago"] }
+      },
+      "required": ["id", "escolaId", "anoLectivo", "mesReferencia", "funcionarioId", "funcionarioNome", "liquidoKz", "statusPagamento"]
     }
   },
   "firestore": {
@@ -480,6 +517,14 @@
     "/movimentos_estoque_limpeza/{movimentoId}": {
       "schema": "CleaningStockMovement",
       "description": "Histórico de entradas, saídas e ajustes de materiais de limpeza"
+    },
+    "/consultas_admissao/{consultaId}": {
+      "schema": "ConsultaAdmissao",
+      "description": "Consultas de admissão e pré-inscrições de novos alunos"
+    },
+    "/registo_salarios/{salarioId}": {
+      "schema": "RegistoSalario",
+      "description": "Folha salarial mensal, pagamentos e recibos de salários dos colaboradores"
     }
   }
 }

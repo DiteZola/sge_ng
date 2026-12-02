@@ -33,7 +33,12 @@ export type QrDocumentType =
   | 'MAPA_ESTATISTICO'
   | 'LISTA_NOMINAL'
   | 'COMPROVATIVO_MATRICULA'
-  | 'COMPROVATIVO_CONFIRMACAO';
+  | 'COMPROVATIVO_CONFIRMACAO'
+  | 'RECIBO_SALARIO'
+  | 'CARTAO_PROVA'
+  | 'CERT_COMPORTAMENTO'
+  | 'GUIA_TRANSFERENCIA'
+  | 'EXTRATO_FINANCEIRO';
 
 export interface ParsedQrResult {
   validFormat: boolean;

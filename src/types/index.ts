@@ -302,6 +302,9 @@ export interface Aluno {
   turno?: string;
   sala?: string;
   faltas?: number;
+  taxaTransporteKz?: number;
+  estadoArquivo?: 'Ativo' | 'Finalista' | 'Transferido' | 'Arquivado';
+  dataConclusaoOuSaida?: string;
   ocorrencias?: OcorrenciaHistoricoAluno[];
   atualizadoEm?: string;
 }
@@ -707,13 +710,26 @@ export interface CondicaoCriterio {
   operadorLogico?: 'E' | 'OU' | 'NAO';
 }
 
+export interface AcaoNotaCriterioJuri {
+  tipo: 'ARREDONDAR_PARA_MINIMA' | 'SOMAR_PONTOS' | 'DEFINIR_MINIMA_CONDICIONAL';
+  notaMinimaAlvo: number;
+  toleranciaAbaixo: number;
+  incrementoPontos?: number;
+  maxDisciplinasBeneficiadas?: number;
+  exigirFrequenciaMinima?: number;
+  aplicarEm?: 'TODAS_NEGATIVAS' | 'NOTAS_BAIXAS_POSITIVAS' | 'AMBAS';
+}
+
 export interface CriterioJuri {
   id: string;
   codigo: string; // Ex: "Critério 01"
   nome: string;
   descricao?: string;
   finalidade: FinalidadeCriterio;
+  nivelEscopo?: 'Todos' | 'Primario' | 'ICiclo' | 'IICiclo';
+  regimeClasseEscopo?: 'Todas' | 'Final' | 'NaoFinal';
   condicoes: CondicaoCriterio[];
+  acaoNota?: AcaoNotaCriterioJuri;
   ativo: boolean;
 }
 
@@ -902,6 +918,7 @@ export interface MensagemInterna {
   prioridade?: 'Normal' | 'Urgente' | 'Critica';
   urgente?: boolean;
   origemModulo?: 'Comunicacao' | 'Biblioteca' | 'Direcao' | 'Sistema';
+  anoLectivo?: string;
   dataHora: string;
   criadaEm?: string;
   lida?: boolean;
@@ -1072,6 +1089,9 @@ export interface TransacaoFinanceira {
   observacao?: string;
   observacoes?: string;
   status: 'Confirmado' | 'Pendente' | 'Anulado';
+  anuladoPorNome?: string;
+  anuladoEm?: string;
+  motivoAnulacao?: string;
   atualizadoEm?: string;
 }
 
@@ -1296,6 +1316,8 @@ export interface ConfiguracaoSistema {
   politicaVersao?: string;
   idiomaSistema?: string;
   fusoHorario?: string;
+  uiDesignMode?: 'classico' | 'moderno_hub';
+  hubCorDestaque?: string;
 }
 
 // ==========================================
@@ -2376,6 +2398,52 @@ export interface MovimentoEstoqueLimpeza {
   criadoEm: string;
   atualizadoEm?: string;
 }
+
+export interface ConsultaAdmissao {
+  id: string;
+  escolaId: string;
+  anoLectivo: string;
+  nomeCandidato: string;
+  genero: Genero;
+  dataNascimento?: string;
+  classePretendida: string;
+  cursoPretendido?: string;
+  turnoPreferido?: string;
+  nomeEncarregado: string;
+  telefone: string;
+  email?: string;
+  origemContato?: 'Presencial' | 'Telefone' | 'WhatsApp' | 'Indicação' | 'Online';
+  estado: 'Nova' | 'Em_Analise' | 'Agendada' | 'Convertida' | 'Desistiu';
+  observacoes?: string;
+  dataConsulta: string;
+  convertidoAlunoId?: string;
+  registadoPorNome?: string;
+  atualizadoEm?: string;
+}
+
+export interface RegistoSalario {
+  id: string;
+  escolaId: string;
+  anoLectivo: string;
+  mesReferencia: string; // Ex: "2026-03" ou "Março 2026"
+  funcionarioId: string;
+  funcionarioNome: string;
+  cargo: string;
+  role?: UserRole | string;
+  salarioBaseKz: number;
+  subsidiosKz: number;
+  descontosKz: number;
+  liquidoKz: number;
+  statusPagamento: 'Pendente' | 'Pago';
+  metodoPagamento?: MetodoPagamentoEscolar;
+  dataPagamento?: string;
+  numeroRecibo?: string;
+  observacoes?: string;
+  registadoPorNome?: string;
+  criadoEm: string;
+  atualizadoEm?: string;
+}
+
 
 
 

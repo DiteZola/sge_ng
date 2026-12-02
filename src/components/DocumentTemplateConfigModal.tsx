@@ -112,9 +112,9 @@ export const DocumentTemplateConfigModal: React.FC<DocumentTemplateConfigModalPr
     camposDados: camposDoc
   };
 
-  // Carregar amostra real de dados da escola para pré-visualização fidedigna
-  const alunosEscola = dbService.getAlunos(escola.id);
-  const turmasEscola = dbService.getTurmas().filter(t => t.escolaId === escola.id);
+  // Carregar amostra real de dados da escola para pré-visualização fidedigna no ano ativo
+  const alunosEscola = dbService.getAlunos(escola.id, escola.anoLectivoActivo);
+  const turmasEscola = dbService.getTurmas(escola.id, escola.anoLectivoActivo);
   const funcsEscola = dbService.getFuncionarios(escola.id);
   const alunoAmostra = alunosEscola[0] || null;
   const turmaAmostra = (alunoAmostra ? turmasEscola.find(t => t.id === alunoAmostra.turmaId) : turmasEscola[0]) || null;
@@ -988,7 +988,7 @@ export const DocumentTemplateConfigModal: React.FC<DocumentTemplateConfigModalPr
                   )}
 
                   {camposDoc.mostrarDataLocalExtenso && (
-                    <div className="text-center text-[9.5px] text-gray-800 mt-3 font-medium">
+                    <div className="text-center text-[9.5px] text-gray-900 mt-3 font-bold">
                       {escola.municipio || escola.provincia || 'Angola'}, aos {formatarDataAngolana(new Date(), 'extenso')}.
                     </div>
                   )}

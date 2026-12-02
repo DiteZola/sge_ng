@@ -169,8 +169,8 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
 
   // Atribuições docentes oficiais da escola
   const atribuicoesTodas = useMemo(() => {
-    return atribuicoes || (dbService.getAtribuicoes ? dbService.getAtribuicoes() : []);
-  }, [atribuicoes]);
+    return atribuicoes || (dbService.getAtribuicoes ? dbService.getAtribuicoes(escola.id, escola.anoLectivoActivo) : []);
+  }, [atribuicoes, escola.id, escola.anoLectivoActivo]);
 
   // Se for Professor, isola estritamente turmas que lhe foram atribuídas
   const atribuicoesDoProfessor = useMemo(() => {
@@ -281,8 +281,20 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
   useEffect(() => {
     if (turmasDaClasse.length > 0 && !turmasDaClasse.some(t => t.id === selectedTurmaId)) {
       setSelectedTurmaId(turmasDaClasse[0].id);
+    } else if (turmasDaClasse.length === 0 && selectedTurmaId) {
+      setSelectedTurmaId('');
     }
   }, [selectedClasse, turmasDaClasse, selectedTurmaId]);
+
+  // Limpar buffers de edição e seleções obsoletas ao mudar de escola ou ano letivo
+  useEffect(() => {
+    setValoresDigitados({});
+    setNppDigitadas({});
+    setPtDigitadas({});
+    setExameDigitados({});
+    setNotasInvalidas({});
+    setBuscaAlunoTabela('');
+  }, [escola.id, escola.anoLectivoActivo]);
 
   // Modal de Criação de Avaliação (Autonomia do Professor)
   const [showNovaAvaliacaoModal, setShowNovaAvaliacaoModal] = useState(false);
@@ -688,7 +700,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
   const isMembroJuriOuDirecao = useMemo(() => {
     if (isDirecao) return true;
     try {
-      const juris = dbService.getJuris ? dbService.getJuris() : [];
+      const juris = dbService.getJuris ? dbService.getJuris(escola.id, escola.anoLectivoActivo) : [];
       return juris.some(j => {
         const ehTurma = j.turmaId === selectedTurmaId || (j.turmasIds && j.turmasIds.includes(selectedTurmaId)) || j.classe === selectedClasse;
         if (!ehTurma) return false;
@@ -701,7 +713,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
     } catch {
       return false;
     }
-  }, [isDirecao, currentUser.id, selectedTurmaId, selectedClasse]);
+  }, [isDirecao, currentUser.id, selectedTurmaId, selectedClasse, escola.id, escola.anoLectivoActivo]);
 
   // Cascata de filtros independente dentro do Modal de Atribuição de Notas Administrativas
   const admClassesDisponiveis = useMemo(() => {
@@ -1011,7 +1023,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
   const juriTurmaAtiva = useMemo(() => {
     if (!turmaAtiva) return null;
     try {
-      const juris = dbService.getJuris ? dbService.getJuris() : [];
+      const juris = dbService.getJuris ? dbService.getJuris(escola.id, escola.anoLectivoActivo) : [];
       return juris.find(j => 
         (j.escolaId === escola.id || escola.id === 'todas') &&
         (j.turmaId === turmaAtiva.id || (j.turmasIds && j.turmasIds.includes(turmaAtiva.id)) || j.classe === turmaAtiva.classe)
@@ -1019,7 +1031,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
     } catch {
       return null;
     }
-  }, [turmaAtiva, escola.id]);
+  }, [turmaAtiva, escola.id, escola.anoLectivoActivo]);
 
   const funcionariosEscola = useMemo(() => {
     return dbService.getFuncionarios(escola.id);
@@ -1244,7 +1256,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
     const notaFinalValida = Math.round(Math.min(escalaMaxima, Math.max(0, retificacaoNovaNota)) * 10) / 10;
 
     // 1. Atualizar ou criar nota consolidada
-    const notasConsolid = dbService.getNotasConsolidadas();
+    const notasConsolid = dbService.getNotasConsolidadas(escola.id, escola.anoLectivoActivo);
     const idx = notasConsolid.findIndex((c: any) => 
       c.alunoId === retificacaoAluno.id && 
       correspondeDiscEval(c) && 
@@ -2191,9 +2203,25 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                       const n1Al = notasConsolidadas.find(c => c.alunoId === aluno.id && correspondeDiscEval(c) && normTriEval(c.trimestre) === '1');
                       const n2Al = notasConsolidadas.find(c => c.alunoId === aluno.id && correspondeDiscEval(c) && normTriEval(c.trimestre) === '2');
                       const n3Al = notasConsolidadas.find(c => c.alunoId === aluno.id && correspondeDiscEval(c) && normTriEval(c.trimestre) === '3');
-                      const mt1Real = Number(selectedTrimestre) === 1 ? mediaTrimestralCalculada : n1Al?.mediaTrimestral;
-                      const mt2Real = Number(selectedTrimestre) === 2 ? mediaTrimestralCalculada : n2Al?.mediaTrimestral;
-                      const mt3Real = Number(selectedTrimestre) === 3 ? mediaTrimestralCalculada : n3Al?.mediaTrimestral;
+                      const calcMtOutroTrim = (nAl: typeof n1Al, triNum: number) => {
+                        if (!nAl) return undefined;
+                        const ptAl = extrairNptConsolidada(nAl);
+                        if (typeof nAl.mac === 'number' || typeof ptAl === 'number' || (provaProfessorAtiva && typeof nAl.npp === 'number')) {
+                          return calcularNotaTrimestralDinamica(
+                            typeof nAl.mac === 'number' ? nAl.mac : 0,
+                            provaProfessorAtiva ? nAl.npp : undefined,
+                            ptAl,
+                            regraVigente,
+                            triNum,
+                            turmaAtiva.classe,
+                            provaProfessorAtiva
+                          ).mediaTrimestral;
+                        }
+                        return nAl.mediaTrimestral;
+                      };
+                      const mt1Real = Number(selectedTrimestre) === 1 ? mediaTrimestralCalculada : calcMtOutroTrim(n1Al, 1);
+                      const mt2Real = Number(selectedTrimestre) === 2 ? mediaTrimestralCalculada : calcMtOutroTrim(n2Al, 2);
+                      const mt3Real = Number(selectedTrimestre) === 3 ? mediaTrimestralCalculada : calcMtOutroTrim(n3Al, 3);
 
                       const triEsperadosLinha: Array<1 | 2 | 3> =
                         Number(selectedTrimestre) === 3 ? [1, 2, 3] :
@@ -3438,9 +3466,25 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                       const mediaTrim = temInputsLive ? calcTrim.mediaTrimestral : (notaCons?.mediaTrimestral ?? calcTrim.mediaTrimestral);
 
                       // Média Final usando MT1, MT2, MT3 reais da disciplina (períodos/exame ausentes = 0)
-                      const mt1Real = triAtivoStr === '1' ? mediaTrim : n1Cons?.mediaTrimestral;
-                      const mt2Real = triAtivoStr === '2' ? mediaTrim : n2Cons?.mediaTrimestral;
-                      const mt3Real = triAtivoStr === '3' ? mediaTrim : n3Cons?.mediaTrimestral;
+                      const calcMtPauta = (nAl: typeof n1Cons, triNum: number) => {
+                        if (!nAl) return undefined;
+                        const ptAl = extrairNptConsolidada(nAl);
+                        if (typeof nAl.mac === 'number' || typeof ptAl === 'number' || (provaProfessorAtiva && typeof nAl.npp === 'number')) {
+                          return calcularNotaTrimestralDinamica(
+                            typeof nAl.mac === 'number' ? nAl.mac : 0,
+                            provaProfessorAtiva ? nAl.npp : undefined,
+                            ptAl,
+                            regraVigente,
+                            triNum,
+                            turmaAtiva.classe,
+                            provaProfessorAtiva
+                          ).mediaTrimestral;
+                        }
+                        return nAl.mediaTrimestral;
+                      };
+                      const mt1Real = triAtivoStr === '1' ? mediaTrim : calcMtPauta(n1Cons, 1);
+                      const mt2Real = triAtivoStr === '2' ? mediaTrim : calcMtPauta(n2Cons, 2);
+                      const mt3Real = triAtivoStr === '3' ? mediaTrim : calcMtPauta(n3Cons, 3);
                       const triEsperadosPauta: Array<1 | 2 | 3> =
                         Number(selectedTrimestre) === 3 ? [1, 2, 3] :
                         Number(selectedTrimestre) === 2 ? [1, 2] : [1];
@@ -3561,10 +3605,26 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                   alunosDaTurma.some(al => al.id === c.alunoId) &&
                   normTriEval(c.trimestre) === triStrR
                 );
+                const calcMtResumo = (nAl: typeof n1, triNum: number) => {
+                  if (!nAl) return undefined;
+                  const ptAl = extrairNptConsolidada(nAl);
+                  if (typeof nAl.mac === 'number' || typeof ptAl === 'number' || (provaProfessorAtiva && typeof nAl.npp === 'number')) {
+                    return calcularNotaTrimestralDinamica(
+                      typeof nAl.mac === 'number' ? nAl.mac : 0,
+                      provaProfessorAtiva ? nAl.npp : undefined,
+                      ptAl,
+                      regraVigente,
+                      triNum,
+                      turmaAtiva.classe,
+                      provaProfessorAtiva
+                    ).mediaTrimestral;
+                  }
+                  return nAl.mediaTrimestral;
+                };
                 const calcMfRes = calcularMediaFinal3Trimestre(
-                  triStrR === '1' ? mTrim : n1?.mediaTrimestral,
-                  triStrR === '2' ? mTrim : n2?.mediaTrimestral,
-                  triStrR === '3' ? mTrim : n3?.mediaTrimestral,
+                  triStrR === '1' ? mTrim : calcMtResumo(n1, 1),
+                  triStrR === '2' ? mTrim : calcMtResumo(n2, 2),
+                  triStrR === '3' ? mTrim : calcMtResumo(n3, 3),
                   ehClasseFinal ? (nAt?.notaExame ?? n3?.notaExame) : undefined,
                   regraVigente,
                   turmaAtiva.classe,
@@ -3608,8 +3668,8 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
             })()}
 
             {/* Data Oficial da Pauta Conforme Normas do Ministério da Educação */}
-            <div className="flex justify-end my-4 pr-3">
-              <p className="text-right text-xs font-serif italic text-gray-800">
+            <div className="flex justify-center my-4">
+              <p className="text-center text-xs font-serif font-bold text-gray-900">
                 {escola.municipio ? `${escola.municipio}` : (escola.provincia || 'Luanda')}, aos {hojeAngolano('extenso')}.
               </p>
             </div>

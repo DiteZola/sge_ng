@@ -55,7 +55,10 @@ export const DelegationsManagementView: React.FC<DelegationsManagementViewProps>
   currentUser,
   funcionarios
 }) => {
-  const turmasEscola = useMemo(() => dbService.getTurmas().filter(t => t.escolaId === escola.id), [escola.id]);
+  const turmasEscola = useMemo(
+    () => dbService.getTurmas(escola.id, escola.anoLectivoActivo),
+    [escola.id, escola.anoLectivoActivo]
+  );
   const ehProfCoordenador = useMemo(
     () => currentUser.role === 'Professor' && turmasEscola.some(t => isProfessorCoordenadorTurma(t, currentUser.id)),
     [currentUser.id, currentUser.role, turmasEscola]

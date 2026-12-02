@@ -168,7 +168,7 @@ export const PeriodNotificationBell: React.FC<PeriodNotificationBellProps> = ({
 
     const verificarAuditoriaDirecaoPendente = () => {
       try {
-        const pendentes = dbService.getRegistosAlteracoesNotas(currentUser.id, escola.id);
+        const pendentes = dbService.getRegistosAlteracoesNotas(currentUser.id, escola.id, escola.anoLectivoActivo);
         pendentes.forEach((reg) => {
           if (reg.professorId === currentUser.id && reg.lidoPeloProfessor !== true) {
             notificationService.processarAlteracaoNotaDirecao(reg, currentUser, true);
@@ -184,6 +184,8 @@ export const PeriodNotificationBell: React.FC<PeriodNotificationBellProps> = ({
     window.addEventListener('sge_local_write', handleScheduleChanged);
     window.addEventListener('sge_dados_atualizados_remoto', sincronizarAgendaSW);
     window.addEventListener('sge_dados_atualizados_remoto', verificarAuditoriaDirecaoPendente);
+    window.addEventListener('sge_ano_lectivo_alterado', sincronizarAgendaSW);
+    window.addEventListener('sge_ano_lectivo_alterado', verificarAuditoriaDirecaoPendente);
     window.addEventListener('sge_alteracao_nota_direcao', handleAlteracaoNotaDirecao);
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
@@ -193,11 +195,13 @@ export const PeriodNotificationBell: React.FC<PeriodNotificationBellProps> = ({
       window.removeEventListener('sge_local_write', handleScheduleChanged);
       window.removeEventListener('sge_dados_atualizados_remoto', sincronizarAgendaSW);
       window.removeEventListener('sge_dados_atualizados_remoto', verificarAuditoriaDirecaoPendente);
+      window.removeEventListener('sge_ano_lectivo_alterado', sincronizarAgendaSW);
+      window.removeEventListener('sge_ano_lectivo_alterado', verificarAuditoriaDirecaoPendente);
       window.removeEventListener('sge_alteracao_nota_direcao', handleAlteracaoNotaDirecao);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
     };
-  }, [escola.id, currentUser, atualizarEstado, sincronizarAgendaSW]);
+  }, [escola.id, escola.anoLectivoActivo, currentUser, atualizarEstado, sincronizarAgendaSW]);
 
   // Monitor contínuo de Mudança de Tempo Letivo e Término de Tempo (Horários + TemposHorarios + Turnos)
   useEffect(() => {
@@ -223,8 +227,8 @@ export const PeriodNotificationBell: React.FC<PeriodNotificationBellProps> = ({
       const dataHoje = getLocalDateIso(agora);
       const iconEscola = escola.logotipoUrl || escola.logotipo || './pwa-192x192.png';
 
-      // 1. Verificar grelha horária detalhada da escola
-      const horarios = dbService.obterHorarios(escola.id);
+      // 1. Verificar grelha horária detalhada da escola no ano letivo ativo
+      const horarios = dbService.obterHorarios(escola.id, escola.anoLectivoActivo);
       const horariosHoje = horarios.filter((h) => {
         if (h.diaSemana !== diaHoje) return false;
         if (currentUser.role === 'Professor') {
@@ -350,7 +354,7 @@ export const PeriodNotificationBell: React.FC<PeriodNotificationBellProps> = ({
           });
         });
       } else {
-        const turnosAtivos = dbService.getTurnosConfigs(escola.id).filter((t) => t.ativo !== false);
+        const turnosAtivos = dbService.getTurnosConfigs(escola.id, escola.anoLectivoActivo).filter((t) => t.ativo !== false);
         turnosAtivos.forEach((turno) => {
           const minIniTurno = parseMinutos(turno.horaInicio);
           const minFimTurno = parseMinutos(turno.horaFim);
@@ -487,7 +491,7 @@ export const PeriodNotificationBell: React.FC<PeriodNotificationBellProps> = ({
     verificarTempos();
 
     return () => clearInterval(interval);
-  }, [escola.id, escola.logotipo, escola.logotipoUrl, escola.nomeOficial, currentUser]);
+  }, [escola.id, escola.anoLectivoActivo, escola.logotipo, escola.logotipoUrl, escola.nomeOficial, currentUser]);
 
   const naoLidasCount = notificacoes.filter((n) => !n.lida).length;
 

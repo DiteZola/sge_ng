@@ -187,30 +187,30 @@ export const AcademicPeriodsManager: React.FC<AcademicPeriodsManagerProps> = ({
 
   // Dados reais do ano selecionado para demonstrar cálculos segmentados imediatos
   const alunosDoAno = useMemo<Aluno[]>(() => {
-    return dbService.getAlunos(escola.id).filter((a) => {
+    return dbService.getAlunos(escola.id, anoSelecionado).filter((a) => {
       const anoAl = (a.anoLectivo || a.anoMatricula || '').trim();
-      return !anoSelecionado || !anoAl || anoAl === anoSelecionado;
+      return !anoSelecionado || anoAl === anoSelecionado;
     });
   }, [escola.id, anoSelecionado, refreshTick]);
 
   const turmasDoAno = useMemo<Turma[]>(() => {
-    return (turmas.length > 0 ? turmas : dbService.getTurmas()).filter((t) => {
+    return (turmas.length > 0 ? turmas : dbService.getTurmas(escola.id, anoSelecionado)).filter((t) => {
       if (t.escolaId && t.escolaId !== escola.id) return false;
       const anoT = (t.anoLectivo || '').trim();
-      return !anoSelecionado || !anoT || anoT === anoSelecionado;
+      return !anoSelecionado || anoT === anoSelecionado;
     });
   }, [turmas, escola.id, anoSelecionado]);
 
   const disciplinasDoAno = useMemo<Disciplina[]>(() => {
     const base = disciplinas.length > 0 ? disciplinas : dbService.getDisciplinas(escola.id, anoSelecionado);
-    return base.filter((d) => (!d.escolaId || d.escolaId === escola.id) && (!d.anoLectivo || !anoSelecionado || d.anoLectivo === anoSelecionado));
+    return base.filter((d) => (!d.escolaId || d.escolaId === escola.id) && (!anoSelecionado || d.anoLectivo === anoSelecionado));
   }, [disciplinas, escola.id, anoSelecionado]);
 
   const notasDoAno = useMemo<NotaTrimestralConsolidada[]>(() => {
     const idsAl = new Set(alunosDoAno.map((a) => a.id));
-    return dbService.getNotasConsolidadas().filter((n) => {
+    return dbService.getNotasConsolidadas(escola.id, anoSelecionado).filter((n) => {
       if (n.escolaId && n.escolaId !== escola.id) return false;
-      if (anoSelecionado && n.anoLectivo && n.anoLectivo !== anoSelecionado) return false;
+      if (anoSelecionado && n.anoLectivo !== anoSelecionado) return false;
       return idsAl.has(n.alunoId) || !n.alunoId;
     });
   }, [escola.id, anoSelecionado, alunosDoAno, refreshTick]);

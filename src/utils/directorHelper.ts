@@ -477,7 +477,8 @@ export const obterNomeCoordenadorDisciplina = (
   disciplinaNome?: string
 ): string => {
   const funcs = funcionariosLista || dbService.getFuncionarios() || [];
-  const atribs = atribuicoes || dbService.getAtribuicoes() || [];
+  const turmaAlvo = !atribuicoes && turmaId ? dbService.getTurmas().find(t => t.id === turmaId) : undefined;
+  const atribs = atribuicoes || dbService.getAtribuicoes(turmaAlvo?.escolaId, turmaAlvo?.anoLectivo) || [];
 
   // 1. Procurar nas atribuições docentes específicas para esta turma e disciplina
   if (disciplinaId && turmaId) {

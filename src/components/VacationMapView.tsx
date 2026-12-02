@@ -138,11 +138,19 @@ export const VacationMapView: React.FC<VacationMapViewProps> = ({ escola, curren
   };
 
   useEffect(() => {
+    setAnoFiltro(escola.anoLectivoActivo || '');
+  }, [escola.id, escola.anoLectivoActivo]);
+
+  useEffect(() => {
     recarregar();
     const handler = () => recarregar();
     window.addEventListener('sge_dados_atualizados_remoto', handler);
-    return () => window.removeEventListener('sge_dados_atualizados_remoto', handler);
-  }, [escola.id]);
+    window.addEventListener('sge_ano_lectivo_alterado', handler);
+    return () => {
+      window.removeEventListener('sge_dados_atualizados_remoto', handler);
+      window.removeEventListener('sge_ano_lectivo_alterado', handler);
+    };
+  }, [escola.id, escola.anoLectivoActivo]);
 
   const anosDisponiveis = useMemo(() => {
     const anos = dbService.getAnosLectivos(escola.id);

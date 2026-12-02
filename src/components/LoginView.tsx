@@ -318,13 +318,16 @@ export const LoginView: React.FC<LoginViewProps> = ({
       return;
     }
 
-    const alunosDisponiveis = dbService.getAlunos();
-    const aluno = alunosDisponiveis.find(a => 
-      safeSearchMatch(a.codigoMatricula, termo) ||
-      safeSearchMatch(a.numeroBI, termo) ||
-      safeSearchMatch(a.numeroDocumento, termo) ||
-      safeSearchMatch(a.nomeCompleto, termo)
-    );
+    const anoConsulta = selectedAno || selectedEscola?.anoLectivoActivo;
+    const alunosAno = dbService.getAlunos(selectedEscola?.id, anoConsulta);
+    const matchAluno = (lista: Aluno[]) =>
+      lista.find(a =>
+        safeSearchMatch(a.codigoMatricula, termo) ||
+        safeSearchMatch(a.numeroBI, termo) ||
+        safeSearchMatch(a.numeroDocumento, termo) ||
+        safeSearchMatch(a.nomeCompleto, termo)
+      );
+    const aluno = matchAluno(alunosAno) || matchAluno(dbService.getAlunos(selectedEscola?.id));
 
     if (aluno) {
       setAlunoConsultado(aluno);

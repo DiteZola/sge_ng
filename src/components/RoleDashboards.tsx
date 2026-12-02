@@ -264,8 +264,8 @@ export const SubdiretorPedagogicoDashboard: React.FC<SharedRoleDashboardProps> =
     visibilidadeUsuario.irrestrito || !visibilidadeUsuario.modulosBloqueados.has(tabId);
 
   const solicitacoesPendentes = useMemo(
-    () => dbService.getSolicitacoesNota().filter(s => s.escolaId === escola.id && s.estado === 'Pendente'),
-    [escola.id]
+    () => dbService.getSolicitacoesNota(escola.id, escola.anoLectivoActivo).filter(s => s.estado === 'Pendente'),
+    [escola.id, escola.anoLectivoActivo]
   );
 
   const anoActivo = escola.anoLectivoActivo || '';
@@ -675,8 +675,8 @@ export const SubdiretorAdministrativoDashboard: React.FC<SharedRoleDashboardProp
     [escola.id]
   );
   const presencasFuncs = useMemo(
-    () => dbService.getPresencas().filter(p => p.escolaId === escola.id),
-    [escola.id]
+    () => dbService.getPresencas(escola.id, escola.anoLectivoActivo),
+    [escola.id, escola.anoLectivoActivo]
   );
 
   const visibilidadeUsuario = useMemo(
@@ -688,7 +688,7 @@ export const SubdiretorAdministrativoDashboard: React.FC<SharedRoleDashboardProp
   const podeVerPropinas = visibilidadeUsuario.dadosSensiveis.verSituacaoFinanceiraPropinasAlunos;
 
   const recibosEscola = useMemo(
-    () => recibos.filter(r => r.escolaId === escola.id && (!escola.anoLectivoActivo || !r.anoLectivo || r.anoLectivo === escola.anoLectivoActivo)),
+    () => recibos.filter(r => r.escolaId === escola.id && (!escola.anoLectivoActivo || r.anoLectivo === escola.anoLectivoActivo)),
     [recibos, escola.id, escola.anoLectivoActivo]
   );
   const configFinanceira = useMemo(() => dbService.getConfiguracaoFinanceira(escola.id), [escola.id]);
@@ -1106,9 +1106,12 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
     [meuHorario, diaHoje]
   );
 
-  const presencasAlunos = useMemo(() => dbService.obterPresencasAlunos(), []);
+  const presencasAlunos = useMemo(
+    () => dbService.obterPresencasAlunos(undefined, undefined, escola.id, escola.anoLectivoActivo),
+    [escola.id, escola.anoLectivoActivo]
+  );
   const minhaAssiduidadeRegistos = useMemo(
-    () => dbService.getPresencas().filter(p => p.funcionarioId === currentUser.id && p.escolaId === escola.id && (!escola.anoLectivoActivo || !p.anoLectivo || p.anoLectivo === escola.anoLectivoActivo)),
+    () => dbService.getPresencas(escola.id, escola.anoLectivoActivo).filter(p => p.funcionarioId === currentUser.id),
     [currentUser.id, escola.id, escola.anoLectivoActivo]
   );
   const minhasAlteracoesDirecao = useMemo(
@@ -2002,7 +2005,7 @@ export const TesoureiroDashboard: React.FC<SharedRoleDashboardProps> = ({
   const transacoes = useMemo(() => dbService.getTransacoesFinanceiras(escola.id, escola.anoLectivoActivo), [escola.id, escola.anoLectivoActivo]);
   const despesas = useMemo(() => dbService.getDespesasEscolares(escola.id, escola.anoLectivoActivo), [escola.id, escola.anoLectivoActivo]);
   const recibosEscola = useMemo(
-    () => recibos.filter(r => r.escolaId === escola.id && (!escola.anoLectivoActivo || !r.anoLectivo || r.anoLectivo === escola.anoLectivoActivo)),
+    () => recibos.filter(r => r.escolaId === escola.id && (!escola.anoLectivoActivo || r.anoLectivo === escola.anoLectivoActivo)),
     [recibos, escola.id, escola.anoLectivoActivo]
   );
   const configFin = useMemo(() => dbService.getConfiguracaoFinanceira(escola.id), [escola.id]);

@@ -12,9 +12,9 @@ import {
 } from "firebase/firestore";
 import appletConfig from "../../firebase-applet-config.json";
 
-// Silenciar avisos informativos de conectividade de rede para operar sem alertas de latência
+// Silenciar logs internos de transporte do SDK (@firebase/firestore) para evitar falsos alarmes de rede em proxies/offline, mantendo erros estruturados da aplicação
 try {
-  setLogLevel('error');
+  setLogLevel('silent');
 } catch {}
 
 // Configuração oficial do projeto SGE-NG integrada com o Cloud Firebase
@@ -29,7 +29,7 @@ export const firebaseConfig = {
 
 export const customDatabaseId = appletConfig.firestoreDatabaseId || "(default)";
 
-// Inicialização segura e rápida do Firebase e Firestore com cache persistente multi-separador e auto-detecção de polling
+// Inicialização segura e rápida do Firebase e Firestore com cache persistente multi-separador e Long Polling forçado (compatível com iframes e proxies Cloud Run)
 let appInstance: FirebaseApp;
 if (getApps().length === 0) {
   appInstance = initializeApp(firebaseConfig);
@@ -39,7 +39,7 @@ if (getApps().length === 0) {
 
 function criarFirestoreInstance(): Firestore {
   const optionsWithCache = {
-    experimentalAutoDetectLongPolling: true,
+    experimentalForceLongPolling: true,
     ignoreUndefinedProperties: true,
     localCache: persistentLocalCache({
       tabManager: persistentMultipleTabManager()
@@ -47,7 +47,7 @@ function criarFirestoreInstance(): Firestore {
   };
 
   const optionsFallback = {
-    experimentalAutoDetectLongPolling: true,
+    experimentalForceLongPolling: true,
     ignoreUndefinedProperties: true
   };
 
@@ -163,27 +163,52 @@ export async function firestoreWriteWithLogging(
     if (err?.code === 'permission-denied' || String(err).includes('Missing or insufficient permissions')) {
       handleFirestoreError(err, OperationType.WRITE, `${colecao}/${id}`);
     }
-    console.error(`[Firestore Write ERROR] Falha ao gravar em '${colecao}/${id}':`, err?.message || err);
+    console.warn(`[Firestore Write] Falha momentânea ao gravar em '${colecao}/${id}', mantido no dispositivo:`, err?.message || err);
     return false;
   }
 }
 
+let firestoreBackendReachable = true;
+
+export function isFirestoreBackendReachable(): boolean {
+  return firestoreBackendReachable;
+}
+
 export async function testConnection(): Promise<boolean> {
-  if (!firestoreDb || (typeof navigator !== 'undefined' && !navigator.onLine)) return false;
+  if (!firestoreDb || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+    firestoreBackendReachable = false;
+    return false;
+  }
+  let timer: ReturnType<typeof setTimeout> | null = null;
   try {
-    await getDocFromServer(doc(firestoreDb, 'test', 'connection'));
-    return true;
+    const result = await Promise.race<boolean>([
+      getDocFromServer(doc(firestoreDb, 'test', 'connection')).then(() => true),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), 6000);
+      })
+    ]);
+    firestoreBackendReachable = result;
+    return result;
   } catch (error) {
+    firestoreBackendReachable = false;
     if (error instanceof Error && error.message.includes('the client is offline')) {
       console.warn('Firestore offline: operando com cache local persistente.');
     }
     return false;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 
 if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    firestoreBackendReachable = true;
+  });
+  window.addEventListener('offline', () => {
+    firestoreBackendReachable = false;
+  });
   setTimeout(() => {
-    testConnection();
-  }, 6500);
+    void testConnection();
+  }, 150);
 }
 

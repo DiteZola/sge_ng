@@ -832,7 +832,7 @@ function sintetizarNotasComAvaliacoesContinuas(params: {
 
   const notasBase = notasConsolidadas.filter((n) => {
     if (escolaId && escolaId !== 'todas' && n.escolaId && n.escolaId !== escolaId) return false;
-    if (anoLectivo && anoLectivo !== 'todos' && n.anoLectivo && n.anoLectivo !== anoLectivo) return false;
+    if (anoLectivo && anoLectivo !== 'todos' && n.anoLectivo !== anoLectivo) return false;
     if (trimestreFiltro !== 'anual') {
       const pNum = extrairNumeroPeriodo(n.trimestre);
       if (regimePeriodos === 'Semestral' && Number(trimestreFiltro) === 2) {
@@ -859,7 +859,7 @@ function sintetizarNotasComAvaliacoesContinuas(params: {
   const avsEscopo = avaliacoes.filter((av) => {
     if (!av?.id || !av.turmaId) return false;
     if (escolaId && escolaId !== 'todas' && av.escolaId && av.escolaId !== escolaId) return false;
-    if (anoLectivo && anoLectivo !== 'todos' && av.anoLectivo && av.anoLectivo !== anoLectivo) return false;
+    if (anoLectivo && anoLectivo !== 'todos' && av.anoLectivo !== anoLectivo) return false;
     if (!notasPorAvId.has(av.id)) return false;
     if (trimestreFiltro !== 'anual') {
       const pNum = extrairNumeroPeriodo(av.trimestre);
@@ -1156,7 +1156,7 @@ export function calcularAproveitamentoPautaGeralAlunos(params: {
       juris.some(
         (j) =>
           (j.pautaHomologada || j.estado === 'Validada') &&
-          (!anoLectivo || anoLectivo === 'todos' || !j.anoLectivo || j.anoLectivo === anoLectivo) &&
+          (!anoLectivo || anoLectivo === 'todos' || j.anoLectivo === anoLectivo) &&
           (j.turmasIds?.includes(turmaId) || (classeAl && j.classe === classeAl))
       );
 
@@ -1264,7 +1264,7 @@ export function calcularAproveitamentoPautaGeralAlunos(params: {
     const juriAl = juris.find(
       (j) =>
         (j.pautaHomologada || j.estado === 'Validada') &&
-        (!anoLectivo || anoLectivo === 'todos' || !j.anoLectivo || j.anoLectivo === anoLectivo) &&
+        (!anoLectivo || anoLectivo === 'todos' || j.anoLectivo === anoLectivo) &&
         (j.turmasIds?.includes(al.turmaId) || (classeAl && j.classe === classeAl))
     );
     const deliberacao = juriAl?.deliberacoes?.[al.id];
@@ -1869,7 +1869,7 @@ export function calcularMediaGeralDaClasse(params: {
     juris.some(
       (j) =>
         (j.pautaHomologada || j.estado === 'Validada') &&
-        (!anoLectivo || anoLectivo === 'todos' || !j.anoLectivo || j.anoLectivo === anoLectivo) &&
+        (!anoLectivo || anoLectivo === 'todos' || j.anoLectivo === anoLectivo) &&
         normalizarClasseSimples(j.classe) === normalizarClasseSimples(classe)
     );
 
@@ -1951,7 +1951,7 @@ export function calcularMediaGeralDaClasse(params: {
         const juriAl = juris.find(
           (j) =>
             (j.pautaHomologada || j.estado === 'Validada') &&
-            (!anoLectivo || anoLectivo === 'todos' || !j.anoLectivo || j.anoLectivo === anoLectivo) &&
+            (!anoLectivo || anoLectivo === 'todos' || j.anoLectivo === anoLectivo) &&
             (j.turmasIds?.includes(al.turmaId) || normalizarClasseSimples(j.classe) === normalizarClasseSimples(classe))
         );
         const alt = juriAl?.deliberacoes?.[al.id]?.notasAlteradas?.find(

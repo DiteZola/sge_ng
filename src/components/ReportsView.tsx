@@ -234,9 +234,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       setRefreshTick(t => t + 1);
     };
     window.addEventListener('sge_dados_atualizados_remoto', onSync);
+    window.addEventListener('sge_ano_lectivo_alterado', onSync);
     window.addEventListener('storage', onSync);
     return () => {
       window.removeEventListener('sge_dados_atualizados_remoto', onSync);
+      window.removeEventListener('sge_ano_lectivo_alterado', onSync);
       window.removeEventListener('storage', onSync);
     };
   }, []);
@@ -304,20 +306,26 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
   const todasTurmas = useMemo(() => {
     if (isAdminGeral) {
-      const todas = dbService.getTurmas();
+      const todas = dbService.getTurmas(
+        escolaFiltroAdmin === 'TODAS' ? undefined : escolaFiltroAdmin,
+        escolaFiltroAdmin === 'TODAS' ? undefined : anoFiltroEfetivo
+      );
       return escolaFiltroAdmin === 'TODAS'
         ? todas
-        : todas.filter(t => t.escolaId === escolaFiltroAdmin && (!anoFiltroEfetivo || !t.anoLectivo || t.anoLectivo === anoFiltroEfetivo));
+        : todas.filter(t => t.escolaId === escolaFiltroAdmin && (!anoFiltroEfetivo || t.anoLectivo === anoFiltroEfetivo));
     }
     return propTurmas;
   }, [isAdminGeral, escolaFiltroAdmin, anoFiltroEfetivo, propTurmas, refreshTick]);
 
   const todosAlunos = useMemo(() => {
     if (isAdminGeral) {
-      const todos = dbService.getAlunos();
+      const todos = dbService.getAlunos(
+        escolaFiltroAdmin === 'TODAS' ? undefined : escolaFiltroAdmin,
+        escolaFiltroAdmin === 'TODAS' ? undefined : anoFiltroEfetivo
+      );
       return escolaFiltroAdmin === 'TODAS'
         ? todos
-        : todos.filter(a => a.escolaId === escolaFiltroAdmin && (!anoFiltroEfetivo || !(a.anoLectivo || a.anoMatricula) || (a.anoLectivo || a.anoMatricula) === anoFiltroEfetivo));
+        : todos.filter(a => a.escolaId === escolaFiltroAdmin && (!anoFiltroEfetivo || (a.anoLectivo || a.anoMatricula) === anoFiltroEfetivo));
     }
     return propAlunos;
   }, [isAdminGeral, escolaFiltroAdmin, anoFiltroEfetivo, propAlunos, refreshTick]);
@@ -332,10 +340,13 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
   const todasAtribuicoes = useMemo(() => {
     if (isAdminGeral) {
-      const todas = dbService.getAtribuicoes();
+      const todas = dbService.getAtribuicoes(
+        escolaFiltroAdmin === 'TODAS' ? undefined : escolaFiltroAdmin,
+        escolaFiltroAdmin === 'TODAS' ? undefined : anoFiltroEfetivo
+      );
       return escolaFiltroAdmin === 'TODAS'
         ? todas
-        : todas.filter(a => a.escolaId === escolaFiltroAdmin && (!anoFiltroEfetivo || !a.anoLectivo || a.anoLectivo === anoFiltroEfetivo));
+        : todas.filter(a => a.escolaId === escolaFiltroAdmin && (!anoFiltroEfetivo || a.anoLectivo === anoFiltroEfetivo));
     }
     return propAtribuicoes || dbService.getAtribuicoes(escola.id, escola.anoLectivoActivo);
   }, [isAdminGeral, escolaFiltroAdmin, anoFiltroEfetivo, propAtribuicoes, escola.id, escola.anoLectivoActivo, refreshTick]);
@@ -477,7 +488,13 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   }, [anosConfigs, escolaExibida.anoLectivoActivo]);
 
   // Filtros
-  const [filtroAno, setFiltroAno] = useState<string>('TODOS');
+  const [filtroAno, setFiltroAno] = useState<string>(() => (isAdminGeral ? 'TODOS' : (escola.anoLectivoActivo || 'TODOS')));
+  useEffect(() => {
+    if (!isAdminGeral) {
+      setFiltroAno(escola.anoLectivoActivo || 'TODOS');
+      setFiltroTurmaId('TODAS');
+    }
+  }, [isAdminGeral, escola.id, escola.anoLectivoActivo]);
   const [filtroTrimestre, setFiltroTrimestre] = useState<string>('TODOS');
   const [filtroCategoria, setFiltroCategoria] = useState<'TODAS' | CategoriaRelatorioAcontecimento>('TODAS');
   const [filtroEstado, setFiltroEstado] = useState<'TODOS' | EstadoRelatorioAcontecimento>('TODOS');
@@ -795,7 +812,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const itensFiltrados = useMemo(() => {
     const termo = normalizarTexto(busca);
     return itensVisiveisPorPerfil.filter(item => {
-      if (filtroAno !== 'TODOS' && item.anoLectivo && item.anoLectivo !== filtroAno) {
+      if (filtroAno !== 'TODOS' && item.anoLectivo !== filtroAno) {
         return false;
       }
       if (filtroTrimestre !== 'TODOS' && item.trimestre && item.trimestre !== filtroTrimestre) {
@@ -909,7 +926,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const turmasDisponiveisForm = useMemo(() => {
     const anoForm = formEscolaId === 'REDE' ? '' : (escolasMap.get(formEscolaId)?.anoLectivoActivo || anoFiltroEfetivo);
     const base = isAdminGeral
-      ? dbService.getTurmas().filter(t => (formEscolaId === 'REDE' || t.escolaId === formEscolaId) && (!anoForm || !t.anoLectivo || t.anoLectivo === anoForm))
+      ? dbService.getTurmas(formEscolaId === 'REDE' ? undefined : formEscolaId, anoForm || undefined)
+          .filter(t => (formEscolaId === 'REDE' || t.escolaId === formEscolaId) && (!anoForm || t.anoLectivo === anoForm))
       : todasTurmas;
     if (isDocenteEscopoRestrito) {
       return base.filter(t => minhasTurmasIds.has(t.id));

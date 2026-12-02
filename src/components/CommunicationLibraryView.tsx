@@ -146,7 +146,10 @@ export const CommunicationLibraryView: React.FC<CommunicationLibraryViewProps> =
   };
 
   const isAdminGeral = currentUser.role === 'AdminGeral';
-  const atribuicoesEscola = useMemo(() => dbService.getAtribuicoes(escola.id), [escola.id, mensagens]);
+  const atribuicoesEscola = useMemo(
+    () => dbService.getAtribuicoes(escola.id, escola.anoLectivoActivo),
+    [escola.id, escola.anoLectivoActivo, mensagens]
+  );
   const mensagensVisiveis = useMemo(
     () =>
       mensagens.filter(m =>
@@ -1390,8 +1393,8 @@ export const CommunicationLibraryView: React.FC<CommunicationLibraryViewProps> =
         titulo="Leitor QR — Acesso à Biblioteca Escolar"
         subtitulo="Valide o cartão de estudante para registar entrada, consulta local ou empréstimo."
         acaoRotulo={`Registar ${tipoAcessoQr.replace(/_/g, ' ')}`}
-        alunos={alunos.length > 0 ? alunos : dbService.getAlunos(escola.id)}
-        turmas={turmas.length > 0 ? turmas : dbService.getTurmas().filter(t => t.escolaId === escola.id)}
+        alunos={alunos.length > 0 ? alunos : dbService.getAlunos(escola.id, escola.anoLectivoActivo)}
+        turmas={turmas.length > 0 ? turmas : dbService.getTurmas(escola.id, escola.anoLectivoActivo)}
         onStudentMatched={handleRegistarAcessoQrBiblioteca}
       />
 

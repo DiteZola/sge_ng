@@ -133,8 +133,8 @@ export const ActivityPlanView: React.FC<ActivityPlanViewProps> = ({
 
   const turmas = useMemo(() => {
     if (turmasProp && turmasProp.length > 0) return turmasProp;
-    return dbService.obterTurmas().filter(t => t.escolaId === escola.id);
-  }, [turmasProp, escola.id]);
+    return dbService.obterTurmas(escola.id, anoActivo);
+  }, [turmasProp, escola.id, anoActivo]);
 
   // Determinar nível hierárquico do utilizador atual
   const role = currentUser.role;
@@ -1701,7 +1701,7 @@ export const ActivityPlanView: React.FC<ActivityPlanViewProps> = ({
 
               {/* Rodapé Oficial com Assinaturas Flexionadas por Género e QR Code */}
               <div className="pt-8 mt-8 border-t border-gray-300 space-y-6">
-                <p className="text-center text-xs">
+                <p className="text-center text-xs font-bold">
                   {escola.municipio || escola.provincia || 'Angola'}, aos {formatarDataAngolana(new Date().toISOString().split('T')[0])}.
                 </p>
 

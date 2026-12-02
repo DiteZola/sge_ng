@@ -140,6 +140,7 @@ export function calcularNotasAdministrativasProporcionais(params: {
   apenasEmFalta?: boolean;
   modoAplicacao?: ModoAplicacaoNotaAdministrativa;
   notasExameActuaisPorAluno?: Record<string, number | undefined>;
+  nppAtivo?: boolean;
 }): ResultadoPreviewNotasAdministrativas {
   const {
     turma,
@@ -155,7 +156,13 @@ export function calcularNotasAdministrativasProporcionais(params: {
     apenasEmFalta = true,
     modoAplicacao,
     notasExameActuaisPorAluno,
+    nppAtivo,
   } = params;
+
+  const provaProfessorAtiva =
+    typeof nppAtivo === 'boolean'
+      ? nppAtivo
+      : dbService.getEscolaPorId(turma.escolaId)?.nppAtivo !== false;
 
   const modoEfetivo: ModoAplicacaoNotaAdministrativa =
     modoAplicacao || (apenasEmFalta === false ? 'TODOS' : 'FALTA');
@@ -192,19 +199,27 @@ export function calcularNotasAdministrativasProporcionais(params: {
       if (anoLectivo && nc.anoLectivo && nc.anoLectivo !== anoLectivo) continue;
 
       const componentes: number[] = [];
-      if (typeof nc.notaFinal === 'number' && !Number.isNaN(nc.notaFinal) && nc.notaFinal >= 0) {
+      const ptBaseline = typeof nc.npt === 'number' ? nc.npt : nc.provaTrimestral;
+      const temInputsBaseline =
+        (typeof nc.mac === 'number' && !Number.isNaN(nc.mac)) ||
+        (provaProfessorAtiva && typeof nc.npp === 'number' && !Number.isNaN(nc.npp)) ||
+        (typeof ptBaseline === 'number' && !Number.isNaN(ptBaseline));
+
+      if (typeof nc.notaFinal === 'number' && !Number.isNaN(nc.notaFinal) && nc.notaFinal >= 0 && (provaProfessorAtiva || !temInputsBaseline)) {
         componentes.push(nc.notaFinal);
+      } else if (temInputsBaseline) {
+        const calcBase = calcularNotaTrimestralDinamica(
+          typeof nc.mac === 'number' && !Number.isNaN(nc.mac) ? nc.mac : 0,
+          provaProfessorAtiva && typeof nc.npp === 'number' && !Number.isNaN(nc.npp) ? nc.npp : undefined,
+          typeof ptBaseline === 'number' && !Number.isNaN(ptBaseline) ? ptBaseline : undefined,
+          regraVigente,
+          Number(nc.trimestre) || 1,
+          turma.classe,
+          provaProfessorAtiva
+        );
+        componentes.push(calcBase.mediaTrimestral);
       } else if (typeof nc.mediaTrimestral === 'number' && !Number.isNaN(nc.mediaTrimestral) && nc.mediaTrimestral >= 0) {
         componentes.push(nc.mediaTrimestral);
-      } else {
-        const sub: number[] = [];
-        if (typeof nc.mac === 'number' && !Number.isNaN(nc.mac) && nc.mac >= 0) sub.push(nc.mac);
-        if (typeof nc.npp === 'number' && !Number.isNaN(nc.npp) && nc.npp >= 0) sub.push(nc.npp);
-        const pt = typeof nc.npt === 'number' ? nc.npt : nc.provaTrimestral;
-        if (typeof pt === 'number' && !Number.isNaN(pt) && pt >= 0) sub.push(pt);
-        if (sub.length > 0) {
-          componentes.push(sub.reduce((a, b) => a + b, 0) / sub.length);
-        }
       }
 
       if (componentes.length === 0) continue;
@@ -624,8 +639,24 @@ export function aplicarNotasAdministrativas(params: {
       const n2Al = consolidadas.find(
         (c) => c.alunoId === item.alunoId && c.disciplinaId === disciplinaId && String(c.trimestre) === '2'
       );
-      const mt1 = n1Al?.mediaTrimestral ?? mediaTri;
-      const mt2 = n2Al?.mediaTrimestral ?? mediaTri;
+      const extrairMtOutroAdm = (nAl: NotaTrimestralConsolidada | undefined, triNum: number) => {
+        if (!nAl) return mediaTri;
+        const ptO = typeof nAl.npt === 'number' ? nAl.npt : nAl.provaTrimestral;
+        if (typeof nAl.mac === 'number' || typeof ptO === 'number' || (provaProfessorAtiva && typeof nAl.npp === 'number')) {
+          return calcularNotaTrimestralDinamica(
+            typeof nAl.mac === 'number' ? nAl.mac : 0,
+            provaProfessorAtiva ? nAl.npp : undefined,
+            ptO,
+            regraVigente,
+            triNum,
+            turma.classe,
+            provaProfessorAtiva
+          ).mediaTrimestral;
+        }
+        return nAl.mediaTrimestral ?? mediaTri;
+      };
+      const mt1 = extrairMtOutroAdm(n1Al, 1);
+      const mt2 = extrairMtOutroAdm(n2Al, 2);
       const calcMf = calcularMediaFinal3Trimestre(
         mt1,
         mt2,

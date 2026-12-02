@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
   Menu,
   X,
@@ -13,7 +13,8 @@ import {
   Compass,
   Sun,
   Moon,
-  ChevronDown
+  ChevronDown,
+  Palette
 } from 'lucide-react';
 import { Escola, Funcionario } from '../types';
 import { SystemIntegrityStatus } from '../services/firebaseClient';
@@ -98,20 +99,70 @@ export const Header: React.FC<HeaderProps> = ({
     .join('')
     .toUpperCase() || 'SG';
 
-  const atribuicoesEscolaHdr = dbService.getAtribuicoes(escola?.id);
-  const turmasEscolaHdr = dbService.getTurmas().filter(t => !escola?.id || t.escolaId === escola.id);
-  const alunosEscolaHdr = dbService.getAlunos(escola?.id);
-  const msgsVisiveisCount = dbService.obterMensagens().filter(m =>
-    m.escolaId === escola?.id &&
-    !m.lida &&
-    m.remetenteId !== currentUser?.id &&
-    usuarioPodeVerMensagem(m, currentUser, {
-      atribuicoes: atribuicoesEscolaHdr,
-      turmas: turmasEscolaHdr,
-      alunos: alunosEscolaHdr,
-      incluirRemetente: false
-    })
-  ).length;
+  const [refreshTick, setRefreshTick] = useState(0);
+  const [uiDesignMode, setUiDesignMode] = useState<'classico' | 'moderno_hub'>(() => dbService.getUiDesignMode());
+  const [hubCorDestaque, setHubCorDestaque] = useState<string>(() => dbService.getHubCorDestaque());
+
+  const handleSwitchDesign = (mode: 'classico' | 'moderno_hub', cor?: string) => {
+    const nextCor = cor || hubCorDestaque;
+    dbService.setUiDesignMode(mode, nextCor);
+    setUiDesignMode(mode);
+    if (cor) setHubCorDestaque(cor);
+  };
+
+  useEffect(() => {
+    const refresh = () => {
+      setRefreshTick(v => v + 1);
+      setUiDesignMode(dbService.getUiDesignMode());
+      setHubCorDestaque(dbService.getHubCorDestaque());
+    };
+    const onLocalWrite = (ev: Event) => {
+      const key = (ev as CustomEvent<{ key?: string }>).detail?.key;
+      if (!key || key === 'sge_mensagens' || key === 'sge_atribuicoes' || key === 'sge_turmas' || key === 'sge_alunos' || key === 'sge_escolas' || key === 'sge_configuracao_sistema') {
+        refresh();
+      }
+    };
+    window.addEventListener('sge_local_write', onLocalWrite);
+    window.addEventListener('sge_dados_atualizados_remoto', refresh);
+    window.addEventListener('sge_ano_lectivo_alterado', refresh);
+    window.addEventListener('sge_mensagens_atualizadas', refresh);
+    window.addEventListener('sge_ui_design_changed', refresh);
+    window.addEventListener('sge_configuracao_sistema_atualizada', refresh);
+    return () => {
+      window.removeEventListener('sge_local_write', onLocalWrite);
+      window.removeEventListener('sge_dados_atualizados_remoto', refresh);
+      window.removeEventListener('sge_ano_lectivo_alterado', refresh);
+      window.removeEventListener('sge_mensagens_atualizadas', refresh);
+      window.removeEventListener('sge_ui_design_changed', refresh);
+      window.removeEventListener('sge_configuracao_sistema_atualizada', refresh);
+    };
+  }, []);
+
+  const anosDisponiveisSelect = useMemo(() => {
+    const base = Array.isArray(anosLectivos) ? anosLectivos : [];
+    const ativo = escola?.anoLectivoActivo;
+    if (ativo && !base.includes(ativo)) {
+      return [ativo, ...base];
+    }
+    return base;
+  }, [anosLectivos, escola?.anoLectivoActivo]);
+
+  const msgsVisiveisCount = useMemo(() => {
+    const anoAtivo = escola?.anoLectivoActivo;
+    const atribuicoesEscolaHdr = dbService.getAtribuicoes(escola?.id, anoAtivo);
+    const turmasEscolaHdr = dbService.getTurmas(escola?.id, anoAtivo);
+    const alunosEscolaHdr = dbService.getAlunos(escola?.id, anoAtivo);
+    return dbService.getMensagens(escola?.id, anoAtivo).filter(m =>
+      !m.lida &&
+      m.remetenteId !== currentUser?.id &&
+      usuarioPodeVerMensagem(m, currentUser, {
+        atribuicoes: atribuicoesEscolaHdr,
+        turmas: turmasEscolaHdr,
+        alunos: alunosEscolaHdr,
+        incluirRemetente: false
+      })
+    ).length;
+  }, [escola?.id, escola?.anoLectivoActivo, currentUser, refreshTick]);
 
   return (
     <header className="w-full bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 sticky top-0 z-30 shadow-xs no-print transition-colors">
@@ -204,10 +255,10 @@ export const Header: React.FC<HeaderProps> = ({
                   onChange={(e) => onSelectAnoLectivo(e.target.value)}
                   className="bg-transparent font-bold text-slate-900 dark:text-white border-0 p-0 text-xs focus:ring-0 cursor-pointer hover:text-blue-700 dark:hover:text-blue-300"
                 >
-                  {(!escola?.anoLectivoActivo || anosLectivos.length === 0) && (
+                  {(!escola?.anoLectivoActivo || anosDisponiveisSelect.length === 0) && (
                     <option value="">Sem ano ativo</option>
                   )}
-                  {anosLectivos.map(ano => (
+                  {anosDisponiveisSelect.map(ano => (
                     <option key={ano} value={ano}>{ano}</option>
                   ))}
                 </select>
@@ -249,8 +300,65 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           )}
 
-          {/* Zona 3: Ações compactas + Notificações + Foto de Perfil com Menu (Inclui Tema e Terminar Sessão) */}
+          {/* Zona 3: Alternador Dual Design + Ações compactas + Notificações + Foto de Perfil */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Alternador Rápido Design 1 (Clássico SGE) vs Design 2 (Moderno HUB) + 3 Amostras de Cor */}
+            {!parentReadOnly && (
+              <div className="hidden md:flex items-center gap-1.5 px-2 py-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80">
+                <div className="flex items-center rounded-lg bg-white dark:bg-slate-900 p-0.5 border border-slate-200 dark:border-slate-700 text-[10px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchDesign('classico')}
+                    className={`px-2 py-0.5 rounded-md transition-all cursor-pointer ${
+                      uiDesignMode === 'classico'
+                        ? 'bg-slate-900 dark:bg-blue-600 text-white shadow-2xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+                    }`}
+                    title="Ativar Design 1: Clássico SGE"
+                  >
+                    Clássico
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchDesign('moderno_hub')}
+                    style={uiDesignMode === 'moderno_hub' ? { backgroundColor: hubCorDestaque, color: '#ffffff' } : undefined}
+                    className={`px-2 py-0.5 rounded-md transition-all cursor-pointer ${
+                      uiDesignMode === 'moderno_hub'
+                        ? 'text-white shadow-2xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+                    }`}
+                    title="Ativar Design 2: Moderno HUB"
+                  >
+                    Moderno
+                  </button>
+                </div>
+
+                {uiDesignMode === 'moderno_hub' && (
+                  <div className="flex items-center gap-1 pl-1 border-l border-slate-200 dark:border-slate-700" title="Cor de destaque do Design Moderno">
+                    {[
+                      { hex: '#1d6ef2', nome: 'Azul Oficial' },
+                      { hex: '#059669', nome: 'Verde Esmeralda' },
+                      { hex: '#4f46e5', nome: 'Índigo Executivo' }
+                    ].map((swatch) => (
+                      <button
+                        key={swatch.hex}
+                        type="button"
+                        onClick={() => handleSwitchDesign('moderno_hub', swatch.hex)}
+                        style={{ backgroundColor: swatch.hex }}
+                        aria-label={`Selecionar cor ${swatch.nome}`}
+                        title={swatch.nome}
+                        className={`w-4 h-4 rounded-full transition-transform cursor-pointer ${
+                          hubCorDestaque === swatch.hex
+                            ? 'ring-2 ring-offset-1 ring-slate-900 dark:ring-white scale-110'
+                            : 'opacity-75 hover:opacity-100'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Botão de Instalação PWA (compacto em ecrãs pequenos) */}
             {!parentReadOnly && <PWAInstallButton />}
 
@@ -379,10 +487,10 @@ export const Header: React.FC<HeaderProps> = ({
                           onChange={(e) => onSelectAnoLectivo(e.target.value)}
                           className="text-xs font-bold bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1"
                         >
-                          {(!escola?.anoLectivoActivo || anosLectivos.length === 0) && (
+                          {(!escola?.anoLectivoActivo || anosDisponiveisSelect.length === 0) && (
                             <option value="">Sem ano ativo</option>
                           )}
-                          {anosLectivos.map(ano => (
+                          {anosDisponiveisSelect.map(ano => (
                             <option key={ano} value={ano}>{ano}</option>
                           ))}
                         </select>
@@ -439,6 +547,68 @@ export const Header: React.FC<HeaderProps> = ({
                         {isDark ? 'Escuro' : 'Claro'}
                       </span>
                     </button>
+
+                    {!parentReadOnly && (
+                      <div className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 space-y-2">
+                        <div className="flex items-center justify-between text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                          <span className="flex items-center gap-1.5">
+                            <Palette className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                            <span>Design da Interface</span>
+                          </span>
+                          <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                            {uiDesignMode === 'moderno_hub' ? 'HUB' : 'Clássico'}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5 text-[11px] font-bold">
+                          <button
+                            type="button"
+                            onClick={() => handleSwitchDesign('classico')}
+                            className={`py-1.5 px-2 rounded-lg border transition-all cursor-pointer ${
+                              uiDesignMode === 'classico'
+                                ? 'bg-slate-900 dark:bg-blue-600 text-white border-slate-900 dark:border-blue-500'
+                                : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                            }`}
+                          >
+                            Clássico SGE
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSwitchDesign('moderno_hub')}
+                            style={uiDesignMode === 'moderno_hub' ? { backgroundColor: hubCorDestaque, color: '#ffffff', borderColor: hubCorDestaque } : undefined}
+                            className={`py-1.5 px-2 rounded-lg border transition-all cursor-pointer ${
+                              uiDesignMode === 'moderno_hub'
+                                ? 'text-white'
+                                : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                            }`}
+                          >
+                            Moderno HUB
+                          </button>
+                        </div>
+                        {uiDesignMode === 'moderno_hub' && (
+                          <div className="flex items-center justify-between pt-1">
+                            <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">Cor de destaque:</span>
+                            <div className="flex items-center gap-1.5">
+                              {[
+                                { hex: '#1d6ef2', nome: 'Azul Oficial' },
+                                { hex: '#059669', nome: 'Esmeralda' },
+                                { hex: '#4f46e5', nome: 'Índigo' }
+                              ].map((sw) => (
+                                <button
+                                  key={sw.hex}
+                                  type="button"
+                                  onClick={() => handleSwitchDesign('moderno_hub', sw.hex)}
+                                  style={{ backgroundColor: sw.hex }}
+                                  title={sw.nome}
+                                  className={`w-4 h-4 rounded-full cursor-pointer ${
+                                    hubCorDestaque === sw.hex ? 'ring-2 ring-offset-1 ring-slate-900 dark:ring-white' : 'opacity-75'
+                                  }`}
+                                />
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {!parentReadOnly && onOpenTour && (
                       <button

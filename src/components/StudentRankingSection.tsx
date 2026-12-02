@@ -126,10 +126,10 @@ export function calcularMediaGeralAluno(
   try {
     const todasConsolidadas = ctx?.notasConsolidadas || dbService.obterNotasConsolidadas();
     const notasAluno = todasConsolidadas.filter(
-      n => n.alunoId === aluno.id && (!anoRef || !n.anoLectivo || n.anoLectivo === anoRef)
+      n => n.alunoId === aluno.id && (!anoRef || n.anoLectivo === anoRef)
     );
     const notasTurma = aluno.turmaId
-      ? todasConsolidadas.filter(n => n.turmaId === aluno.turmaId && (!anoRef || !n.anoLectivo || n.anoLectivo === anoRef))
+      ? todasConsolidadas.filter(n => n.turmaId === aluno.turmaId && (!anoRef || n.anoLectivo === anoRef))
       : [];
 
     if (notasAluno.length > 0 || (notasTurma.length > 0 && aluno.estado !== 'Desistente' && aluno.estado !== 'Transferido')) {
@@ -179,8 +179,8 @@ export function calcularMediaGeralAluno(
 
   // 3. Notas individuais de avaliações (MAC, Testes, Provas do Professor — ausentes = 0)
   try {
-    const todasAvaliacoes = (ctx?.avaliacoes || dbService.getAvaliacoes()).filter(
-      av => (!aluno.escolaId || av.escolaId === aluno.escolaId) && (!anoRef || !av.anoLectivo || av.anoLectivo === anoRef)
+    const todasAvaliacoes = (ctx?.avaliacoes || dbService.getAvaliacoes(aluno.escolaId, anoRef)).filter(
+      av => (!aluno.escolaId || av.escolaId === aluno.escolaId) && (!anoRef || av.anoLectivo === anoRef)
     );
     const todasNotasInd = ctx?.notasIndividuais || dbService.obterNotas();
     const avsTurma = aluno.turmaId ? todasAvaliacoes.filter(av => av.turmaId === aluno.turmaId) : [];
@@ -266,24 +266,57 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
   useEffect(() => {
     const onRemoteOrStorage = () => setRefreshTick(t => t + 1);
     window.addEventListener('sge_dados_atualizados_remoto', onRemoteOrStorage);
+    window.addEventListener('sge_ano_lectivo_alterado', onRemoteOrStorage);
     window.addEventListener('storage', onRemoteOrStorage);
     return () => {
       window.removeEventListener('sge_dados_atualizados_remoto', onRemoteOrStorage);
+      window.removeEventListener('sge_ano_lectivo_alterado', onRemoteOrStorage);
       window.removeEventListener('storage', onRemoteOrStorage);
     };
   }, []);
 
-  const configSistema = dbService.getConfiguracaoSistema();
-  const todosAlunos = propAlunos || dbService.getAlunos();
-  const todasTurmas = propTurmas || dbService.getTurmas();
-  const todosCursos = propCursos || dbService.getCursos(escola.id);
-  const todasDisciplinas = propDisciplinas || dbService.getDisciplinas(escola.id);
-  const todosFuncionarios = propFuncionarios || dbService.getFuncionarios();
-  const todasAtribuicoes = dbService.obterAtribuicoes();
-  const todosAssiduidade = dbService.obterAssiduidade();
-  const todasNotas = dbService.obterNotasConsolidadas();
-  const todasAvaliacoes = dbService.getAvaliacoes();
-  const todasNotasIndividuais = dbService.getNotas();
+  const anoActivo = (escola.anoLectivoActivo || '').trim();
+  const configSistema = useMemo(() => dbService.getConfiguracaoSistema(), [refreshTick]);
+  const todosAlunos = useMemo(
+    () => propAlunos || dbService.getAlunos(escola.id, anoActivo),
+    [propAlunos, escola.id, anoActivo, refreshTick]
+  );
+  const todasTurmas = useMemo(
+    () => propTurmas || dbService.getTurmas(escola.id, anoActivo),
+    [propTurmas, escola.id, anoActivo, refreshTick]
+  );
+  const todosCursos = useMemo(
+    () => propCursos || dbService.getCursos(escola.id),
+    [propCursos, escola.id, refreshTick]
+  );
+  const todasDisciplinas = useMemo(
+    () => propDisciplinas || dbService.getDisciplinas(escola.id, anoActivo),
+    [propDisciplinas, escola.id, anoActivo, refreshTick]
+  );
+  const todosFuncionarios = useMemo(
+    () => propFuncionarios || dbService.getFuncionarios(escola.id),
+    [propFuncionarios, escola.id, refreshTick]
+  );
+  const todasAtribuicoes = useMemo(
+    () => dbService.obterAtribuicoes(escola.id, anoActivo),
+    [escola.id, anoActivo, refreshTick]
+  );
+  const todosAssiduidade = useMemo(
+    () => dbService.obterAssiduidade(escola.id, anoActivo),
+    [escola.id, anoActivo, refreshTick]
+  );
+  const todasNotas = useMemo(
+    () => dbService.obterNotasConsolidadas(escola.id, anoActivo),
+    [escola.id, anoActivo, refreshTick]
+  );
+  const todasAvaliacoes = useMemo(
+    () => dbService.getAvaliacoes(escola.id, anoActivo),
+    [escola.id, anoActivo, refreshTick]
+  );
+  const todasNotasIndividuais = useMemo(
+    () => dbService.getNotas(escola.id, anoActivo),
+    [escola.id, anoActivo, refreshTick]
+  );
 
   const isProfessor = currentUser?.ehProfessor || currentUser?.role === 'Professor';
 
@@ -304,7 +337,7 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
 
   // Lista de classes disponíveis (Classes configuradas + Turmas + Alunos + MED)
   const classesDisponiveis = useMemo(() => {
-    const fromCfg = dbService.getClassesConfigs(escola.id).filter(c => c.ativa !== false).map(c => normalizarClasse(c.nome));
+    const fromCfg = dbService.getClassesConfigs(escola.id, anoActivo).filter(c => c.ativa !== false).map(c => normalizarClasse(c.nome));
     const fromTurmas = todasTurmas.map(t => normalizarClasse(t.classe)).filter(Boolean);
     const fromAlunos = todosAlunos.map(a => normalizarClasse(a.classeId)).filter(Boolean);
     return ordenarClassesMED([
@@ -313,7 +346,7 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
       ...fromAlunos,
       ...TODAS_CLASSES_OFICIAIS_MED
     ]);
-  }, [escola.id, todasTurmas, todosAlunos]);
+  }, [escola.id, anoActivo, todasTurmas, todosAlunos]);
 
   // Lista de cursos disponíveis (dinâmicos da Direção + Turmas + Alunos)
   const cursosDisponiveis = useMemo(() => {
@@ -329,12 +362,12 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
 
   const turnosDisponiveis = useMemo(() => {
     const set = new Set<string>(['Manhã', 'Tarde', 'Noite']);
-    dbService.getTurnosConfigs(escola.id).filter(t => t.ativo !== false).forEach(t => {
+    dbService.getTurnosConfigs(escola.id, anoActivo).filter(t => t.ativo !== false).forEach(t => {
       if (t.nome) set.add(t.nome);
     });
     todasTurmas.forEach(t => { if (t.turno) set.add(t.turno); });
     return Array.from(set);
-  }, [escola.id, todasTurmas]);
+  }, [escola.id, anoActivo, todasTurmas]);
 
   const salasDisponiveis = useMemo(() => {
     const set = new Set<string>();
@@ -417,10 +450,10 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
     const regimePeriodos = dbService.getRegimePeriodosAtivo(escola.id, anoRef);
     const periodosConfig = dbService.getPeriodosLetivos(escola.id, anoRef);
     const turmasComNotas = new Set<string>(
-      todasNotas.filter(n => !anoRef || !n.anoLectivo || n.anoLectivo === anoRef).map(n => n.turmaId).filter(Boolean)
+      todasNotas.filter(n => !anoRef || n.anoLectivo === anoRef).map(n => n.turmaId).filter(Boolean)
     );
     todasAvaliacoes
-      .filter(av => av.escolaId === escola.id && (!anoRef || !av.anoLectivo || av.anoLectivo === anoRef) && todasNotasIndividuais.some(ni => ni.avaliacaoId === av.id))
+      .filter(av => av.escolaId === escola.id && (!anoRef || av.anoLectivo === anoRef) && todasNotasIndividuais.some(ni => ni.avaliacaoId === av.id))
       .forEach(av => { if (av.turmaId) turmasComNotas.add(av.turmaId); });
 
     return filtrados.map(aluno => {
@@ -553,7 +586,7 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
     })
     .sort((a, b) => b.indiceGlobal - a.indiceGlobal)
     .map((item, idx) => ({ ...item, posicao: idx + 1 }));
-  }, [todosFuncionarios, todosAssiduidade, todasAtribuicoes, todasNotas, todasDisciplinas, escola.id, refreshTick]);
+  }, [todosFuncionarios, todosAssiduidade, todasAtribuicoes, todasNotas, todasDisciplinas, escola.id, anoActivo, refreshTick]);
 
   // 4. RANKING DE DISCIPLINAS (NOTAS CONSOLIDADAS + FALLBACK AVALIAÇÕES MAC DA ESCOLA ATIVA & FILTROS ACADÉMICOS)
   const rankingDisciplinas: DisciplinaRankeada[] = useMemo(() => {
@@ -597,7 +630,7 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
     const turmasFiltradasIds = new Set(
       turmasFiltradas
         .filter(t => !escola.id || escola.id === 'todas' || t.escolaId === escola.id)
-        .filter(t => !anoActivo || !t.anoLectivo || t.anoLectivo === anoActivo)
+        .filter(t => !anoActivo || t.anoLectivo === anoActivo)
         .filter(t => filtroTurma === 'todas' || t.id === filtroTurma)
         .map(t => t.id)
     );
@@ -629,7 +662,7 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
           alunosFiltradosMap.has(n.alunoId) ||
           turmasFiltradasIds.has(n.turmaId);
         if (!pertenceEscola) return false;
-        if (anoActivo && n.anoLectivo && n.anoLectivo !== anoActivo) return false;
+        if (anoActivo && n.anoLectivo !== anoActivo) return false;
         if (temFiltroTurmaAluno || (isProfessor && apenasMinhasTurmas)) {
           if (!alunosFiltradosMap.has(n.alunoId) && !turmasFiltradasIds.has(n.turmaId)) return false;
         }
@@ -680,7 +713,7 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
         const avsDisc = todasAvaliacoes.filter(av => {
           const pertenceEscola = !escola.id || escola.id === 'todas' || av.escolaId === escola.id;
           if (!pertenceEscola) return false;
-          if (anoActivo && av.anoLectivo && av.anoLectivo !== anoActivo) return false;
+          if (anoActivo && av.anoLectivo !== anoActivo) return false;
           if (temFiltroTurmaAluno || (isProfessor && apenasMinhasTurmas)) {
             if (av.turmaId && !turmasFiltradasIds.has(av.turmaId)) return false;
           }
@@ -1698,9 +1731,10 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
         )}
 
         {/* RODAPÉ INSTITUCIONAL */}
-        <div className="pt-8 border-t-2 border-slate-300 mt-6 grid grid-cols-1 md:grid-cols-2 gap-8 items-end">
+        <div className="pt-8 border-t-2 border-slate-300 mt-6 space-y-5">
+          <p className="text-center text-xs font-bold text-slate-900">{dataExtensa}</p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-end">
           <div className="text-left space-y-1 text-xs text-slate-600">
-            <p className="font-semibold">{dataExtensa}</p>
             <p className="text-[11px] text-slate-500">
               Documento Oficial emitido pela Direcção Pedagógica da Instituição de Ensino.
             </p>
@@ -1738,6 +1772,7 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
             <p className="text-[10px] font-semibold text-slate-500 uppercase tracking-widest">
               [Carimbo Oficial da Escola]
             </p>
+          </div>
           </div>
         </div>
         </div>

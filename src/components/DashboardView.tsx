@@ -136,16 +136,41 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenSecurityModal,
   onOpenTour
 }) => {
-  // Lista de todas as escolas
-  const todasEscolas = propsEscolas || dbService.getEscolas();
-  const todosAlunos = dbService.getAlunos();
-  const todosFuncionarios = dbService.getFuncionarios();
-  const todasTurmas = dbService.getTurmas();
-  const todasNotasConsolidadas = dbService.getNotasConsolidadas();
-  const atribuicoes = dbService.getAtribuicoes();
-  const mensagens = dbService.getMensagens();
-  const recibos = dbService.getRecibos();
-  const configSistema = dbService.getConfiguracaoSistema();
+  const [syncTick, setSyncTick] = useState(0);
+
+  // Lista de todas as escolas (apenas AdminGeral lê dados globais de toda a rede; demais perfis lêem escopo estrito da escola e ano ativo)
+  const isAdminGeralRole = currentUser.role === 'AdminGeral';
+  const anoAtivoDash = (escola.anoLectivoActivo || '').trim();
+  const todasEscolas = useMemo(() => propsEscolas || dbService.getEscolas(), [propsEscolas, syncTick]);
+  const todosAlunos = useMemo(
+    () => (isAdminGeralRole ? dbService.getAlunos() : alunos),
+    [isAdminGeralRole, alunos, syncTick]
+  );
+  const todosFuncionarios = useMemo(
+    () => (isAdminGeralRole ? dbService.getFuncionarios() : funcionarios),
+    [isAdminGeralRole, funcionarios, syncTick]
+  );
+  const todasTurmas = useMemo(
+    () => (isAdminGeralRole ? dbService.getTurmas() : turmas),
+    [isAdminGeralRole, turmas, syncTick]
+  );
+  const todasNotasConsolidadas = useMemo(
+    () => (isAdminGeralRole ? dbService.getNotasConsolidadas() : notasConsolidadas),
+    [isAdminGeralRole, notasConsolidadas, syncTick]
+  );
+  const atribuicoes = useMemo(
+    () => dbService.getAtribuicoes(escola.id, anoAtivoDash),
+    [escola.id, anoAtivoDash, syncTick]
+  );
+  const mensagens = useMemo(
+    () => dbService.getMensagens(escola.id, anoAtivoDash),
+    [escola.id, anoAtivoDash, syncTick]
+  );
+  const recibos = useMemo(
+    () => dbService.getRecibos(escola.id, anoAtivoDash),
+    [escola.id, anoAtivoDash, syncTick]
+  );
+  const configSistema = useMemo(() => dbService.getConfiguracaoSistema(), [syncTick]);
 
   const [avisoSucesso, setAvisoSucesso] = useState<string | null>(null);
   const [avisoErro, setAvisoErro] = useState<string | null>(null);
@@ -161,8 +186,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   // Modal / Input de Desbloqueio Rápido de Credenciais
   const [identificadorDesbloqueioRapido, setIdentificadorDesbloqueioRapido] = useState('');
-  const [statusBanco, setStatusBanco] = useState(() => dbService.verificarIntegridadeBanco());
-  const [syncTick, setSyncTick] = useState(0);
+  const [statusBanco] = useState(() => dbService.verificarIntegridadeBanco());
 
   // Filtros do painel "Resumo Geral" (Exclusivo Admin Geral)
   const [resumoBusca, setResumoBusca] = useState('');
@@ -172,10 +196,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   useEffect(() => {
     const refreshLiveData = () => setSyncTick(t => t + 1);
     window.addEventListener('sge_dados_atualizados_remoto', refreshLiveData);
+    window.addEventListener('sge_ano_lectivo_alterado', refreshLiveData);
     window.addEventListener('storage', refreshLiveData);
     window.addEventListener('sge_presencas_atualizadas', refreshLiveData);
     return () => {
       window.removeEventListener('sge_dados_atualizados_remoto', refreshLiveData);
+      window.removeEventListener('sge_ano_lectivo_alterado', refreshLiveData);
       window.removeEventListener('storage', refreshLiveData);
       window.removeEventListener('sge_presencas_atualizadas', refreshLiveData);
     };
@@ -312,10 +338,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   // Métricas do Painel do Aluno e Rendimento (100% Reais com motor MAC/MED e ausentes = 0)
   const alunosComNota = useMemo(() => {
-    const presencasAlunos = dbService.obterPresencasAlunos();
-    const notasIndividuais = dbService.getNotas();
-    const avaliacoes = dbService.getAvaliacoes();
     const anoRef = (escola.anoLectivoActivo || '').trim();
+    const presencasAlunos = dbService.obterPresencasAlunos(undefined, undefined, escola.id, anoRef);
+    const notasIndividuais = dbService.getNotas(escola.id, anoRef);
+    const avaliacoes = dbService.getAvaliacoes(escola.id, anoRef);
     const disciplinasAno = dbService.getDisciplinas(escola.id, anoRef);
     const regrasMAC = dbService.obterRegrasMAC();
     const regimePeriodos = dbService.getRegimePeriodosAtivo(escola.id, anoRef);
@@ -323,7 +349,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const nppAtivo = escola.nppAtivo !== false;
 
     const turmasById = new Map<string, Turma>(turmas.map(t => [t.id, t]));
-    const notasConsAno = notasConsolidadas.filter(n => !anoRef || !n.anoLectivo || n.anoLectivo === anoRef);
+    const notasConsAno = anoRef ? notasConsolidadas.filter(n => n.anoLectivo === anoRef) : notasConsolidadas;
     const notasConsPorTurma = new Map<string, NotaTrimestralConsolidada[]>();
     notasConsAno.forEach(n => {
       const tId = n.turmaId || alunos.find(a => a.id === n.alunoId)?.turmaId || '';
@@ -333,7 +359,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       notasConsPorTurma.set(tId, arr);
     });
 
-    const avsEscola = avaliacoes.filter(av => av.escolaId === escola.id && (!anoRef || !av.anoLectivo || av.anoLectivo === anoRef));
+    const avsEscola = avaliacoes.filter(av => av.escolaId === escola.id && (!anoRef || av.anoLectivo === anoRef));
     const avEscolaIds = new Set(avsEscola.map(av => av.id));
 
     return alunos
@@ -511,9 +537,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   }, [alunosComNota, melhoresAlunos]);
 
   const regrasMACDash = useMemo(() => dbService.obterRegrasMAC(), [syncTick]);
-  const jurisTodasDash = useMemo(() => dbService.getJuris(), [syncTick]);
-  const avaliacoesTodasDash = useMemo(() => dbService.getAvaliacoes(), [syncTick]);
-  const notasIndividuaisTodasDash = useMemo(() => dbService.getNotas(), [syncTick]);
+  const jurisTodasDash = useMemo(
+    () => isAdminGeral ? dbService.getJuris() : dbService.getJuris(escola.id, escola.anoLectivoActivo),
+    [isAdminGeral, escola.id, escola.anoLectivoActivo, syncTick]
+  );
+  const avaliacoesTodasDash = useMemo(
+    () => isAdminGeral ? dbService.getAvaliacoes() : dbService.getAvaliacoes(escola.id, escola.anoLectivoActivo),
+    [isAdminGeral, escola.id, escola.anoLectivoActivo, syncTick]
+  );
+  const notasIndividuaisTodasDash = useMemo(
+    () => isAdminGeral ? dbService.getNotas() : dbService.getNotas(escola.id, escola.anoLectivoActivo),
+    [isAdminGeral, escola.id, escola.anoLectivoActivo, syncTick]
+  );
 
   const disciplinasEscolaDash = useMemo(
     () => dbService.getDisciplinas(escola.id, escola.anoLectivoActivo),
@@ -565,8 +600,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     let totalAprovados = 0;
 
     todasEscolas.forEach(esc => {
-      const alunosEsc = todosAlunos.filter(a => a.escolaId === esc.id);
-      const turmasEsc = todasTurmas.filter(t => t.escolaId === esc.id);
+      const anoEsc = (esc.anoLectivoActivo || '').trim();
+      const alunosEsc = todosAlunos.filter(a => a.escolaId === esc.id && (!anoEsc || (a.anoLectivo || a.anoMatricula) === anoEsc));
+      const turmasEsc = todasTurmas.filter(t => t.escolaId === esc.id && (!anoEsc || t.anoLectivo === anoEsc));
       const resEsc = calcularAproveitamentoPautaGeralAlunos({
         alunos: alunosEsc,
         notasConsolidadas: todasNotasConsolidadas,
@@ -635,9 +671,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     let totalPresencasRegistosRede = 0;
 
     const escolasDetalhe = todasEscolas.map((esc) => {
-      const alunosEsc = todosAlunos.filter(a => a.escolaId === esc.id);
+      const anoEsc = (esc.anoLectivoActivo || '').trim();
+      const alunosEsc = todosAlunos.filter(a => a.escolaId === esc.id && (!anoEsc || (a.anoLectivo || a.anoMatricula) === anoEsc));
       const alunosIdsSet = new Set(alunosEsc.map(a => a.id));
-      const turmasEsc = todasTurmas.filter(t => t.escolaId === esc.id);
+      const turmasEsc = todasTurmas.filter(t => t.escolaId === esc.id && (!anoEsc || t.anoLectivo === anoEsc));
       const turmasIdsSet = new Set(turmasEsc.map(t => t.id));
       const funcsEsc = todosFuncionarios.filter(f => f.escolaId === esc.id && f.role !== 'AdminGeral');
 
@@ -687,10 +724,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       const mediaEscola20 = countEscNotas > 0 ? Number(resEscPauta.mediaNotas.toFixed(1)) : null;
       const taxaAprovacaoEscola = countEscNotas > 0 ? resEscPauta.taxaAprovacao : null;
 
-      // Assiduidade da escola (Alunos + Funcionários)
-      const presAlEsc = presencasAlunosAll.filter(p => p.escolaId === esc.id || turmasIdsSet.has(p.turmaId) || alunosIdsSet.has(p.alunoId));
+      // Assiduidade da escola (Alunos + Funcionários do ano ativo da escola)
+      const presAlEsc = presencasAlunosAll.filter(
+        p => (p.escolaId === esc.id || turmasIdsSet.has(p.turmaId) || alunosIdsSet.has(p.alunoId)) && (!anoEsc || p.anoLectivo === anoEsc)
+      );
       const presAlOk = presAlEsc.filter(p => p.estado === 'Presente').length;
-      const presFuncEsc = presencasFuncsAll.filter(p => p.escolaId === esc.id);
+      const presFuncEsc = presencasFuncsAll.filter(p => p.escolaId === esc.id && (!anoEsc || p.anoLectivo === anoEsc));
       const presFuncOk = presFuncEsc.filter(p => p.estado === 'Presente').length;
 
       const totalPresEsc = presAlEsc.length + presFuncEsc.length;
@@ -702,7 +741,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       const taxaAssiduidadeAlunos = presAlEsc.length > 0 ? Number(((presAlOk / presAlEsc.length) * 100).toFixed(1)) : null;
 
       // Pendências da escola
-      const notasPendentes = solicitacoesNotaAll.filter(s => s.escolaId === esc.id && s.estado === 'Pendente').length;
+      const notasPendentes = solicitacoesNotaAll.filter(s => s.escolaId === esc.id && s.estado === 'Pendente' && (!anoEsc || s.anoLectivo === anoEsc)).length;
       const apoioPendente = solicitacoesApoioAll.filter(s => {
         if (s.escolaId !== esc.id) return false;
         const st = String(s.status || s.estado || '').toLowerCase();
@@ -959,8 +998,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   }, [todosAlunos, todasTurmas]);
 
   // Professores da Escola Ativa
-  const professoresEscola = funcionarios.filter(
-    f => f.escolaId === escola.id && (f.ehProfessor || f.role === 'Professor')
+  const professoresEscola = useMemo(
+    () => funcionarios.filter(f => f.escolaId === escola.id && (f.ehProfessor || f.role === 'Professor')),
+    [funcionarios, escola.id]
   );
 
   // Estados para Modal de Utilizadores Online e Histórico 24h
@@ -995,19 +1035,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const notasEscola = notasConsolidadas.filter(n => {
       const pertenceEscola = (n as any).escolaId === escola.id || alunosIdsEscola.has(n.alunoId) || turmasIdsEscola.has(n.turmaId);
       if (!pertenceEscola) return false;
-      if (anoRef && n.anoLectivo && n.anoLectivo !== anoRef) return false;
+      if (anoRef && n.anoLectivo !== anoRef) return false;
       return true;
     });
 
     const disciplinasAno = dbService.getDisciplinas(escola.id, anoRef);
-    const disciplinasTodasEsc = dbService.getDisciplinas(escola.id);
-    const disciplinasCatalogo = disciplinasAno.length > 0 ? disciplinasAno : disciplinasTodasEsc;
+    const disciplinasCatalogo = disciplinasAno;
     const regrasMAC = dbService.obterRegrasMAC();
     const regimePeriodos = dbService.getRegimePeriodosAtivo(escola.id, anoRef);
     const periodosConfig = dbService.getPeriodosLetivos(escola.id, anoRef);
     const nppAtivo = escola.nppAtivo !== false;
-    const avaliacoesEscola = avaliacoesTodasDash.filter(av => av.escolaId === escola.id && (!anoRef || !av.anoLectivo || av.anoLectivo === anoRef));
-    const notasIndividuais = notasIndividuaisTodasDash.filter(n => !anoRef || !n.anoLectivo || n.anoLectivo === anoRef);
+    const avaliacoesEscola = avaliacoesTodasDash.filter(av => av.escolaId === escola.id && (!anoRef || av.anoLectivo === anoRef));
+    const notasIndividuais = notasIndividuaisTodasDash.filter(n => !anoRef || n.anoLectivo === anoRef);
 
     const resolverContextoDisc = (discId?: string, discNome?: string, turmaIdRef?: string, alunoIdRef?: string) => {
       const alObj = alunoIdRef ? alunosAtivosById.get(alunoIdRef) : undefined;
@@ -1022,17 +1061,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         curso: cursoRef,
         escolaId: escola.id,
         anoLectivo: anoRef
-      }) || (disciplinasTodasEsc !== disciplinasCatalogo
-        ? resolverDisciplinaCanonicalNoContexto({
-            disciplinas: disciplinasTodasEsc,
-            disciplinaId: discId,
-            disciplinaNome: discNome,
-            classe: classeRef,
-            curso: cursoRef,
-            escolaId: escola.id,
-            anoLectivo: anoRef
-          })
-        : null);
+      });
 
       const escalaInfo = obterInformacaoEscala(classeRef || discObj?.classe, discObj?.nivelEnsino || turmaRef?.nivelEnsino);
       const nomeCanonico = (discObj?.nome || discNome || '').trim();
@@ -1245,14 +1274,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   // Gráfico 2 e Resumo Real: Assiduidade Escolar dos Alunos por Turma / Dia (dbService.obterPresencasAlunos)
   const { dadosAssiduidade, resumoAssiduidadeAlunos } = useMemo(() => {
-    const todasPresencasAlunos = dbService.obterPresencasAlunos();
+    const anoRefDash = (escola.anoLectivoActivo || '').trim();
+    const todasPresencasAlunos = dbService.obterPresencasAlunos(undefined, undefined, escola.id, anoRefDash);
     const turmasIdsSet = new Set(turmas.map(t => t.id));
     const alunosIdsSet = new Set(alunos.map(a => a.id));
 
-    const anoRefDash = escola.anoLectivoActivo || '';
     const presencasEscola = todasPresencasAlunos.filter(
       p => (p.escolaId === escola.id || turmasIdsSet.has(p.turmaId) || alunosIdsSet.has(p.alunoId)) &&
-        (!anoRefDash || !p.anoLectivo || p.anoLectivo === anoRefDash)
+        (!anoRefDash || p.anoLectivo === anoRefDash)
     );
 
     const hojeIso = new Date().toISOString().split('T')[0];
@@ -1323,7 +1352,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         turmasComChamadaHoje: turmasHojeSet.size
       }
     };
-  }, [escola.id, turmas, alunos, syncTick]);
+  }, [escola.id, escola.anoLectivoActivo, turmas, alunos, syncTick]);
 
   // Gráficos do Administrador Geral (Nacional)
   const dadosEscolasPorProvincia = useMemo(() => {
@@ -1375,7 +1404,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   // Detecção de Comissões de Júri Ativas para o Utilizador Atual (ou Direção - AdminGeral não vê júri)
   const jurisAtivos = useMemo(() => {
     if (currentUser.role === 'AdminGeral') return [];
-    const todosJuris = dbService.obterJuris();
+    const todosJuris = dbService.obterJuris(escola.id, escola.anoLectivoActivo);
     const hoje = new Date().toISOString().split('T')[0];
     return todosJuris.filter(j => {
       if (j.escolaId !== escola.id) return false;
@@ -1394,7 +1423,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       const ehVogal = j.vogal1Id === currentUser.id || j.vogal2Id === currentUser.id;
       return ehMembro || ehPresidente || ehSecretario || ehVogal;
     });
-  }, [escola.id, currentUser]);
+  }, [escola.id, escola.anoLectivoActivo, currentUser, syncTick]);
 
   // Ações de Relatório Nacional (Admin Geral)
   const handleDescarregarRelatorioNacional = () => {
@@ -1418,7 +1447,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const classesNomes = ordenarClassesMED([...TODAS_CLASSES_OFICIAIS_MED, ...classesCfg, ...classesTurmas]);
     const disciplinasDoAno = dbService.getDisciplinas(escola.id, anoAtivo);
     const regrasMAC = dbService.obterRegrasMAC();
-    const juris = dbService.getJuris();
+    const juris = dbService.getJuris(escola.id, anoAtivo);
     const regimePeriodos = dbService.getRegimePeriodosAtivo(escola.id, anoAtivo);
     const periodosConfig = dbService.getPeriodosLetivos(escola.id, anoAtivo);
 
@@ -1896,8 +1925,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   };
 
   const solicitacoesPendentesDiretor = useMemo(
-    () => dbService.getSolicitacoesNota().filter(s => s.escolaId === escola.id && s.estado === 'Pendente'),
-    [escola.id, syncTick]
+    () => dbService.getSolicitacoesNota(escola.id, escola.anoLectivoActivo).filter(s => s.estado === 'Pendente'),
+    [escola.id, escola.anoLectivoActivo, syncTick]
   );
 
   const sharedRoleProps: SharedRoleDashboardProps = {
@@ -3482,7 +3511,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             const transacoes = dbService.getTransacoesFinanceiras ? dbService.getTransacoesFinanceiras(escola.id, anoRefFin) : [];
             const despesas = dbService.getDespesasEscolares ? dbService.getDespesasEscolares(escola.id, anoRefFin) : [];
             const recibosEscola = recibos.filter(
-              r => r.escolaId === escola.id && (!anoRefFin || !r.anoLectivo || r.anoLectivo === anoRefFin)
+              r => r.escolaId === escola.id && (!anoRefFin || r.anoLectivo === anoRefFin)
             );
             const configFin = dbService.getConfiguracaoFinanceira(escola.id);
             const emolCustom = dbService.getEmolumentosPersonalizados(escola.id);

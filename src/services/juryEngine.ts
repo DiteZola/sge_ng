@@ -18,7 +18,8 @@ import {
   PresencaAlunoItem,
   RegraCalculoMAC,
   PeriodoLetivoConfig,
-  RegimePeriodosLetivos
+  RegimePeriodosLetivos,
+  DecisaoDeliberacaoJuri
 } from '../types';
 import {
   obterInformacaoEscala,
@@ -26,8 +27,96 @@ import {
   obterDisciplinasDaClasseComCurso,
   extrairNumeroPeriodo,
   resolverTrimestresEsperadosScope,
-  calcularValorDisciplinaPeriodo
+  calcularValorDisciplinaPeriodo,
+  isClasseFinal
 } from './macEngine';
+
+export interface RegimeEnsinoJuriInfo {
+  nivel: 'Primario' | 'ICiclo' | 'IICiclo';
+  rotuloNivel: string;
+  ehClasseFinal: boolean;
+  regimeTexto: string;
+  escalaMax: 10 | 20;
+  notaMinimaAprovacao: number;
+  notaMinimaRecurso: number | null;
+  maxNegativasAdmissiveis: number;
+  regrasResumo: string;
+}
+
+export interface PropostaAjusteNotaCriterio {
+  alunoId: string;
+  alunoNome: string;
+  turmaNome: string;
+  disciplinaId: string;
+  disciplinaNome: string;
+  notaAntes: number;
+  notaDepois: number;
+  emFalta: boolean;
+  criterioId: string;
+  criterioCodigo: string;
+  criterioNome: string;
+  motivo: string;
+  novaDecisaoSugerida: DecisaoDeliberacaoJuri;
+}
+
+export function obterRegimeEnsinoJuri(classe?: string, nivelEnsino?: string): RegimeEnsinoJuriInfo {
+  const s = String(classe || '').trim().toLowerCase();
+  const numMatch = s.match(/(\d{1,2})/);
+  const num = numMatch ? Number(numMatch[1]) : null;
+  const ehIniciacao = s.includes('inicia');
+  const escala = obterInformacaoEscala(classe, nivelEnsino as any);
+  const ehFinal = isClasseFinal(classe);
+
+  let nivel: RegimeEnsinoJuriInfo['nivel'] = 'IICiclo';
+  let rotuloNivel = 'IIº Ciclo do Ensino Secundário / Técnico';
+
+  if (ehIniciacao || (num !== null && num <= 6) || nivelEnsino === 'Primario' || nivelEnsino === 'Iniciacao') {
+    nivel = 'Primario';
+    rotuloNivel = 'Ensino Primário (Iniciação à 6ª Classe)';
+  } else if ((num !== null && num >= 7 && num <= 9) || nivelEnsino === 'ICiclo') {
+    nivel = 'ICiclo';
+    rotuloNivel = 'Iº Ciclo do Ensino Secundário (7ª à 9ª Classe)';
+  } else {
+    nivel = 'IICiclo';
+    rotuloNivel =
+      num === 13 || nivelEnsino === 'EnsinoTecnico'
+        ? 'Ensino Técnico-Profissional / IIº Ciclo (10ª à 13ª)'
+        : 'IIº Ciclo do Ensino Secundário (10ª à 12ª Classe)';
+  }
+
+  const escalaMax = escala.escalaMaxima;
+  const notaMinimaAprovacao = escala.notaAprovacao;
+  const notaMinimaRecurso = nivel === 'Primario' ? (ehFinal ? 3.5 : null) : 7;
+  const maxNegativasAdmissiveis = nivel === 'Primario' ? (ehFinal ? 1 : 2) : 2;
+  const regimeTexto = ehFinal
+    ? 'Classe Terminal / de Exame Final (Homologação Rigorosa MED)'
+    : 'Classe de Transição Não Final (Avaliação Contínua e Progressão)';
+
+  const regrasResumo =
+    nivel === 'Primario'
+      ? ehFinal
+        ? `Ensino Primário — 6ª Classe Final: Escala 0 a 10v, aprovação >= ${notaMinimaAprovacao}v. Admissão a exame/recuperação exige rigor nas disciplinas nucleares (Língua Portuguesa e Matemática).`
+        : `Ensino Primário — Classe de Transição: Escala 0 a 10v, aprovação >= ${notaMinimaAprovacao}v. Foco na consolidação de leitura, escrita e cálculo com deliberação pedagógica assistida.`
+      : nivel === 'ICiclo'
+        ? ehFinal
+          ? `Iº Ciclo — 9ª Classe Final: Escala 0 a 20v, aprovação >= ${notaMinimaAprovacao}v, recurso >= 7v. Classe terminal de ciclo sujeita a exame nacional/provincial e pauta homologada.`
+          : `Iº Ciclo — Classe Não Final (7ª/8ª): Escala 0 a 20v, aprovação >= ${notaMinimaAprovacao}v, recurso >= 7v até ${maxNegativasAdmissiveis} negativas.`
+        : ehFinal
+          ? `IIº Ciclo / Técnico — Classe Final (${num || '12/13'}ª): Escala 0 a 20v, aprovação >= ${notaMinimaAprovacao}v. Deliberação de exame, estágio/PAP e certificação de conclusão de curso.`
+          : `IIº Ciclo / Técnico — Classe Não Final (10ª/11ª): Escala 0 a 20v, aprovação >= ${notaMinimaAprovacao}v, exame de recurso >= 7v até ${maxNegativasAdmissiveis} negativas.`;
+
+  return {
+    nivel,
+    rotuloNivel,
+    ehClasseFinal: ehFinal,
+    regimeTexto,
+    escalaMax,
+    notaMinimaAprovacao,
+    notaMinimaRecurso,
+    maxNegativasAdmissiveis,
+    regrasResumo
+  };
+}
 
 export interface AnaliseDisciplinaAlunoJuri {
   disciplinaId: string;
@@ -649,7 +738,17 @@ export class JuryEngine {
       return true;
     });
 
-    const criteriosAtivos = (comissao.criterios || []).filter((c) => c.ativo !== false);
+    const regimeComissao = obterRegimeEnsinoJuri(
+      comissao.classe,
+      turmas.find((t) => turmasPermitidas.includes(t.id))?.nivelEnsino
+    );
+    const criteriosAtivos = (comissao.criterios || []).filter((c) => {
+      if (c.ativo === false) return false;
+      if (c.nivelEscopo && c.nivelEscopo !== 'Todos' && c.nivelEscopo !== regimeComissao.nivel) return false;
+      if (c.regimeClasseEscopo === 'Final' && !regimeComissao.ehClasseFinal) return false;
+      if (c.regimeClasseEscopo === 'NaoFinal' && regimeComissao.ehClasseFinal) return false;
+      return true;
+    });
     const periodoFiltro = resolverFiltroPeriodoJuri(comissao.periodo);
     const regimePeriodos = opcoes?.regimePeriodos ?? 'Trimestral';
     const periodosConfig = opcoes?.periodosConfig ?? [];
@@ -1046,6 +1145,122 @@ export class JuryEngine {
   }
 
   /**
+   * Simula a aplicação automática dos critérios com ação sobre notas (elevar negativas / melhorar notas baixas)
+   */
+  static simularAplicacaoCriterioNotas(
+    comissao: ComissaoJuri,
+    analises: AnaliseAlunoJuri[],
+    criterioIdEspecifico?: string
+  ): PropostaAjusteNotaCriterio[] {
+    const propostas: PropostaAjusteNotaCriterio[] = [];
+    const criteriosComAcao = (comissao.criterios || []).filter(
+      (c) =>
+        c.ativo !== false &&
+        Boolean(c.acaoNota) &&
+        (!criterioIdEspecifico || c.id === criterioIdEspecifico)
+    );
+
+    if (criteriosComAcao.length === 0) return propostas;
+
+    const mapaAlunoDisciplina = new Set<string>();
+
+    criteriosComAcao.forEach((crit) => {
+      const acao = crit.acaoNota!;
+      const decisaoSugerida: DecisaoDeliberacaoJuri =
+        crit.finalidade === 'Aprovacao'
+          ? 'Aprovar'
+          : crit.finalidade === 'Reprovacao'
+            ? 'Nao_Aprovar'
+            : crit.finalidade === 'Aguardar_Documentacao'
+              ? 'Aguardar_Informacao'
+              : 'Recurso';
+
+      analises.forEach((analise) => {
+        if (!analise.dados.temNotasLancadas) return;
+
+        const regime = obterRegimeEnsinoJuri(
+          analise.turma?.classe || comissao.classe,
+          analise.turma?.nivelEnsino
+        );
+        if (crit.nivelEscopo && crit.nivelEscopo !== 'Todos' && crit.nivelEscopo !== regime.nivel) return;
+        if (crit.regimeClasseEscopo === 'Final' && !regime.ehClasseFinal) return;
+        if (crit.regimeClasseEscopo === 'NaoFinal' && regime.ehClasseFinal) return;
+
+        if (
+          typeof acao.exigirFrequenciaMinima === 'number' &&
+          analise.dados.frequenciaPercentual < acao.exigirFrequenciaMinima
+        ) {
+          return;
+        }
+
+        if (crit.condicoes && crit.condicoes.length > 0) {
+          const cumpriu = analise.criteriosCumpridos.some((c) => c.criterio.id === crit.id);
+          if (!cumpriu) return;
+        }
+
+        const alvoBase =
+          typeof acao.notaMinimaAlvo === 'number' && !isNaN(acao.notaMinimaAlvo)
+            ? Math.min(regime.escalaMax, Math.max(0, acao.notaMinimaAlvo))
+            : regime.notaMinimaAprovacao;
+        const tolerancia = Math.max(0, Number(acao.toleranciaAbaixo ?? 2));
+        const aplicarEm = acao.aplicarEm || 'TODAS_NEGATIVAS';
+        const pisoElegivel = Math.max(0, alvoBase - tolerancia);
+
+        const candidatas = analise.disciplinasDetalhadas
+          .filter((d) => {
+            if (aplicarEm === 'TODAS_NEGATIVAS') {
+              return !d.positiva && d.notaEfetiva >= pisoElegivel && d.notaEfetiva < alvoBase;
+            }
+            if (aplicarEm === 'NOTAS_BAIXAS_POSITIVAS') {
+              return d.positiva && d.notaEfetiva >= regime.notaMinimaAprovacao && d.notaEfetiva < alvoBase;
+            }
+            return d.notaEfetiva >= pisoElegivel && d.notaEfetiva < alvoBase;
+          })
+          .sort((a, b) => b.notaEfetiva - a.notaEfetiva);
+
+        const limite =
+          typeof acao.maxDisciplinasBeneficiadas === 'number' && acao.maxDisciplinasBeneficiadas > 0
+            ? acao.maxDisciplinasBeneficiadas
+            : candidatas.length;
+
+        candidatas.slice(0, limite).forEach((det) => {
+          const chaveUnica = `${analise.aluno.id}::${det.disciplinaId}`;
+          if (mapaAlunoDisciplina.has(chaveUnica)) return;
+
+          let notaDepois = det.notaEfetiva;
+          if (acao.tipo === 'SOMAR_PONTOS') {
+            const inc = Math.max(0.5, Number(acao.incrementoPontos ?? 1));
+            notaDepois = Math.min(alvoBase, Math.min(regime.escalaMax, Math.round((det.notaEfetiva + inc) * 10) / 10));
+          } else {
+            notaDepois = Math.min(regime.escalaMax, Math.max(det.notaEfetiva, alvoBase));
+          }
+
+          if (notaDepois <= det.notaEfetiva) return;
+          mapaAlunoDisciplina.add(chaveUnica);
+
+          propostas.push({
+            alunoId: analise.aluno.id,
+            alunoNome: analise.aluno.nomeCompleto,
+            turmaNome: analise.turma?.nome || 'Turma',
+            disciplinaId: det.disciplinaId,
+            disciplinaNome: det.disciplinaNome,
+            notaAntes: det.notaEfetiva,
+            notaDepois,
+            emFalta: det.emFalta,
+            criterioId: crit.id,
+            criterioCodigo: crit.codigo,
+            criterioNome: crit.nome,
+            motivo: `Aplicação automática do ${crit.codigo} (${crit.nome}): ajuste de ${det.notaEfetiva} para ${notaDepois}v.`,
+            novaDecisaoSugerida: decisaoSugerida
+          });
+        });
+      });
+    });
+
+    return propostas;
+  }
+
+  /**
    * Gera a Ata Oficial Automática da Comissão de Júri
    */
   static gerarAtaOficial(
@@ -1086,6 +1301,14 @@ export class JuryEngine {
         .map((m) => m.nome) || [];
 
     const numeroAta = `ATA-JURI-${comissao.numeroSessao?.replace(/[^0-9]/g, '') || '01'}/${comissao.anoLectivo}`;
+    const regimeInfo = obterRegimeEnsinoJuri(comissao.classe);
+    const criteriosTexto = (comissao.criterios || [])
+      .map((c) => `- ${c.codigo}: ${c.nome} (${c.finalidade})`)
+      .join('\n');
+    const totalNotasAlteradas = Object.values(comissao.deliberacoes || {}).reduce(
+      (acc, d) => acc + (d.notasAlteradas?.length || 0),
+      0
+    );
 
     const textoCompleto = `
 REPÚBLICA DE ANGOLA
@@ -1097,6 +1320,7 @@ ATA N.º ${numeroAta}
 SESSÃO: ${comissao.numeroSessao || 'Sessão Ordinária n.º 01'}
 ANO LECTIVO: ${comissao.anoLectivo} • PERÍODO: ${comissao.periodo || 'IIIº Trimestre'}
 CLASSE(S): ${comissao.classe} • CURSO: ${comissao.curso || 'Geral'}
+NÍVEL & REGIME: ${regimeInfo.rotuloNivel} • ${regimeInfo.regimeTexto}
 
 Aos ${dataHoje}, reuniu-se ordinariamente nas instalações do ${escola.nomeOficial}, a Comissão de Júri de Exame e Homologação de Resultados Escolares, constituída em conformidade com as disposições legais e regulamentares emanadas pelo Ministério da Educação da República de Angola.
 
@@ -1108,12 +1332,16 @@ COMPOSIÇÃO DO JÚRI:
 FINALIDADE DOS TRABALHOS:
 ${comissao.finalidade || 'Apreciação, análise das pautas de aproveitamento escolar, aplicação de critérios homologados e deliberação sobre transições, recursos e certificação de estudos.'}
 
+CRITÉRIOS HOMOLOGADOS APLICADOS:
+${criteriosTexto || '- Critérios regulamentares gerais do MED Angola'}
+
 DELIBERAÇÕES E ESTATÍSTICA GERAL:
 Total de Alunos Analisados: ${analises.length}
 - Alunos com Aproveitamento / Aprovados: ${aprovados}
 - Alunos com Resultados Negativos / Não Aprovados: ${reprovados}
 - Alunos Encaminhados para Provas de Recurso / Recuperação: ${recurso}
 - Alunos com Processos Especiais ou em Averiguação: ${especiais}
+- Retificações/Melhorias de Notas em Pauta pelo Júri: ${totalNotasAlteradas} registo(s)
 
 A Comissão procedeu ao cruzamento automatizado dos critérios homologados com o histórico de aproveitamento, assiduidade e MAC, assegurando que todas as decisões respeitassem o princípio da transparência, justiça pedagógica e mitigação de conflitos de interesse.
 

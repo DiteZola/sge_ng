@@ -85,7 +85,9 @@ import {
   MovimentoEstoqueLimpeza,
   CategoriaMaterialLimpeza,
   UnidadeMedidaLimpeza,
-  TipoMovimentoEstoqueLimpeza
+  TipoMovimentoEstoqueLimpeza,
+  ConsultaAdmissao,
+  RegistoSalario
 } from '../types';
 import { isClasseFinal } from './macEngine';
 import {
@@ -177,6 +179,8 @@ export const STORAGE_KEYS = {
   MAPAS_FERIAS: 'sge_mapas_ferias',
   ESTOQUE_LIMPEZA: 'sge_estoque_limpeza',
   MOVIMENTOS_LIMPEZA: 'sge_movimentos_limpeza',
+  CONSULTAS_ADMISSAO: 'sge_consultas_admissao',
+  REGISTOS_SALARIOS: 'sge_registo_salarios'
 };
 
 export const DEFAULT_CURSOS: CursoConfig[] = [
@@ -825,6 +829,188 @@ export const DEFAULT_HORARIOS: HorarioAulaItem[] = [];
 export const DEFAULT_PRESENCAS_ALUNOS: PresencaAlunoItem[] = [];
 
 const LEGACY_PURGE_FLAG = 'sge_legacy_purge_v2_done';
+const LEGACY_YEAR_NORM_FLAG = 'sge_legacy_year_norm_v1_done';
+
+const isFiltroAnoEspecifico = (anoLectivo?: string): anoLectivo is string => {
+  const a = String(anoLectivo || '').trim();
+  return Boolean(a && a.toLowerCase() !== 'todos');
+};
+
+export function normalizarAnosLectivosLegado(force: boolean = false): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (!force && localStorage.getItem(LEGACY_YEAR_NORM_FLAG) === 'true') {
+      return false;
+    }
+
+    const escolas = getLocal<Escola[]>(STORAGE_KEYS.ESCOLAS, []);
+    const activeEscId = getLocal<string>(STORAGE_KEYS.ACTIVE_ESCOLA_ID, '');
+    const anosConfigs = getLocal<AnoLectivoConfig[]>(STORAGE_KEYS.ANOS_LECTIVOS_CONFIGS, []);
+    const anosLista = getLocal<string[]>(STORAGE_KEYS.ANOS_LECTIVOS, []);
+
+    const escolaDefaultAno = new Map<string, string>();
+    escolas.forEach(esc => {
+      if (!esc?.id) return;
+      const cfgAno = anosConfigs.find(c => c.escolaId === esc.id && (c.rotulo || c.ano))?.rotulo
+        || anosConfigs.find(c => c.escolaId === esc.id)?.ano
+        || '';
+      const anoRes = (esc.anoLectivoActivo || cfgAno || anosLista[0] || '').trim();
+      if (anoRes) escolaDefaultAno.set(esc.id, anoRes);
+    });
+
+    const escAtiva = escolas.find(e => e.id === activeEscId) || escolas[0];
+    const fallbackGlobalAno = (
+      escAtiva?.anoLectivoActivo ||
+      anosConfigs[0]?.rotulo ||
+      anosConfigs[0]?.ano ||
+      anosLista[0] ||
+      ''
+    ).trim();
+
+    let algumAlterado = false;
+    const turmaInfo = new Map<string, { escolaId?: string; anoLectivo: string }>();
+    const avaliacaoInfo = new Map<string, { escolaId?: string; anoLectivo: string }>();
+    const alunoInfo = new Map<string, { escolaId?: string; anoLectivo: string }>();
+
+    const resolverAnoParaItem = (item: any): string => {
+      const explicit = String(item?.anoLectivo || item?.anoMatricula || '').trim();
+      if (explicit) return explicit;
+      if (item?.turmaId && turmaInfo.get(item.turmaId)?.anoLectivo) {
+        return turmaInfo.get(item.turmaId)!.anoLectivo;
+      }
+      if (item?.avaliacaoId && avaliacaoInfo.get(item.avaliacaoId)?.anoLectivo) {
+        return avaliacaoInfo.get(item.avaliacaoId)!.anoLectivo;
+      }
+      if (item?.alunoId && alunoInfo.get(item.alunoId)?.anoLectivo) {
+        return alunoInfo.get(item.alunoId)!.anoLectivo;
+      }
+      const escId =
+        item?.escolaId ||
+        (item?.turmaId ? turmaInfo.get(item.turmaId)?.escolaId : undefined) ||
+        (item?.alunoId ? alunoInfo.get(item.alunoId)?.escolaId : undefined) ||
+        (item?.avaliacaoId ? avaliacaoInfo.get(item.avaliacaoId)?.escolaId : undefined) ||
+        escAtiva?.id ||
+        '';
+      return (escId && escolaDefaultAno.get(escId)) || fallbackGlobalAno;
+    };
+
+    // 1. Turmas primeiro (base relacional)
+    const turmas = getLocal<Turma[]>(STORAGE_KEYS.TURMAS, []);
+    if (Array.isArray(turmas) && turmas.length > 0) {
+      let changed = false;
+      const updated = turmas.map(t => {
+        if (!t) return t;
+        const ano = String(t.anoLectivo || '').trim() || resolverAnoParaItem(t);
+        if (ano) turmaInfo.set(t.id, { escolaId: t.escolaId, anoLectivo: ano });
+        if (ano && !t.anoLectivo) {
+          changed = true;
+          return { ...t, anoLectivo: ano };
+        }
+        return t;
+      });
+      if (changed) {
+        setLocal(STORAGE_KEYS.TURMAS, updated);
+        algumAlterado = true;
+      }
+    }
+
+    // 2. Alunos
+    const alunos = getLocal<Aluno[]>(STORAGE_KEYS.ALUNOS, []);
+    if (Array.isArray(alunos) && alunos.length > 0) {
+      let changed = false;
+      const updated = alunos.map(a => {
+        if (!a) return a;
+        const existingAno = String(a.anoLectivo || a.anoMatricula || '').trim();
+        const ano = existingAno || resolverAnoParaItem(a);
+        if (ano) alunoInfo.set(a.id, { escolaId: a.escolaId, anoLectivo: ano });
+        if (ano && (!a.anoLectivo || !a.anoMatricula)) {
+          changed = true;
+          return { ...a, anoLectivo: a.anoLectivo || ano, anoMatricula: a.anoMatricula || ano };
+        }
+        return a;
+      });
+      if (changed) {
+        setLocal(STORAGE_KEYS.ALUNOS, updated);
+        algumAlterado = true;
+      }
+    }
+
+    // 3. Avaliações
+    const avaliacoes = getLocal<AvaliacaoCriada[]>(STORAGE_KEYS.AVALIACOES, []);
+    if (Array.isArray(avaliacoes) && avaliacoes.length > 0) {
+      let changed = false;
+      const updated = avaliacoes.map(av => {
+        if (!av) return av;
+        const ano = String(av.anoLectivo || '').trim() || resolverAnoParaItem(av);
+        if (ano) avaliacaoInfo.set(av.id, { escolaId: av.escolaId, anoLectivo: ano });
+        if (ano && !av.anoLectivo) {
+          changed = true;
+          return { ...av, anoLectivo: ano };
+        }
+        return av;
+      });
+      if (changed) {
+        setLocal(STORAGE_KEYS.AVALIACOES, updated);
+        algumAlterado = true;
+      }
+    }
+
+    // 4. Demais coleções vinculadas ao ano letivo
+    const colecoesKeys: string[] = [
+      STORAGE_KEYS.DISCIPLINAS,
+      STORAGE_KEYS.ATRIBUICOES,
+      STORAGE_KEYS.COORDENACOES,
+      STORAGE_KEYS.TURNOS_CONFIGS,
+      STORAGE_KEYS.CLASSES_CONFIGS,
+      STORAGE_KEYS.NOTAS,
+      STORAGE_KEYS.NOTAS_CONSOLIDADAS,
+      STORAGE_KEYS.SOLICITACOES_NOTA,
+      STORAGE_KEYS.JURIS,
+      STORAGE_KEYS.TERMOS_EXAME,
+      STORAGE_KEYS.HORARIOS,
+      STORAGE_KEYS.PRESENCAS,
+      STORAGE_KEYS.PRESENCAS_ALUNOS,
+      STORAGE_KEYS.MENSAGENS,
+      STORAGE_KEYS.RECIBOS,
+      STORAGE_KEYS.TRANSACOES_FINANCEIRAS,
+      STORAGE_KEYS.DESPESAS_ESCOLARES,
+      STORAGE_KEYS.ALTERACOES_NOTAS_DIRECAO,
+      STORAGE_KEYS.RELATORIOS_ACONTECIMENTOS,
+      STORAGE_KEYS.RELATORIOS_PEDAGOGICOS,
+      STORAGE_KEYS.PLANOS_ATIVIDADES,
+      STORAGE_KEYS.HORARIOS_PROVAS,
+      STORAGE_KEYS.MAPAS_FISCALIZACAO,
+      STORAGE_KEYS.ATAS_PROVAS,
+      STORAGE_KEYS.MAPAS_FERIAS,
+      STORAGE_KEYS.CONSULTAS_ADMISSAO,
+      STORAGE_KEYS.REGISTOS_SALARIOS
+    ];
+
+    for (const key of colecoesKeys) {
+      const lista = getLocal<any[]>(key, []);
+      if (!Array.isArray(lista) || lista.length === 0) continue;
+      let changed = false;
+      const updated = lista.map(item => {
+        if (!item || typeof item !== 'object') return item;
+        if (String(item.anoLectivo || '').trim()) return item;
+        const ano = resolverAnoParaItem(item);
+        if (!ano) return item;
+        changed = true;
+        return { ...item, anoLectivo: ano };
+      });
+      if (changed) {
+        setLocal(key, updated);
+        algumAlterado = true;
+      }
+    }
+
+    localStorage.setItem(LEGACY_YEAR_NORM_FLAG, 'true');
+    return algumAlterado;
+  } catch (e) {
+    console.warn('Erro ao normalizar anos letivos legados:', e);
+    return false;
+  }
+}
 
 function executarPurgaLegadoAssincrona(): void {
   if (typeof window === 'undefined') return;
@@ -998,12 +1184,18 @@ export function inicializarArmazenamento(): void {
       localStorage.setItem(STORAGE_KEYS.CONFIGURACAO_SISTEMA, JSON.stringify(DEFAULT_CONFIGURACAO_SISTEMA));
     }
 
-    // Purga de dados legados apenas uma vez por dispositivo e em tempo ocioso (zero bloqueio no arranque)
-    if (localStorage.getItem(LEGACY_PURGE_FLAG) !== 'true') {
+    // Purga e normalização de dados legados apenas uma vez por dispositivo e em tempo ocioso (zero bloqueio no arranque)
+    const precisaPurga = localStorage.getItem(LEGACY_PURGE_FLAG) !== 'true';
+    const precisaNormAno = localStorage.getItem(LEGACY_YEAR_NORM_FLAG) !== 'true';
+    if (precisaPurga || precisaNormAno) {
+      const executarTarefasOciosas = () => {
+        if (precisaPurga) executarPurgaLegadoAssincrona();
+        if (precisaNormAno) normalizarAnosLectivosLegado();
+      };
       if (typeof (window as any).requestIdleCallback === 'function') {
-        (window as any).requestIdleCallback(() => executarPurgaLegadoAssincrona(), { timeout: 1500 });
+        (window as any).requestIdleCallback(executarTarefasOciosas, { timeout: 1200 });
       } else {
-        setTimeout(() => executarPurgaLegadoAssincrona(), 120);
+        setTimeout(executarTarefasOciosas, 80);
       }
     }
   } catch {}
@@ -2593,6 +2785,7 @@ export const dbService = {
     }
   },
   setAnoLectivoActivo: (ano: string, escolaId?: string) => {
+    normalizarAnosLectivosLegado(true);
     const escolaAlvo = escolaId && escolaId !== 'todas'
       ? (dbService.getEscolaPorId(escolaId) || dbService.getEscolaAtiva())
       : dbService.getEscolaAtiva();
@@ -3189,9 +3382,10 @@ export const dbService = {
   // ==========================================
   getTurnosConfigs: (escolaId?: string, anoLectivo?: string): TurnoConfig[] => {
     const list = getLocal<TurnoConfig[]>(STORAGE_KEYS.TURNOS_CONFIGS, []);
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
     return list.filter(t => {
       if (escolaId && escolaId !== 'todas' && t.escolaId !== escolaId) return false;
-      if (anoLectivo && anoLectivo !== 'todos' && t.anoLectivo && t.anoLectivo !== anoLectivo) return false;
+      if (filtroAno && t.anoLectivo !== anoLectivo) return false;
       return true;
     });
   },
@@ -3227,9 +3421,10 @@ export const dbService = {
 
   getClassesConfigs: (escolaId?: string, anoLectivo?: string): ClasseEscolar[] => {
     const list = getLocal<ClasseEscolar[]>(STORAGE_KEYS.CLASSES_CONFIGS, []);
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
     return list.filter(c => {
       if (escolaId && escolaId !== 'todas' && c.escolaId !== escolaId) return false;
-      if (anoLectivo && anoLectivo !== 'todos' && c.anoLectivo && c.anoLectivo !== anoLectivo) return false;
+      if (filtroAno && c.anoLectivo !== anoLectivo) return false;
       return true;
     });
   },
@@ -4270,12 +4465,15 @@ export const dbService = {
   },
 
   // Alunos (isolamento estrito sem reescrever alunos para outras escolas)
-  getAlunos: (escolaId?: string): Aluno[] => {
+  getAlunos: (escolaId?: string, anoLectivo?: string): Aluno[] => {
     const raw = hidratarFotoDeLista(getLocal<Aluno[]>(STORAGE_KEYS.ALUNOS, DEFAULT_ALUNOS), 'aluno');
-    if (escolaId && escolaId !== 'todas') {
-      return raw.filter(a => a.escolaId === escolaId);
-    }
-    return raw;
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
+    if ((!escolaId || escolaId === 'todas') && !filtroAno) return raw;
+    return raw.filter(a => {
+      if (escolaId && escolaId !== 'todas' && a.escolaId !== escolaId) return false;
+      if (filtroAno && (a.anoLectivo || a.anoMatricula) !== anoLectivo) return false;
+      return true;
+    });
   },
   salvarAluno: (aluno: Aluno) => {
     const escolaAtiva = dbService.getEscolaAtiva();
@@ -4419,12 +4617,22 @@ export const dbService = {
     return alunoAtualizado;
   },
 
-  // Turmas
-  getTurmas: (): Turma[] => getLocal(STORAGE_KEYS.TURMAS, DEFAULT_TURMAS),
+  // Turmas (estritamente isoladas por escola e ano letivo)
+  getTurmas: (escolaId?: string, anoLectivo?: string): Turma[] => {
+    const list = getLocal<Turma[]>(STORAGE_KEYS.TURMAS, DEFAULT_TURMAS);
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
+    if ((!escolaId || escolaId === 'todas') && !filtroAno) return list;
+    return list.filter(t => {
+      if (escolaId && escolaId !== 'todas' && t.escolaId !== escolaId) return false;
+      if (filtroAno && t.anoLectivo !== anoLectivo) return false;
+      return true;
+    });
+  },
   salvarTurma: (turma: Turma) => {
     const escolaAtiva = dbService.getEscolaAtiva();
+    const escRef = turma.escolaId ? dbService.getEscolaPorId(turma.escolaId) : escolaAtiva;
     if (!turma.anoLectivo) {
-      turma.anoLectivo = escolaAtiva?.anoLectivoActivo || '';
+      turma.anoLectivo = escRef?.anoLectivoActivo || escolaAtiva?.anoLectivoActivo || '';
     }
     const turmaComTs: Turma = { ...turma, atualizadoEm: new Date().toISOString() };
     const turmas = dbService.getTurmas();
@@ -4455,9 +4663,10 @@ export const dbService = {
   // Disciplinas (estritamente isoladas por escola e ano letivo)
   getDisciplinas: (escolaId?: string, anoLectivo?: string): Disciplina[] => {
     const raw = getLocal<Disciplina[]>(STORAGE_KEYS.DISCIPLINAS, DEFAULT_DISCIPLINAS);
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
     const list = raw.filter(d => {
       if (escolaId && escolaId !== 'todas' && d.escolaId !== escolaId) return false;
-      if (anoLectivo && anoLectivo !== 'todos' && d.anoLectivo && d.anoLectivo !== anoLectivo) return false;
+      if (filtroAno && d.anoLectivo !== anoLectivo) return false;
       return true;
     });
     return [...list].sort((a, b) => {
@@ -4475,7 +4684,7 @@ export const dbService = {
     const discs = getLocal<Disciplina[]>(STORAGE_KEYS.DISCIPLINAS, DEFAULT_DISCIPLINAS);
     const idx = discs.findIndex(d => d.id === disc.id);
     const maxOrdem = discs
-      .filter(d => (!escId || d.escolaId === escId) && (!anoRef || !d.anoLectivo || d.anoLectivo === anoRef))
+      .filter(d => (!escId || d.escolaId === escId) && (!anoRef || d.anoLectivo === anoRef))
       .reduce((max, d) => Math.max(max, typeof d.ordem === 'number' && !isNaN(d.ordem) ? d.ordem : 0), 0);
     const discFinal: Disciplina = {
       ...disc,
@@ -4508,8 +4717,9 @@ export const dbService = {
   },
   limparTodasDisciplinas: (escolaId?: string, anoLectivo?: string) => {
     const todas = getLocal<Disciplina[]>(STORAGE_KEYS.DISCIPLINAS, DEFAULT_DISCIPLINAS);
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
     if (escolaId && escolaId !== 'todas') {
-      const removidas = todas.filter(d => d.escolaId === escolaId && (!anoLectivo || !d.anoLectivo || d.anoLectivo === anoLectivo));
+      const removidas = todas.filter(d => d.escolaId === escolaId && (!filtroAno || d.anoLectivo === anoLectivo));
       const idsRem = new Set(removidas.map(r => r.id));
       const restantes = todas.filter(d => !idsRem.has(d.id));
       setLocal(STORAGE_KEYS.DISCIPLINAS, restantes);
@@ -4738,9 +4948,10 @@ export const dbService = {
   // Coordenações Escolares por Nível de Ensino (Ensino Primário, Iº Ciclo, IIº Ciclo)
   getCoordenacoes: (escolaId?: string, anoLectivo?: string): CoordenacaoEscolar[] => {
     const list = getLocal<CoordenacaoEscolar[]>(STORAGE_KEYS.COORDENACOES, []);
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
     return list.filter(c => {
       if (escolaId && escolaId !== 'todas' && c.escolaId !== escolaId) return false;
-      if (anoLectivo && anoLectivo !== 'todos' && c.anoLectivo && c.anoLectivo !== anoLectivo) return false;
+      if (filtroAno && c.anoLectivo !== anoLectivo) return false;
       return true;
     });
   },
@@ -5128,8 +5339,17 @@ export const dbService = {
     firebaseSyncEngine.salvarTiposAvaliacaoLote(comTs);
   },
 
-  // Avaliações do Professor
-  getAvaliacoes: (): AvaliacaoCriada[] => getLocal(STORAGE_KEYS.AVALIACOES, DEFAULT_AVALIACOES),
+  // Avaliações do Professor (isoladas por escola e ano letivo)
+  getAvaliacoes: (escolaId?: string, anoLectivo?: string): AvaliacaoCriada[] => {
+    const list = getLocal<AvaliacaoCriada[]>(STORAGE_KEYS.AVALIACOES, DEFAULT_AVALIACOES);
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
+    if ((!escolaId || escolaId === 'todas') && !filtroAno) return list;
+    return list.filter(av => {
+      if (escolaId && escolaId !== 'todas' && av.escolaId !== escolaId) return false;
+      if (filtroAno && av.anoLectivo !== anoLectivo) return false;
+      return true;
+    });
+  },
   salvarAvaliacao: (av: AvaliacaoCriada) => {
     const escolaAtiva = dbService.getEscolaAtiva();
     const escRef = av.escolaId ? dbService.getEscolaPorId(av.escolaId) : escolaAtiva;
@@ -5162,8 +5382,17 @@ export const dbService = {
     });
   },
 
-  // Notas
-  getNotas: (): NotaEstudante[] => getLocal(STORAGE_KEYS.NOTAS, DEFAULT_NOTAS),
+  // Notas (isoladas por escola e ano letivo)
+  getNotas: (escolaId?: string, anoLectivo?: string): NotaEstudante[] => {
+    const list = getLocal<NotaEstudante[]>(STORAGE_KEYS.NOTAS, DEFAULT_NOTAS);
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
+    if ((!escolaId || escolaId === 'todas' || escolaId === 'TODAS') && !filtroAno) return list;
+    return list.filter(n => {
+      if (escolaId && escolaId !== 'todas' && escolaId !== 'TODAS' && n.escolaId && n.escolaId !== escolaId) return false;
+      if (filtroAno && n.anoLectivo !== anoLectivo) return false;
+      return true;
+    });
+  },
   salvarNota: (nota: NotaEstudante) => {
     const avObj = dbService.getAvaliacoes().find(a => a.id === nota.avaliacaoId);
     const escolaAtiva = dbService.getEscolaAtiva();
@@ -5187,14 +5416,24 @@ export const dbService = {
     firebaseSyncEngine.salvarNotasLote(comTs);
   },
 
-  // Notas Consolidadas / Pautas
-  getNotasConsolidadas: (): NotaTrimestralConsolidada[] => getLocal(STORAGE_KEYS.NOTAS_CONSOLIDADAS, DEFAULT_NOTAS_CONSOLIDADAS),
+  // Notas Consolidadas / Pautas (isoladas por escola e ano letivo)
+  getNotasConsolidadas: (escolaId?: string, anoLectivo?: string): NotaTrimestralConsolidada[] => {
+    const list = getLocal<NotaTrimestralConsolidada[]>(STORAGE_KEYS.NOTAS_CONSOLIDADAS, DEFAULT_NOTAS_CONSOLIDADAS);
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
+    if ((!escolaId || escolaId === 'todas') && !filtroAno) return list;
+    return list.filter(c => {
+      if (escolaId && escolaId !== 'todas' && c.escolaId && c.escolaId !== escolaId) return false;
+      if (filtroAno && c.anoLectivo !== anoLectivo) return false;
+      return true;
+    });
+  },
   salvarNotaConsolidada: (cons: NotaTrimestralConsolidada) => {
     const escolaAtiva = dbService.getEscolaAtiva();
+    const escRef = cons.escolaId ? dbService.getEscolaPorId(cons.escolaId) : escolaAtiva;
     const consComTs: NotaTrimestralConsolidada = {
       ...cons,
       escolaId: cons.escolaId || escolaAtiva?.id || undefined,
-      anoLectivo: cons.anoLectivo || escolaAtiva?.anoLectivoActivo || '',
+      anoLectivo: cons.anoLectivo || escRef?.anoLectivoActivo || escolaAtiva?.anoLectivoActivo || '',
       atualizadoEm: new Date().toISOString()
     };
     const lista = dbService.getNotasConsolidadas();
@@ -5202,7 +5441,7 @@ export const dbService = {
       c => c.alunoId === consComTs.alunoId &&
            c.disciplinaId === consComTs.disciplinaId &&
            c.trimestre === consComTs.trimestre &&
-           (!consComTs.anoLectivo || !c.anoLectivo || c.anoLectivo === consComTs.anoLectivo)
+           c.anoLectivo === consComTs.anoLectivo
     );
     if (idx >= 0) lista[idx] = consComTs;
     else lista.push(consComTs);
@@ -5216,14 +5455,24 @@ export const dbService = {
     firebaseSyncEngine.salvarNotasConsolidadasLote(comTs);
   },
 
-  // Solicitações de Nota
-  getSolicitacoesNota: (): SolicitacaoAlteracaoNota[] => getLocal(STORAGE_KEYS.SOLICITACOES_NOTA, DEFAULT_SOLICITACOES_NOTA),
+  // Solicitações de Nota (isoladas por escola e ano letivo)
+  getSolicitacoesNota: (escolaId?: string, anoLectivo?: string): SolicitacaoAlteracaoNota[] => {
+    const list = getLocal<SolicitacaoAlteracaoNota[]>(STORAGE_KEYS.SOLICITACOES_NOTA, DEFAULT_SOLICITACOES_NOTA);
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
+    if ((!escolaId || escolaId === 'todas') && !filtroAno) return list;
+    return list.filter(s => {
+      if (escolaId && escolaId !== 'todas' && s.escolaId !== escolaId) return false;
+      if (filtroAno && s.anoLectivo !== anoLectivo) return false;
+      return true;
+    });
+  },
   salvarSolicitacaoNota: (sol: SolicitacaoAlteracaoNota) => {
     const escolaAtiva = dbService.getEscolaAtiva();
+    const escRef = sol.escolaId ? dbService.getEscolaPorId(sol.escolaId) : escolaAtiva;
     const solComTs: SolicitacaoAlteracaoNota = {
       ...sol,
       escolaId: sol.escolaId || escolaAtiva?.id || '',
-      anoLectivo: sol.anoLectivo || escolaAtiva?.anoLectivoActivo || '',
+      anoLectivo: sol.anoLectivo || escRef?.anoLectivoActivo || escolaAtiva?.anoLectivoActivo || '',
       atualizadoEm: new Date().toISOString()
     };
     const sols = dbService.getSolicitacoesNota();
@@ -5235,11 +5484,27 @@ export const dbService = {
     dbService.registarLog('Solicitação de Correção', `Professor ${solComTs.professorNome} solicitou correção de nota para ${solComTs.alunoNome}.`);
   },
 
-  // Júris & Comissão de Júri Oficial
-  getJuris: (): ComissaoJuri[] => getLocal(STORAGE_KEYS.JURIS, DEFAULT_JURIS),
-  getComissoesJuri: (): ComissaoJuri[] => dbService.getJuris(),
+  // Júris & Comissão de Júri Oficial (isolados por escola e ano letivo)
+  getJuris: (escolaId?: string, anoLectivo?: string): ComissaoJuri[] => {
+    const list = getLocal<ComissaoJuri[]>(STORAGE_KEYS.JURIS, DEFAULT_JURIS);
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
+    if ((!escolaId || escolaId === 'todas') && !filtroAno) return list;
+    return list.filter(j => {
+      if (escolaId && escolaId !== 'todas' && j.escolaId !== escolaId) return false;
+      if (filtroAno && j.anoLectivo !== anoLectivo) return false;
+      return true;
+    });
+  },
+  getComissoesJuri: (escolaId?: string, anoLectivo?: string): ComissaoJuri[] => dbService.getJuris(escolaId, anoLectivo),
   salvarJuri: (juri: ComissaoJuri) => {
-    const juriComTs: ComissaoJuri = { ...juri, atualizadoEm: new Date().toISOString() };
+    const escolaAtiva = dbService.getEscolaAtiva();
+    const escRef = juri.escolaId ? dbService.getEscolaPorId(juri.escolaId) : escolaAtiva;
+    const juriComTs: ComissaoJuri = {
+      ...juri,
+      escolaId: juri.escolaId || escolaAtiva?.id || '',
+      anoLectivo: juri.anoLectivo || escRef?.anoLectivoActivo || escolaAtiva?.anoLectivoActivo || '',
+      atualizadoEm: new Date().toISOString()
+    };
     const juris = dbService.getJuris();
     const idx = juris.findIndex(j => j.id === juriComTs.id);
     if (idx >= 0) juris[idx] = juriComTs;
@@ -5293,12 +5558,17 @@ export const dbService = {
     }
     dbService.salvarJuri(juri);
 
-    // Atualiza também na base de notas consolidadas para refletir na pauta
+    // Atualiza também na base de notas consolidadas estritamente no mesmo ano letivo para refletir na pauta
     const notas = dbService.getNotasConsolidadas();
-    const notaIdx = notas.findIndex(n => n.alunoId === alunoId && n.disciplinaId === alteracao.disciplinaId);
+    const notaIdx = notas.findIndex(
+      n => n.alunoId === alunoId &&
+           n.disciplinaId === alteracao.disciplinaId &&
+           (!juri.anoLectivo || n.anoLectivo === juri.anoLectivo)
+    );
     if (notaIdx >= 0) {
       notas[notaIdx].mediaTrimestral = alteracao.novaNota;
       notas[notaIdx].notaFinal = alteracao.novaNota;
+      notas[notaIdx].atualizadoEm = new Date().toISOString();
       setLocal(STORAGE_KEYS.NOTAS_CONSOLIDADAS, notas);
       firebaseSyncEngine.salvarNota(notas[notaIdx]);
     }
@@ -5372,9 +5642,10 @@ export const dbService = {
   // Gestão de Termos de Exame Oficiais MED
   getTermosExame: (escolaId?: string, anoLectivo?: string): TermoExame[] => {
     const todos = getLocal<TermoExame[]>(STORAGE_KEYS.TERMOS_EXAME, []);
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
     return todos.filter(t => {
       if (escolaId && escolaId !== 'todas' && t.escolaId !== escolaId) return false;
-      if (anoLectivo && anoLectivo !== 'todos' && t.anoLectivo && t.anoLectivo !== anoLectivo) return false;
+      if (filtroAno && t.anoLectivo !== anoLectivo) return false;
       return true;
     });
   },
@@ -5494,8 +5765,17 @@ export const dbService = {
     dbService.registarLog('Gestão Académica', 'Ordem de classes da instituição atualizada.');
   },
 
-  // Presenças
-  getPresencas: (): PresencaFuncionario[] => getLocal(STORAGE_KEYS.PRESENCAS, DEFAULT_PRESENCAS),
+  // Presenças (isoladas por escola e ano letivo)
+  getPresencas: (escolaId?: string, anoLectivo?: string): PresencaFuncionario[] => {
+    const list = getLocal<PresencaFuncionario[]>(STORAGE_KEYS.PRESENCAS, DEFAULT_PRESENCAS);
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
+    if ((!escolaId || escolaId === 'todas') && !filtroAno) return list;
+    return list.filter(p => {
+      if (escolaId && escolaId !== 'todas' && p.escolaId !== escolaId) return false;
+      if (filtroAno && p.anoLectivo !== anoLectivo) return false;
+      return true;
+    });
+  },
   salvarPresenca: (p: PresencaFuncionario) => {
     const escolaAtiva = dbService.getEscolaAtiva();
     const escRef = p.escolaId ? dbService.getEscolaPorId(p.escolaId) : escolaAtiva;
@@ -5514,7 +5794,15 @@ export const dbService = {
   salvarPresencasLote: (items: PresencaFuncionario[]) => {
     if (!items || items.length === 0) return;
     const agora = new Date().toISOString();
-    const comTs = items.map(p => ({ ...p, atualizadoEm: p.atualizadoEm || agora }));
+    const escolaAtiva = dbService.getEscolaAtiva();
+    const comTs = items.map(p => {
+      const escRef = p.escolaId ? dbService.getEscolaPorId(p.escolaId) : escolaAtiva;
+      return {
+        ...p,
+        anoLectivo: p.anoLectivo || escRef?.anoLectivoActivo || escolaAtiva?.anoLectivoActivo || undefined,
+        atualizadoEm: p.atualizadoEm || agora
+      };
+    });
     const pres = dbService.getPresencas();
     for (const p of comTs) {
       const idx = pres.findIndex(item => item.funcionarioId === p.funcionarioId && item.data === p.data);
@@ -5638,23 +5926,34 @@ export const dbService = {
     setLocal(STORAGE_KEYS.AUDITORIA, []);
   },
 
-  // Mensagens
-  getMensagens: (): MensagemInterna[] => {
+  // Mensagens (isoladas por escola e ano letivo)
+  getMensagens: (escolaId?: string, anoLectivo?: string): MensagemInterna[] => {
     const msgs = dbService.getMensagensBrutas();
-    if (!isSessaoAutenticadaNaoAdminGeral()) return msgs;
-    const { ids } = getAdminGeralIdsAndNomes();
+    const nonAdmin = isSessaoAutenticadaNaoAdminGeral();
+    const { ids } = nonAdmin ? getAdminGeralIdsAndNomes() : { ids: new Set<string>() };
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
     return msgs.filter(m => {
       if (!m) return false;
-      if (m.remetentePapel === 'AdminGeral') return false;
-      if ((m.remetenteCargo || '').toLowerCase().includes('administrador geral')) return false;
-      if (m.destinatarioId === 'admin-geral') return false;
-      if (m.remetenteId && ids.has(m.remetenteId)) return false;
-      if (m.destinatarioId && ids.has(m.destinatarioId)) return false;
+      if (nonAdmin) {
+        if (m.remetentePapel === 'AdminGeral') return false;
+        if ((m.remetenteCargo || '').toLowerCase().includes('administrador geral')) return false;
+        if (m.destinatarioId === 'admin-geral') return false;
+        if (m.remetenteId && ids.has(m.remetenteId)) return false;
+        if (m.destinatarioId && ids.has(m.destinatarioId)) return false;
+      }
+      if (escolaId && escolaId !== 'todas' && m.escolaId !== escolaId) return false;
+      if (filtroAno && m.anoLectivo !== anoLectivo) return false;
       return true;
     });
   },
   enviarMensagem: (msg: MensagemInterna) => {
-    const msgComTs: MensagemInterna = { ...msg, atualizadoEm: new Date().toISOString() };
+    const escolaAtiva = dbService.getEscolaAtiva();
+    const escRef = msg.escolaId ? dbService.getEscolaPorId(msg.escolaId) : escolaAtiva;
+    const msgComTs: MensagemInterna = {
+      ...msg,
+      anoLectivo: msg.anoLectivo || escRef?.anoLectivoActivo || escolaAtiva?.anoLectivoActivo || undefined,
+      atualizadoEm: new Date().toISOString()
+    };
     const msgs = dbService.getMensagensBrutas();
     msgs.unshift(msgComTs);
     setLocal(STORAGE_KEYS.MENSAGENS, msgs);
@@ -5740,8 +6039,17 @@ export const dbService = {
     dbService.registarLog('Controlo da Biblioteca', `${registro.tipoAcesso.replace(/_/g, ' ')} registado via QR Code para ${registro.alunoNome}.`);
   },
 
-  // Recibos Térmicos
-  getRecibos: (): ReciboPagamento[] => getLocal(STORAGE_KEYS.RECIBOS, DEFAULT_RECIBOS),
+  // Recibos Térmicos (isolados por escola e ano letivo)
+  getRecibos: (escolaId?: string, anoLectivo?: string): ReciboPagamento[] => {
+    const list = getLocal<ReciboPagamento[]>(STORAGE_KEYS.RECIBOS, DEFAULT_RECIBOS);
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
+    if ((!escolaId || escolaId === 'todas') && !filtroAno) return list;
+    return list.filter(r => {
+      if (escolaId && escolaId !== 'todas' && r.escolaId !== escolaId) return false;
+      if (filtroAno && r.anoLectivo !== anoLectivo) return false;
+      return true;
+    });
+  },
   salvarRecibo: (rec: ReciboPagamento) => {
     const escolaAtiva = dbService.getEscolaAtiva();
     const escRef = rec.escolaId ? dbService.getEscolaPorId(rec.escolaId) : escolaAtiva;
@@ -5808,10 +6116,11 @@ export const dbService = {
     const wb = XLSX.utils.book_new();
     const escola = dbService.getEscolaAtiva();
     const escId = escola?.id && escola.id !== 'todas' ? escola.id : undefined;
-    const alunos = dbService.getAlunos(escId);
-    const turmas = escId ? dbService.getTurmas().filter(t => t.escolaId === escId) : dbService.getTurmas();
-    const disciplinas = dbService.getDisciplinas(escId);
-    const notasConsolidadas = dbService.getNotasConsolidadas();
+    const anoActivo = escId ? escola?.anoLectivoActivo : undefined;
+    const alunos = dbService.getAlunos(escId, anoActivo);
+    const turmas = dbService.getTurmas(escId, anoActivo);
+    const disciplinas = dbService.getDisciplinas(escId, anoActivo);
+    const notasConsolidadas = dbService.getNotasConsolidadas(escId, anoActivo);
     const funcs = dbService.getFuncionarios(escId).filter(f => f.role !== 'AdminGeral');
     const logs = escId ? dbService.getAuditoria().filter(l => l.escolaId === escId) : dbService.getAuditoria();
 
@@ -5895,11 +6204,10 @@ export const dbService = {
         ? Number((notas3T.reduce((acc, c) => acc + (c.npt || 0), 0) / Math.max(1, notas3T.filter(n => n.npt !== undefined).length)).toFixed(1))
         : '—';
 
-      // Médias globais
-      const notasComValor = notasAluno.filter(n => (n.mediaTrimestral || n.notaFinal || 0) > 0);
-      const mediaGlobal = notasComValor.length > 0
-        ? Number((notasComValor.reduce((acc, c) => acc + (c.mediaTrimestral || c.notaFinal || 0), 0) / notasComValor.length).toFixed(1))
-        : 10;
+      // Médias globais reais (0 quando não houver notas lançadas)
+      const mediaGlobal = notasAluno.length > 0
+        ? Number((notasAluno.reduce((acc, c) => acc + (c.mediaTrimestral ?? c.notaFinal ?? 0), 0) / notasAluno.length).toFixed(1))
+        : 0;
       
       const exameNotas = notasAluno.filter(n => n.notaExame !== undefined && n.notaExame > 0);
       const notaExameMedia = exameNotas.length > 0
@@ -6047,8 +6355,8 @@ export const dbService = {
             '3T - NPT': n3?.npt ?? '—',
             '3T - MT': mt3Val ?? '—',
             'Nota de Exame (NE)': n3?.notaExame ?? '—',
-            'Média Final (MF)': mfVal ?? 10,
-            'Classificação': (mfVal ?? 10) >= 10 ? 'Aprovado' : 'Não Transita'
+            'Média Final (MF)': mfVal ?? 0,
+            'Classificação': (mfVal ?? 0) >= 10 ? 'Aprovado' : 'Não Transita'
           });
         }
       });
@@ -6153,12 +6461,11 @@ export const dbService = {
     const escola = (isEscolaEspecifica ? todasEscolas.find(e => e.id === effectiveEscolaId) : dbService.getEscolaAtiva()) || todasEscolas[0];
     const nppAtivo = escola?.nppAtivo !== false;
 
-    const alunos = isEscolaEspecifica
-      ? dbService.getAlunos().filter(a => a.escolaId === effectiveEscolaId)
-      : dbService.getAlunos();
-    const turmas = dbService.getTurmas();
-    const disciplinas = dbService.getDisciplinas(isEscolaEspecifica ? effectiveEscolaId : escola?.id);
-    const notasConsolidadas = dbService.getNotasConsolidadas();
+    const anoAlvoExport = isEscolaEspecifica ? escola?.anoLectivoActivo : undefined;
+    const alunos = dbService.getAlunos(isEscolaEspecifica ? effectiveEscolaId : undefined, anoAlvoExport);
+    const turmas = dbService.getTurmas(isEscolaEspecifica ? effectiveEscolaId : undefined, anoAlvoExport);
+    const disciplinas = dbService.getDisciplinas(isEscolaEspecifica ? effectiveEscolaId : escola?.id, anoAlvoExport);
+    const notasConsolidadas = dbService.getNotasConsolidadas(isEscolaEspecifica ? effectiveEscolaId : undefined, anoAlvoExport);
 
     const linhasAlunos: any[] = [];
 
@@ -6265,10 +6572,11 @@ export const dbService = {
     const isEscolaEspecifica = Boolean(effectiveEscolaId && effectiveEscolaId !== 'todas');
     const todasEscolas = dbService.getEscolas();
     const escola = (isEscolaEspecifica ? todasEscolas.find(e => e.id === effectiveEscolaId) : dbService.getEscolaAtiva()) || todasEscolas[0];
-    const alunos = isEscolaEspecifica ? dbService.getAlunos().filter(a => a.escolaId === effectiveEscolaId) : dbService.getAlunos();
-    const turmas = isEscolaEspecifica ? dbService.getTurmas().filter(t => t.escolaId === effectiveEscolaId) : dbService.getTurmas();
-    const disciplinas = dbService.getDisciplinas(isEscolaEspecifica ? effectiveEscolaId : escola?.id);
-    const notasConsolidadas = dbService.getNotasConsolidadas();
+    const anoAlvoExport = isEscolaEspecifica ? escola?.anoLectivoActivo : undefined;
+    const alunos = dbService.getAlunos(isEscolaEspecifica ? effectiveEscolaId : undefined, anoAlvoExport);
+    const turmas = dbService.getTurmas(isEscolaEspecifica ? effectiveEscolaId : undefined, anoAlvoExport);
+    const disciplinas = dbService.getDisciplinas(isEscolaEspecifica ? effectiveEscolaId : escola?.id, anoAlvoExport);
+    const notasConsolidadas = dbService.getNotasConsolidadas(isEscolaEspecifica ? effectiveEscolaId : undefined, anoAlvoExport);
 
     const dadosExportacao = {
       tipo: 'SGE_ALUNOS_NOTAS_COMPLETO',
@@ -6499,14 +6807,15 @@ export const dbService = {
     const escola = (isEscolaEspecifica ? todasEscolas.find(e => e.id === effectiveEscolaId) : dbService.getEscolaAtiva()) || todasEscolas[0];
     const nppAtivo = escola?.nppAtivo !== false;
 
-    const alunos = isEscolaEspecifica ? dbService.getAlunos().filter(a => a.escolaId === effectiveEscolaId) : dbService.getAlunos();
-    const turmas = isEscolaEspecifica ? dbService.getTurmas().filter(t => t.escolaId === effectiveEscolaId) : dbService.getTurmas();
-    const disciplinas = dbService.getDisciplinas(isEscolaEspecifica ? effectiveEscolaId : escola?.id);
+    const anoAlvoExport = isEscolaEspecifica ? escola?.anoLectivoActivo : undefined;
+    const alunos = dbService.getAlunos(isEscolaEspecifica ? effectiveEscolaId : undefined, anoAlvoExport);
+    const turmas = dbService.getTurmas(isEscolaEspecifica ? effectiveEscolaId : undefined, anoAlvoExport);
+    const disciplinas = dbService.getDisciplinas(isEscolaEspecifica ? effectiveEscolaId : escola?.id, anoAlvoExport);
     const funcs = (isEscolaEspecifica
       ? dbService.getFuncionarios().filter(f => f.escolaId === effectiveEscolaId || (escola?.diretorGeralId && f.id === escola.diretorGeralId))
       : dbService.getFuncionarios()
     ).filter(f => !isAdminGeralUserObj(f));
-    const notasConsolidadas = dbService.getNotasConsolidadas();
+    const notasConsolidadas = dbService.getNotasConsolidadas(isEscolaEspecifica ? effectiveEscolaId : undefined, anoAlvoExport);
 
     const wb = XLSX.utils.book_new();
 
@@ -6647,22 +6956,24 @@ export const dbService = {
     const todasEscolas = dbService.getEscolas();
     const escola = (isEscolaEspecifica ? todasEscolas.find(e => e.id === effectiveEscolaId) : dbService.getEscolaAtiva()) || todasEscolas[0];
 
-    const alunos = isEscolaEspecifica ? dbService.getAlunos().filter(a => a.escolaId === effectiveEscolaId) : dbService.getAlunos();
+    const anoAlvoExport = isEscolaEspecifica ? escola?.anoLectivoActivo : undefined;
+    const alunos = dbService.getAlunos(isEscolaEspecifica ? effectiveEscolaId : undefined, anoAlvoExport);
     const alunosIds = new Set(alunos.map(a => a.id));
-    const turmas = isEscolaEspecifica ? dbService.getTurmas().filter(t => t.escolaId === effectiveEscolaId) : dbService.getTurmas();
-    const disciplinas = dbService.getDisciplinas(isEscolaEspecifica ? effectiveEscolaId : escola?.id);
+    const turmas = dbService.getTurmas(isEscolaEspecifica ? effectiveEscolaId : undefined, anoAlvoExport);
+    const disciplinas = dbService.getDisciplinas(isEscolaEspecifica ? effectiveEscolaId : escola?.id, anoAlvoExport);
     const funcs = (isEscolaEspecifica
       ? dbService.getFuncionarios().filter(f => f.escolaId === effectiveEscolaId || (escola?.diretorGeralId && f.id === escola.diretorGeralId))
       : dbService.getFuncionarios()
     ).filter(f => !isAdminGeralUserObj(f));
-    const notasConsolidadas = isEscolaEspecifica
-      ? dbService.getNotasConsolidadas().filter(nc => !(nc as any).escolaId || (nc as any).escolaId === effectiveEscolaId || alunosIds.has(nc.alunoId))
-      : dbService.getNotasConsolidadas();
+    const notasConsolidadas = (isEscolaEspecifica
+      ? dbService.getNotasConsolidadas(effectiveEscolaId, anoAlvoExport).filter(nc => !(nc as any).escolaId || (nc as any).escolaId === effectiveEscolaId || alunosIds.has(nc.alunoId))
+      : dbService.getNotasConsolidadas()
+    );
     const avaliacoesIds = new Set(
-      (isEscolaEspecifica ? dbService.getAvaliacoes().filter(av => av.escolaId === effectiveEscolaId) : dbService.getAvaliacoes()).map(av => av.id)
+      dbService.getAvaliacoes(isEscolaEspecifica ? effectiveEscolaId : undefined, anoAlvoExport).map(av => av.id)
     );
     const notasDetalhadas = isEscolaEspecifica
-      ? dbService.getNotas().filter(n => avaliacoesIds.has(n.avaliacaoId) || alunosIds.has(n.alunoId))
+      ? dbService.getNotas(effectiveEscolaId, anoAlvoExport).filter(n => avaliacoesIds.has(n.avaliacaoId) || alunosIds.has(n.alunoId))
       : dbService.getNotas();
 
     const payload = {
@@ -6707,12 +7018,13 @@ export const dbService = {
     const escola = todasEscolas.find(e => e.id === escolaAlvoId) || dbService.getEscolaAtiva() || todasEscolas[0];
     const nppAtivo = escola?.nppAtivo !== false;
 
-    const alunos = dbService.getAlunos().filter(a => a.escolaId === escola.id);
-    const turmas = dbService.getTurmas().filter(t => t.escolaId === escola.id);
-    const disciplinas = dbService.getDisciplinas(escola.id);
+    const anoAlvoExport = escola.anoLectivoActivo || undefined;
+    const alunos = dbService.getAlunos(escola.id, anoAlvoExport);
+    const turmas = dbService.getTurmas(escola.id, anoAlvoExport);
+    const disciplinas = dbService.getDisciplinas(escola.id, anoAlvoExport);
     const funcs = dbService.getFuncionarios().filter(f => f.escolaId === escola.id && f.role !== 'AdminGeral');
-    const notasConsolidadas = dbService.getNotasConsolidadas();
-    const transacoes = dbService.getTransacoesFinanceiras().filter(t => t.escolaId === escola.id);
+    const notasConsolidadas = dbService.getNotasConsolidadas(escola.id, anoAlvoExport);
+    const transacoes = dbService.getTransacoesFinanceiras(escola.id, anoAlvoExport);
     const patrimonio = dbService.getPatrimonio().filter(p => p.escolaId === escola.id);
 
     const wb = XLSX.utils.book_new();
@@ -7371,7 +7683,7 @@ export const dbService = {
               if (mtCalc === undefined && mac === undefined && npp === undefined && npt === undefined && ne === undefined) return;
               const notaId = `${alunoTarget!.id}_${discTarget.id}_${trim}_${anoNota || 'padrao'}`;
               const idxN = notasExistentes.findIndex(
-                n => n.id === notaId || (n.alunoId === alunoTarget!.id && n.disciplinaId === discTarget.id && String(n.trimestre).includes(trim) && (!anoNota || !n.anoLectivo || n.anoLectivo === anoNota))
+                n => n.id === notaId || (n.alunoId === alunoTarget!.id && n.disciplinaId === discTarget.id && String(n.trimestre).includes(trim) && (!anoNota || n.anoLectivo === anoNota))
               );
               const novaNota: NotaTrimestralConsolidada = {
                 ...(idxN >= 0 ? notasExistentes[idxN] : {}),
@@ -7437,6 +7749,7 @@ export const dbService = {
       setLocal(STORAGE_KEYS.DISCIPLINAS, disciplinasExistentes);
       setLocal(STORAGE_KEYS.FUNCIONARIOS, funcionariosExistentes);
       setLocal(STORAGE_KEYS.NOTAS_CONSOLIDADAS, notasExistentes);
+      normalizarAnosLectivosLegado(true);
 
       dbService.registarLog(
         'Importação Excel Flexível',
@@ -7822,6 +8135,7 @@ export const dbService = {
           setLocal(STORAGE_KEYS.CONFIGURACAO_SISTEMA, configsAlteradas.configuracaoSistema);
         }
 
+        normalizarAnosLectivosLegado(true);
         dbService.registarLog(
           'Restauração de Backup Incremental',
           `Delta #${data.sequenciaIncremental || 1} aplicado (${data.totalAlterados || 0} atualizações, ${data.totalEliminados || 0} eliminações).`
@@ -8042,6 +8356,7 @@ export const dbService = {
         } catch {}
       }
 
+      normalizarAnosLectivosLegado(true);
       dbService.registarLog('Restauração de Backup Integral', `Cópia de segurança (${modoMergeEscola ? `Escola ${escolaAlvo}` : 'Sistema Completo'}) restaurada com sucesso.`);
       try {
         dbService.salvarCheckpointBackupIncremental(escolaAlvo || 'todas', 'COMPLETO');
@@ -8054,24 +8369,26 @@ export const dbService = {
     }
   },
 
+  normalizarAnosLectivosLegado: (force: boolean = false) => normalizarAnosLectivosLegado(force),
+
   // Alias methods for component compatibility
   obterEscola: () => dbService.getEscolaAtiva(),
-  obterTurmas: () => dbService.getTurmas(),
-  obterDisciplinas: () => dbService.getDisciplinas(),
-  obterFuncionarios: () => dbService.getFuncionarios(),
-  obterAlunos: () => dbService.getAlunos(),
+  obterTurmas: (escolaId?: string, anoLectivo?: string) => dbService.getTurmas(escolaId, anoLectivo),
+  obterDisciplinas: (escolaId?: string, anoLectivo?: string) => dbService.getDisciplinas(escolaId, anoLectivo),
+  obterFuncionarios: (escolaId?: string) => dbService.getFuncionarios(escolaId),
+  obterAlunos: (escolaId?: string, anoLectivo?: string) => dbService.getAlunos(escolaId, anoLectivo),
   obterTiposAvaliacao: () => dbService.getTiposAvaliacao(),
   obterRegrasMAC: () => dbService.getRegrasMAC(),
-  obterAvaliacoes: () => dbService.getAvaliacoes(),
-  obterNotas: () => dbService.getNotas(),
-  obterNotasConsolidadas: () => dbService.getNotasConsolidadas(),
-  obterSolicitacoes: () => dbService.getSolicitacoesNota(),
-  obterAssiduidade: () => dbService.getPresencas(),
-  obterMensagens: () => dbService.getMensagens(),
+  obterAvaliacoes: (escolaId?: string, anoLectivo?: string) => dbService.getAvaliacoes(escolaId, anoLectivo),
+  obterNotas: (escolaId?: string, anoLectivo?: string) => dbService.getNotas(escolaId, anoLectivo),
+  obterNotasConsolidadas: (escolaId?: string, anoLectivo?: string) => dbService.getNotasConsolidadas(escolaId, anoLectivo),
+  obterSolicitacoes: (escolaId?: string, anoLectivo?: string) => dbService.getSolicitacoesNota(escolaId, anoLectivo),
+  obterAssiduidade: (escolaId?: string, anoLectivo?: string) => dbService.getPresencas(escolaId, anoLectivo),
+  obterMensagens: (escolaId?: string, anoLectivo?: string) => dbService.getMensagens(escolaId, anoLectivo),
   obterLivros: () => dbService.getBiblioteca(),
   obterLogs: (escolaId?: string) => dbService.getAuditoria(escolaId),
-  obterJuris: () => dbService.getJuris(),
-  obterAtribuicoes: () => dbService.getAtribuicoes(),
+  obterJuris: (escolaId?: string, anoLectivo?: string) => dbService.getJuris(escolaId, anoLectivo),
+  obterAtribuicoes: (escolaId?: string, anoLectivo?: string) => dbService.getAtribuicoes(escolaId, anoLectivo),
   salvarSolicitacao: (sol: SolicitacaoAlteracaoNota) => dbService.salvarSolicitacaoNota(sol),
   salvarRegistoAssiduidade: (reg: any) => dbService.salvarPresenca(reg),
   salvarAssiduidade: (reg: any) => dbService.salvarPresenca(reg),
@@ -8079,7 +8396,13 @@ export const dbService = {
     return dbService.atualizarStatusFuncionario(funcionarioId, status === 'Suspensa' ? 'Suspensa' : 'Ativa');
   },
   salvarMensagem: (msg: any) => {
-    const msgComTs = { ...msg, atualizadoEm: new Date().toISOString() };
+    const escolaAtiva = dbService.getEscolaAtiva();
+    const escRef = msg?.escolaId ? dbService.getEscolaPorId(msg.escolaId) : escolaAtiva;
+    const msgComTs = {
+      ...msg,
+      anoLectivo: msg?.anoLectivo || escRef?.anoLectivoActivo || escolaAtiva?.anoLectivoActivo || undefined,
+      atualizadoEm: new Date().toISOString()
+    };
     const list = dbService.getMensagensBrutas();
     list.unshift(msgComTs);
     setLocal(STORAGE_KEYS.MENSAGENS, list);
@@ -8504,12 +8827,24 @@ export const dbService = {
     motivo: string
   ): boolean => {
     const todas = getLocal<TransacaoFinanceira[]>(STORAGE_KEYS.TRANSACOES_FINANCEIRAS, DEFAULT_TRANSACOES_FINANCEIRAS);
-    const anterior = todas.find(t => t.id === transacaoId);
-    if (!anterior) return false;
+    const idx = todas.findIndex(t => t.id === transacaoId);
+    if (idx < 0) return false;
 
-    const filtradas = todas.filter(t => t.id !== transacaoId);
-    setLocal(STORAGE_KEYS.TRANSACOES_FINANCEIRAS, filtradas);
-    firebaseSyncEngine.eliminarTransacaoFinanceira(transacaoId);
+    const anterior = todas[idx];
+    const agora = new Date().toISOString();
+    const transacaoAnulada: TransacaoFinanceira = {
+      ...anterior,
+      status: 'Anulado',
+      anuladoPorNome: operadorNome,
+      anuladoEm: agora,
+      motivoAnulacao: motivo.trim(),
+      observacao: `${anterior.observacao || ''} [Anulado por ${operadorNome} em ${new Date().toLocaleDateString('pt-AO')}: ${motivo.trim()}]`.trim(),
+      atualizadoEm: agora
+    };
+
+    const atualizadas = todas.map(t => (t.id === transacaoId ? transacaoAnulada : t));
+    setLocal(STORAGE_KEYS.TRANSACOES_FINANCEIRAS, atualizadas);
+    firebaseSyncEngine.salvarTransacaoFinanceira(transacaoAnulada);
 
     // Se a transação estiver associada a um aluno, reavaliar o estado de propina
     if (anterior.alunoId) {
@@ -8517,13 +8852,13 @@ export const dbService = {
       const alunoIdx = alunos.findIndex(a => a.id === anterior.alunoId);
       if (alunoIdx >= 0) {
         const aluno = alunos[alunoIdx];
-        const pagamentosRestantes = filtradas.filter(
+        const pagamentosRestantes = atualizadas.filter(
           t => t.status === 'Confirmado' && t.alunoId === aluno.id && (
             t.tipo === 'Propina Mensal' || t.tipo === 'Propina' || (t.tipo as string) === 'Mensalidade'
           )
         );
         if (pagamentosRestantes.length === 0 && aluno.propinaStatus !== 'Isento') {
-          alunos[alunoIdx] = { ...aluno, propinaStatus: 'Pendente', atualizadoEm: new Date().toISOString() };
+          alunos[alunoIdx] = { ...aluno, propinaStatus: 'Pendente', atualizadoEm: agora };
           setLocal(STORAGE_KEYS.ALUNOS, alunos);
           firebaseSyncEngine.salvarAluno(alunos[alunoIdx]);
         }
@@ -8532,7 +8867,7 @@ export const dbService = {
 
     dbService.registarLog(
       'Auditoria Financeira - Pagamento Anulado / Apagado',
-      `Recibo ${anterior.numeroRecibo} (${anterior.alunoNome}) no valor de ${anterior.valorTotalKz.toLocaleString()} Kz APAGADO/ANULADO por ${operadorNome}. Motivo: "${motivo}".`
+      `Recibo ${anterior.numeroRecibo} (${anterior.alunoNome}) no valor de ${anterior.valorTotalKz.toLocaleString()} Kz ANULADO por ${operadorNome}. Motivo: "${motivo}".`
     );
     return true;
   },
@@ -8993,24 +9328,27 @@ export const dbService = {
 
   obterHorarios: (escolaId?: string, anoLectivo?: string): HorarioAulaItem[] => {
     const horarios = getLocal<HorarioAulaItem[]>(STORAGE_KEYS.HORARIOS, DEFAULT_HORARIOS);
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
     return horarios.filter(h => {
       if (escolaId && escolaId !== 'todas' && h.escolaId !== escolaId) return false;
-      if (anoLectivo && anoLectivo !== 'todos' && h.anoLectivo && h.anoLectivo !== anoLectivo) return false;
+      if (filtroAno && h.anoLectivo !== anoLectivo) return false;
       return true;
     });
   },
 
   obterHorarioDaTurma: (turmaId: string, anoLectivo?: string): HorarioAulaItem[] => {
     const horarios = getLocal<HorarioAulaItem[]>(STORAGE_KEYS.HORARIOS, DEFAULT_HORARIOS);
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
     return horarios
-      .filter(h => h.turmaId === turmaId && (!anoLectivo || anoLectivo === 'todos' || !h.anoLectivo || h.anoLectivo === anoLectivo))
+      .filter(h => h.turmaId === turmaId && (!filtroAno || h.anoLectivo === anoLectivo))
       .sort((a, b) => a.numeroTempo - b.numeroTempo);
   },
 
   obterHorarioDoProfessor: (professorId: string, anoLectivo?: string): HorarioAulaItem[] => {
     const horarios = getLocal<HorarioAulaItem[]>(STORAGE_KEYS.HORARIOS, DEFAULT_HORARIOS);
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
     return horarios
-      .filter(h => h.professorId === professorId && (!anoLectivo || anoLectivo === 'todos' || !h.anoLectivo || h.anoLectivo === anoLectivo))
+      .filter(h => h.professorId === professorId && (!filtroAno || h.anoLectivo === anoLectivo))
       .sort((a, b) => a.numeroTempo - b.numeroTempo);
   },
 
@@ -9030,7 +9368,7 @@ export const dbService = {
     for (const h of horarios) {
       if (idIgnorar && h.id === idIgnorar) continue;
       if (escAlvoId && h.escolaId && h.escolaId !== escAlvoId) continue;
-      if (anoItem && h.anoLectivo && h.anoLectivo !== anoItem) continue;
+      if (isFiltroAnoEspecifico(anoItem) && h.anoLectivo !== anoItem) continue;
       if (h.diaSemana !== item.diaSemana || h.numeroTempo !== item.numeroTempo) continue;
 
       // 3. Conflito de tempo na mesma turma (sempre conflito)
@@ -9138,10 +9476,15 @@ export const dbService = {
   // ==========================================
   // FICHAS DE PRESENÇAS DOS ALUNOS POR PERÍODO
   // ==========================================
-  obterPresencasAlunos: (turmaId?: string, periodo?: string): PresencaAlunoItem[] => {
+  obterPresencasAlunos: (turmaId?: string, periodo?: string, escolaId?: string, anoLectivo?: string): PresencaAlunoItem[] => {
     const presencas = getLocal<PresencaAlunoItem[]>(STORAGE_KEYS.PRESENCAS_ALUNOS, DEFAULT_PRESENCAS_ALUNOS);
-    if (!turmaId) return presencas;
-    return presencas.filter(p => p.turmaId === turmaId);
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
+    return presencas.filter(p => {
+      if (turmaId && p.turmaId !== turmaId) return false;
+      if (escolaId && escolaId !== 'todas' && escolaId !== 'TODAS' && p.escolaId && p.escolaId !== escolaId) return false;
+      if (filtroAno && p.anoLectivo !== anoLectivo) return false;
+      return true;
+    });
   },
 
   salvarPresencaAluno: (item: PresencaAlunoItem): void => {
@@ -9395,11 +9738,12 @@ export const dbService = {
     const todos = getLocal<RegistroAlteracaoNotaDirecao[]>(STORAGE_KEYS.ALTERACOES_NOTAS_DIRECAO, []);
     const ocultarAdmin = isSessaoAutenticadaNaoAdminGeral();
     const { ids } = getAdminGeralIdsAndNomes();
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
     return todos.filter(r => {
       if (ocultarAdmin && (r.alteradoPorRole === 'AdminGeral' || (r.alteradoPorId && ids.has(r.alteradoPorId)))) return false;
       if (professorId !== undefined && (!r.professorId || r.professorId !== professorId)) return false;
       if (escolaId && escolaId !== 'todas' && r.escolaId !== escolaId) return false;
-      if (anoLectivo && anoLectivo !== 'todos' && r.anoLectivo && r.anoLectivo !== anoLectivo) return false;
+      if (filtroAno && r.anoLectivo !== anoLectivo) return false;
       return true;
     });
   },
@@ -9426,13 +9770,14 @@ export const dbService = {
     if (regComTs.alteradoPorRole !== 'AdminGeral' && professorTitularId !== '') {
       try {
         const profNotif = dbService.getFuncionarios(regComTs.escolaId).find(f => f.id === professorTitularId);
-        const alunoNotif = dbService.getAlunos(regComTs.escolaId).find(a => a.id === regComTs.alunoId);
+        const alunoNotif = dbService.getAlunos(regComTs.escolaId, anoRef).find(a => a.id === regComTs.alunoId);
         const saudacaoProf = profNotif?.genero === 'F' ? 'Estimada Colega' : 'Estimado Colega';
         const artigoEstudante = alunoNotif?.genero === 'F' ? 'da estudante' : 'do estudante';
         const notaAntTexto = regComTs.notaAnteriorEmFalta ? 'Em falta (Sem nota)' : `${regComTs.notaAnterior}`;
         dbService.enviarMensagem({
           id: `msg-retif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           escolaId: regComTs.escolaId,
+          anoLectivo: anoRef,
           remetenteId: regComTs.alteradoPorId,
           remetenteNome: regComTs.alteradoPorNome,
           remetentePapel: regComTs.alteradoPorRole,
@@ -10234,24 +10579,29 @@ export const dbService = {
   // ============================================================================
   // RELATÓRIOS DE ACONTECIMENTOS, REUNIÕES, PALESTRAS & DESENVOLVIMENTOS
   // ============================================================================
-  getRelatoriosAcontecimentos: (escolaId?: string): RelatorioAcontecimento[] => {
+  getRelatoriosAcontecimentos: (escolaId?: string, anoLectivo?: string): RelatorioAcontecimento[] => {
     const lista = getLocal<RelatorioAcontecimento[]>(STORAGE_KEYS.RELATORIOS_ACONTECIMENTOS, []);
     const ordenados = [...lista].sort((a, b) => {
       const da = a.data || a.criadoEm || '';
       const db = b.data || b.criadoEm || '';
       return db.localeCompare(da);
     });
-    if (!escolaId || escolaId === 'TODAS' || escolaId === 'todas') {
-      return ordenados;
-    }
-    return ordenados.filter(r => r.escolaId === escolaId);
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
+    return ordenados.filter(r => {
+      if (escolaId && escolaId !== 'TODAS' && escolaId !== 'todas' && r.escolaId !== escolaId) return false;
+      if (filtroAno && r.anoLectivo !== anoLectivo) return false;
+      return true;
+    });
   },
 
   salvarRelatorioAcontecimento: (rel: RelatorioAcontecimento): RelatorioAcontecimento => {
     const lista = getLocal<RelatorioAcontecimento[]>(STORAGE_KEYS.RELATORIOS_ACONTECIMENTOS, []);
+    const escolaAtiva = dbService.getEscolaAtiva();
+    const escRef = rel.escolaId ? dbService.getEscolaPorId(rel.escolaId) : escolaAtiva;
     const agora = new Date().toISOString();
     const itemFinal: RelatorioAcontecimento = {
       ...rel,
+      anoLectivo: rel.anoLectivo || escRef?.anoLectivoActivo || escolaAtiva?.anoLectivoActivo || '',
       atualizadoEm: agora,
       criadoEm: rel.criadoEm || agora
     };
@@ -10340,22 +10690,27 @@ export const dbService = {
   // ============================================================================
   // RELATÓRIOS PEDAGÓGICOS FORMAIS (COORDENAÇÃO FINAL DE ANO & DOCENTE TRIMESTRAL/ANUAL)
   // ============================================================================
-  getRelatoriosPedagogicos: (escolaId?: string): RelatorioPedagogicoFormal[] => {
+  getRelatoriosPedagogicos: (escolaId?: string, anoLectivo?: string): RelatorioPedagogicoFormal[] => {
     const lista = getLocal<RelatorioPedagogicoFormal[]>(STORAGE_KEYS.RELATORIOS_PEDAGOGICOS, []);
     const ordenados = [...lista].sort((a, b) =>
       (b.atualizadoEm || b.criadoEm || '').localeCompare(a.atualizadoEm || a.criadoEm || '')
     );
-    if (!escolaId || escolaId === 'TODAS' || escolaId === 'todas') {
-      return ordenados;
-    }
-    return ordenados.filter(r => r.escolaId === escolaId);
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
+    return ordenados.filter(r => {
+      if (escolaId && escolaId !== 'TODAS' && escolaId !== 'todas' && r.escolaId !== escolaId) return false;
+      if (filtroAno && r.anoLectivo !== anoLectivo) return false;
+      return true;
+    });
   },
 
   salvarRelatorioPedagogico: (rel: RelatorioPedagogicoFormal): RelatorioPedagogicoFormal => {
     const lista = getLocal<RelatorioPedagogicoFormal[]>(STORAGE_KEYS.RELATORIOS_PEDAGOGICOS, []);
+    const escolaAtiva = dbService.getEscolaAtiva();
+    const escRef = rel.escolaId ? dbService.getEscolaPorId(rel.escolaId) : escolaAtiva;
     const agora = new Date().toISOString();
     const itemFinal: RelatorioPedagogicoFormal = {
       ...rel,
+      anoLectivo: rel.anoLectivo || escRef?.anoLectivoActivo || escolaAtiva?.anoLectivoActivo || '',
       atualizadoEm: agora,
       criadoEm: rel.criadoEm || agora
     };
@@ -10553,11 +10908,12 @@ export const dbService = {
       (a.dataInicio || '').localeCompare(b.dataInicio || '') ||
       (b.atualizadoEm || b.criadoEm || '').localeCompare(a.atualizadoEm || a.criadoEm || '')
     );
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
     return ordenados.filter(item => {
       if (escolaId && escolaId !== 'todas' && escolaId !== 'TODAS' && item.escolaId !== escolaId) {
         return false;
       }
-      if (anoLectivo && anoLectivo !== 'TODOS' && item.anoLectivo && item.anoLectivo !== anoLectivo) {
+      if (filtroAno && item.anoLectivo !== anoLectivo) {
         return false;
       }
       return true;
@@ -10566,9 +10922,12 @@ export const dbService = {
 
   salvarAtividadePlano: (atv: AtividadePlanoEscolar): AtividadePlanoEscolar => {
     const lista = getLocal<AtividadePlanoEscolar[]>(STORAGE_KEYS.PLANOS_ATIVIDADES, []);
+    const escolaAtiva = dbService.getEscolaAtiva();
+    const escRef = atv.escolaId ? dbService.getEscolaPorId(atv.escolaId) : escolaAtiva;
     const agora = new Date().toISOString();
     const itemFinal: AtividadePlanoEscolar = {
       ...atv,
+      anoLectivo: atv.anoLectivo || escRef?.anoLectivoActivo || escolaAtiva?.anoLectivoActivo || '',
       percentualCumprimento: Math.max(0, Math.min(100, Number(atv.percentualCumprimento ?? (atv.estadoExecucao === 'Realizada' ? 100 : atv.estadoExecucao === 'Em_Curso' ? 50 : 0)))),
       atualizadoEm: agora,
       criadoEm: atv.criadoEm || agora
@@ -10650,10 +11009,11 @@ export const dbService = {
   // ============================================================================
   getHorariosProvas: (escolaId?: string, anoLectivo?: string): HorarioProvaItem[] => {
     const lista = getLocal<HorarioProvaItem[]>(STORAGE_KEYS.HORARIOS_PROVAS, []);
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
     return [...lista]
       .filter(h => {
         if (escolaId && escolaId !== 'todas' && escolaId !== 'TODAS' && h.escolaId !== escolaId) return false;
-        if (anoLectivo && anoLectivo !== 'todos' && anoLectivo !== 'TODOS' && h.anoLectivo !== anoLectivo) return false;
+        if (filtroAno && h.anoLectivo !== anoLectivo) return false;
         return true;
       })
       .sort((a, b) => (a.data || '').localeCompare(b.data || '') || (a.horaInicio || '').localeCompare(b.horaInicio || ''));
@@ -10661,9 +11021,12 @@ export const dbService = {
 
   salvarHorarioProva: (item: HorarioProvaItem): HorarioProvaItem => {
     const lista = getLocal<HorarioProvaItem[]>(STORAGE_KEYS.HORARIOS_PROVAS, []);
+    const escolaAtiva = dbService.getEscolaAtiva();
+    const escRef = item.escolaId ? dbService.getEscolaPorId(item.escolaId) : escolaAtiva;
     const agora = new Date().toISOString();
     const itemFinal: HorarioProvaItem = {
       ...item,
+      anoLectivo: item.anoLectivo || escRef?.anoLectivoActivo || escolaAtiva?.anoLectivoActivo || '',
       criadoEm: item.criadoEm || agora,
       atualizadoEm: agora
     };
@@ -10699,10 +11062,11 @@ export const dbService = {
 
   getMapasFiscalizacao: (escolaId?: string, anoLectivo?: string): MapaFiscalizacaoProva[] => {
     const lista = getLocal<MapaFiscalizacaoProva[]>(STORAGE_KEYS.MAPAS_FISCALIZACAO, []);
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
     return [...lista]
       .filter(m => {
         if (escolaId && escolaId !== 'todas' && escolaId !== 'TODAS' && m.escolaId !== escolaId) return false;
-        if (anoLectivo && anoLectivo !== 'todos' && anoLectivo !== 'TODOS' && m.anoLectivo !== anoLectivo) return false;
+        if (filtroAno && m.anoLectivo !== anoLectivo) return false;
         return true;
       })
       .sort((a, b) => (a.data || '').localeCompare(b.data || '') || (a.horaInicio || '').localeCompare(b.horaInicio || ''));
@@ -10710,9 +11074,12 @@ export const dbService = {
 
   salvarMapaFiscalizacao: (mapa: MapaFiscalizacaoProva): MapaFiscalizacaoProva => {
     const lista = getLocal<MapaFiscalizacaoProva[]>(STORAGE_KEYS.MAPAS_FISCALIZACAO, []);
+    const escolaAtiva = dbService.getEscolaAtiva();
+    const escRef = mapa.escolaId ? dbService.getEscolaPorId(mapa.escolaId) : escolaAtiva;
     const agora = new Date().toISOString();
     const itemFinal: MapaFiscalizacaoProva = {
       ...mapa,
+      anoLectivo: mapa.anoLectivo || escRef?.anoLectivoActivo || escolaAtiva?.anoLectivoActivo || '',
       fiscais: (mapa.fiscais || []).slice(0, 4),
       criadoEm: mapa.criadoEm || agora,
       atualizadoEm: agora
@@ -10742,10 +11109,11 @@ export const dbService = {
 
   getAtasProvas: (escolaId?: string, anoLectivo?: string): AtaProvaRegistro[] => {
     const lista = getLocal<AtaProvaRegistro[]>(STORAGE_KEYS.ATAS_PROVAS, []);
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
     return [...lista]
       .filter(a => {
         if (escolaId && escolaId !== 'todas' && escolaId !== 'TODAS' && a.escolaId !== escolaId) return false;
-        if (anoLectivo && anoLectivo !== 'todos' && anoLectivo !== 'TODOS' && a.anoLectivo !== anoLectivo) return false;
+        if (filtroAno && a.anoLectivo !== anoLectivo) return false;
         return true;
       })
       .sort((a, b) => (b.dataProva || '').localeCompare(a.dataProva || '') || (b.atualizadoEm || '').localeCompare(a.atualizadoEm || ''));
@@ -10753,9 +11121,12 @@ export const dbService = {
 
   salvarAtaProva: (ata: AtaProvaRegistro): AtaProvaRegistro => {
     const lista = getLocal<AtaProvaRegistro[]>(STORAGE_KEYS.ATAS_PROVAS, []);
+    const escolaAtiva = dbService.getEscolaAtiva();
+    const escRef = ata.escolaId ? dbService.getEscolaPorId(ata.escolaId) : escolaAtiva;
     const agora = new Date().toISOString();
     const itemFinal: AtaProvaRegistro = {
       ...ata,
+      anoLectivo: ata.anoLectivo || escRef?.anoLectivoActivo || escolaAtiva?.anoLectivoActivo || '',
       criadoEm: ata.criadoEm || agora,
       atualizadoEm: agora
     };
@@ -10787,10 +11158,11 @@ export const dbService = {
   // ============================================================================
   getMapasFerias: (escolaId?: string, anoLectivo?: string): MapaFeriasItem[] => {
     const lista = getLocal<MapaFeriasItem[]>(STORAGE_KEYS.MAPAS_FERIAS, []);
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
     return [...lista]
       .filter(f => {
         if (escolaId && escolaId !== 'todas' && escolaId !== 'TODAS' && f.escolaId !== escolaId) return false;
-        if (anoLectivo && anoLectivo !== 'todos' && anoLectivo !== 'TODOS' && f.anoLectivo !== anoLectivo) return false;
+        if (filtroAno && f.anoLectivo !== anoLectivo) return false;
         return true;
       })
       .sort((a, b) => (a.dataInicio || '').localeCompare(b.dataInicio || '') || (a.funcionarioNome || '').localeCompare(b.funcionarioNome || '', 'pt-AO'));
@@ -10798,9 +11170,12 @@ export const dbService = {
 
   salvarMapaFerias: (item: MapaFeriasItem): MapaFeriasItem => {
     const lista = getLocal<MapaFeriasItem[]>(STORAGE_KEYS.MAPAS_FERIAS, []);
+    const escolaAtiva = dbService.getEscolaAtiva();
+    const escRef = item.escolaId ? dbService.getEscolaPorId(item.escolaId) : escolaAtiva;
     const agora = new Date().toISOString();
     const itemFinal: MapaFeriasItem = {
       ...item,
+      anoLectivo: item.anoLectivo || escRef?.anoLectivoActivo || escolaAtiva?.anoLectivoActivo || '',
       criadoEm: item.criadoEm || agora,
       atualizadoEm: agora
     };
@@ -10970,8 +11345,149 @@ export const dbService = {
       material: matAtualizado,
       movimento
     };
+  },
+
+  // ============================================================================
+  // CONSULTAS DE ADMISSÃO (PRÉ-INSCRIÇÃO / CANDIDATURAS)
+  // ============================================================================
+  getConsultasAdmissao: (escolaId?: string, anoLectivo?: string): ConsultaAdmissao[] => {
+    const lista = getLocal<ConsultaAdmissao[]>(STORAGE_KEYS.CONSULTAS_ADMISSAO, []);
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
+    return [...lista]
+      .filter(c => {
+        if (escolaId && escolaId !== 'todas' && escolaId !== 'TODAS' && c.escolaId !== escolaId) return false;
+        if (filtroAno && c.anoLectivo !== anoLectivo) return false;
+        return true;
+      })
+      .sort((a, b) => (b.dataConsulta || '').localeCompare(a.dataConsulta || '') || (b.atualizadoEm || '').localeCompare(a.atualizadoEm || ''));
+  },
+
+  salvarConsultaAdmissao: (consulta: ConsultaAdmissao): ConsultaAdmissao => {
+    const lista = getLocal<ConsultaAdmissao[]>(STORAGE_KEYS.CONSULTAS_ADMISSAO, []);
+    const escolaAtiva = dbService.getEscolaAtiva();
+    const escRef = consulta.escolaId ? dbService.getEscolaPorId(consulta.escolaId) : escolaAtiva;
+    const agora = new Date().toISOString();
+    const itemFinal: ConsultaAdmissao = {
+      ...consulta,
+      anoLectivo: consulta.anoLectivo || escRef?.anoLectivoActivo || escolaAtiva?.anoLectivoActivo || '',
+      atualizadoEm: agora
+    };
+    const idx = lista.findIndex(c => c.id === itemFinal.id);
+    if (idx >= 0) lista[idx] = itemFinal;
+    else lista.unshift(itemFinal);
+    setLocal(STORAGE_KEYS.CONSULTAS_ADMISSAO, lista);
+    firebaseSyncEngine.salvarConsultaAdmissao(itemFinal);
+    dbService.registarLog('Consultas de Admissão', `Consulta de "${itemFinal.nomeCandidato}" (${itemFinal.classePretendida}) — Estado: ${itemFinal.estado}.`, itemFinal.escolaId);
+    return itemFinal;
+  },
+
+  eliminarConsultaAdmissao: (id: string): boolean => {
+    const lista = getLocal<ConsultaAdmissao[]>(STORAGE_KEYS.CONSULTAS_ADMISSAO, []);
+    const alvo = lista.find(c => c.id === id);
+    if (!alvo) return false;
+    setLocal(STORAGE_KEYS.CONSULTAS_ADMISSAO, lista.filter(c => c.id !== id));
+    firebaseSyncEngine.eliminarConsultaAdmissao(id);
+    dbService.registarLog('Consultas de Admissão', `Consulta de "${alvo.nomeCandidato}" removida.`, alvo.escolaId);
+    return true;
+  },
+
+  // ============================================================================
+  // GESTÃO DE SALÁRIOS E FOLHA DE PAGAMENTO (RH / FINANCEIRO)
+  // ============================================================================
+  getRegistosSalarios: (escolaId?: string, anoLectivo?: string): RegistoSalario[] => {
+    const lista = getLocal<RegistoSalario[]>(STORAGE_KEYS.REGISTOS_SALARIOS, []);
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
+    return [...lista]
+      .filter(s => {
+        if (escolaId && escolaId !== 'todas' && escolaId !== 'TODAS' && s.escolaId !== escolaId) return false;
+        if (filtroAno && s.anoLectivo !== anoLectivo) return false;
+        return true;
+      })
+      .sort((a, b) => (b.mesReferencia || '').localeCompare(a.mesReferencia || '') || (a.funcionarioNome || '').localeCompare(b.funcionarioNome || '', 'pt-AO'));
+  },
+
+  salvarRegistoSalario: (reg: RegistoSalario): RegistoSalario => {
+    const lista = getLocal<RegistoSalario[]>(STORAGE_KEYS.REGISTOS_SALARIOS, []);
+    const escolaAtiva = dbService.getEscolaAtiva();
+    const escRef = reg.escolaId ? dbService.getEscolaPorId(reg.escolaId) : escolaAtiva;
+    const agora = new Date().toISOString();
+    const base = Math.max(0, Number(reg.salarioBaseKz || 0));
+    const sub = Math.max(0, Number(reg.subsidiosKz || 0));
+    const desc = Math.max(0, Number(reg.descontosKz || 0));
+    const liquido = Math.max(0, Math.round((base + sub - desc) * 100) / 100);
+    const itemFinal: RegistoSalario = {
+      ...reg,
+      anoLectivo: reg.anoLectivo || escRef?.anoLectivoActivo || escolaAtiva?.anoLectivoActivo || '',
+      salarioBaseKz: base,
+      subsidiosKz: sub,
+      descontosKz: desc,
+      liquidoKz: liquido,
+      criadoEm: reg.criadoEm || agora,
+      atualizadoEm: agora
+    };
+    const idx = lista.findIndex(s => s.id === itemFinal.id);
+    if (idx >= 0) lista[idx] = itemFinal;
+    else lista.unshift(itemFinal);
+    setLocal(STORAGE_KEYS.REGISTOS_SALARIOS, lista);
+    firebaseSyncEngine.salvarRegistoSalario(itemFinal);
+    dbService.registarLog('Folha Salarial', `Salário de ${itemFinal.funcionarioNome} (${itemFinal.mesReferencia}): ${itemFinal.liquidoKz.toLocaleString('pt-AO')} Kz — ${itemFinal.statusPagamento}.`, itemFinal.escolaId);
+    return itemFinal;
+  },
+
+  eliminarRegistoSalario: (id: string): boolean => {
+    const lista = getLocal<RegistoSalario[]>(STORAGE_KEYS.REGISTOS_SALARIOS, []);
+    const alvo = lista.find(s => s.id === id);
+    if (!alvo) return false;
+    setLocal(STORAGE_KEYS.REGISTOS_SALARIOS, lista.filter(s => s.id !== id));
+    firebaseSyncEngine.eliminarRegistoSalario(id);
+    dbService.registarLog('Folha Salarial', `Registo salarial de ${alvo.funcionarioNome} (${alvo.mesReferencia}) removido.`, alvo.escolaId);
+    return true;
+  },
+
+  // ============================================================================
+  // DESIGN DE INTERFACE DUAL (CLÁSSICO SGE vs MODERNO INTEGRADO HUB PRO)
+  // ============================================================================
+  getUiDesignMode: (): 'classico' | 'moderno_hub' => {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const localMode = localStorage.getItem('sge_ui_design_mode');
+        if (localMode === 'moderno_hub' || localMode === 'classico') return localMode;
+      }
+    } catch {}
+    const cfg = dbService.getConfiguracaoSistema();
+    return cfg.uiDesignMode === 'moderno_hub' ? 'moderno_hub' : 'classico';
+  },
+
+  setUiDesignMode: (mode: 'classico' | 'moderno_hub', corDestaque?: string): void => {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('sge_ui_design_mode', mode);
+        if (corDestaque) localStorage.setItem('sge_hub_accent_color', corDestaque);
+      }
+      const cfg = dbService.getConfiguracaoSistema();
+      dbService.salvarConfiguracaoSistema({
+        ...cfg,
+        uiDesignMode: mode,
+        ...(corDestaque ? { hubCorDestaque: corDestaque } : {})
+      });
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('sge_ui_design_changed', { detail: { mode, corDestaque } }));
+      }
+    } catch {}
+  },
+
+  getHubCorDestaque: (): string => {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const c = localStorage.getItem('sge_hub_accent_color');
+        if (c) return c;
+      }
+    } catch {}
+    const cfg = dbService.getConfiguracaoSistema();
+    return cfg.hubCorDestaque || '#1d6ef2';
   }
 };
+
 
 
 

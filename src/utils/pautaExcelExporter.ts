@@ -123,7 +123,7 @@ function resolverValorPautaGeralExcel(
       classe || turma?.classe
     );
     const macNum = macAoVivo !== undefined ? macAoVivo : (typeof nc?.mac === 'number' ? nc.mac : undefined);
-    const nppNum = typeof nc?.npp === 'number' ? nc.npp : undefined;
+    const nppNum = provaProfessorAtiva && typeof nc?.npp === 'number' ? nc.npp : undefined;
     const nptNum = extrairNptExcel(nc);
 
     if (macNum !== undefined || nppNum !== undefined || nptNum !== undefined) {
@@ -727,7 +727,7 @@ export function exportarPautaDisciplinaAnualExcel(params: PautaDisciplinaExcelPa
           )
         : undefined;
       const mac = macVivo !== undefined ? macVivo : (typeof nc?.mac === 'number' ? nc.mac : undefined);
-      const npp = typeof nc?.npp === 'number' ? nc.npp : undefined;
+      const npp = provaProfessorAtiva && typeof nc?.npp === 'number' ? nc.npp : undefined;
       const npt = extrairNptExcel(nc);
       const mt = (mac !== undefined || npp !== undefined || npt !== undefined)
         ? calcularNotaTrimestralDinamica(mac ?? 0, npp, npt, regraVigente, Number(triStr), turma.classe, provaProfessorAtiva).mediaTrimestral
@@ -1005,7 +1005,7 @@ export function exportarPautaTrimestralComFormulasExcel(params: PautaTrimestralA
     const macVal = resMAC.totalAvaliacoesUtilizadas > 0
       ? resMAC.macCalculada
       : (typeof notaCons?.mac === 'number' ? notaCons.mac : 0);
-    const nppVal = notaCons?.npp;
+    const nppVal = provaProfessorAtiva ? notaCons?.npp : undefined;
     const ptVal = extrairNptExcel(notaCons);
     const exameVal = ehFinal ? notaCons?.notaExame : undefined;
 

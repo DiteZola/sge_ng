@@ -186,7 +186,7 @@ export function avaliarProgressaoAluno(params: {
       const histAntMatch = aluno.historicoAnterior?.find(
         h =>
           normalizarClasse(h.classe) === classeAnterior &&
-          (!anoAnterior || !h.anoLectivo || h.anoLectivo === anoAnterior)
+          (!anoAnterior || h.anoLectivo === anoAnterior)
       );
 
       if (histAntMatch && histAntMatch.aprovado === false) {
@@ -238,7 +238,7 @@ export function avaliarProgressaoAluno(params: {
   const histClasse = historicoCompleto?.classes?.find(
     c =>
       normalizarClasse(c.classe) === classeAnterior &&
-      (!anoAnterior || !c.anoLectivo || c.anoLectivo === anoAnterior)
+      (!anoAnterior || c.anoLectivo === anoAnterior)
   );
   if (histClasse && (histClasse.notasDisciplinas?.length > 0 || typeof histClasse.mediaGeralClasse === 'number')) {
     const notasValidas = (histClasse.notasDisciplinas || [])
@@ -273,7 +273,7 @@ export function avaliarProgressaoAluno(params: {
   const histAnt = aluno.historicoAnterior?.find(
     h =>
       normalizarClasse(h.classe) === classeAnterior &&
-      (!anoAnterior || !h.anoLectivo || h.anoLectivo === anoAnterior)
+      (!anoAnterior || h.anoLectivo === anoAnterior)
   );
   if (histAnt) {
     if (histAnt.aprovado) {
@@ -306,7 +306,7 @@ export function avaliarProgressaoAluno(params: {
   const juriMatch = juris.find(
     j =>
       normalizarClasse(j.classe) === classeAnterior &&
-      (!anoAnterior || !j.anoLectivo || j.anoLectivo === anoAnterior) &&
+      (!anoAnterior || j.anoLectivo === anoAnterior) &&
       (j.pautaHomologada || j.estado === 'Validada')
   );
   if (juriMatch && (juriMatch as any).alunosReprovadosIds?.includes(aluno.id)) {

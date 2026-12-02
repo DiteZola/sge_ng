@@ -203,15 +203,17 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
   const [filtroTipoDocente, setFiltroTipoDocente] = useState<'todos' | 'docentes' | 'administrativos'>('todos');
   const [searchDocente, setSearchDocente] = useState<string>('');
   const [presencasDocentesLocal, setPresencasDocentesLocal] = useState<PresencaFuncionario[]>(
-    () => assiduidadeFuncionarios || dbService.getPresencas()
+    () => assiduidadeFuncionarios || dbService.getPresencas(escola.id, escola.anoLectivoActivo)
   );
   const [feedbackPontoDocente, setFeedbackPontoDocente] = useState<string | null>(null);
 
   useEffect(() => {
     if (assiduidadeFuncionarios) {
       setPresencasDocentesLocal(assiduidadeFuncionarios);
+    } else {
+      setPresencasDocentesLocal(dbService.getPresencas(escola.id, escola.anoLectivoActivo));
     }
-  }, [assiduidadeFuncionarios]);
+  }, [assiduidadeFuncionarios, escola.id, escola.anoLectivoActivo]);
 
   const podeLancarAlunos = ROLES_CHAMADA_ALUNOS.has(currentUser.role);
   const podeGerirPontoDocentes = ROLES_GESTAO_PONTO_DOCENTES.has(currentUser.role);
@@ -230,7 +232,7 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
   const turmaSelecionada = turmasDisponiveis.find(t => t.id === selectedTurmaId) || turmasDaClasse[0] || turmasDisponiveis[0];
 
   // Disciplinas filtradas estritamente para a classe/curso da turma selecionada e atribuições do Professor
-  const horariosEscola = useMemo(() => dbService.obterHorarios(escola.id), [escola.id]);
+  const horariosEscola = useMemo(() => dbService.obterHorarios(escola.id, escola.anoLectivoActivo), [escola.id, escola.anoLectivoActivo]);
 
   const disciplinasDaClasse = useMemo(() => {
     if (!isProfessor) {
@@ -280,21 +282,27 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
   }, [alunosDaTurma, searchTerm]);
 
   // Presenças salvas dos alunos + escuta em tempo real
-  const [presencas, setPresencas] = useState<PresencaAlunoItem[]>(() => dbService.obterPresencasAlunos(selectedTurmaId));
+  const [presencas, setPresencas] = useState<PresencaAlunoItem[]>(() =>
+    dbService.obterPresencasAlunos(selectedTurmaId, undefined, escola.id, escola.anoLectivoActivo)
+  );
 
   useEffect(() => {
-    setPresencas(dbService.obterPresencasAlunos(selectedTurmaId));
-  }, [selectedTurmaId]);
+    setPresencas(dbService.obterPresencasAlunos(selectedTurmaId, undefined, escola.id, escola.anoLectivoActivo));
+  }, [selectedTurmaId, escola.id, escola.anoLectivoActivo]);
 
   useEffect(() => {
     const atualizarRemoto = () => {
-      setPresencas(dbService.obterPresencasAlunos(selectedTurmaId));
-      setPresencasDocentesLocal(dbService.getPresencas());
+      setPresencas(dbService.obterPresencasAlunos(selectedTurmaId, undefined, escola.id, escola.anoLectivoActivo));
+      setPresencasDocentesLocal(dbService.getPresencas(escola.id, escola.anoLectivoActivo));
       setConfigSistema(dbService.getConfiguracaoSistema());
     };
     window.addEventListener('sge_dados_atualizados_remoto', atualizarRemoto);
-    return () => window.removeEventListener('sge_dados_atualizados_remoto', atualizarRemoto);
-  }, [selectedTurmaId]);
+    window.addEventListener('sge_ano_lectivo_alterado', atualizarRemoto);
+    return () => {
+      window.removeEventListener('sge_dados_atualizados_remoto', atualizarRemoto);
+      window.removeEventListener('sge_ano_lectivo_alterado', atualizarRemoto);
+    };
+  }, [selectedTurmaId, escola.id, escola.anoLectivoActivo]);
 
   const encontrarPresencaAluno = (alunoId: string, dataStr: string) => {
     if (selectedDisciplinaId !== 'todas') {
@@ -476,7 +484,7 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
     } else {
       dbService.salvarPresenca(registo);
     }
-    setPresencasDocentesLocal(dbService.getPresencas());
+    setPresencasDocentesLocal(dbService.getPresencas(escola.id, escola.anoLectivoActivo));
     onAtualizarAssiduidade?.();
   };
 
@@ -498,7 +506,7 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
       };
     });
     dbService.salvarPresencasLote(itens);
-    setPresencasDocentesLocal(dbService.getPresencas());
+    setPresencasDocentesLocal(dbService.getPresencas(escola.id, escola.anoLectivoActivo));
     onAtualizarAssiduidade?.();
     emitirFeedbackDocentes(
       `${itens.length} professores/funcionários marcados como Presentes em ${dataPontoDocentes.split('-').reverse().join('/')} e sincronizados com o Firebase.`
@@ -508,7 +516,7 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
   const limparPontoDocenteDia = (funcId: string) => {
     if (!podeGerirPontoDocentes) return;
     dbService.removerPresenca(funcId, dataPontoDocentes);
-    setPresencasDocentesLocal(dbService.getPresencas());
+    setPresencasDocentesLocal(dbService.getPresencas(escola.id, escola.anoLectivoActivo));
     onAtualizarAssiduidade?.();
   };
 
@@ -1872,7 +1880,7 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
           currentUser={currentUser}
           escolaId={escola.id}
           onSalvo={() => {
-            setPresencas(dbService.obterPresencasAlunos(selectedTurmaId));
+            setPresencas(dbService.obterPresencasAlunos(selectedTurmaId, undefined, escola.id, escola.anoLectivoActivo));
           }}
         />
       )}
@@ -1891,7 +1899,7 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
             } else {
               dbService.salvarPresenca(registo);
             }
-            setPresencasDocentesLocal(dbService.getPresencas());
+            setPresencasDocentesLocal(dbService.getPresencas(escola.id, escola.anoLectivoActivo));
             onAtualizarAssiduidade?.();
           }}
         />

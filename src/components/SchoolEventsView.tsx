@@ -174,7 +174,7 @@ export const SchoolEventsView: React.FC<SchoolEventsViewProps> = ({
   // Filtragem estrita pela escola e ano ativo
   const eventosFiltrados = eventos.filter(e => {
     const matchEscola = !e.escolaId || e.escolaId === escola.id;
-    const matchAno = !e.anoLectivo || e.anoLectivo === escola.anoLectivoActivo;
+    const matchAno = !escola.anoLectivoActivo || e.anoLectivo === escola.anoLectivoActivo;
     const matchCat = categoriaFiltro === 'TODAS' || e.categoria === categoriaFiltro;
     const matchBusca =
       !busca ||

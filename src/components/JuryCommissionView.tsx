@@ -48,13 +48,16 @@ import {
   DecisaoDeliberacaoJuri,
   NotaAlteradaJuri,
   EstadoSessaoJuri,
-  AtribuicaoDocente
+  AtribuicaoDocente,
+  AcaoNotaCriterioJuri
 } from '../types';
 import { dbService } from '../services/storage';
 import {
   JuryEngine,
   AnaliseAlunoJuri,
-  AnaliseDisciplinaAlunoJuri
+  AnaliseDisciplinaAlunoJuri,
+  obterRegimeEnsinoJuri,
+  PropostaAjusteNotaCriterio
 } from '../services/juryEngine';
 import { exportarPautaJuriExcel, PautaJuriExcelItem } from '../utils/pautaExcelExporter';
 import { InsigniaAngola } from '../constants/insignia';
@@ -182,18 +185,26 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
   }, [comissoesVisiveis, comissaoIdAtiva]);
 
   const [configSistema, setConfigSistema] = useState(() => dbService.getConfiguracaoSistema());
-  const [presencasAlunos, setPresencasAlunos] = useState(() => dbService.obterPresencasAlunos());
+  const anoFiltroPresencas = filtroAnoJuri || escola.anoLectivoActivo || '';
+  const [presencasAlunos, setPresencasAlunos] = useState(() =>
+    dbService.obterPresencasAlunos(undefined, undefined, escola.id, anoFiltroPresencas)
+  );
   const [regrasMAC, setRegrasMAC] = useState(() => dbService.getRegrasMAC());
 
   useEffect(() => {
     const syncDadosAuxiliares = () => {
       setConfigSistema(dbService.getConfiguracaoSistema());
-      setPresencasAlunos(dbService.obterPresencasAlunos());
+      setPresencasAlunos(dbService.obterPresencasAlunos(undefined, undefined, escola.id, anoFiltroPresencas));
       setRegrasMAC(dbService.getRegrasMAC());
     };
+    syncDadosAuxiliares();
     window.addEventListener('sge_dados_atualizados_remoto', syncDadosAuxiliares);
-    return () => window.removeEventListener('sge_dados_atualizados_remoto', syncDadosAuxiliares);
-  }, []);
+    window.addEventListener('sge_ano_lectivo_alterado', syncDadosAuxiliares);
+    return () => {
+      window.removeEventListener('sge_dados_atualizados_remoto', syncDadosAuxiliares);
+      window.removeEventListener('sge_ano_lectivo_alterado', syncDadosAuxiliares);
+    };
+  }, [escola.id, anoFiltroPresencas]);
 
   const anoContextoJuri = comissaoAtiva?.anoLectivo || filtroAnoJuri || escola.anoLectivoActivo || '';
   const periodosConfig = useMemo(
@@ -233,24 +244,40 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
   const [filtroDecisao, setFiltroDecisao] = useState<string>('todas');
   const [buscaAluno, setBuscaAluno] = useState<string>('');
   const [filtroPautaStatus, setFiltroPautaStatus] = useState<'todos' | 'aprovados' | 'deliberados' | 'recurso' | 'reprovados'>('todos');
+  const [modoPautaGeral, setModoPautaGeral] = useState<'completa' | 'resumo'>('completa');
   const [disciplinaSelecionadaChave, setDisciplinaSelecionadaChave] = useState<string>('');
 
   // Aluno selecionado no Dossiê Unificado ("Por Aluno")
   const [alunoSelecionadoId, setAlunoSelecionadoId] = useState<string | null>(null);
 
-  // Modal Criar/Editar Critério
+  // Modal Criar/Editar Critério + Ação Executável em Notas
   const [modalCriterioAberto, setModalCriterioAberto] = useState(false);
   const [criterioEditandoId, setCriterioEditandoId] = useState<string | null>(null);
   const [critCodigo, setCritCodigo] = useState('Critério 01');
   const [critNome, setCritNome] = useState('');
   const [critDescricao, setCritDescricao] = useState('');
   const [critFinalidade, setCritFinalidade] = useState<CriterioJuri['finalidade']>('Recurso');
+  const [critNivelEscopo, setCritNivelEscopo] = useState<'Todos' | 'Primario' | 'ICiclo' | 'IICiclo'>('Todos');
+  const [critRegimeEscopo, setCritRegimeEscopo] = useState<'Todas' | 'Final' | 'NaoFinal'>('Todas');
   const [critCondCampo, setCritCondCampo] = useState<CondicaoCriterio['campo']>('percentagem');
   const [critCondOperador, setCritCondOperador] = useState<CondicaoCriterio['operador']>('between');
   const [critCondMin, setCritCondMin] = useState<number>(40);
   const [critCondMax, setCritCondMax] = useState<number>(49);
   const [critCondDisc, setCritCondDisc] = useState<string>('Matemática');
   const [critCondLogico, setCritCondLogico] = useState<'E' | 'OU' | 'NAO'>('E');
+  const [critUsarAcaoNota, setCritUsarAcaoNota] = useState<boolean>(false);
+  const [critAcaoTipo, setCritAcaoTipo] = useState<AcaoNotaCriterioJuri['tipo']>('ARREDONDAR_PARA_MINIMA');
+  const [critAcaoAplicarEm, setCritAcaoAplicarEm] = useState<NonNullable<AcaoNotaCriterioJuri['aplicarEm']>>('TODAS_NEGATIVAS');
+  const [critAcaoNotaAlvo, setCritAcaoNotaAlvo] = useState<number>(10);
+  const [critAcaoTolerancia, setCritAcaoTolerancia] = useState<number>(2);
+  const [critAcaoIncremento, setCritAcaoIncremento] = useState<number>(1);
+  const [critAcaoMaxDiscs, setCritAcaoMaxDiscs] = useState<number>(2);
+  const [critAcaoFreqMin, setCritAcaoFreqMin] = useState<number>(75);
+
+  // Modal Simulação & Aplicação Automática de Critérios sobre Notas
+  const [modalSimulacaoNotas, setModalSimulacaoNotas] = useState(false);
+  const [propostasSimulacao, setPropostasSimulacao] = useState<PropostaAjusteNotaCriterio[]>([]);
+  const [chavesSelecionadasSimulacao, setChavesSelecionadasSimulacao] = useState<Record<string, boolean>>({});
 
   // Modal Criar Nova Comissão
   const [modalNovaComissao, setModalNovaComissao] = useState(false);
@@ -353,6 +380,13 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
     regimePeriodos
   ]);
 
+  const regimePedagogicoAtivo = useMemo(() => {
+    const turmaRef =
+      turmas.find((t) => comissaoAtiva?.turmasIds?.includes(t.id) || t.classe === comissaoAtiva?.classe) ||
+      analisesAlunos[0]?.turma;
+    return obterRegimeEnsinoJuri(comissaoAtiva?.classe || turmaRef?.classe, turmaRef?.nivelEnsino);
+  }, [comissaoAtiva, turmas, analisesAlunos]);
+
   const resumosTurmas = useMemo(
     () => JuryEngine.agruparAnalisePorTurma(comissaoAtiva, analisesAlunos, turmas),
     [comissaoAtiva, analisesAlunos, turmas]
@@ -362,6 +396,33 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
     () => JuryEngine.agruparAnalisePorDisciplina(analisesAlunos, disciplinas),
     [analisesAlunos, disciplinas]
   );
+
+  const disciplinasPautaColunas = useMemo(() => {
+    const mapa = new Map<string, { id: string; nome: string; sigla: string }>();
+    analisesAlunos.forEach((a) => {
+      a.disciplinasDetalhadas.forEach((det) => {
+        const key = normalizarNomeDisc(det.disciplinaNome) || det.disciplinaId;
+        if (key && !mapa.has(key)) {
+          const dCat = disciplinas.find((d) => d.id === det.disciplinaId || normalizarNomeDisc(d.nome) === key);
+          const sigla =
+            dCat?.sigla ||
+            det.disciplinaNome
+              .split(/\s+/)
+              .filter(Boolean)
+              .map((p) => p[0])
+              .join('')
+              .slice(0, 4)
+              .toUpperCase();
+          mapa.set(key, {
+            id: det.disciplinaId,
+            nome: det.disciplinaNome,
+            sigla
+          });
+        }
+      });
+    });
+    return Array.from(mapa.values());
+  }, [analisesAlunos, disciplinas]);
 
   useEffect(() => {
     if (resumosDisciplinas.length > 0) {
@@ -772,24 +833,53 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
       setCritNome(criterioExistente.nome);
       setCritDescricao(criterioExistente.descricao || '');
       setCritFinalidade(criterioExistente.finalidade);
+      setCritNivelEscopo(criterioExistente.nivelEscopo || 'Todos');
+      setCritRegimeEscopo(criterioExistente.regimeClasseEscopo || 'Todas');
       setCritCondCampo(cond0?.campo || 'percentagem');
       setCritCondOperador(cond0?.operador || '>=');
-      setCritCondMin(cond0?.valorMin ?? 10);
-      setCritCondMax(cond0?.valorMax ?? 20);
+      setCritCondMin(cond0?.valorMin ?? regimePedagogicoAtivo.notaMinimaAprovacao);
+      setCritCondMax(cond0?.valorMax ?? regimePedagogicoAtivo.escalaMax);
       setCritCondDisc(cond0?.disciplinaNome || disciplinasEscopoComissao[0] || 'Matemática');
       setCritCondLogico(cond0?.operadorLogico || 'E');
+      if (criterioExistente.acaoNota) {
+        setCritUsarAcaoNota(true);
+        setCritAcaoTipo(criterioExistente.acaoNota.tipo);
+        setCritAcaoAplicarEm(criterioExistente.acaoNota.aplicarEm || 'TODAS_NEGATIVAS');
+        setCritAcaoNotaAlvo(criterioExistente.acaoNota.notaMinimaAlvo);
+        setCritAcaoTolerancia(criterioExistente.acaoNota.toleranciaAbaixo);
+        setCritAcaoIncremento(criterioExistente.acaoNota.incrementoPontos ?? 1);
+        setCritAcaoMaxDiscs(criterioExistente.acaoNota.maxDisciplinasBeneficiadas ?? 2);
+        setCritAcaoFreqMin(criterioExistente.acaoNota.exigirFrequenciaMinima ?? 75);
+      } else {
+        setCritUsarAcaoNota(false);
+        setCritAcaoNotaAlvo(regimePedagogicoAtivo.notaMinimaAprovacao);
+        setCritAcaoTolerancia(regimePedagogicoAtivo.nivel === 'Primario' ? 1.5 : 2);
+        setCritAcaoIncremento(1);
+        setCritAcaoMaxDiscs(2);
+        setCritAcaoFreqMin(75);
+      }
     } else {
       setCriterioEditandoId(null);
       setCritCodigo(`Critério 0${(comissaoAtiva?.criterios?.length || 0) + 1}`);
       setCritNome('');
       setCritDescricao('');
       setCritFinalidade('Recurso');
-      setCritCondCampo('percentagem');
-      setCritCondOperador('between');
-      setCritCondMin(40);
-      setCritCondMax(49);
+      setCritNivelEscopo(regimePedagogicoAtivo.nivel);
+      setCritRegimeEscopo(regimePedagogicoAtivo.ehClasseFinal ? 'Final' : 'NaoFinal');
+      setCritCondCampo('disciplinas_negativas');
+      setCritCondOperador('<=');
+      setCritCondMin(0);
+      setCritCondMax(regimePedagogicoAtivo.maxNegativasAdmissiveis);
       setCritCondDisc(disciplinasEscopoComissao[0] || 'Matemática');
       setCritCondLogico('E');
+      setCritUsarAcaoNota(false);
+      setCritAcaoTipo('ARREDONDAR_PARA_MINIMA');
+      setCritAcaoAplicarEm('TODAS_NEGATIVAS');
+      setCritAcaoNotaAlvo(regimePedagogicoAtivo.notaMinimaAprovacao);
+      setCritAcaoTolerancia(regimePedagogicoAtivo.nivel === 'Primario' ? 1.5 : 2);
+      setCritAcaoIncremento(1);
+      setCritAcaoMaxDiscs(2);
+      setCritAcaoFreqMin(75);
     }
     setModalCriterioAberto(true);
   };
@@ -813,6 +903,18 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
       condicao.valorMax = undefined;
     }
 
+    const acaoNotaCfg: AcaoNotaCriterioJuri | undefined = critUsarAcaoNota
+      ? {
+          tipo: critAcaoTipo,
+          aplicarEm: critAcaoAplicarEm,
+          notaMinimaAlvo: Number(critAcaoNotaAlvo),
+          toleranciaAbaixo: Number(critAcaoTolerancia),
+          incrementoPontos: critAcaoTipo === 'SOMAR_PONTOS' ? Number(critAcaoIncremento) : undefined,
+          maxDisciplinasBeneficiadas: Number(critAcaoMaxDiscs) > 0 ? Number(critAcaoMaxDiscs) : undefined,
+          exigirFrequenciaMinima: Number(critAcaoFreqMin) > 0 ? Number(critAcaoFreqMin) : undefined
+        }
+      : undefined;
+
     const criteriosAtuais = comissaoAtiva.criterios || [];
     let novosCriterios: CriterioJuri[];
 
@@ -825,7 +927,10 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
               nome: critNome.trim(),
               descricao: critDescricao.trim(),
               finalidade: critFinalidade,
-              condicoes: [condicao, ...c.condicoes.slice(1)]
+              nivelEscopo: critNivelEscopo,
+              regimeClasseEscopo: critRegimeEscopo,
+              condicoes: [condicao, ...c.condicoes.slice(1)],
+              acaoNota: acaoNotaCfg
             }
           : c
       );
@@ -836,7 +941,10 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
         nome: critNome.trim(),
         descricao: critDescricao.trim(),
         finalidade: critFinalidade,
+        nivelEscopo: critNivelEscopo,
+        regimeClasseEscopo: critRegimeEscopo,
         condicoes: [condicao],
+        acaoNota: acaoNotaCfg,
         ativo: true
       };
       novosCriterios = [...criteriosAtuais, novoCriterio];
@@ -860,6 +968,90 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
     );
   };
 
+  const handleAbrirSimulacaoCriterios = (criterioIdEspecifico?: string) => {
+    if (!comissaoAtiva) return;
+    const props = JuryEngine.simularAplicacaoCriterioNotas(comissaoAtiva, analisesAlunos, criterioIdEspecifico);
+    if (props.length === 0) {
+      notificarErro(
+        'Nenhum estudante elegível para melhoria ou arredondamento automático de notas segundo os critérios configurados com Ação em Notas.'
+      );
+      return;
+    }
+    const sel: Record<string, boolean> = {};
+    props.forEach((p) => {
+      sel[`${p.alunoId}::${p.disciplinaId}`] = true;
+    });
+    setPropostasSimulacao(props);
+    setChavesSelecionadasSimulacao(sel);
+    setModalSimulacaoNotas(true);
+  };
+
+  const handleAplicarPropostasSelecionadas = () => {
+    if (!comissaoAtiva) return;
+    const selecionadas = propostasSimulacao.filter((p) => chavesSelecionadasSimulacao[`${p.alunoId}::${p.disciplinaId}`]);
+    if (selecionadas.length === 0) {
+      notificarErro('Selecione pelo menos um ajuste de nota para aplicar.');
+      return;
+    }
+
+    const novasDelibMap: Record<string, DeliberacaoAlunoJuri> = { ...(comissaoAtiva.deliberacoes || {}) };
+    const agoraIso = new Date().toISOString();
+
+    selecionadas.forEach((prop) => {
+      const alteracao: NotaAlteradaJuri = {
+        disciplinaId: prop.disciplinaId,
+        disciplinaNome: prop.disciplinaNome,
+        notaAnterior: prop.notaAntes,
+        novaNota: prop.notaDepois,
+        motivo: prop.motivo,
+        alteradoPor: `${currentUser.nomeCompleto} (${funcaoNaComissao})`,
+        dataHora: agoraIso
+      };
+      dbService.salvarNotaAlteradaJuri(comissaoAtiva.id, prop.alunoId, alteracao);
+
+      const delibAnt = novasDelibMap[prop.alunoId];
+      const notasAlts = [
+        ...(delibAnt?.notasAlteradas?.filter((n) => n.disciplinaId !== prop.disciplinaId) || []),
+        alteracao
+      ];
+      const pareceres = [
+        ...(delibAnt?.pareceres || []).filter((par) => par.membroId !== currentUser.id),
+        {
+          membroId: currentUser.id,
+          membroNome: currentUser.nomeCompleto,
+          funcao: funcaoNaComissao,
+          parecer: prop.motivo,
+          dataHora: agoraIso
+        }
+      ];
+      novasDelibMap[prop.alunoId] = {
+        alunoId: prop.alunoId,
+        alunoNome: prop.alunoNome,
+        decisao: delibAnt?.decisao || prop.novaDecisaoSugerida,
+        justificativa: delibAnt?.justificativa || prop.motivo,
+        observacoes: delibAnt?.observacoes || '',
+        pareceres,
+        deliberadoPor: `${currentUser.nomeCompleto} (${funcaoNaComissao})`,
+        dataHora: agoraIso,
+        conflitoInteresseDetectado: delibAnt?.conflitoInteresseDetectado,
+        professoresResponsaveisConflito: delibAnt?.professoresResponsaveisConflito,
+        criteriosCumpridosIds: Array.from(new Set([...(delibAnt?.criteriosCumpridosIds || []), prop.criterioId])),
+        explicacaoResultado: delibAnt?.explicacaoResultado || [],
+        notasAlteradas: notasAlts,
+        consensoPercentual: 100
+      };
+    });
+
+    const juriAtualizado: ComissaoJuri = {
+      ...comissaoAtiva,
+      deliberacoes: novasDelibMap
+    };
+    onSalvarComissao(juriAtualizado);
+    dbService.salvarJuri(juriAtualizado);
+    setModalSimulacaoNotas(false);
+    notificar(`${selecionadas.length} ajuste(s) de nota homologado(s) na pauta com auditoria Antes → Depois!`);
+  };
+
   const handleRemoverCriterio = (criterioId: string) => {
     if (!comissaoAtiva || !ehPresidente) return;
     setConfirmDialog({
@@ -881,23 +1073,37 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
   };
 
   const handleAdicionarCriterioPreset = (
-    tipo: 'menos_3_negativas' | 'lingua_portuguesa_positiva' | 'matematica_positiva' | 'media_geral_9_5' | 'frequencia_75'
+    tipo:
+      | 'menos_3_negativas'
+      | 'lingua_portuguesa_positiva'
+      | 'matematica_positiva'
+      | 'media_geral_9_5'
+      | 'frequencia_75'
+      | 'arredondar_negativas_proximas'
+      | 'bonificacao_nota_baixa'
   ) => {
     if (!comissaoAtiva || !ehPresidente) return;
 
     let novo: CriterioJuri;
     const count = (comissaoAtiva.criterios || []).length + 1;
     const codigoStr = `Critério ${String(count).padStart(2, '0')}`;
+    const ehPrim = regimePedagogicoAtivo.nivel === 'Primario';
+    const minApr = regimePedagogicoAtivo.notaMinimaAprovacao; // 5 ou 10
+    const mediaCompensacao = ehPrim ? 4.5 : 9.5;
+    const tolNeg = ehPrim ? 1.5 : 2;
+    const maxNegs = regimePedagogicoAtivo.maxNegativasAdmissiveis;
 
     if (tipo === 'menos_3_negativas') {
       novo = {
         id: `crit-preset-${Date.now()}`,
         codigo: codigoStr,
-        nome: 'Menos de 3 Disciplinas Negativas',
-        descricao: 'Alunos com até 2 negativas admitem transição condicionada ou exame de recurso.',
+        nome: `Até ${maxNegs} Disciplina(s) Negativa(s) (${regimePedagogicoAtivo.ehClasseFinal ? 'Exame / Recurso' : 'Transição'})`,
+        descricao: `Alunos do ${regimePedagogicoAtivo.rotuloNivel} com até ${maxNegs} negativa(s) admitem deliberação de recurso ou recuperação.`,
         finalidade: 'Recurso',
+        nivelEscopo: regimePedagogicoAtivo.nivel,
+        regimeClasseEscopo: regimePedagogicoAtivo.ehClasseFinal ? 'Final' : 'NaoFinal',
         condicoes: [
-          { id: `c-${Date.now()}-1`, campo: 'disciplinas_negativas', operador: '<=', valorMax: 2, operadorLogico: 'E' }
+          { id: `c-${Date.now()}-1`, campo: 'disciplinas_negativas', operador: '<=', valorMax: maxNegs, operadorLogico: 'E' }
         ],
         ativo: true
       };
@@ -905,15 +1111,16 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
       novo = {
         id: `crit-preset-${Date.now()}`,
         codigo: codigoStr,
-        nome: 'Positiva em Língua Portuguesa',
-        descricao: 'Condição de mérito: nota efetiva em Língua Portuguesa igual ou superior a 10 valores.',
+        nome: `Positiva em Língua Portuguesa (>= ${minApr}v)`,
+        descricao: `Condição nuclear: nota efetiva em Língua Portuguesa igual ou superior a ${minApr} valores.`,
         finalidade: 'Aprovacao',
+        nivelEscopo: regimePedagogicoAtivo.nivel,
         condicoes: [
           {
             id: `c-${Date.now()}-2`,
             campo: 'disciplina_especifica',
             operador: '>=',
-            valorMin: 10,
+            valorMin: minApr,
             disciplinaNome: 'Língua Portuguesa',
             operadorLogico: 'E'
           }
@@ -924,15 +1131,16 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
       novo = {
         id: `crit-preset-${Date.now()}`,
         codigo: codigoStr,
-        nome: 'Positiva em Matemática',
-        descricao: 'Condição técnica: nota efetiva em Matemática igual ou superior a 10 valores.',
+        nome: `Positiva em Matemática (>= ${minApr}v)`,
+        descricao: `Condição técnica: nota efetiva em Matemática igual ou superior a ${minApr} valores.`,
         finalidade: 'Aprovacao',
+        nivelEscopo: regimePedagogicoAtivo.nivel,
         condicoes: [
           {
             id: `c-${Date.now()}-3`,
             campo: 'disciplina_especifica',
             operador: '>=',
-            valorMin: 10,
+            valorMin: minApr,
             disciplinaNome: 'Matemática',
             operadorLogico: 'E'
           }
@@ -951,15 +1159,63 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
         ],
         ativo: true
       };
+    } else if (tipo === 'arredondar_negativas_proximas') {
+      novo = {
+        id: `crit-preset-${Date.now()}`,
+        codigo: codigoStr,
+        nome: `Compensação MED: Arredondar até ${maxNegs} Negativa(s) Próxima(s) para ${minApr}v`,
+        descricao: `Eleva para ${minApr}v as negativas entre ${(minApr - tolNeg).toFixed(1)}v e ${(minApr - 0.1).toFixed(1)}v (máx. ${maxNegs} disciplina(s)) em alunos com média >= ${mediaCompensacao}v e assiduidade >= 75%.`,
+        finalidade: 'Aprovacao',
+        nivelEscopo: regimePedagogicoAtivo.nivel,
+        regimeClasseEscopo: regimePedagogicoAtivo.ehClasseFinal ? 'Final' : 'NaoFinal',
+        condicoes: [
+          { id: `c-${Date.now()}-6a`, campo: 'disciplinas_negativas', operador: 'between', valorMin: 1, valorMax: maxNegs, operadorLogico: 'E' },
+          { id: `c-${Date.now()}-6b`, campo: 'media', operador: '>=', valorMin: mediaCompensacao, operadorLogico: 'E' }
+        ],
+        acaoNota: {
+          tipo: 'ARREDONDAR_PARA_MINIMA',
+          aplicarEm: 'TODAS_NEGATIVAS',
+          notaMinimaAlvo: minApr,
+          toleranciaAbaixo: tolNeg,
+          maxDisciplinasBeneficiadas: maxNegs,
+          exigirFrequenciaMinima: 75
+        },
+        ativo: true
+      };
+    } else if (tipo === 'bonificacao_nota_baixa') {
+      const bonif = ehPrim ? 0.5 : 1;
+      const teto = ehPrim ? 6 : 12;
+      novo = {
+        id: `crit-preset-${Date.now()}`,
+        codigo: codigoStr,
+        nome: `Melhoria Colegial de Notas Baixas (+${bonif}v até ${teto}v)`,
+        descricao: `Adiciona +${bonif}v em negativas ou positivas baixas para estudantes com assiduidade >= 75%.`,
+        finalidade: 'Aprovacao',
+        nivelEscopo: regimePedagogicoAtivo.nivel,
+        condicoes: [
+          { id: `c-${Date.now()}-7a`, campo: 'frequencia', operador: '>=', valorMin: 75, operadorLogico: 'E' }
+        ],
+        acaoNota: {
+          tipo: 'SOMAR_PONTOS',
+          aplicarEm: 'AMBAS',
+          notaMinimaAlvo: teto,
+          toleranciaAbaixo: ehPrim ? 3 : 5,
+          incrementoPontos: bonif,
+          maxDisciplinasBeneficiadas: 2,
+          exigirFrequenciaMinima: 75
+        },
+        ativo: true
+      };
     } else {
       novo = {
         id: `crit-preset-${Date.now()}`,
         codigo: codigoStr,
-        nome: 'Média Geral Superior ou Igual a 9.5 Valores',
+        nome: `Média Geral Superior ou Igual a ${mediaCompensacao} Valores`,
         descricao: 'Aproveitamento geral elegível para deliberação colegial de aprovação por compensação.',
         finalidade: 'Aprovacao',
+        nivelEscopo: regimePedagogicoAtivo.nivel,
         condicoes: [
-          { id: `c-${Date.now()}-4`, campo: 'media', operador: '>=', valorMin: 9.5, operadorLogico: 'E' }
+          { id: `c-${Date.now()}-4`, campo: 'media', operador: '>=', valorMin: mediaCompensacao, operadorLogico: 'E' }
         ],
         ativo: true
       };
@@ -1196,7 +1452,7 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
       dbService.salvarDeliberacaoJuri(comissaoAtiva.id, novaDelib);
     }
 
-    const jurisAtualizados = dbService.getJuris();
+    const jurisAtualizados = dbService.getJuris(escola.id, comissaoAtiva.anoLectivo || escola.anoLectivoActivo);
     const juriAtual = jurisAtualizados.find((j) => j.id === comissaoAtiva.id);
     if (juriAtual) {
       onSalvarComissao(juriAtual);
@@ -1932,6 +2188,40 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
         )}
       </div>
 
+      {/* Faixa de Enquadramento Pedagógico MED por Nível e Regime de Classe */}
+      <div className="bg-indigo-50/90 dark:bg-slate-900 border border-indigo-200 dark:border-slate-700 rounded-2xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase bg-indigo-700 text-white">
+              {regimePedagogicoAtivo.rotuloNivel}
+            </span>
+            <span
+              className={`px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase border ${
+                regimePedagogicoAtivo.ehClasseFinal
+                  ? 'bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-950/60 dark:text-amber-200 dark:border-amber-700'
+                  : 'bg-emerald-100 text-emerald-900 border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-200 dark:border-emerald-700'
+              }`}
+            >
+              {regimePedagogicoAtivo.ehClasseFinal ? 'Classe Final (Exame)' : 'Classe Não Final (Transição)'}
+            </span>
+            <span className="px-2.5 py-0.5 rounded-md text-[10px] font-bold bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700">
+              Escala 0–{regimePedagogicoAtivo.escalaMax}v • Mínima {regimePedagogicoAtivo.notaMinimaAprovacao}v
+            </span>
+          </div>
+          <p className="text-xs text-slate-700 dark:text-slate-300">{regimePedagogicoAtivo.regrasResumo}</p>
+        </div>
+        {ehPresidente && (
+          <button
+            type="button"
+            onClick={() => handleAbrirSimulacaoCriterios()}
+            className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-1.5 shrink-0 cursor-pointer"
+          >
+            <Sparkles className="w-4 h-4" />
+            <span>Simular Melhoria de Notas</span>
+          </button>
+        )}
+      </div>
+
       {/* ========================================================================= */}
       {/* 2. SUBABAS DOS 4 EIXOS DE TRABALHO + DOCUMENTAÇÃO OFICIAL                 */}
       {/* ========================================================================= */}
@@ -2364,40 +2654,66 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
             <div>
               <h3 className="text-base font-black text-gray-900 dark:text-white flex items-center space-x-2">
                 <Sliders className="w-5 h-5 text-indigo-600" />
-                <span>Trabalho por Critérios de Avaliação e Deliberação</span>
+                <span>Trabalho por Critérios de Avaliação e Execução em Notas</span>
               </h3>
               <p className="text-xs text-gray-500 dark:text-slate-400">
-                Configure regras flexíveis (média, percentagem, negativas, nota mínima, disciplina específica ou assiduidade) e aplique deliberações em lote.
+                Configure regras adaptadas ao nível ({regimePedagogicoAtivo.rotuloNivel}) e execute arredondamentos ou bonificações em negativas e notas baixas com auditoria Antes → Depois.
               </p>
             </div>
             {ehPresidente && (
-              <button
-                type="button"
-                onClick={() => handleAbrirModalCriterio()}
-                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center space-x-1.5 cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Novo Critério Personalizado</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleAbrirSimulacaoCriterios()}
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center space-x-1.5 cursor-pointer"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  <span>Simular &amp; Aplicar às Notas</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAbrirModalCriterio()}
+                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center space-x-1.5 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Novo Critério Personalizado</span>
+                </button>
+              </div>
             )}
           </div>
 
-          {/* Presets Rápidos sem Emojis */}
+          {/* Presets Rápidos Adaptados ao Nível & Classe */}
           <div className="bg-indigo-50/70 dark:bg-slate-900 p-4 rounded-2xl border border-indigo-200/80 dark:border-slate-700 space-y-2.5">
             <div className="flex items-center space-x-2">
               <Sparkles className="w-4 h-4 text-indigo-700 dark:text-indigo-400" />
               <h4 className="text-xs font-black text-indigo-950 dark:text-white uppercase tracking-wider">
-                Regras Rápidas do MED (Clique para Ativar)
+                Regras Rápidas MED ({regimePedagogicoAtivo.rotuloNivel} • Escala 0–{regimePedagogicoAtivo.escalaMax}v)
               </h4>
             </div>
             <div className="flex flex-wrap gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => handleAdicionarCriterioPreset('arredondar_negativas_proximas')}
+                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center space-x-1.5 shadow-2xs"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Elevar Negativas Próximas para {regimePedagogicoAtivo.notaMinimaAprovacao}v</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleAdicionarCriterioPreset('bonificacao_nota_baixa')}
+                className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center space-x-1.5 shadow-2xs"
+              >
+                <Award className="w-3.5 h-3.5" />
+                <span>Melhorar Notas Baixas (+{regimePedagogicoAtivo.nivel === 'Primario' ? '0.5' : '1'}v)</span>
+              </button>
               <button
                 type="button"
                 onClick={() => handleAdicionarCriterioPreset('menos_3_negativas')}
                 className="px-3 py-1.5 bg-white dark:bg-slate-800 hover:bg-indigo-600 hover:text-white text-indigo-900 dark:text-slate-200 border border-indigo-300 dark:border-slate-600 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center space-x-1.5"
               >
                 <TrendingDown className="w-3.5 h-3.5" />
-                <span>Menos de 3 Negativas (Recurso)</span>
+                <span>Até {regimePedagogicoAtivo.maxNegativasAdmissiveis} Negativa(s) (Recurso)</span>
               </button>
               <button
                 type="button"
@@ -2405,7 +2721,7 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
                 className="px-3 py-1.5 bg-white dark:bg-slate-800 hover:bg-emerald-600 hover:text-white text-emerald-900 dark:text-slate-200 border border-emerald-300 dark:border-slate-600 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center space-x-1.5"
               >
                 <BookOpen className="w-3.5 h-3.5" />
-                <span>Positiva em Língua Portuguesa</span>
+                <span>Positiva Língua Portuguesa (&gt;= {regimePedagogicoAtivo.notaMinimaAprovacao}v)</span>
               </button>
               <button
                 type="button"
@@ -2413,7 +2729,7 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
                 className="px-3 py-1.5 bg-white dark:bg-slate-800 hover:bg-blue-600 hover:text-white text-blue-900 dark:text-slate-200 border border-blue-300 dark:border-slate-600 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center space-x-1.5"
               >
                 <Sliders className="w-3.5 h-3.5" />
-                <span>Positiva em Matemática</span>
+                <span>Positiva Matemática (&gt;= {regimePedagogicoAtivo.notaMinimaAprovacao}v)</span>
               </button>
               <button
                 type="button"
@@ -2421,7 +2737,7 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
                 className="px-3 py-1.5 bg-white dark:bg-slate-800 hover:bg-purple-600 hover:text-white text-purple-900 dark:text-slate-200 border border-purple-300 dark:border-slate-600 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center space-x-1.5"
               >
                 <Award className="w-3.5 h-3.5" />
-                <span>Média Geral &gt;= 9.5 (Compensação)</span>
+                <span>Média &gt;= {regimePedagogicoAtivo.nivel === 'Primario' ? '4.5' : '9.5'}v (Compensação)</span>
               </button>
               <button
                 type="button"
@@ -2461,6 +2777,10 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
                       <div>
                         <span className="text-[10px] font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
                           {crit.codigo}
+                          {crit.nivelEscopo && crit.nivelEscopo !== 'Todos' ? ` • ${crit.nivelEscopo}` : ''}
+                          {crit.regimeClasseEscopo && crit.regimeClasseEscopo !== 'Todas'
+                            ? ` (${crit.regimeClasseEscopo === 'Final' ? 'Classe Final' : 'Não Final'})`
+                            : ''}
                         </span>
                         <h4 className="font-extrabold text-sm text-gray-900 dark:text-white">{crit.nome}</h4>
                       </div>
@@ -2484,6 +2804,17 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
                           {cond.disciplinaNome ? ` (${cond.disciplinaNome})` : ''}
                         </div>
                       ))}
+                      {crit.acaoNota && (
+                        <div className="pt-1.5 mt-1.5 border-t border-slate-200 dark:border-slate-700 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                          Ação em Notas:{' '}
+                          {crit.acaoNota.tipo === 'SOMAR_PONTOS'
+                            ? `+${crit.acaoNota.incrementoPontos ?? 1}v (teto ${crit.acaoNota.notaMinimaAlvo}v)`
+                            : `Elevar p/ ${crit.acaoNota.notaMinimaAlvo}v (tolerância -${crit.acaoNota.toleranciaAbaixo}v)`}
+                          {crit.acaoNota.maxDisciplinasBeneficiadas
+                            ? ` • Máx. ${crit.acaoNota.maxDisciplinasBeneficiadas} disc.`
+                            : ''}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -2525,6 +2856,17 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
                         )}
                       </div>
                     </div>
+
+                    {ehPresidente && crit.acaoNota && (
+                      <button
+                        type="button"
+                        onClick={() => handleAbrirSimulacaoCriterios(crit.id)}
+                        className="w-full py-1.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold cursor-pointer flex items-center justify-center gap-1.5"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>Simular &amp; Corrigir Notas Por Este Critério</span>
+                      </button>
+                    )}
 
                     {pendentesNesteCriterio.length > 0 && (
                       <button
@@ -2937,7 +3279,27 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
                 ))}
               </div>
 
-              <div className="flex items-center space-x-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-lg border border-gray-300 dark:border-slate-600 overflow-hidden bg-white dark:bg-slate-900">
+                  <button
+                    type="button"
+                    onClick={() => setModoPautaGeral('completa')}
+                    className={`px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
+                      modoPautaGeral === 'completa' ? 'bg-indigo-600 text-white' : 'text-gray-700 dark:text-slate-300'
+                    }`}
+                  >
+                    Por Disciplinas
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setModoPautaGeral('resumo')}
+                    className={`px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
+                      modoPautaGeral === 'resumo' ? 'bg-indigo-600 text-white' : 'text-gray-700 dark:text-slate-300'
+                    }`}
+                  >
+                    Resumo
+                  </button>
+                </div>
                 <select
                   value={filtroTurma}
                   onChange={(e) => setFiltroTurma(e.target.value)}
@@ -2961,20 +3323,37 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
               </div>
             </div>
 
+            {modoPautaGeral === 'completa' && (
+              <div className="text-[11px] text-indigo-800 dark:text-indigo-200 bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800 rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 no-print">
+                <span>
+                  <strong>Pauta Matricial do Júri:</strong> Clique sobre qualquer nota de disciplina para ajustar na pauta. Notas com asterisco (<strong className="text-purple-700 dark:text-purple-300">*</strong>) foram retificadas pelo Júri.
+                </span>
+                <span className="font-mono text-[10px]">{disciplinasPautaColunas.length} disciplinas curriculares</span>
+              </div>
+            )}
+
             <div id="pauta-geral-juri-tabela" className="overflow-x-auto border border-gray-200 dark:border-slate-700 rounded-xl">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 uppercase font-black text-[10px] tracking-wider border-b border-gray-200 dark:border-slate-700">
                   <tr>
-                    <th className="p-2.5 w-10 text-center">Nº</th>
-                    <th className="p-2.5">Nome Completo do Aluno</th>
-                    <th className="p-2.5">Turma</th>
-                    <th className="p-2.5 text-center">Disciplinas</th>
-                    <th className="p-2.5 text-center">Positivas</th>
-                    <th className="p-2.5 text-center">Negativas</th>
-                    <th className="p-2.5 text-center">Média Exata</th>
-                    <th className="p-2.5 text-center">Situação Prévia</th>
-                    <th className="p-2.5 text-center">Deliberação do Júri</th>
-                    <th className="p-2.5 text-right w-24 no-print">Ação</th>
+                    <th className="p-2 w-9 text-center">Nº</th>
+                    <th className="p-2 min-w-[170px]">Nome Completo</th>
+                    <th className="p-2">Turma</th>
+                    {modoPautaGeral === 'completa' ? (
+                      disciplinasPautaColunas.map((col) => (
+                        <th key={`pauta-col-${col.id}`} className="p-1.5 text-center border-l border-gray-200 dark:border-slate-700" title={col.nome}>
+                          <span className="block">{col.sigla}</span>
+                        </th>
+                      ))
+                    ) : (
+                      <th className="p-2 text-center">Disciplinas</th>
+                    )}
+                    <th className="p-2 text-center border-l border-gray-200 dark:border-slate-700">Pos.</th>
+                    <th className="p-2 text-center">Neg.</th>
+                    <th className="p-2 text-center">Média</th>
+                    <th className="p-2 text-center">Situação Prévia</th>
+                    <th className="p-2 text-center">Deliberação Júri</th>
+                    <th className="p-2 text-right w-20 no-print">Ação</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100 dark:divide-slate-800 bg-white dark:bg-slate-900">
@@ -2995,21 +3374,68 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
                     })
                     .map((item, idx) => {
                       const escala = obterInformacaoEscala(item.turma?.classe, item.turma?.nivelEnsino);
-                      const ehAprovadoAntes = item.situacaoPrevia === 'Aprovado Directo';
                       const delib = comissaoAtiva?.deliberacoes?.[item.aluno.id];
 
                       return (
                         <tr key={item.aluno.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/50 transition-colors">
-                          <td className="p-2.5 text-center text-gray-400 font-mono font-bold">{idx + 1}</td>
-                          <td className="p-2.5">
+                          <td className="p-2 text-center text-gray-400 font-mono font-bold">{idx + 1}</td>
+                          <td className="p-2">
                             <span className="font-bold text-gray-900 dark:text-white block text-xs">{item.aluno.nomeCompleto}</span>
-                            <span className="text-[10px] text-gray-500 dark:text-slate-400 font-mono">{item.aluno.codigoMatricula}</span>
+                            <span className="text-[10px] text-gray-500 dark:text-slate-400 font-mono">{item.aluno.numeroProcesso || item.aluno.codigoMatricula}</span>
                           </td>
-                          <td className="p-2.5 font-bold text-slate-700 dark:text-slate-300">{item.turma?.nome || 'Turma'}</td>
-                          <td className="p-2.5 text-center font-mono font-bold text-slate-600 dark:text-slate-300">{item.dados.totalDisciplinas}</td>
-                          <td className="p-2.5 text-center font-mono font-bold text-emerald-700 dark:text-emerald-400">{item.dados.disciplinasPositivas}</td>
-                          <td className="p-2.5 text-center font-mono font-bold text-red-700 dark:text-red-400">{item.dados.disciplinasNegativas}</td>
-                          <td className="p-2.5 text-center tabular-nums">
+                          <td className="p-2 font-bold text-slate-700 dark:text-slate-300 whitespace-nowrap">{item.turma?.nome || 'Turma'}</td>
+                          {modoPautaGeral === 'completa' ? (
+                            disciplinasPautaColunas.map((col) => {
+                              const det = item.disciplinasDetalhadas.find(
+                                (d) =>
+                                  d.disciplinaId === col.id ||
+                                  normalizarNomeDisc(d.disciplinaNome) === normalizarNomeDisc(col.nome)
+                              );
+                              if (!det) {
+                                return (
+                                  <td key={`cell-${item.aluno.id}-${col.id}`} className="p-1.5 text-center text-gray-300 dark:text-slate-600 border-l border-gray-100 dark:border-slate-800">
+                                    —
+                                  </td>
+                                );
+                              }
+                              const altJuri = delib?.notasAlteradas?.find(
+                                (na) =>
+                                  na.disciplinaId === det.disciplinaId ||
+                                  normalizarNomeDisc(na.disciplinaNome) === normalizarNomeDisc(det.disciplinaNome)
+                              );
+                              return (
+                                <td
+                                  key={`cell-${item.aluno.id}-${col.id}`}
+                                  className="p-1 text-center border-l border-gray-100 dark:border-slate-800 tabular-nums"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => handleAbrirAlterarNota(item.aluno, det.disciplinaId)}
+                                    title={
+                                      altJuri
+                                        ? `${det.disciplinaNome}: Ajustada pelo Júri (${altJuri.notaAnterior} → ${altJuri.novaNota}v). Motivo: ${altJuri.motivo}`
+                                        : `${det.disciplinaNome}: ${det.notaEfetiva}v${det.emFalta ? ' (Sem lançamento = 0)' : ''}. Clique para ajustar.`
+                                    }
+                                    className={`px-1.5 py-0.5 rounded font-mono font-bold text-[11px] cursor-pointer hover:ring-1 hover:ring-indigo-500 transition-all ${
+                                      altJuri
+                                        ? 'bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-200 ring-1 ring-purple-300'
+                                        : det.positiva
+                                          ? 'text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40'
+                                          : 'text-red-700 dark:text-red-400 bg-red-50/70 dark:bg-red-950/40'
+                                    }`}
+                                  >
+                                    {det.notaEfetiva}
+                                    {altJuri ? '*' : ''}
+                                  </button>
+                                </td>
+                              );
+                            })
+                          ) : (
+                            <td className="p-2 text-center font-mono font-bold text-slate-600 dark:text-slate-300">{item.dados.totalDisciplinas}</td>
+                          )}
+                          <td className="p-2 text-center font-mono font-bold text-emerald-700 dark:text-emerald-400 border-l border-gray-100 dark:border-slate-800">{item.dados.disciplinasPositivas}</td>
+                          <td className="p-2 text-center font-mono font-bold text-red-700 dark:text-red-400">{item.dados.disciplinasNegativas}</td>
+                          <td className="p-2 text-center tabular-nums">
                             <span
                               className={`px-2 py-0.5 rounded font-black text-xs ${
                                 item.dados.mediaGeral >= escala.notaAprovacao ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'
@@ -3018,10 +3444,10 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
                               {item.dados.mediaGeral.toFixed(1)}
                             </span>
                           </td>
-                          <td className="p-2.5 text-center">
+                          <td className="p-2 text-center">
                             <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300">{item.situacaoPrevia}</span>
                           </td>
-                          <td className="p-2.5 text-center">
+                          <td className="p-2 text-center">
                             {delib ? (
                               <span className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300">
                                 {formatarRotuloDecisao(delib.decisao)}
@@ -3030,16 +3456,16 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
                               <span className="text-[10px] text-slate-400 italic">Pendente</span>
                             )}
                           </td>
-                          <td className="p-2.5 text-right no-print">
+                          <td className="p-2 text-right no-print">
                             <button
                               type="button"
                               onClick={() => {
                                 setAlunoSelecionadoId(item.aluno.id);
                                 setSubAba('analise');
                               }}
-                              className="px-2.5 py-1 text-xs font-bold text-indigo-700 dark:text-indigo-200 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 border border-indigo-200 dark:border-indigo-700 rounded-lg cursor-pointer"
+                              className="px-2 py-1 text-[11px] font-bold text-indigo-700 dark:text-indigo-200 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 border border-indigo-200 dark:border-indigo-700 rounded-lg cursor-pointer"
                             >
-                              Ver Ficha →
+                              Ficha
                             </button>
                           </td>
                         </tr>
@@ -3356,7 +3782,51 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
                 )}
               </div>
 
-              <p className="text-right pt-2">
+              <div className="pt-2">
+                <p className="font-bold uppercase tracking-wide text-slate-950 mb-1">
+                  6. RECTIFICAÇÕES E MELHORIAS DE NOTAS APLICADAS PELO JÚRI (ANTES → DEPOIS):
+                </p>
+                {(() => {
+                  const alteracoesLista = Object.entries(comissaoAtiva?.deliberacoes || {}).flatMap(([alId, del]) =>
+                    (del.notasAlteradas || []).map((na) => ({
+                      alunoId: alId,
+                      alunoNome: analisesAlunos.find((a) => a.aluno.id === alId)?.aluno.nomeCompleto || del.alunoNome || alId,
+                      ...na
+                    }))
+                  );
+                  if (alteracoesLista.length === 0) {
+                    return <p className="italic text-slate-500 pl-4 py-1">Sem retificações de notas individuais registadas nesta sessão.</p>;
+                  }
+                  return (
+                    <div className="border border-slate-400 rounded-sm overflow-x-auto my-2">
+                      <table className="w-full text-[10px] text-left border-collapse">
+                        <thead className="bg-slate-100 border-b border-slate-400 font-bold uppercase text-slate-800">
+                          <tr>
+                            <th className="p-1.5 border-r border-slate-300">Estudante</th>
+                            <th className="p-1.5 border-r border-slate-300">Disciplina</th>
+                            <th className="p-1.5 w-20 text-center border-r border-slate-300">Antes</th>
+                            <th className="p-1.5 w-20 text-center border-r border-slate-300">Depois</th>
+                            <th className="p-1.5">Critério / Fundamentação</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-300">
+                          {alteracoesLista.map((alt, aIdx) => (
+                            <tr key={`${alt.alunoId}-${alt.disciplinaId}-${aIdx}`}>
+                              <td className="p-1 font-bold border-r border-slate-300">{alt.alunoNome}</td>
+                              <td className="p-1 border-r border-slate-300">{alt.disciplinaNome}</td>
+                              <td className="p-1 text-center font-mono text-red-700 border-r border-slate-300">{alt.notaAnterior}v</td>
+                              <td className="p-1 text-center font-mono font-bold text-emerald-800 border-r border-slate-300">{alt.novaNota}v</td>
+                              <td className="p-1 text-slate-700">{alt.motivo}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  );
+                })()}
+              </div>
+
+              <p className="text-center font-bold pt-2">
                 {escola.municipio || 'Luanda'}, aos {hojeAngolano('extenso')}.
               </p>
             </div>
@@ -3598,7 +4068,7 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
       {/* ========================================================================= */}
       {modalCriterioAberto && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4 border border-gray-200 dark:border-slate-700">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto border border-gray-200 dark:border-slate-700">
             <div className="flex items-center justify-between border-b dark:border-slate-700 pb-3">
               <h3 className="text-base font-black text-gray-900 dark:text-white">
                 {criterioEditandoId ? 'Editar Critério do Júri' : 'Configurar Novo Critério pelo Júri'}
@@ -3631,6 +4101,34 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
                     <option value="Recuperacao">Recuperação Pedagógica</option>
                     <option value="Situacao_Especial">Situação Especial</option>
                     <option value="Aguardar_Documentacao">Aguardar Documentação</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-gray-700 dark:text-slate-300 mb-1">Nível de Ensino</label>
+                  <select
+                    value={critNivelEscopo}
+                    onChange={(e) => setCritNivelEscopo(e.target.value as any)}
+                    className="w-full p-2 border dark:border-slate-600 rounded-lg font-bold bg-white dark:bg-slate-800 dark:text-white"
+                  >
+                    <option value="Todos">Todos os Níveis</option>
+                    <option value="Primario">Ensino Primário (Inic.–6ª, 0–10)</option>
+                    <option value="ICiclo">Iº Ciclo (7ª–9ª, 0–20)</option>
+                    <option value="IICiclo">IIº Ciclo / Técnico (10ª–13ª, 0–20)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-gray-700 dark:text-slate-300 mb-1">Regime de Classe</label>
+                  <select
+                    value={critRegimeEscopo}
+                    onChange={(e) => setCritRegimeEscopo(e.target.value as any)}
+                    className="w-full p-2 border dark:border-slate-600 rounded-lg font-bold bg-white dark:bg-slate-800 dark:text-white"
+                  >
+                    <option value="Todas">Todas as Classes</option>
+                    <option value="Final">Apenas Classes Finais (6ª, 9ª, 12ª, 13ª)</option>
+                    <option value="NaoFinal">Apenas Classes Não Finais</option>
                   </select>
                 </div>
               </div>
@@ -3746,6 +4244,113 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
                 </div>
               </div>
 
+              <div className="p-3 bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800 rounded-xl space-y-2.5">
+                <label className="flex items-center gap-2 font-bold text-emerald-900 dark:text-emerald-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={critUsarAcaoNota}
+                    onChange={(e) => setCritUsarAcaoNota(e.target.checked)}
+                    className="rounded"
+                  />
+                  <span>Ativar Ação Executável em Notas (Elevar Negativas / Melhorar Notas Baixas)</span>
+                </label>
+
+                {critUsarAcaoNota && (
+                  <div className="space-y-2 pt-1">
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] text-gray-600 dark:text-slate-400 mb-0.5">Tipo de Ajuste</label>
+                        <select
+                          value={critAcaoTipo}
+                          onChange={(e) => setCritAcaoTipo(e.target.value as any)}
+                          className="w-full p-1.5 border dark:border-slate-600 rounded bg-white dark:bg-slate-900 text-xs font-bold dark:text-white"
+                        >
+                          <option value="ARREDONDAR_PARA_MINIMA">Elevar para Nota Mínima Alvo</option>
+                          <option value="SOMAR_PONTOS">Somar Pontos de Compensação</option>
+                          <option value="DEFINIR_MINIMA_CONDICIONAL">Definir Nota Mínima Condicional</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-gray-600 dark:text-slate-400 mb-0.5">Aplicar Em</label>
+                        <select
+                          value={critAcaoAplicarEm}
+                          onChange={(e) => setCritAcaoAplicarEm(e.target.value as any)}
+                          className="w-full p-1.5 border dark:border-slate-600 rounded bg-white dark:bg-slate-900 text-xs font-bold dark:text-white"
+                        >
+                          <option value="TODAS_NEGATIVAS">Apenas Disciplinas Negativas</option>
+                          <option value="NOTAS_BAIXAS_POSITIVAS">Positivas Baixas</option>
+                          <option value="AMBAS">Negativas e Notas Baixas</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      <div>
+                        <label className="block text-[10px] text-gray-600 dark:text-slate-400 mb-0.5">Nota Alvo / Teto</label>
+                        <input
+                          type="number"
+                          step="0.5"
+                          min={0}
+                          max={regimePedagogicoAtivo.escalaMax}
+                          value={critAcaoNotaAlvo}
+                          onChange={(e) => setCritAcaoNotaAlvo(Number(e.target.value))}
+                          className="w-full p-1.5 border dark:border-slate-600 rounded bg-white dark:bg-slate-900 text-xs font-bold dark:text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-gray-600 dark:text-slate-400 mb-0.5">Tolerância (-v)</label>
+                        <input
+                          type="number"
+                          step="0.5"
+                          min={0}
+                          max={10}
+                          value={critAcaoTolerancia}
+                          onChange={(e) => setCritAcaoTolerancia(Number(e.target.value))}
+                          className="w-full p-1.5 border dark:border-slate-600 rounded bg-white dark:bg-slate-900 text-xs font-bold dark:text-white"
+                        />
+                      </div>
+                      {critAcaoTipo === 'SOMAR_PONTOS' ? (
+                        <div>
+                          <label className="block text-[10px] text-gray-600 dark:text-slate-400 mb-0.5">Bónus (+v)</label>
+                          <input
+                            type="number"
+                            step="0.5"
+                            min={0.5}
+                            max={5}
+                            value={critAcaoIncremento}
+                            onChange={(e) => setCritAcaoIncremento(Number(e.target.value))}
+                            className="w-full p-1.5 border dark:border-slate-600 rounded bg-white dark:bg-slate-900 text-xs font-bold dark:text-white"
+                          />
+                        </div>
+                      ) : (
+                        <div>
+                          <label className="block text-[10px] text-gray-600 dark:text-slate-400 mb-0.5">Máx. Discip.</label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={15}
+                            value={critAcaoMaxDiscs}
+                            onChange={(e) => setCritAcaoMaxDiscs(Number(e.target.value))}
+                            className="w-full p-1.5 border dark:border-slate-600 rounded bg-white dark:bg-slate-900 text-xs font-bold dark:text-white"
+                          />
+                        </div>
+                      )}
+                      <div>
+                        <label className="block text-[10px] text-gray-600 dark:text-slate-400 mb-0.5">Assid. Mín (%)</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={critAcaoFreqMin}
+                          onChange={(e) => setCritAcaoFreqMin(Number(e.target.value))}
+                          className="w-full p-1.5 border dark:border-slate-600 rounded bg-white dark:bg-slate-900 text-xs font-bold dark:text-white"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <div className="flex justify-end gap-2 pt-3 border-t dark:border-slate-700">
                 <button
                   type="button"
@@ -3762,6 +4367,96 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL: PRÉ-VISUALIZAÇÃO DE AJUSTES DE NOTAS POR CRITÉRIOS                 */}
+      {/* ========================================================================= */}
+      {modalSimulacaoNotas && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-4xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto border border-gray-200 dark:border-slate-700">
+            <div className="flex items-center justify-between border-b dark:border-slate-700 pb-3">
+              <div>
+                <h3 className="text-base font-black text-gray-900 dark:text-white flex items-center gap-2">
+                  <Sparkles className="w-5 h-5 text-emerald-600" />
+                  <span>Simulação Antes → Depois (Execução de Critérios nas Pautas)</span>
+                </h3>
+                <p className="text-xs text-gray-500 dark:text-slate-400">
+                  Revise os estudantes elegíveis e confirme quais ajustes deseja homologar na pauta e na Ata Oficial.
+                </p>
+              </div>
+              <button onClick={() => setModalSimulacaoNotas(false)} className="text-gray-400 hover:text-gray-600 font-bold">✕</button>
+            </div>
+
+            <div className="overflow-x-auto border border-gray-200 dark:border-slate-700 rounded-xl">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-gray-50 dark:bg-slate-800 text-[10px] font-black uppercase text-gray-600 dark:text-slate-300 border-b dark:border-slate-700">
+                  <tr>
+                    <th className="p-2.5 w-10 text-center">Sel.</th>
+                    <th className="p-2.5">Estudante</th>
+                    <th className="p-2.5">Turma</th>
+                    <th className="p-2.5">Disciplina</th>
+                    <th className="p-2.5 text-center">Antes</th>
+                    <th className="p-2.5 text-center">Depois</th>
+                    <th className="p-2.5">Critério Aplicado</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100 dark:divide-slate-800">
+                  {propostasSimulacao.map((p) => {
+                    const key = `${p.alunoId}::${p.disciplinaId}`;
+                    const checked = Boolean(chavesSelecionadasSimulacao[key]);
+                    return (
+                      <tr key={key} className="hover:bg-gray-50 dark:hover:bg-slate-800/50">
+                        <td className="p-2.5 text-center">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) =>
+                              setChavesSelecionadasSimulacao((prev) => ({
+                                ...prev,
+                                [key]: e.target.checked
+                              }))
+                            }
+                          />
+                        </td>
+                        <td className="p-2.5 font-bold text-gray-900 dark:text-white">{p.alunoNome}</td>
+                        <td className="p-2.5 text-gray-600 dark:text-slate-300">{p.turmaNome}</td>
+                        <td className="p-2.5 font-semibold">{p.disciplinaNome}</td>
+                        <td className="p-2.5 text-center font-mono font-bold text-red-700 dark:text-red-400">{p.notaAntes}v</td>
+                        <td className="p-2.5 text-center font-mono font-black text-emerald-700 dark:text-emerald-400">{p.notaDepois}v</td>
+                        <td className="p-2.5 text-[11px] text-gray-600 dark:text-slate-300">
+                          <strong>{p.criterioCodigo}:</strong> {p.criterioNome}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex justify-between items-center pt-3 border-t dark:border-slate-700">
+              <span className="text-xs font-bold text-gray-600 dark:text-slate-300">
+                {Object.values(chavesSelecionadasSimulacao).filter(Boolean).length} de {propostasSimulacao.length} selecionado(s)
+              </span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setModalSimulacaoNotas(false)}
+                  className="px-4 py-2 bg-gray-100 dark:bg-slate-800 rounded-lg font-bold text-xs text-gray-700 dark:text-slate-200 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAplicarPropostasSelecionadas}
+                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs cursor-pointer"
+                >
+                  Homologar Ajustes na Pauta
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}
@@ -4110,16 +4805,16 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-bold text-gray-700 dark:text-slate-300 mb-1">Nova Nota Deliberada *</label>
-                  <input
-                    type="number"
-                    required
-                    min={0}
-                    max={20}
-                    step={0.1}
-                    value={novaNotaJuri}
-                    onChange={(e) => setNovaNotaJuri(Number(e.target.value))}
-                    className="w-full p-2 border dark:border-slate-600 rounded-lg font-black text-indigo-700 dark:text-indigo-300 bg-white dark:bg-slate-800 text-sm"
-                  />
+                    <input
+                      type="number"
+                      required
+                      min={0}
+                      max={regimePedagogicoAtivo.escalaMax}
+                      step={0.1}
+                      value={novaNotaJuri}
+                      onChange={(e) => setNovaNotaJuri(Number(e.target.value))}
+                      className="w-full p-2 border dark:border-slate-600 rounded-lg font-black text-indigo-700 dark:text-indigo-300 bg-white dark:bg-slate-800 text-sm"
+                    />
                 </div>
                 <div>
                   <label className="block font-bold text-gray-700 dark:text-slate-300 mb-1">Decisão Colegial do Aluno</label>

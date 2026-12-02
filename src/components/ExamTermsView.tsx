@@ -61,6 +61,7 @@ import { sanitizeSearchInput, safeSearchMatch } from '../utils/securitySanitizer
 import { calcularNotasAdministrativasProporcionais } from '../services/administrativeGradeService';
 import { DEFAULT_REGRAS_MAC } from '../services/storage';
 import { inferirGeneroPorNomeOuParentesco, obterSituacaoTextoPorGenero, obterTituloDiretorSimples, obterNomeDiretorGeral } from '../utils/directorHelper';
+import { calcularNotaTrimestralDinamica, calcularMediaFinal3Trimestre, isClasseFinal, obterInformacaoEscala } from '../services/macEngine';
 
 interface ExamTermsViewProps {
   escola: Escola;
@@ -195,9 +196,9 @@ export const ExamTermsView: React.FC<ExamTermsViewProps> = ({
       trimestre: '3',
       anoLectivo: turmaSelecionada.anoLectivo || escola.anoLectivoActivo || '',
       alunosDaTurma,
-      avaliacoes: dbService.getAvaliacoes(),
-      notasAvaliacoes: dbService.getNotas(),
-      notasConsolidadas: dbService.getNotasConsolidadas(),
+      avaliacoes: dbService.getAvaliacoes(escola.id, turmaSelecionada.anoLectivo || escola.anoLectivoActivo),
+      notasAvaliacoes: dbService.getNotas(escola.id, turmaSelecionada.anoLectivo || escola.anoLectivoActivo),
+      notasConsolidadas: dbService.getNotasConsolidadas(escola.id, turmaSelecionada.anoLectivo || escola.anoLectivoActivo),
       regraVigente: regraBase,
       alvoTipo: 'EXAME',
       apenasEmFalta: true,
@@ -294,20 +295,75 @@ export const ExamTermsView: React.FC<ExamTermsViewProps> = ({
   // Carregar alunos da turma selecionada quando mudar a turma no formulário
   const inicializarAlunosParaExame = (turmaId: string, discId: string, pesoMF: number, pesoExame: number) => {
     const alunosDaTurma = alunos.filter(a => a.turmaId === turmaId && a.estado === 'Ativo');
-    const notasCons = dbService.getNotasConsolidadas();
+    const turmaAlvo = turmas.find(t => t.id === turmaId);
+    const anoTurma = turmaAlvo?.anoLectivo || escola.anoLectivoActivo;
+    const notasCons = dbService.getNotasConsolidadas(escola.id, anoTurma);
+    const provaProfessorAtiva = escola.nppAtivo !== false;
+    const regrasEscola = dbService.getRegrasMAC();
+    const regraVigente =
+      regrasEscola.find(r => r.classe === turmaAlvo?.classe) ||
+      regrasEscola.find(r => !r.classe && r.nivelEnsino === turmaAlvo?.nivelEnsino) ||
+      regrasEscola[0] ||
+      DEFAULT_REGRAS_MAC[0];
+    const escalaInfo = obterInformacaoEscala(turmaAlvo?.classe, turmaAlvo?.nivelEnsino);
+    const discObj = disciplinas.find(d => d.id === discId);
+    const discNomeNorm = (discObj?.nome || '').trim().toLowerCase();
+
+    const resolverMtTrim = (nc: typeof notasCons[number] | undefined, triNum: number) => {
+      if (!nc) return null;
+      const pt = typeof nc.npt === 'number' ? nc.npt : nc.provaTrimestral;
+      if (typeof nc.mac === 'number' || typeof pt === 'number' || (provaProfessorAtiva && typeof nc.npp === 'number')) {
+        return calcularNotaTrimestralDinamica(
+          typeof nc.mac === 'number' ? nc.mac : 0,
+          provaProfessorAtiva ? nc.npp : undefined,
+          pt,
+          regraVigente,
+          triNum,
+          turmaAlvo?.classe,
+          provaProfessorAtiva
+        ).mediaTrimestral;
+      }
+      return typeof nc.mediaTrimestral === 'number' ? nc.mediaTrimestral : (typeof nc.notaFinal === 'number' ? nc.notaFinal : null);
+    };
 
     const listaInicial: AlunoNotaTermoExame[] = alunosDaTurma.map(al => {
-      // Calcular média de frequência (MF) do aluno nesta disciplina
-      const notasAluno = notasCons.filter(n => n.alunoId === al.id && n.disciplinaId === discId);
+      // Calcular média de frequência (MDF) do aluno nesta disciplina respeitando nppAtivo
+      const notasAluno = notasCons.filter(
+        n =>
+          n.alunoId === al.id &&
+          (n.disciplinaId === discId ||
+            (discNomeNorm && (n.disciplinaNome || '').trim().toLowerCase() === discNomeNorm))
+      );
+      const n1 = notasAluno.find(n => String(n.trimestre).replace(/\D/g, '') === '1');
+      const n2 = notasAluno.find(n => String(n.trimestre).replace(/\D/g, '') === '2');
+      const n3 = notasAluno.find(n => String(n.trimestre).replace(/\D/g, '') === '3');
+      const mt1 = resolverMtTrim(n1, 1);
+      const mt2 = resolverMtTrim(n2, 2);
+      const mt3 = resolverMtTrim(n3, 3);
+      const mts = [mt1, mt2, mt3].filter((v): v is number => v !== null && !isNaN(v));
       let mf = 0;
-      if (notasAluno.length > 0) {
-        const soma = notasAluno.reduce((acc, curr) => acc + (curr.notaFinal || curr.mediaTrimestral || 0), 0);
-        mf = Number((soma / notasAluno.length).toFixed(1));
+      if (mts.length > 0) {
+        const calc = calcularMediaFinal3Trimestre(
+          mt1,
+          mt2,
+          mt3,
+          undefined,
+          regraVigente,
+          turmaAlvo?.classe,
+          undefined,
+          { exameEsperado: false }
+        );
+        mf = Number(calc.mdf.toFixed(1));
       }
 
       const notaPE = 0;
       const mediaFinal = mf > 0 || notaPE > 0 ? Math.round((mf * pesoMF) + (notaPE * pesoExame)) : 0;
-      const res: 'Aprovado' | 'Não Aprovado' | 'Recurso' = mediaFinal >= 10 ? 'Aprovado' : mediaFinal >= 7 ? 'Recurso' : 'Não Aprovado';
+      const res: 'Aprovado' | 'Não Aprovado' | 'Recurso' =
+        mediaFinal >= escalaInfo.notaAprovacao
+          ? 'Aprovado'
+          : !escalaInfo.ehPrimario && mediaFinal >= 7
+          ? 'Recurso'
+          : 'Não Aprovado';
 
       return {
         alunoId: al.id,

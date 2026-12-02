@@ -238,7 +238,7 @@ export const ProvasFiscalizacaoView: React.FC<ProvasFiscalizacaoViewProps> = ({
 
   const turmasDoAno = useMemo(() => {
     return turmas
-      .filter(t => !anoActivo || !t.anoLectivo || t.anoLectivo === anoActivo)
+      .filter(t => !anoActivo || t.anoLectivo === anoActivo)
       .sort((a, b) => a.nome.localeCompare(b.nome, 'pt'));
   }, [turmas, anoActivo]);
 
@@ -385,7 +385,7 @@ export const ProvasFiscalizacaoView: React.FC<ProvasFiscalizacaoViewProps> = ({
         : dbService.getAtribuicoes(escola.id, anoActivo || 'todos');
 
     atribsOrigem
-      .filter(a => !anoActivo || !a.anoLectivo || a.anoLectivo === anoActivo)
+      .filter(a => !anoActivo || a.anoLectivo === anoActivo)
       .forEach(a => {
         if (!a.professorId) return;
         const p = getOrCreate(a.professorId);

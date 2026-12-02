@@ -332,7 +332,7 @@ export const ExcelSchoolDataImportModal: React.FC<ExcelSchoolDataImportModalProp
           t =>
             t.escolaId === escolaId &&
             normalizarTextoComparacao(t.nome) === normalizarTextoComparacao(nomeFinal) &&
-            (!anoT || !t.anoLectivo || t.anoLectivo === anoT)
+            (!anoT || t.anoLectivo === anoT)
         );
         if (found) return found;
 
@@ -524,7 +524,7 @@ export const ExcelSchoolDataImportModal: React.FC<ExcelSchoolDataImportModalProp
             if (biRaw && biRaw !== 'S/Doc' && a.numeroBI && normalizarTextoComparacao(a.numeroBI) === normalizarTextoComparacao(biRaw)) return true;
             if (
               normalizarTextoComparacao(a.nomeCompleto) === normalizarTextoComparacao(nomeAluno) &&
-              (!anoAluno || !a.anoLectivo || a.anoLectivo === anoAluno) &&
+              (!anoAluno || (a.anoLectivo || a.anoMatricula) === anoAluno) &&
               (!dataNascRaw || !a.dataNascimento || a.dataNascimento === dataNascRaw)
             ) {
               return true;
@@ -656,7 +656,7 @@ export const ExcelSchoolDataImportModal: React.FC<ExcelSchoolDataImportModalProp
             const idxN = notasExistentes.findIndex(
               n =>
                 n.id === notaId ||
-                (n.alunoId === alunoTarget!.id && n.disciplinaId === discTarget.id && String(n.trimestre).includes(trim) && (!anoNota || !n.anoLectivo || n.anoLectivo === anoNota))
+                (n.alunoId === alunoTarget!.id && n.disciplinaId === discTarget.id && String(n.trimestre).includes(trim) && (!anoNota || n.anoLectivo === anoNota))
             );
             const novaNota: NotaTrimestralConsolidada = {
               ...(idxN >= 0 ? notasExistentes[idxN] : {}),
@@ -725,6 +725,7 @@ export const ExcelSchoolDataImportModal: React.FC<ExcelSchoolDataImportModalProp
       dbService.salvarDisciplinas(discExistentes);
       if (totalFuncionarios > 0) dbService.salvarFuncionarios(funcsExistentes);
       if (totalNotas > 0) dbService.salvarNotasConsolidadas(notasExistentes);
+      dbService.normalizarAnosLectivosLegado(true);
 
       const extras = [
         totalDuplicadosIgnorados > 0 ? `${totalDuplicadosIgnorados} duplicado(s) ignorado(s)` : '',

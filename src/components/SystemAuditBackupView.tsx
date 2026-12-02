@@ -41,7 +41,8 @@ import {
   Info,
   Clock,
   Layers,
-  RotateCcw
+  RotateCcw,
+  Palette
 } from 'lucide-react';
 import { LogAuditoria, Escola, Funcionario, Aluno, ConfiguracaoSistema, UserRole, RegraCalculoMAC, NivelEnsino } from '../types';
 import { dbService, IncrementalBackupSummary } from '../services/storage';
@@ -171,6 +172,17 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
   // Configuração Global do Sistema
   const [configSistema, setConfigSistema] = useState<ConfiguracaoSistema>(() => dbService.getConfiguracaoSistema());
   const [insigniaPreview, setInsigniaPreview] = useState<string>(configSistema.insigniaNacionalUrl || '');
+  const [uiDesignMode, setUiDesignMode] = useState<'classico' | 'moderno_hub'>(() => dbService.getUiDesignMode());
+  const [hubCorDestaque, setHubCorDestaque] = useState<string>(() => dbService.getHubCorDestaque());
+
+  useEffect(() => {
+    const syncDesign = () => {
+      setUiDesignMode(dbService.getUiDesignMode());
+      setHubCorDestaque(dbService.getHubCorDestaque());
+    };
+    window.addEventListener('sge_ui_design_changed', syncDesign);
+    return () => window.removeEventListener('sge_ui_design_changed', syncDesign);
+  }, []);
 
   // Logotipo da Escola do Diretor
   const [escolaData, setEscolaData] = useState<Escola>(escola);
@@ -1211,8 +1223,139 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
       {activeTab === 'configuracoes_gerais' && (() => {
         const transportInfo = getTransportSecurityInfo(configSistema.forcarHTTPS !== false);
         const cookieConsent = getCookieConsent();
+        const aplicarDesign = (modo: 'classico' | 'moderno_hub', cor?: string) => {
+          const nextCor = cor || hubCorDestaque;
+          dbService.setUiDesignMode(modo, nextCor);
+          setUiDesignMode(modo);
+          if (cor) setHubCorDestaque(cor);
+          setConfigSistema(dbService.getConfiguracaoSistema());
+          notificar(
+            modo === 'moderno_hub'
+              ? 'Design Moderno Integrado (HUB Pro) ativado em todo o sistema.'
+              : 'Design Clássico SGE restaurado com sucesso.'
+          );
+        };
         return (
           <div className="space-y-6">
+            {/* 0. Aparência & Modo de Design da Interface */}
+            <div className="bg-white rounded-2xl border border-gray-200 shadow-xs p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-100 pb-3">
+                <div>
+                  <h3 className="text-base font-black text-gray-900 flex items-center space-x-2">
+                    <Palette className="h-5 w-5 text-blue-600" />
+                    <span>Aparência &amp; Modo de Design da Interface</span>
+                  </h3>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    Escolha o visual da plataforma entre o layout tradicional SGE ou o painel integrado Moderno HUB com barra lateral escura e cor personalizada.
+                  </p>
+                </div>
+                <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 self-start sm:self-center">
+                  Ativo: {uiDesignMode === 'moderno_hub' ? 'Moderno HUB' : 'Clássico SGE'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Opção 1: Clássico SGE */}
+                <button
+                  type="button"
+                  onClick={() => aplicarDesign('classico')}
+                  className={`p-4 rounded-2xl border-2 text-left transition-all cursor-pointer space-y-2.5 ${
+                    uiDesignMode === 'classico'
+                      ? 'border-blue-600 bg-blue-50/60 shadow-sm'
+                      : 'border-gray-200 bg-gray-50/50 hover:border-gray-300'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-black text-gray-900">Design 1 — Clássico SGE</span>
+                    {uiDesignMode === 'classico' && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-blue-600 text-white">Selecionado</span>
+                    )}
+                  </div>
+                  <div className="h-14 rounded-xl border border-gray-200 bg-slate-50 p-1.5 flex gap-1.5">
+                    <div className="w-10 rounded-lg bg-white border border-gray-200 p-1 space-y-1">
+                      <div className="h-1.5 rounded bg-blue-600" />
+                      <div className="h-1 rounded bg-gray-200" />
+                      <div className="h-1 rounded bg-gray-200" />
+                    </div>
+                    <div className="flex-1 rounded-lg bg-white border border-gray-200 p-1.5 space-y-1">
+                      <div className="h-2 w-1/2 rounded bg-slate-200" />
+                      <div className="grid grid-cols-3 gap-1">
+                        <div className="h-4 rounded bg-blue-50 border border-blue-100" />
+                        <div className="h-4 rounded bg-emerald-50 border border-emerald-100" />
+                        <div className="h-4 rounded bg-slate-50 border border-slate-100" />
+                      </div>
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-gray-600">
+                    Menu lateral claro institucional, cartões suaves e contraste oficial MED.
+                  </p>
+                </button>
+
+                {/* Opção 2: Moderno Integrado (HUB Pro) */}
+                <button
+                  type="button"
+                  onClick={() => aplicarDesign('moderno_hub')}
+                  className={`p-4 rounded-2xl border-2 text-left transition-all cursor-pointer space-y-2.5 ${
+                    uiDesignMode === 'moderno_hub'
+                      ? 'border-blue-600 bg-blue-50/60 shadow-sm'
+                      : 'border-gray-200 bg-gray-50/50 hover:border-gray-300'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-black text-gray-900">Design 2 — Moderno Integrado (HUB Pro)</span>
+                    {uiDesignMode === 'moderno_hub' && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-black text-white" style={{ backgroundColor: hubCorDestaque }}>Selecionado</span>
+                    )}
+                  </div>
+                  <div className="h-14 rounded-xl border border-slate-300 bg-[#f3f6fb] p-1.5 flex gap-1.5">
+                    <div className="w-11 rounded-lg bg-[#0b1635] p-1 space-y-1">
+                      <div className="h-1.5 rounded" style={{ backgroundColor: hubCorDestaque }} />
+                      <div className="h-1 rounded bg-white/20" />
+                      <div className="h-1 rounded bg-white/20" />
+                    </div>
+                    <div className="flex-1 rounded-lg bg-white border border-slate-200 p-1.5 space-y-1">
+                      <div className="h-2 w-2/3 rounded bg-slate-200" />
+                      <div className="grid grid-cols-3 gap-1">
+                        <div className="h-4 rounded bg-blue-50 border border-blue-200" />
+                        <div className="h-4 rounded bg-emerald-50 border border-emerald-200" />
+                        <div className="h-4 rounded bg-rose-50 border border-rose-200" />
+                      </div>
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-gray-600">
+                    Barra lateral azul-marinho profunda, fundo #F3F6FB e realce ativo personalizável.
+                  </p>
+                </button>
+              </div>
+
+              {uiDesignMode === 'moderno_hub' && (
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-gray-100">
+                  <span className="text-xs font-bold text-gray-700">Cor de Destaque da Barra Lateral Ativa:</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {[
+                      { hex: '#1d6ef2', nome: 'Azul Oficial' },
+                      { hex: '#059669', nome: 'Verde Esmeralda' },
+                      { hex: '#4f46e5', nome: 'Índigo Executivo' }
+                    ].map((cor) => (
+                      <button
+                        key={cor.hex}
+                        type="button"
+                        onClick={() => aplicarDesign('moderno_hub', cor.hex)}
+                        className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer transition-all ${
+                          hubCorDestaque === cor.hex
+                            ? 'border-gray-900 bg-gray-900 text-white shadow-xs'
+                            : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
+                        }`}
+                      >
+                        <span className="w-3.5 h-3.5 rounded-full border border-white/40" style={{ backgroundColor: cor.hex }} />
+                        <span>{cor.nome}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
             {/* 1. Parâmetros Gerais & Contacto DPO */}
             <div className="bg-white rounded-2xl border border-gray-200 shadow-xs p-6 space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-100 pb-3">

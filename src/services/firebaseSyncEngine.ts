@@ -91,7 +91,9 @@ const STORAGE_KEYS = {
   ATAS_PROVAS: 'sge_atas_provas',
   MAPAS_FERIAS: 'sge_mapas_ferias',
   ESTOQUE_LIMPEZA: 'sge_estoque_limpeza',
-  MOVIMENTOS_LIMPEZA: 'sge_movimentos_limpeza'
+  MOVIMENTOS_LIMPEZA: 'sge_movimentos_limpeza',
+  CONSULTAS_ADMISSAO: 'sge_consultas_admissao',
+  REGISTOS_SALARIOS: 'sge_registo_salarios'
 };
 
 const MOCK_NAMES = ['manuel zola', 'dr. manuel zola', 'manuel almeida lula', 'garcia antónio vunge', 'esperança maria kwanza'];
@@ -194,6 +196,7 @@ class FirebaseSyncEngine {
   private lastConfigFetchTs = 0;
   private backgroundWavePromise: Promise<void> | null = null;
   private secondaryListenersTimer: ReturnType<typeof setTimeout> | null = null;
+  private secondaryListenerTimers: Array<ReturnType<typeof setTimeout>> = [];
   private escutasAtivas = false;
   private unsubRealtime: Unsubscribe[] = [];
   private remoteNotifyTimer: ReturnType<typeof setTimeout> | null = null;
@@ -221,11 +224,11 @@ class FirebaseSyncEngine {
       } catch {}
     }
     if (typeof window !== 'undefined') {
-      offlineStorage.hidratarArmazenamentoDoIndexedDB().then(() => {
+      window.addEventListener('sge_idb_hydrated', () => {
         if (this.canUseFirestore() && offlineStorage.obterTotalPendentes() > 0) {
           this.processarPendenciasOffline().catch(() => {});
         }
-      }).catch(() => {});
+      }, { once: true });
     }
   }
 
@@ -1713,6 +1716,24 @@ class FirebaseSyncEngine {
     return finalArray;
   }
 
+  public pararEscutasEmTempoReal() {
+    this.escutasAtivas = false;
+    if (this.secondaryListenersTimer) {
+      clearTimeout(this.secondaryListenersTimer);
+      this.secondaryListenersTimer = null;
+    }
+    for (const timer of this.secondaryListenerTimers) {
+      clearTimeout(timer);
+    }
+    this.secondaryListenerTimers = [];
+    for (const unsub of this.unsubRealtime) {
+      try {
+        unsub();
+      } catch {}
+    }
+    this.unsubRealtime = [];
+  }
+
   /**
    * Escutas em Tempo Real (onSnapshot) com tratamento de remoções e notificação com debounce
    */
@@ -2039,56 +2060,80 @@ class FirebaseSyncEngine {
       this.unsubRealtime.push(unsubCfgAlt);
     } catch {}
 
-    // Escutas secundárias escalonadas em segundo plano para não saturar a abertura inicial em dispositivos novos
+    // Escutas secundárias escalonadas em grupos pequenos para nunca saturar o canal HTTP/Firestore no arranque
     if (this.secondaryListenersTimer) {
       clearTimeout(this.secondaryListenersTimer);
-    }
-    this.secondaryListenersTimer = setTimeout(() => {
       this.secondaryListenersTimer = null;
-      if (!this.escutasAtivas || !firestoreDb) return;
+    }
+    for (const t of this.secondaryListenerTimers) {
+      clearTimeout(t);
+    }
+    this.secondaryListenerTimers = [];
 
-      registrarEscutaArray<any>("juris", STORAGE_KEYS.JURIS, (j) => Boolean(j && j.id));
-      registrarEscutaArray<any>("termos_exame", STORAGE_KEYS.TERMOS_EXAME, (t) => Boolean(t && t.id));
-      registrarEscutaArray<any>("solicitacoes_apoio", STORAGE_KEYS.SOLICITACOES_APOIO, (s) => Boolean(s && s.id));
-      registrarEscutaArray<any>("horarios", STORAGE_KEYS.HORARIOS, (h) => Boolean(h && h.id));
-      registrarEscutaArray<any>("transacoes_financeiras", STORAGE_KEYS.TRANSACOES_FINANCEIRAS, (t) => Boolean(t && t.id));
-      registrarEscutaArray<any>("delegacoes_poderes", STORAGE_KEYS.DELEGACOES_PODERES, (d) => Boolean(d && d.id));
-      registrarEscutaArray<any>("acoes_delegadas_logs", STORAGE_KEYS.ACOES_DELEGADAS_LOGS, (l) => Boolean(l && l.id));
-      registrarEscutaArray<any>("biblioteca", STORAGE_KEYS.BIBLIOTECA, (b) => Boolean(b && b.id));
-      registrarEscutaArray<any>("biblioteca_acessos", STORAGE_KEYS.BIBLIOTECA_ACESSOS, (ba) => Boolean(ba && ba.id));
-      registrarEscutaArray<any>("presencas", STORAGE_KEYS.PRESENCAS, (p) => Boolean(p && p.funcionarioId && p.data), undefined, undefined, (p) => p.id || `${p.funcionarioId}_${p.data}`);
-      registrarEscutaArray<any>("presencas_alunos", STORAGE_KEYS.PRESENCAS_ALUNOS, (p) => Boolean(p && p.alunoId && p.data), undefined, undefined, (p) => p.id || `${p.alunoId}_${p.data}_${p.tempoLectivo}`);
-      registrarEscutaArray<any>("recibos", STORAGE_KEYS.RECIBOS, (r) => Boolean(r && r.id));
-      registrarEscutaArray<any>("despesas_escolares", STORAGE_KEYS.DESPESAS_ESCOLARES, (d) => Boolean(d && d.id));
-      registrarEscutaArray<any>("patrimonio", STORAGE_KEYS.PATRIMONIO, (p) => Boolean(p && p.id));
-      registrarEscutaArray<any>("regras_mac", STORAGE_KEYS.REGRAS_MAC, (r) => Boolean(r && r.id));
-      registrarEscutaArray<any>("tipos_avaliacao", STORAGE_KEYS.TIPOS_AVALIACAO, (t) => Boolean(t && t.id));
-      registrarEscutaArray<any>("anos_lectivos_configs", STORAGE_KEYS.ANOS_LECTIVOS_CONFIGS, (c) => Boolean(c && c.id));
-      registrarEscutaArray<any>("turnos_configs", STORAGE_KEYS.TURNOS_CONFIGS, (t) => Boolean(t && t.id));
-      registrarEscutaArray<any>("classes_configs", STORAGE_KEYS.CLASSES_CONFIGS, (c) => Boolean(c && c.id));
-      registrarEscutaArray<any>("cursos", STORAGE_KEYS.CURSOS, (c) => Boolean(c && c.id));
-      registrarEscutaArray<any>("areas_formacao", STORAGE_KEYS.AREAS_FORMACAO, (a) => Boolean(a && a.id));
-      registrarEscutaArray<any>("salas_aulas", STORAGE_KEYS.SALAS_AULAS, (s) => Boolean(s && s.id));
-      registrarEscutaArray<any>("alteracoes_notas_direcao", STORAGE_KEYS.ALTERACOES_NOTAS_DIRECAO, (r) => Boolean(r && r.id));
-      registrarEscutaArray<any>("relatorios_acontecimentos", STORAGE_KEYS.RELATORIOS_ACONTECIMENTOS, (r) => Boolean(r && r.id));
-      registrarEscutaArray<any>("coordenacoes", STORAGE_KEYS.COORDENACOES, (c) => Boolean(c && c.id));
-      registrarEscutaArray<any>("tipos_coordenacao", STORAGE_KEYS.TIPOS_COORDENACAO, (t) => Boolean(t && t.id));
-      registrarEscutaArray<any>("relatorios_pedagogicos", STORAGE_KEYS.RELATORIOS_PEDAGOGICOS, (r) => Boolean(r && r.id));
-      registrarEscutaArray<any>("planos_atividades", STORAGE_KEYS.PLANOS_ATIVIDADES, (a) => Boolean(a && a.id));
-      registrarEscutaArray<any>("horarios_provas", STORAGE_KEYS.HORARIOS_PROVAS, (h) => Boolean(h && h.id));
-      registrarEscutaArray<any>("mapas_fiscalizacao", STORAGE_KEYS.MAPAS_FISCALIZACAO, (m) => Boolean(m && m.id));
-      registrarEscutaArray<any>("atas_provas", STORAGE_KEYS.ATAS_PROVAS, (a) => Boolean(a && a.id));
-      registrarEscutaArray<any>("mapas_ferias", STORAGE_KEYS.MAPAS_FERIAS, (f) => Boolean(f && f.id));
-      registrarEscutaArray<any>("estoque_limpeza", STORAGE_KEYS.ESTOQUE_LIMPEZA, (m) => Boolean(m && m.id));
-      registrarEscutaArray<any>("movimentos_estoque_limpeza", STORAGE_KEYS.MOVIMENTOS_LIMPEZA, (mv) => Boolean(mv && mv.id));
+    const gruposSecundarios: Array<() => void> = [
+      () => {
+        registrarEscutaArray<any>("juris", STORAGE_KEYS.JURIS, (j) => Boolean(j && j.id));
+        registrarEscutaArray<any>("termos_exame", STORAGE_KEYS.TERMOS_EXAME, (t) => Boolean(t && t.id));
+        registrarEscutaArray<any>("solicitacoes_apoio", STORAGE_KEYS.SOLICITACOES_APOIO, (s) => Boolean(s && s.id));
+        registrarEscutaArray<any>("horarios", STORAGE_KEYS.HORARIOS, (h) => Boolean(h && h.id));
+        registrarEscutaArray<any>("transacoes_financeiras", STORAGE_KEYS.TRANSACOES_FINANCEIRAS, (t) => Boolean(t && t.id));
+        registrarEscutaArray<any>("recibos", STORAGE_KEYS.RECIBOS, (r) => Boolean(r && r.id));
+        registrarEscutaArray<any>("despesas_escolares", STORAGE_KEYS.DESPESAS_ESCOLARES, (d) => Boolean(d && d.id));
+      },
+      () => {
+        registrarEscutaArray<any>("delegacoes_poderes", STORAGE_KEYS.DELEGACOES_PODERES, (d) => Boolean(d && d.id));
+        registrarEscutaArray<any>("acoes_delegadas_logs", STORAGE_KEYS.ACOES_DELEGADAS_LOGS, (l) => Boolean(l && l.id));
+        registrarEscutaArray<any>("biblioteca", STORAGE_KEYS.BIBLIOTECA, (b) => Boolean(b && b.id));
+        registrarEscutaArray<any>("biblioteca_acessos", STORAGE_KEYS.BIBLIOTECA_ACESSOS, (ba) => Boolean(ba && ba.id));
+        registrarEscutaArray<any>("presencas", STORAGE_KEYS.PRESENCAS, (p) => Boolean(p && p.funcionarioId && p.data), undefined, undefined, (p) => p.id || `${p.funcionarioId}_${p.data}`);
+        registrarEscutaArray<any>("presencas_alunos", STORAGE_KEYS.PRESENCAS_ALUNOS, (p) => Boolean(p && p.alunoId && p.data), undefined, undefined, (p) => p.id || `${p.alunoId}_${p.data}_${p.tempoLectivo}`);
+        registrarEscutaArray<any>("patrimonio", STORAGE_KEYS.PATRIMONIO, (p) => Boolean(p && p.id));
+      },
+      () => {
+        registrarEscutaArray<any>("regras_mac", STORAGE_KEYS.REGRAS_MAC, (r) => Boolean(r && r.id));
+        registrarEscutaArray<any>("tipos_avaliacao", STORAGE_KEYS.TIPOS_AVALIACAO, (t) => Boolean(t && t.id));
+        registrarEscutaArray<any>("anos_lectivos_configs", STORAGE_KEYS.ANOS_LECTIVOS_CONFIGS, (c) => Boolean(c && c.id));
+        registrarEscutaArray<any>("turnos_configs", STORAGE_KEYS.TURNOS_CONFIGS, (t) => Boolean(t && t.id));
+        registrarEscutaArray<any>("classes_configs", STORAGE_KEYS.CLASSES_CONFIGS, (c) => Boolean(c && c.id));
+        registrarEscutaArray<any>("cursos", STORAGE_KEYS.CURSOS, (c) => Boolean(c && c.id));
+        registrarEscutaArray<any>("areas_formacao", STORAGE_KEYS.AREAS_FORMACAO, (a) => Boolean(a && a.id));
+      },
+      () => {
+        registrarEscutaArray<any>("salas_aulas", STORAGE_KEYS.SALAS_AULAS, (s) => Boolean(s && s.id));
+        registrarEscutaArray<any>("alteracoes_notas_direcao", STORAGE_KEYS.ALTERACOES_NOTAS_DIRECAO, (r) => Boolean(r && r.id));
+        registrarEscutaArray<any>("relatorios_acontecimentos", STORAGE_KEYS.RELATORIOS_ACONTECIMENTOS, (r) => Boolean(r && r.id));
+        registrarEscutaArray<any>("coordenacoes", STORAGE_KEYS.COORDENACOES, (c) => Boolean(c && c.id));
+        registrarEscutaArray<any>("tipos_coordenacao", STORAGE_KEYS.TIPOS_COORDENACAO, (t) => Boolean(t && t.id));
+        registrarEscutaArray<any>("relatorios_pedagogicos", STORAGE_KEYS.RELATORIOS_PEDAGOGICOS, (r) => Boolean(r && r.id));
+        registrarEscutaArray<any>("planos_atividades", STORAGE_KEYS.PLANOS_ATIVIDADES, (a) => Boolean(a && a.id));
+      },
+      () => {
+        registrarEscutaArray<any>("horarios_provas", STORAGE_KEYS.HORARIOS_PROVAS, (h) => Boolean(h && h.id));
+        registrarEscutaArray<any>("mapas_fiscalizacao", STORAGE_KEYS.MAPAS_FISCALIZACAO, (m) => Boolean(m && m.id));
+        registrarEscutaArray<any>("atas_provas", STORAGE_KEYS.ATAS_PROVAS, (a) => Boolean(a && a.id));
+        registrarEscutaArray<any>("mapas_ferias", STORAGE_KEYS.MAPAS_FERIAS, (f) => Boolean(f && f.id));
+        registrarEscutaArray<any>("estoque_limpeza", STORAGE_KEYS.ESTOQUE_LIMPEZA, (m) => Boolean(m && m.id));
+        registrarEscutaArray<any>("movimentos_estoque_limpeza", STORAGE_KEYS.MOVIMENTOS_LIMPEZA, (mv) => Boolean(mv && mv.id));
+        registrarEscutaArray<any>("consultas_admissao", STORAGE_KEYS.CONSULTAS_ADMISSAO, (c) => Boolean(c && c.id));
+        registrarEscutaArray<any>("registo_salarios", STORAGE_KEYS.REGISTOS_SALARIOS, (s) => Boolean(s && s.id));
+      },
+      () => {
+        registrarEscutaMapa("configuracoes_financeiras", STORAGE_KEYS.CONFIGURACOES_FINANCEIRAS, (docId, d) => d.escolaId || docId);
+        registrarEscutaMapa("historico_completo", STORAGE_KEYS.HISTORICO_COMPLETO, (docId, d) => d.alunoId || docId);
+        registrarEscutaMapa("configuracoes_passes", STORAGE_KEYS.CONFIGURACOES_PASSES, (docId, d) => d.escolaId || docId);
+        registrarEscutaMapa("configuracoes_documentos", STORAGE_KEYS.CONFIGURACOES_DOCUMENTOS, (docId, d) => (d.escolaId && d.tipoDocumento) ? `${d.escolaId}_${d.tipoDocumento}` : docId);
+        registrarEscutaMapa("delegacoes_cobranca", STORAGE_KEYS.DELEGACOES_COBRANCA, (docId, d) => d.escolaId || docId, (d) => d.lista || d);
+        registrarEscutaMapa("financas_pessoais", STORAGE_KEYS.FINANCAS_PESSOAIS, (docId, d) => d.userId || docId);
+      }
+    ];
 
-      registrarEscutaMapa("configuracoes_financeiras", STORAGE_KEYS.CONFIGURACOES_FINANCEIRAS, (docId, d) => d.escolaId || docId);
-      registrarEscutaMapa("historico_completo", STORAGE_KEYS.HISTORICO_COMPLETO, (docId, d) => d.alunoId || docId);
-      registrarEscutaMapa("configuracoes_passes", STORAGE_KEYS.CONFIGURACOES_PASSES, (docId, d) => d.escolaId || docId);
-      registrarEscutaMapa("configuracoes_documentos", STORAGE_KEYS.CONFIGURACOES_DOCUMENTOS, (docId, d) => (d.escolaId && d.tipoDocumento) ? `${d.escolaId}_${d.tipoDocumento}` : docId);
-      registrarEscutaMapa("delegacoes_cobranca", STORAGE_KEYS.DELEGACOES_COBRANCA, (docId, d) => d.escolaId || docId, (d) => d.lista || d);
-      registrarEscutaMapa("financas_pessoais", STORAGE_KEYS.FINANCAS_PESSOAIS, (docId, d) => d.userId || docId);
-    }, 5500);
+    gruposSecundarios.forEach((registrarGrupo, idx) => {
+      const t = setTimeout(() => {
+        if (!this.escutasAtivas || !this.canUseFirestore() || !firestoreDb) return;
+        registrarGrupo();
+      }, 2400 + idx * 850);
+      this.secondaryListenerTimers.push(t);
+    });
   }
 
   /**
@@ -2507,8 +2552,13 @@ class FirebaseSyncEngine {
       timeoutMs?: number;
     }
   ): Promise<T[]> {
-    if (!firestoreDb) return [];
-    const snapRes = await withTimeout(getDocs(collection(firestoreDb, colecao)), options?.timeoutMs ?? 6500);
+    if (!firestoreDb || !this.canUseFirestore()) {
+      return safeParseJson<T[]>(localStorage.getItem(storageKey), []);
+    }
+    const snapRes = await withTimeout(getDocs(collection(firestoreDb, colecao)), options?.timeoutMs ?? 6500).catch((err) => {
+      this.registrarErroPermissao(err);
+      return FIRESTORE_TIMEOUT_TOKEN;
+    });
     if (snapRes === FIRESTORE_TIMEOUT_TOKEN) {
       return safeParseJson<T[]>(localStorage.getItem(storageKey), []);
     }
@@ -2587,8 +2637,11 @@ class FirebaseSyncEngine {
     unwrapFn?: (data: any) => any,
     wrapForUploadFn?: (k: string, val: any) => Record<string, any>
   ): Promise<void> {
-    if (!firestoreDb) return;
-    const snapRes = await withTimeout(getDocs(collection(firestoreDb, colecao)), 6500);
+    if (!firestoreDb || !this.canUseFirestore()) return;
+    const snapRes = await withTimeout(getDocs(collection(firestoreDb, colecao)), 6500).catch((err) => {
+      this.registrarErroPermissao(err);
+      return FIRESTORE_TIMEOUT_TOKEN;
+    });
     if (snapRes === FIRESTORE_TIMEOUT_TOKEN) return;
     const snap = snapRes;
     const localMap = safeParseJson<Record<string, any>>(localStorage.getItem(storageKey), {});
@@ -2780,7 +2833,7 @@ class FirebaseSyncEngine {
         this.agendarNotificacaoRemota(true);
 
         // ============================================================
-        // ONDA 2 (ACADÉMICA PRINCIPAL): Tudo o que é necessário para operar de imediato
+        // ONDA 2 (ACADÉMICA PRINCIPAL): Dividida em 2 sub-lotes suaves para evitar saturação do stream
         // ============================================================
         await Promise.allSettled([
           this.puxarColecaoArray<Turma>("turmas", STORAGE_KEYS.TURMAS, { filterValid: (t) => Boolean(t && t.id), uploadLocalIfRemoteEmpty: true }),
@@ -2799,19 +2852,26 @@ class FirebaseSyncEngine {
             getIdFn: (n) => n.id || `${n.avaliacaoId}_${n.alunoId}`,
             uploadLocalIfRemoteEmpty: true,
             timeoutMs: 8500
-          }),
+          })
+        ]);
+
+        await new Promise((r) => setTimeout(r, 40));
+
+        await Promise.allSettled([
           this.puxarColecaoArray<any>("anos_lectivos_configs", STORAGE_KEYS.ANOS_LECTIVOS_CONFIGS, { filterValid: (c) => Boolean(c && c.id) }),
           (async () => {
             if (!firestoreDb) return;
-            const snap = await withTimeout(getDoc(doc(firestoreDb, "configuracao_sistema", "anos_lectivos")), 3000);
-            if (snap !== FIRESTORE_TIMEOUT_TOKEN && snap.exists() && Array.isArray(snap.data().anos)) {
-              const serAnos = JSON.stringify(snap.data().anos);
-              if (localStorage.getItem(STORAGE_KEYS.ANOS_LECTIVOS) !== serAnos) {
-                localStorage.setItem(STORAGE_KEYS.ANOS_LECTIVOS, serAnos);
-                offlineStorage.gravarChaveNoIndexedDB(STORAGE_KEYS.ANOS_LECTIVOS, serAnos);
-                invalidateLocalCache(STORAGE_KEYS.ANOS_LECTIVOS);
+            try {
+              const snap = await withTimeout(getDoc(doc(firestoreDb, "configuracao_sistema", "anos_lectivos")), 3000);
+              if (snap !== FIRESTORE_TIMEOUT_TOKEN && snap.exists() && Array.isArray(snap.data().anos)) {
+                const serAnos = JSON.stringify(snap.data().anos);
+                if (localStorage.getItem(STORAGE_KEYS.ANOS_LECTIVOS) !== serAnos) {
+                  localStorage.setItem(STORAGE_KEYS.ANOS_LECTIVOS, serAnos);
+                  offlineStorage.gravarChaveNoIndexedDB(STORAGE_KEYS.ANOS_LECTIVOS, serAnos);
+                  invalidateLocalCache(STORAGE_KEYS.ANOS_LECTIVOS);
+                }
               }
-            }
+            } catch {}
           })(),
           this.puxarColecaoArray<any>("turnos_configs", STORAGE_KEYS.TURNOS_CONFIGS, { filterValid: (t) => Boolean(t && t.id) }),
           this.puxarColecaoArray<any>("classes_configs", STORAGE_KEYS.CLASSES_CONFIGS, { filterValid: (c) => Boolean(c && c.id) }),
@@ -2870,6 +2930,8 @@ class FirebaseSyncEngine {
             () => this.puxarColecaoArray<any>("mapas_ferias", STORAGE_KEYS.MAPAS_FERIAS, { filterValid: (f) => Boolean(f && f.id), uploadLocalIfRemoteEmpty: true }),
             () => this.puxarColecaoArray<any>("estoque_limpeza", STORAGE_KEYS.ESTOQUE_LIMPEZA, { filterValid: (m) => Boolean(m && m.id), uploadLocalIfRemoteEmpty: true }),
             () => this.puxarColecaoArray<any>("movimentos_estoque_limpeza", STORAGE_KEYS.MOVIMENTOS_LIMPEZA, { filterValid: (mv) => Boolean(mv && mv.id), uploadLocalIfRemoteEmpty: true }),
+            () => this.puxarColecaoArray<any>("consultas_admissao", STORAGE_KEYS.CONSULTAS_ADMISSAO, { filterValid: (c) => Boolean(c && c.id), uploadLocalIfRemoteEmpty: true }),
+            () => this.puxarColecaoArray<any>("registo_salarios", STORAGE_KEYS.REGISTOS_SALARIOS, { filterValid: (s) => Boolean(s && s.id), uploadLocalIfRemoteEmpty: true }),
             () => this.puxarColecaoArray<any>("delegacoes_poderes", STORAGE_KEYS.DELEGACOES_PODERES, { filterValid: (d) => Boolean(d && d.id) }),
             () => this.puxarColecaoArray<any>("acoes_delegadas_logs", STORAGE_KEYS.ACOES_DELEGADAS_LOGS, { filterValid: (l) => Boolean(l && l.id) }),
             () => this.puxarColecaoArray<any>("auditoria", STORAGE_KEYS.AUDITORIA, { filterValid: (l) => Boolean(l && l.id), uploadLocalIfRemoteEmpty: true }),
@@ -2885,12 +2947,13 @@ class FirebaseSyncEngine {
             () => this.puxarColecaoMapa("financas_pessoais", STORAGE_KEYS.FINANCAS_PESSOAIS, (docId, d) => d.userId || docId)
           ];
 
-          const BATCH_SIZE = 7;
+          const BATCH_SIZE = 5;
           for (let i = 0; i < secondaryTasks.length; i += BATCH_SIZE) {
+            if (!this.canUseFirestore()) break;
             const batch = secondaryTasks.slice(i, i + BATCH_SIZE);
             await Promise.allSettled(batch.map((task) => task()));
             if (i + BATCH_SIZE < secondaryTasks.length && !aguardarSecundarias) {
-              await new Promise((r) => setTimeout(r, 55));
+              await new Promise((r) => setTimeout(r, 120));
             }
           }
           this.ultimaSincronizacao = new Date().toLocaleTimeString('pt-AO');
@@ -3057,6 +3120,8 @@ class FirebaseSyncEngine {
             uploadArray(STORAGE_KEYS.MAPAS_FERIAS, "mapas_ferias"),
             uploadArray(STORAGE_KEYS.ESTOQUE_LIMPEZA, "estoque_limpeza"),
             uploadArray(STORAGE_KEYS.MOVIMENTOS_LIMPEZA, "movimentos_estoque_limpeza"),
+            uploadArray(STORAGE_KEYS.CONSULTAS_ADMISSAO, "consultas_admissao"),
+            uploadArray(STORAGE_KEYS.REGISTOS_SALARIOS, "registo_salarios"),
             uploadArray(STORAGE_KEYS.DELEGACOES_PODERES, "delegacoes_poderes"),
             uploadArray(STORAGE_KEYS.ACOES_DELEGADAS_LOGS, "acoes_delegadas_logs"),
             uploadArray(STORAGE_KEYS.AUDITORIA, "auditoria"),
@@ -3692,7 +3757,7 @@ class FirebaseSyncEngine {
           "relatorios_acontecimentos", "coordenacoes", "tipos_coordenacao",
           "relatorios_pedagogicos", "planos_atividades", "horarios_provas",
           "mapas_fiscalizacao", "atas_provas", "mapas_ferias", "estoque_limpeza",
-          "movimentos_estoque_limpeza", "auditoria", "sessoes_ativas",
+          "movimentos_estoque_limpeza", "consultas_admissao", "registo_salarios", "auditoria", "sessoes_ativas",
           "historico_completo", "financas_pessoais", "configuracoes_documentos",
           "configuracoes_financeiras", "configuracoes_passes", "delegacoes_cobranca"
         ];
@@ -4304,6 +4369,22 @@ class FirebaseSyncEngine {
 
   public async eliminarMovimentoLimpeza(id: string): Promise<boolean> {
     return this.eliminarDocumentoDireto("movimentos_estoque_limpeza", id, undefined, `Eliminação de movimento de limpeza ${id}`);
+  }
+
+  public async salvarConsultaAdmissao(consulta: any): Promise<boolean> {
+    return this.gravarDocumentoDireto("consultas_admissao", consulta.id, consulta, undefined, `Consulta de admissão ${consulta.nomeCandidato || consulta.id}`);
+  }
+
+  public async eliminarConsultaAdmissao(id: string): Promise<boolean> {
+    return this.eliminarDocumentoDireto("consultas_admissao", id, undefined, `Eliminação de consulta de admissão ${id}`);
+  }
+
+  public async salvarRegistoSalario(reg: any): Promise<boolean> {
+    return this.gravarDocumentoDireto("registo_salarios", reg.id, reg, undefined, `Folha salarial ${reg.funcionarioNome || reg.id}`);
+  }
+
+  public async eliminarRegistoSalario(id: string): Promise<boolean> {
+    return this.eliminarDocumentoDireto("registo_salarios", id, undefined, `Eliminação de registo salarial ${id}`);
   }
 
   public async eliminarDadosAnoLectivoCascata(

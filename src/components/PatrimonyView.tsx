@@ -501,7 +501,7 @@ export const PatrimonyView: React.FC<PatrimonyViewProps> = ({ escola, currentUse
 
         {/* Rodapé e Assinaturas Oficiais (exibido na exportação em PDF e Impressão) */}
         <div data-pdf-fixed-signatures="true" className="hidden print:block px-6 pb-6 pt-4 border-t border-gray-300 space-y-6">
-          <p className="text-[11px] text-right font-medium text-gray-800">
+          <p className="text-[11px] text-center font-bold text-gray-900">
             {[escola.municipio, escola.provincia].filter(Boolean).join(', ') || 'República de Angola'}, aos {hojeAngolano('extenso')}.
           </p>
           <div className="grid grid-cols-2 gap-10 text-center text-xs">

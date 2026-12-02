@@ -146,6 +146,10 @@ interface PrintingDocumentsViewProps {
   turmas: Turma[];
   disciplinas: Disciplina[];
   notasConsolidadas: NotaTrimestralConsolidada[];
+  alunosHistoricoEscola?: Aluno[];
+  turmasHistoricoEscola?: Turma[];
+  disciplinasHistoricoEscola?: Disciplina[];
+  notasConsolidadasHistoricoEscola?: NotaTrimestralConsolidada[];
   notasAvaliacoes?: NotaEstudante[];
   avaliacoes?: AvaliacaoCriada[];
   initialDocType?: DocumentType;
@@ -176,10 +180,14 @@ const normalizarTrimestreNumero = (tri?: string | number | null): '1' | '2' | '3
 
 export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
   escola,
-  alunos,
-  turmas,
-  disciplinas,
-  notasConsolidadas,
+  alunos: propsAlunos,
+  turmas: propsTurmas,
+  disciplinas: propsDisciplinas,
+  notasConsolidadas: propsNotasConsolidadas,
+  alunosHistoricoEscola,
+  turmasHistoricoEscola,
+  disciplinasHistoricoEscola,
+  notasConsolidadasHistoricoEscola,
   notasAvaliacoes,
   avaliacoes,
   initialDocType,
@@ -187,12 +195,34 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
   atribuicoes
 }) => {
   const isProfessor = currentUser?.role === 'Professor';
+  const [selectedAnoLectivo, setSelectedAnoLectivo] = useState<string>(
+    escola.anoLectivoActivo || ''
+  );
+  useEffect(() => {
+    setSelectedAnoLectivo(escola.anoLectivoActivo || dbService.getAnosLectivos(escola.id)[0] || '');
+  }, [escola.id, escola.anoLectivoActivo]);
+
+  const anoDocFiltro = selectedAnoLectivo || escola.anoLectivoActivo || '';
+  const modoAnoHistorico = Boolean(
+    selectedAnoLectivo &&
+    escola.anoLectivoActivo &&
+    selectedAnoLectivo !== escola.anoLectivoActivo
+  );
+  const alunos = useMemo(
+    () => (modoAnoHistorico && alunosHistoricoEscola ? alunosHistoricoEscola : propsAlunos),
+    [modoAnoHistorico, alunosHistoricoEscola, propsAlunos]
+  );
+  const turmas = useMemo(
+    () => (modoAnoHistorico && turmasHistoricoEscola ? turmasHistoricoEscola : propsTurmas),
+    [modoAnoHistorico, turmasHistoricoEscola, propsTurmas]
+  );
+
   const visibilidadeUsuario = useMemo(
     () => dbService.getVisibilidadeEfetivaUsuario(currentUser, escola),
     [currentUser, escola]
   );
 
-  const horariosTodos = useMemo(() => dbService.obterHorarios(escola.id, escola.anoLectivoActivo), [escola.id, escola.anoLectivoActivo]);
+  const horariosTodos = useMemo(() => dbService.obterHorarios(escola.id, anoDocFiltro), [escola.id, anoDocFiltro]);
   const regrasMAC = useMemo(() => dbService.obterRegrasMAC(), [escola.id]);
 
   const obterRegraParaClasse = (
@@ -214,9 +244,11 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
   // Atribuições do professor para filtragem estrita (atribuições + horários + turmas coordenadas)
   const atribuicoesDocente = useMemo(() => {
     if (!currentUser || !isProfessor) return [];
-    const list = atribuicoes || (dbService.getAtribuicoes ? dbService.getAtribuicoes() : []);
+    const list = (!modoAnoHistorico && atribuicoes)
+      ? atribuicoes
+      : (dbService.getAtribuicoes ? dbService.getAtribuicoes(escola.id, anoDocFiltro) : []);
     return list.filter((a: any) => a.professorId === currentUser.id);
-  }, [currentUser, isProfessor, atribuicoes]);
+  }, [currentUser, isProfessor, modoAnoHistorico, atribuicoes, escola.id, anoDocFiltro]);
 
   const turmasBaseProfessor = useMemo(() => {
     if (!isProfessor) return turmas;
@@ -278,6 +310,16 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
     }
   }, [initialDocType, tiposDocsPermitidos, isProfessor, docType]);
 
+  const isMultiAnoDoc = docType === 'certificado_ciclo' || docType === 'declaracao_notas';
+  const disciplinas = useMemo(
+    () => ((modoAnoHistorico || isMultiAnoDoc) && disciplinasHistoricoEscola ? disciplinasHistoricoEscola : propsDisciplinas),
+    [modoAnoHistorico, isMultiAnoDoc, disciplinasHistoricoEscola, propsDisciplinas]
+  );
+  const notasConsolidadas = useMemo(
+    () => ((modoAnoHistorico || isMultiAnoDoc) && notasConsolidadasHistoricoEscola ? notasConsolidadasHistoricoEscola : propsNotasConsolidadas),
+    [modoAnoHistorico, isMultiAnoDoc, notasConsolidadasHistoricoEscola, propsNotasConsolidadas]
+  );
+
   // Turmas permitidas: nos Boletins, professor vê SOMENTE as classes/turmas onde é coordenador
   const turmasPermitidas = useMemo(() => {
     if (!isProfessor) return turmas;
@@ -293,35 +335,38 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
   }, [alunos, isProfessor, turmasPermitidas]);
 
   const avaliacoesLocal = useMemo(() => {
-    return (avaliacoes && avaliacoes.length > 0) ? avaliacoes : dbService.obterAvaliacoes();
-  }, [avaliacoes]);
+    if (modoAnoHistorico || isMultiAnoDoc) {
+      return dbService.obterAvaliacoes(escola.id, isMultiAnoDoc ? undefined : anoDocFiltro);
+    }
+    return (avaliacoes && avaliacoes.length > 0)
+      ? avaliacoes
+      : dbService.obterAvaliacoes(escola.id, anoDocFiltro);
+  }, [modoAnoHistorico, isMultiAnoDoc, avaliacoes, escola.id, anoDocFiltro]);
 
   const notasAvaliacoesLocal = useMemo(() => {
-    return (notasAvaliacoes && notasAvaliacoes.length > 0) ? notasAvaliacoes : dbService.obterNotas();
-  }, [notasAvaliacoes]);
+    if (modoAnoHistorico || isMultiAnoDoc) {
+      return dbService.obterNotas(escola.id, isMultiAnoDoc ? undefined : anoDocFiltro);
+    }
+    return (notasAvaliacoes && notasAvaliacoes.length > 0)
+      ? notasAvaliacoes
+      : dbService.obterNotas(escola.id, anoDocFiltro);
+  }, [modoAnoHistorico, isMultiAnoDoc, notasAvaliacoes, escola.id, anoDocFiltro]);
 
   const anosLectivosConfigs = useMemo(() => dbService.getAnosLectivosConfigs(escola.id), [escola.id]);
   const anosLectivosDisponiveis = useMemo(() => {
     const list = new Set<string>();
     if (escola.anoLectivoActivo) list.add(escola.anoLectivoActivo);
     anosLectivosConfigs.forEach((c: any) => { if (c?.rotulo || c?.ano) list.add(c.rotulo || c.ano); });
-    turmasPermitidas.forEach(t => { if (t.anoLectivo) list.add(t.anoLectivo); });
-    alunosPermitidos.forEach(a => { 
+    (turmasHistoricoEscola || propsTurmas).forEach(t => { if (t.anoLectivo) list.add(t.anoLectivo); });
+    (alunosHistoricoEscola || propsAlunos).forEach(a => { 
       if (a.anoLectivo) list.add(a.anoLectivo); 
       if (a.anoMatricula) list.add(a.anoMatricula);
       a.historicoAnterior?.forEach(h => { if (h.anoLectivo) list.add(h.anoLectivo); });
     });
-    notasConsolidadas.forEach(n => { if (n.anoLectivo) list.add(n.anoLectivo); });
+    (notasConsolidadasHistoricoEscola || propsNotasConsolidadas).forEach(n => { if (n.anoLectivo) list.add(n.anoLectivo); });
     avaliacoesLocal.forEach(av => { if (av.anoLectivo) list.add(av.anoLectivo); });
     return Array.from(list).sort().reverse();
-  }, [escola.anoLectivoActivo, anosLectivosConfigs, turmasPermitidas, alunosPermitidos, notasConsolidadas, avaliacoesLocal]);
-
-  const [selectedAnoLectivo, setSelectedAnoLectivo] = useState<string>(
-    escola.anoLectivoActivo || ''
-  );
-  useEffect(() => {
-    setSelectedAnoLectivo(escola.anoLectivoActivo || dbService.getAnosLectivos(escola.id)[0] || '');
-  }, [escola.id, escola.anoLectivoActivo]);
+  }, [escola.anoLectivoActivo, anosLectivosConfigs, turmasHistoricoEscola, propsTurmas, alunosHistoricoEscola, propsAlunos, notasConsolidadasHistoricoEscola, propsNotasConsolidadas, avaliacoesLocal]);
   const [selectedAlunoId, setSelectedAlunoId] = useState<string>(alunosPermitidos[0]?.id || '');
   const [selectedTurmaId, setSelectedTurmaId] = useState<string>(turmasPermitidas[0]?.id || '');
   const [selectedClasse, setSelectedClasse] = useState<string>(() => {
@@ -362,7 +407,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
 
   // Turmas filtradas estritamente pelo ano lectivo selecionado
   const turmasDoAnoDocumento = useMemo(() => {
-    return turmasPermitidas.filter(t => !t.anoLectivo || !selectedAnoLectivo || t.anoLectivo === selectedAnoLectivo);
+    return turmasPermitidas.filter(t => !selectedAnoLectivo || t.anoLectivo === selectedAnoLectivo);
   }, [turmasPermitidas, selectedAnoLectivo]);
 
   // Garantir que a classe inicial existe nas turmas da escola e respeita classes finais nos certificados
@@ -792,20 +837,21 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
 
   const disciplinasDoAnoDocumento = useMemo(() => {
     if (!selectedAnoLectivo) return disciplinas;
-    const doAno = disciplinas.filter(d => !d.anoLectivo || d.anoLectivo === selectedAnoLectivo);
-    return doAno.length > 0 ? doAno : disciplinas;
+    return disciplinas.filter(d => d.anoLectivo === selectedAnoLectivo);
   }, [disciplinas, selectedAnoLectivo]);
 
   const disciplinasCatalogoGlobal = useMemo(() => {
     const map = new Map<string, Disciplina>();
-    dbService.obterDisciplinas().forEach(d => {
+    dbService.obterDisciplinas(escola.id, isMultiAnoDoc ? undefined : selectedAnoLectivo).forEach(d => {
       if (d?.id) map.set(d.id, d);
     });
     disciplinas.forEach(d => {
-      if (d?.id) map.set(d.id, d);
+      if (d?.id && (isMultiAnoDoc || !selectedAnoLectivo || d.anoLectivo === selectedAnoLectivo)) {
+        map.set(d.id, d);
+      }
     });
     return Array.from(map.values());
-  }, [disciplinas]);
+  }, [escola.id, isMultiAnoDoc, selectedAnoLectivo, disciplinas]);
 
   const resolverNomeDisciplinaNota = (
     n: any,
@@ -943,8 +989,8 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
       const tNota = turmas.find(t => t.id === n.turmaId);
       const classeNotaNorm = normalizarClasse(tNota?.classe || (n as any).classeId || (n as any).classe || '');
       const mesmaClasse = classeNotaNorm
-        ? classeNotaNorm === alvoNorm && (!isClasseAtualAl || !n.anoLectivo || !anoAl || n.anoLectivo === anoAl)
-        : (isClasseAtualAl && (!n.anoLectivo || !anoAl || n.anoLectivo === anoAl));
+        ? classeNotaNorm === alvoNorm && (!isClasseAtualAl || !anoAl || n.anoLectivo === anoAl)
+        : (isClasseAtualAl && (!anoAl || n.anoLectivo === anoAl));
       if (!mesmaClasse) return;
       adicionarSeFalta(resolverNomeDisciplinaNota(n, cl, cur, anoAl), n.disciplinaId);
     });
@@ -957,8 +1003,8 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
       const tAv = turmas.find(t => t.id === av.turmaId);
       const classeAvNorm = normalizarClasse(tAv?.classe || (av as any).classe || '');
       if (classeAvNorm && alvoNorm && classeAvNorm !== alvoNorm) return;
-      if (isClasseAtualAl && av.anoLectivo && anoAl && av.anoLectivo !== anoAl) return;
-      if (!classeAvNorm && (!isClasseAtualAl || (av.anoLectivo && anoAl && av.anoLectivo !== anoAl))) return;
+      if (isClasseAtualAl && anoAl && av.anoLectivo !== anoAl) return;
+      if (!classeAvNorm && (!isClasseAtualAl || (anoAl && av.anoLectivo !== anoAl))) return;
       const nomeAvDisc = resolverNomeDisciplinaNota(av, cl, cur, anoAl);
       adicionarSeFalta(nomeAvDisc, av.disciplinaId);
     });
@@ -1147,8 +1193,8 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
     return 'iiciclo_12';
   }, [tipoCertificadoSelecionado, classeAlunoDoc, cursoAlunoDoc, turmaDoAluno, turmaSelecionada]);
 
-  // Verificação de Pauta Homologada pelo Júri para a turma/aluno
-  const juris = dbService.getJuris();
+  // Verificação de Pauta Homologada pelo Júri para a turma/aluno no ano letivo selecionado
+  const juris = dbService.getJuris(escola.id, anoDocFiltro);
   const juriTurmaSelecionada = juris.find(j => 
     (j.classe === turmaSelecionada?.classe || j.turmasIds?.includes(turmaSelecionada?.id)) &&
     (j.pautaHomologada || j.estado === 'Validada')
@@ -1211,10 +1257,10 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
       const classeNotaNorm = normalizarClasse(tNota?.classe || (n as any).classeId || (n as any).classe || '');
       if (classeAlvo && classeNotaNorm) {
         if (classeNotaNorm !== alvoNorm) return false;
-        return !isClasseAtualDoAluno || !n.anoLectivo || !anoAluno || n.anoLectivo === anoAluno;
+        return !isClasseAtualDoAluno || !anoAluno || n.anoLectivo === anoAluno;
       }
       if (!isClasseAtualDoAluno) return false;
-      return !n.anoLectivo || !anoAluno || n.anoLectivo === anoAluno;
+      return !anoAluno || n.anoLectivo === anoAluno;
     });
 
     const homologadasAl = dbService.obterNotasHomologadasAluno(aluno.id);
@@ -1224,10 +1270,10 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
       const classeNotaNorm = normalizarClasse(tNota?.classe || n.classeId || n.classe || '');
       if (classeAlvo && classeNotaNorm) {
         if (classeNotaNorm !== alvoNorm) return false;
-        return !isClasseAtualDoAluno || !n.anoLectivo || !anoAluno || n.anoLectivo === anoAluno;
+        return !isClasseAtualDoAluno || !anoAluno || n.anoLectivo === anoAluno;
       }
       if (!isClasseAtualDoAluno) return false;
-      return !n.anoLectivo || !anoAluno || n.anoLectivo === anoAluno;
+      return !anoAluno || n.anoLectivo === anoAluno;
     });
 
     const extrairNptSeguro = (rec: any): number | null => {
@@ -1258,13 +1304,13 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
         if (normalizarTrimestreNumero(av.trimestre) !== triTarget) return false;
         const tAv = turmas.find(t => t.id === av.turmaId);
         if (isClasseAtualDoAluno && turmaContextoId && av.turmaId) {
-          return av.turmaId === turmaContextoId && (!av.anoLectivo || !anoAluno || av.anoLectivo === anoAluno);
+          return av.turmaId === turmaContextoId && (!anoAluno || av.anoLectivo === anoAluno);
         }
         if (classeAlvo) {
-          if (tAv?.classe) return normalizarClasse(tAv.classe) === alvoNorm && (!isClasseAtualDoAluno || !av.anoLectivo || !anoAluno || av.anoLectivo === anoAluno);
+          if (tAv?.classe) return normalizarClasse(tAv.classe) === alvoNorm && (!isClasseAtualDoAluno || !anoAluno || av.anoLectivo === anoAluno);
           return false;
         }
-        if (av.anoLectivo && anoAluno && av.anoLectivo !== anoAluno) return false;
+        if (anoAluno && av.anoLectivo !== anoAluno) return false;
         return true;
       });
 
@@ -1539,13 +1585,13 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
   // Presenças reais da turma no período seleccionado (para Ficha de Presenças)
   const presencasTurmaPeriodo = useMemo(() => {
     if (!turmaSelecionada?.id) return [];
-    const todas = dbService.obterPresencasAlunos(turmaSelecionada.id);
+    const todas = dbService.obterPresencasAlunos(turmaSelecionada.id, undefined, escola.id, anoDocFiltro);
     return todas.filter(p => {
       if (dataInicioPresencas && p.data < dataInicioPresencas) return false;
       if (dataFimPresencas && p.data > dataFimPresencas) return false;
       return true;
     });
-  }, [turmaSelecionada?.id, dataInicioPresencas, dataFimPresencas]);
+  }, [turmaSelecionada?.id, escola.id, anoDocFiltro, dataInicioPresencas, dataFimPresencas]);
 
   // Recibos e transações reais do estudante selecionado (para Recibos POS)
   const recibosReaisDoAluno = useMemo(() => {
@@ -1554,6 +1600,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
       id: string;
       numeroRecibo: string;
       dataHora: string;
+      classeTurma: string;
       descricao: string;
       valorKz: number;
       multaKz?: number;
@@ -1563,15 +1610,27 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
       numeroComprovativo?: string;
     }> = [];
 
+    const classePosAl = turmaDoAluno?.classe || alunoSelecionado.classeId || '';
+    const turmaPosAl = turmaDoAluno?.nome || '';
+    const classeTurmaPadraoPos = classePosAl
+      ? `${classePosAl}${turmaPosAl && turmaPosAl !== classePosAl ? ` • ${turmaPosAl}` : ''}`
+      : turmaPosAl || '—';
+
     const transacoes = dbService
-      .getTransacoesFinanceiras(escola.id)
+      .getTransacoesFinanceiras(escola.id, anoDocFiltro)
       .filter(t => t.alunoId === alunoSelecionado.id && t.status !== 'Anulado');
 
     transacoes.forEach(t => {
+      const cT = t.classe || classePosAl;
+      const tN = t.turmaNome || turmaPosAl;
+      const classeTurmaTx = cT
+        ? `${cT}${tN && tN !== cT ? ` • ${tN}` : ''}`
+        : tN || classeTurmaPadraoPos;
       lista.push({
         id: `tx-${t.id}`,
         numeroRecibo: t.numeroRecibo,
         dataHora: t.dataHora,
+        classeTurma: classeTurmaTx,
         descricao: `${t.tipo}${t.mesReferencia ? ` (${t.mesReferencia})` : ''}`,
         valorKz: t.valorKz,
         multaKz: t.multaKz,
@@ -1583,8 +1642,8 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
     });
 
     const recibos = dbService
-      .getRecibos()
-      .filter(r => r.escolaId === escola.id && r.alunoId === alunoSelecionado.id);
+      .getRecibos(escola.id, anoDocFiltro)
+      .filter(r => r.alunoId === alunoSelecionado.id);
 
     recibos.forEach(r => {
       if (!lista.some(item => item.numeroRecibo === r.numeroRecibo)) {
@@ -1592,6 +1651,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
           id: `rec-${r.id}`,
           numeroRecibo: r.numeroRecibo,
           dataHora: r.dataHora,
+          classeTurma: classeTurmaPadraoPos,
           descricao: `Propina / Emolumento${r.mesReferencia ? ` (${r.mesReferencia})` : ''}`,
           valorKz: r.valorPagoKz,
           valorTotalKz: r.valorPagoKz,
@@ -1602,7 +1662,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
     });
 
     return lista;
-  }, [escola.id, alunoSelecionado]);
+  }, [escola.id, alunoSelecionado, turmaDoAluno, anoDocFiltro]);
 
   const reciboAtivoAluno = useMemo(() => {
     if (recibosReaisDoAluno.length === 0) return null;
@@ -1622,7 +1682,9 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
     transacoes.forEach(t => {
       const al = alunosMap.get(t.alunoId);
       const tm = al ? turmasMap.get(al.turmaId) : undefined;
-      const clTurma = tm ? `${tm.classe} • ${tm.nome}` : al?.classeId || '';
+      const clRec = t.classe || tm?.classe || al?.classeId || '';
+      const trRec = t.turmaNome || tm?.nome || '';
+      const clTurma = clRec ? `${clRec}${trRec && trRec !== clRec ? ` • ${trRec}` : ''}` : trRec;
       lista.push({
         id: `tx-${t.id}`,
         numeroRecibo: t.numeroRecibo,
@@ -1642,13 +1704,14 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
     });
 
     dbService
-      .getRecibos()
-      .filter(r => r.escolaId === escola.id)
+      .getRecibos(escola.id, anoDocFiltro)
       .forEach(r => {
         if (!lista.some(item => item.numeroRecibo === r.numeroRecibo)) {
           const al = alunosMap.get(r.alunoId);
           const tm = al ? turmasMap.get(al.turmaId) : undefined;
-          const clTurma = tm ? `${tm.classe} • ${tm.nome}` : al?.classeId || '';
+          const clRec = tm?.classe || al?.classeId || '';
+          const trRec = tm?.nome || '';
+          const clTurma = clRec ? `${clRec}${trRec && trRec !== clRec ? ` • ${trRec}` : ''}` : trRec;
           lista.push({
             id: `rec-${r.id}`,
             numeroRecibo: r.numeroRecibo,
@@ -2117,7 +2180,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
     }
     const alvoClsNorm = normalizarClasse(classeAlunoDoc);
     const notasOficiaisDaClasse = notasOficiaisAluno.filter((n: any) => {
-      if (anoAlunoDoc && n.anoLectivo && n.anoLectivo !== anoAlunoDoc) return false;
+      if (anoAlunoDoc && n.anoLectivo !== anoAlunoDoc) return false;
       const tN = turmas.find(t => t.id === n.turmaId);
       const clN = normalizarClasse(tN?.classe || n.classeId || n.classe || '');
       if (clN && alvoClsNorm) return clN === alvoClsNorm;
@@ -2127,7 +2190,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
       return String(Math.round(notasOficiaisDaClasse.reduce((acc: number, curr: any) => acc + (curr.notaFinal ?? curr.mediaTrimestral ?? 0), 0) / notasOficiaisDaClasse.length));
     }
     const notasDoAlunoDaClasse = notasDoAluno.filter((n: any) => {
-      if (anoAlunoDoc && n.anoLectivo && n.anoLectivo !== anoAlunoDoc) return false;
+      if (anoAlunoDoc && n.anoLectivo !== anoAlunoDoc) return false;
       const tN = turmas.find(t => t.id === n.turmaId);
       const clN = normalizarClasse(tN?.classe || n.classeId || n.classe || '');
       if (clN && alvoClsNorm) return clN === alvoClsNorm;
@@ -2767,7 +2830,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                 onChange={(e) => {
                   const novoAno = e.target.value;
                   setSelectedAnoLectivo(novoAno);
-                  const turmasDoNovoAno = turmasPermitidas.filter(t => !t.anoLectivo || t.anoLectivo === novoAno);
+                  const turmasDoNovoAno = (turmasHistoricoEscola || turmasPermitidas).filter(t => t.anoLectivo === novoAno);
                   const validas = getTurmasPorClasse(turmasDoNovoAno, selectedClasse);
                   if (validas.length > 0) {
                     setSelectedTurmaId(validas[0].id);
@@ -3319,25 +3382,42 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
 
           const linhasNotas = disciplinasAl.map(disc => {
             const res = resolverNotaRealParaAluno(alunoAlvo, disc, classeAl, triAlvo);
-            return { disc, ...res };
+            const valorCelula =
+              res.valorFinal !== null && !isNaN(res.valorFinal)
+                ? boletimTrimestre === 'anual'
+                  ? Math.round(res.valorFinal)
+                  : Math.round(res.valorFinal * 10) / 10
+                : null;
+            return { disc, ...res, valorCelula };
           });
 
-          const temAlgumaNotaBoletim = linhasNotas.some(l => l.valorFinal !== null && !isNaN(l.valorFinal));
+          const temAlgumaNotaBoletim = linhasNotas.some(l => l.valorCelula !== null && !isNaN(l.valorCelula));
           const alunoAtivoBoletim = alunoAlvo.estado !== 'Desistente' && alunoAlvo.estado !== 'Transferido';
           const valoresMedia = temAlgumaNotaBoletim && alunoAtivoBoletim
-            ? linhasNotas.map(l => (l.valorFinal !== null && !isNaN(l.valorFinal) ? l.valorFinal : 0))
-            : linhasNotas.map(l => l.valorFinal).filter((v): v is number => v !== null && !isNaN(v));
-          const mediaGeralNum =
+            ? linhasNotas.map(l => (l.valorCelula !== null && !isNaN(l.valorCelula) ? l.valorCelula : 0))
+            : linhasNotas.map(l => l.valorCelula).filter((v): v is number => v !== null && !isNaN(v));
+          const mediaGeralBruta =
             valoresMedia.length > 0
-              ? Math.round(valoresMedia.reduce((a, b) => a + b, 0) / valoresMedia.length)
+              ? valoresMedia.reduce((a, b) => a + b, 0) / valoresMedia.length
               : null;
-          const mediaGeralStr = mediaGeralNum !== null ? String(mediaGeralNum) : '—';
+          const mediaGeralNum =
+            mediaGeralBruta !== null
+              ? boletimTrimestre === 'anual'
+                ? Math.round(mediaGeralBruta)
+                : Math.round(mediaGeralBruta * 10) / 10
+              : null;
+          const mediaGeralStr =
+            mediaGeralNum !== null
+              ? Number.isInteger(mediaGeralNum)
+                ? String(mediaGeralNum)
+                : mediaGeralNum.toFixed(1)
+              : '—';
 
           // Cálculo rigoroso do Comportamento (Geral) em classificação quantitativa e qualitativa: ex. "14 (Bom)"
           const notasConsolidadasAluno = notasConsolidadas.filter(n => {
             if (n.alunoId !== alunoAlvo.id) return false;
             if (triAlvo && normalizarTrimestreNumero(n.trimestre) !== triAlvo) return false;
-            if (anoAl && anoAl !== '—' && n.anoLectivo && n.anoLectivo !== anoAl) return false;
+            if (anoAl && anoAl !== '—' && n.anoLectivo !== anoAl) return false;
             return true;
           });
           const compNotasNum = notasConsolidadasAluno
@@ -3791,11 +3871,6 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                           : `${obterSituacaoTextoPorGenero(obsGeralBoletim.texto, alunoAlvo.genero)} (${obsGeralBoletim.totalNegativas} neg.)`}
                       </p>
                     )}
-                    {camposDoc.mostrarDataLocalExtenso && (
-                      <p className="text-gray-600" style={{ fontSize: isCompact4 ? '7.5px' : '9px' }}>
-                        {escola.municipio || escola.provincia || 'Angola'}, aos {hojeAngolano('extenso')}.
-                      </p>
-                    )}
                     {resolverTextoDiretor(configAtual?.textoRodape, { aluno: alunoAlvo, turma: turmaAl, anoLectivo: anoAl, mediaGeral: mediaGeralStr }) && !isCompact4 && (
                       <p className="text-gray-600 text-[9px] italic">
                         {resolverTextoDiretor(configAtual?.textoRodape, { aluno: alunoAlvo, turma: turmaAl, anoLectivo: anoAl, mediaGeral: mediaGeralStr })}
@@ -3820,6 +3895,11 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                     </div>
                   )}
                 </div>
+                {camposDoc.mostrarDataLocalExtenso && (
+                  <p className="text-center font-bold text-gray-800 mt-1.5" style={{ fontSize: isCompact4 ? '7.5px' : '9px' }}>
+                    {escola.municipio || escola.provincia || 'Angola'}, aos {hojeAngolano('extenso')}.
+                  </p>
+                )}
 
                 {/* Assinaturas Oficiais: Título -> Traço -> Nome */}
                 <div
@@ -4270,18 +4350,31 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                           const notaValor = notaAlterada && typeof notaAlterada.novaNota === 'number'
                             ? notaAlterada.novaNota
                             : realDetalhe.valorFinal;
-                          return { d, notaAlterada, notaValor, realDetalhe };
+                          const nFmt = notaValor !== undefined && notaValor !== null && !isNaN(Number(notaValor))
+                            ? (pautaSubTipo === 'geral_final' ? Math.round(Number(notaValor)) : Math.round(Number(notaValor) * 10) / 10)
+                            : null;
+                          return { d, notaAlterada, notaValor, nFmt, realDetalhe };
                         });
 
                         const alunoAtivoLinha = aluno.estado !== 'Desistente' && aluno.estado !== 'Transferido';
-                        const alunoTemAlgumaNotaLinha = notasLinha.some(item => item.notaValor !== undefined && item.notaValor !== null && !isNaN(Number(item.notaValor)));
+                        const alunoTemAlgumaNotaLinha = notasLinha.some(item => item.nFmt !== null && !isNaN(item.nFmt));
                         const valoresParaCalculoLinha = alunoAtivoLinha && alunoTemAlgumaNotaLinha
-                          ? notasLinha.map(item => (item.notaValor !== undefined && item.notaValor !== null && !isNaN(Number(item.notaValor)) ? Number(item.notaValor) : 0))
-                          : notasLinha.map(item => item.notaValor).filter((v): v is number => v !== undefined && v !== null && !isNaN(Number(v)));
+                          ? notasLinha.map(item => (item.nFmt !== null && !isNaN(item.nFmt) ? item.nFmt : 0))
+                          : notasLinha.map(item => item.nFmt).filter((v): v is number => v !== null && !isNaN(v));
                         const somaNotas = valoresParaCalculoLinha.reduce((acc, v) => acc + v, 0);
                         const disciplinasComNota = valoresParaCalculoLinha.length;
+                        const mediaLinhaBruta = disciplinasComNota > 0 ? somaNotas / disciplinasComNota : null;
+                        const mediaLinhaExibir =
+                          mediaLinhaBruta !== null
+                            ? pautaSubTipo === 'geral_final'
+                              ? String(Math.round(mediaLinhaBruta))
+                              : (() => {
+                                  const r = Math.round(mediaLinhaBruta * 10) / 10;
+                                  return Number.isInteger(r) ? String(r) : r.toFixed(1);
+                                })()
+                            : '-';
                         const obsGeral = obterObservacaoPautaGeral(
-                          alunoAtivoLinha && alunoTemAlgumaNotaLinha ? valoresParaCalculoLinha : notasLinha.map(n => n.notaValor),
+                          alunoAtivoLinha && alunoTemAlgumaNotaLinha ? valoresParaCalculoLinha : notasLinha.map(n => n.nFmt),
                           turmaSelecionada.classe,
                           aluno.estado,
                           regraVigenteDocumento
@@ -4295,10 +4388,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                             )}
                             <td className="p-1 border-r border-black text-left font-bold text-gray-900 whitespace-normal break-words min-w-[170px]">{aluno.nomeCompleto}</td>
                             
-                            {notasLinha.map(({ d, notaAlterada, notaValor, realDetalhe }) => {
-                              const nFmt = notaValor !== undefined && notaValor !== null && !isNaN(Number(notaValor))
-                                ? (pautaSubTipo === 'geral_final' ? Math.round(Number(notaValor)) : Math.round(Number(notaValor) * 10) / 10)
-                                : null;
+                            {notasLinha.map(({ d, notaAlterada, nFmt, realDetalhe }) => {
                               if (modoAnalitico) {
                                 return (
                                   <React.Fragment key={d.id}>
@@ -4341,7 +4431,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                             <td className="p-1 border-r border-black font-bold text-red-700">{obsGeral.totalNegativas}</td>
                             {camposDoc.mostrarMediaGeral && (
                               <td className="p-1 border-r border-black font-bold bg-gray-50">
-                                {disciplinasComNota > 0 ? Math.round(somaNotas / disciplinasComNota) : '-'}
+                                {mediaLinhaExibir}
                               </td>
                             )}
                             {camposDoc.mostrarComportamento && (
@@ -4477,8 +4567,8 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
 
           {/* Data Oficial da Pauta Conforme Normas do Ministério da Educação */}
           {camposDoc.mostrarDataLocalExtenso && (
-            <div className="flex justify-end my-4 pr-3">
-              <p className="text-right text-xs font-serif italic text-gray-800">
+            <div className="flex justify-center my-4">
+              <p className="text-center text-xs font-serif font-bold text-gray-900">
                 {escola.municipio ? `${escola.municipio}` : (escola.provincia || 'Luanda')}, aos {hojeAngolano('extenso')}.
               </p>
             </div>
@@ -4565,8 +4655,9 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                 <div className="space-y-1 min-w-0">
                   {(() => {
                     const discAtual = disciplinasDaClasseDocumento.find(d => d.id === pautaDisciplinaId) || disciplinasDaClasseDocumento[0];
-                    const nomeCoord = obterNomeCoordenadorDisciplina(discAtual?.id, turmaSelecionada?.id, dbService.getAtribuicoes(), funcionariosEscola, discAtual?.nome);
-                    const tituloCoord = obterTituloCoordenadorDisciplina(discAtual?.id, turmaSelecionada?.id, dbService.getAtribuicoes(), funcionariosEscola, discAtual?.nome);
+                    const atribDoc = dbService.getAtribuicoes(escola.id, turmaSelecionada?.anoLectivo || anoDocFiltro);
+                    const nomeCoord = obterNomeCoordenadorDisciplina(discAtual?.id, turmaSelecionada?.id, atribDoc, funcionariosEscola, discAtual?.nome);
+                    const tituloCoord = obterTituloCoordenadorDisciplina(discAtual?.id, turmaSelecionada?.id, atribDoc, funcionariosEscola, discAtual?.nome);
                     return (
                       <>
                         <p className="font-bold text-gray-950 uppercase text-[11px] whitespace-normal break-words">{tituloCoord}</p>
@@ -4919,7 +5010,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                 'Por ser verdade e ter sido solicitada pela parte interessada, mandou-se passar a presente declaração que vai por mim assinada e autenticada com o carimbo a óleo e selo branco em uso neste estabelecimento de ensino.'}
             </p>
             {camposDoc.mostrarDataLocalExtenso && (
-              <p className="text-right pt-2 font-medium">
+              <p className="text-center pt-2 font-bold">
                 {[escola.municipio, escola.provincia].filter(Boolean).join(', ') || 'República de Angola'}, aos {hojeAngolano('extenso')}.
               </p>
             )}
@@ -5448,7 +5539,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                 'Por ser verdade e ter sido requerido, mandou-se passar o presente Certificado que vai assinado e autenticado com o carimbo a óleo e selo branco em uso nesta Instituição de Ensino.'}
             </p>
             {camposDoc.mostrarDataLocalExtenso && (
-              <p className="text-right pt-2 font-medium">
+              <p className="text-center pt-2 font-bold">
                 {[escola.municipio, escola.provincia].filter(Boolean).join(', ') || 'República de Angola'}, aos {hojeAngolano('extenso')}.
               </p>
             )}
@@ -5820,7 +5911,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
             <p className="text-xs text-justify text-gray-800 leading-relaxed">{fechamentoFichaAl}</p>
           )}
           {camposDoc.mostrarDataLocalExtenso && (
-            <p className="text-right text-xs font-medium">{escola.municipio || escola.provincia || 'Angola'}, aos {hojeAngolano('extenso')}.</p>
+            <p className="text-center text-xs font-bold">{escola.municipio || escola.provincia || 'Angola'}, aos {hojeAngolano('extenso')}.</p>
           )}
 
           {/* Assinaturas Limpas e Oficiais */}
@@ -5899,7 +5990,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
             const fechamentoFunc = resolverTextoDiretor(configAtual?.textoFechamento, { funcionario: funcionarioSelecionado });
             const rodapeFunc = resolverTextoDiretor(configAtual?.textoRodape, { funcionario: funcionarioSelecionado });
             const podeVerSensiveisFunc = visibilidadeUsuario.dadosSensiveis.verDadosSensiveisFuncionarios || funcionarioSelecionado.id === currentUser?.id;
-            const atribuicoesFunc = dbService.getAtribuicoes().filter(a => a.professorId === funcionarioSelecionado.id);
+            const atribuicoesFunc = dbService.getAtribuicoes(escola.id, anoDocFiltro).filter(a => a.professorId === funcionarioSelecionado.id);
             const colsAssinFunc = 1 + (exibirAssinSecretariaDoc ? 1 : 0) + (exibirAssinDiretorDoc ? 1 : 0);
 
             return (
@@ -6062,7 +6153,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                 <p className="text-xs text-justify text-gray-800 leading-relaxed">{fechamentoFunc}</p>
               )}
               {camposDoc.mostrarDataLocalExtenso && (
-                <p className="text-right text-xs font-medium">{escola.municipio || escola.provincia || 'Angola'}, aos {hojeAngolano('extenso')}.</p>
+                <p className="text-center text-xs font-bold">{escola.municipio || escola.provincia || 'Angola'}, aos {hojeAngolano('extenso')}.</p>
               )}
 
               {/* Assinaturas Oficiais: Título -> Traço -> Nome */}
@@ -6295,7 +6386,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
             </div>
 
             {camposDoc.mostrarDataLocalExtenso && (
-              <p className="text-right text-xs font-medium">{escola.municipio || escola.provincia || 'Angola'}, aos {hojeAngolano('extenso')}.</p>
+              <p className="text-center text-xs font-bold">{escola.municipio || escola.provincia || 'Angola'}, aos {hojeAngolano('extenso')}.</p>
             )}
 
             {/* Assinaturas Oficiais com Coordenador, Subdirector e Director Geral */}
@@ -6453,6 +6544,10 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                 <div className="flex justify-between gap-2">
                   <span className="shrink-0">Matrícula:</span>
                   <span className="text-right font-mono">{alunoSelecionado.codigoMatricula}</span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="shrink-0">Classe / Turma:</span>
+                  <span className="text-right font-bold">{reciboAtivoAluno.classeTurma}</span>
                 </div>
               </div>
 
@@ -6730,7 +6825,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                   `Em ${hojeAngolano('extenso')}, reuniu-se a Comissão de Júri devidamente credenciada para deliberação final das provas de exame e recurso dos discentes acima identificados. Nada mais havendo a constar, lavrou-se o presente Termo oficial que vai assinado pela comissão e homologado pela Direcção da Escola.`}
               </p>
               {camposDoc.mostrarDataLocalExtenso && (
-                <p className="text-right font-sans text-xs font-medium">{escola.municipio || escola.provincia || 'Angola'}, aos {hojeAngolano('extenso')}.</p>
+                <p className="text-center font-sans text-xs font-bold">{escola.municipio || escola.provincia || 'Angola'}, aos {hojeAngolano('extenso')}.</p>
               )}
 
               <div className={`grid grid-cols-2 ${colsAssinTermo === 4 ? 'md:grid-cols-4' : 'md:grid-cols-3'} gap-4 text-center pt-4 items-end`}>

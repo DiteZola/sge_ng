@@ -113,14 +113,22 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
     currentUser?.role === 'TecnicoTI';
 
   const [configSistema, setConfigSistema] = useState(() => dbService.getConfiguracaoSistema());
+  const [statRefreshTick, setStatRefreshTick] = useState(0);
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
   const [orientacaoPdf, setOrientacaoPdf] = useState<'portrait' | 'landscape'>('portrait');
   const [statsFeedback, setStatsFeedback] = useState<string | null>(null);
 
   useEffect(() => {
-    const syncCfg = () => setConfigSistema(dbService.getConfiguracaoSistema());
+    const syncCfg = () => {
+      setConfigSistema(dbService.getConfiguracaoSistema());
+      setStatRefreshTick(t => t + 1);
+    };
     window.addEventListener('sge_dados_atualizados_remoto', syncCfg);
-    return () => window.removeEventListener('sge_dados_atualizados_remoto', syncCfg);
+    window.addEventListener('sge_ano_lectivo_alterado', syncCfg);
+    return () => {
+      window.removeEventListener('sge_dados_atualizados_remoto', syncCfg);
+      window.removeEventListener('sge_ano_lectivo_alterado', syncCfg);
+    };
   }, []);
 
   // Filtro local de escola para Administrador Geral (padrão: 'TODAS' = Estatísticas Consolidadas da Rede)
@@ -163,11 +171,12 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
   }, [isAdminGeral, isVisaoRedeTodas, propDisciplinas, escolaExibida.id]);
 
   const notas = useMemo(() => {
-    const base = propNotas || dbService.getNotasConsolidadas();
+    const anoNotasScoped = isVisaoRedeTodas ? undefined : escolaExibida.anoLectivoActivo;
+    const base = propNotas || dbService.getNotasConsolidadas(isVisaoRedeTodas ? undefined : escolaExibida.id, anoNotasScoped);
     if (!isAdminGeral || isVisaoRedeTodas) return base;
     const idsAlunos = new Set(alunos.map(a => a.id));
-    return base.filter(n => n.escolaId === escolaExibida.id || idsAlunos.has(n.alunoId));
-  }, [propNotas, isAdminGeral, isVisaoRedeTodas, escolaExibida.id, alunos]);
+    return base.filter(n => (n.escolaId === escolaExibida.id || idsAlunos.has(n.alunoId)) && (!anoNotasScoped || n.anoLectivo === anoNotasScoped));
+  }, [propNotas, isAdminGeral, isVisaoRedeTodas, escolaExibida.id, escolaExibida.anoLectivoActivo, alunos, statRefreshTick]);
 
   const funcionarios = useMemo(() => {
     const base = (propFuncionarios || dbService.getFuncionarios()).filter(f => f.role !== 'AdminGeral');
@@ -207,10 +216,11 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
   }, [anoLectivoConfigs, isVisaoRedeTodas, escolaExibida.id, escolas]);
 
   const atribuicoesTodas = useMemo(() => {
-    const base = propAtribuicoes || dbService.getAtribuicoes();
+    const anoAttrScoped = isVisaoRedeTodas ? undefined : escolaExibida.anoLectivoActivo;
+    const base = propAtribuicoes || dbService.getAtribuicoes(isVisaoRedeTodas ? undefined : escolaExibida.id, anoAttrScoped);
     if (!isAdminGeral || isVisaoRedeTodas) return base;
-    return base.filter(a => !a.escolaId || a.escolaId === escolaExibida.id);
-  }, [propAtribuicoes, isAdminGeral, isVisaoRedeTodas, escolaExibida.id]);
+    return base.filter(a => (!a.escolaId || a.escolaId === escolaExibida.id) && (!anoAttrScoped || a.anoLectivo === anoAttrScoped));
+  }, [propAtribuicoes, isAdminGeral, isVisaoRedeTodas, escolaExibida.id, escolaExibida.anoLectivoActivo, statRefreshTick]);
 
   const horariosTodas = useMemo(() => {
     const base = dbService.obterHorarios(
@@ -218,7 +228,7 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
       isVisaoRedeTodas ? undefined : escolaExibida.anoLectivoActivo
     );
     return base;
-  }, [isVisaoRedeTodas, escolaExibida.id, escolaExibida.anoLectivoActivo]);
+  }, [isVisaoRedeTodas, escolaExibida.id, escolaExibida.anoLectivoActivo, statRefreshTick]);
 
   // Escopo estrito por perfil:
   // - Professor / CoordenadorDisciplina / CoordenadorTurno: estritamente limitado às suas turmas/disciplinas/turno
@@ -468,7 +478,7 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
   // Turmas filtradas
   const turmasFiltradas = useMemo(() => {
     return turmasPermitidas.filter(t => {
-      if (filtroAno && filtroAno !== 'TODOS' && t.anoLectivo && t.anoLectivo !== filtroAno) return false;
+      if (filtroAno && filtroAno !== 'TODOS' && t.anoLectivo !== filtroAno) return false;
       if (filtroTurno !== 'TODOS' && (!t.turno || !t.turno.toLowerCase().includes(filtroTurno.toLowerCase()))) return false;
       if (filtroCiclo !== 'TODOS') {
         const cicloTurma = formatarCicloPorClasse(t.classe);
@@ -501,7 +511,7 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
     });
     return notas.filter(n => {
       if (!idsAlunos.has(n.alunoId)) return false;
-      if (filtroAno && filtroAno !== 'TODOS' && n.anoLectivo && n.anoLectivo !== filtroAno) return false;
+      if (filtroAno && filtroAno !== 'TODOS' && n.anoLectivo !== filtroAno) return false;
       if (filtroTrimestre !== 'anual' && n.trimestre && String(n.trimestre) !== filtroTrimestre) return false;
       if (filtroDisciplinaId !== 'TODAS' && n.disciplinaId !== filtroDisciplinaId) return false;
       if (docenteAlvo) {
@@ -516,16 +526,27 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
     });
   }, [notas, alunosFiltrados, filtroAno, filtroTrimestre, filtroDisciplinaId, docenteAlvo, turmasCoordenadasIds, paresTurmaDisciplinaDocente, disciplinasDocenteIds]);
 
-  const regrasMAC = useMemo(() => dbService.obterRegrasMAC(), []);
-  const jurisTodos = useMemo(() => dbService.getJuris(), []);
-  const avaliacoesStat = useMemo(() => dbService.getAvaliacoes(), []);
-  const notasAvStat = useMemo(() => dbService.getNotas(), []);
-  const nppAtivoEfetivo = isVisaoRedeTodas ? true : escolaExibida.nppAtivo !== false;
   const triFiltroCanonical: '1' | '2' | '3' | 'anual' =
     filtroTrimestre === '1' || filtroTrimestre === '2' || filtroTrimestre === '3' ? filtroTrimestre : 'anual';
   const anoFiltroCanonical = !filtroAno || filtroAno === 'TODOS' ? 'todos' : filtroAno;
+  const anoRefStat = anoFiltroCanonical && anoFiltroCanonical !== 'todos'
+    ? anoFiltroCanonical
+    : (isVisaoRedeTodas ? undefined : escolaExibida.anoLectivoActivo);
 
-  const anoRefStat = anoFiltroCanonical && anoFiltroCanonical !== 'todos' ? anoFiltroCanonical : escolaExibida.anoLectivoActivo;
+  const regrasMAC = useMemo(() => dbService.obterRegrasMAC(), [statRefreshTick]);
+  const jurisTodos = useMemo(
+    () => dbService.getJuris(isVisaoRedeTodas ? undefined : escolaExibida.id, anoRefStat),
+    [isVisaoRedeTodas, escolaExibida.id, anoRefStat, statRefreshTick]
+  );
+  const avaliacoesStat = useMemo(
+    () => dbService.getAvaliacoes(isVisaoRedeTodas ? undefined : escolaExibida.id, anoRefStat),
+    [isVisaoRedeTodas, escolaExibida.id, anoRefStat, statRefreshTick]
+  );
+  const notasAvStat = useMemo(
+    () => dbService.getNotas(isVisaoRedeTodas ? undefined : escolaExibida.id, anoRefStat),
+    [isVisaoRedeTodas, escolaExibida.id, anoRefStat, statRefreshTick]
+  );
+  const nppAtivoEfetivo = isVisaoRedeTodas ? true : escolaExibida.nppAtivo !== false;
   const regimePeriodosStat = useMemo(
     () => dbService.getRegimePeriodosAtivo(escolaExibida.id, anoRefStat),
     [escolaExibida.id, anoRefStat]
@@ -1130,10 +1151,13 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
   }, [isVisaoRedeTodas, disciplinasPermitidas, filtroClasse, filtroCurso, filtroDisciplinaId, turmasFiltradas, alunosFiltrados, alunos, notasFiltradas, regrasMAC, triFiltroCanonical, nppAtivoEfetivo, regimePeriodosStat, periodosConfigStat]);
 
   const presencasAlunosEscopo = useMemo(() => {
-    const todas = dbService.obterPresencasAlunos();
-    if (!isAdminGeral || isVisaoRedeTodas) return todas;
-    return todas.filter(p => p.escolaId === escolaExibida.id);
-  }, [isAdminGeral, isVisaoRedeTodas, escolaExibida.id]);
+    return dbService.obterPresencasAlunos(
+      undefined,
+      undefined,
+      isVisaoRedeTodas ? undefined : escolaExibida.id,
+      anoRefStat
+    );
+  }, [isVisaoRedeTodas, escolaExibida.id, anoRefStat, statRefreshTick]);
 
   const dadosAssiduidadeTurmas = useMemo(() => {
     return turmasFiltradas.map(t => {
@@ -1222,6 +1246,7 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
     const funcsBase = (propFuncionarios || dbService.getFuncionarios()).filter(f => f.role !== 'AdminGeral' && f.ativo !== false);
 
     return escolas.map(esc => {
+      const anoEsc = (filtroAno && filtroAno !== 'TODOS') ? filtroAno : (esc.anoLectivoActivo || '');
       const dir = dbService.encontrarDiretorDaEscola(esc, funcsBase);
       const nomeDirRaw = dir?.nomeCompleto || esc.diretorGeralNome || '';
       const nomeDirNorm = nomeDirRaw.trim().toLowerCase();
@@ -1233,7 +1258,7 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
 
       const turmasEsc = propTurmas.filter(t => {
         if (t.escolaId !== esc.id) return false;
-        if (filtroAno && filtroAno !== 'TODOS' && t.anoLectivo && t.anoLectivo !== filtroAno) return false;
+        if (anoEsc && t.anoLectivo !== anoEsc) return false;
         if (filtroTurno !== 'TODOS' && (!t.turno || !t.turno.toLowerCase().includes(filtroTurno.toLowerCase()))) return false;
         if (filtroCiclo !== 'TODOS' && !formatarCicloPorClasse(t.classe).toLowerCase().includes(filtroCiclo.toLowerCase())) return false;
         if (filtroCurso !== 'TODOS' && (t.curso || '').trim().toLowerCase() !== filtroCurso.trim().toLowerCase()) return false;
@@ -1243,15 +1268,16 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
       });
       const turmasEscIds = new Set(turmasEsc.map(t => t.id));
       const temFiltroTurma =
-        (filtroAno && filtroAno !== 'TODOS') ||
+        Boolean(anoEsc) ||
         filtroTurno !== 'TODOS' ||
         filtroCiclo !== 'TODOS' ||
         filtroCurso !== 'TODOS' ||
         filtroSala !== 'TODAS' ||
         filtroClasse !== 'TODAS';
       const alunosEsc = propAlunos.filter(
-        a => a.escolaId === esc.id && (!temFiltroTurma || turmasEscIds.has(a.turmaId))
+        a => a.escolaId === esc.id && (turmasEscIds.has(a.turmaId) || (!temFiltroTurma && (!anoEsc || (a.anoLectivo || a.anoMatricula) === anoEsc)))
       );
+      const alunosEscIds = new Set(alunosEsc.map(a => a.id));
       const matriculadosM = alunosEsc.filter(a => a.genero === 'M').length;
       const matriculadosF = alunosEsc.filter(a => a.genero === 'F').length;
       const desistentes = alunosEsc.filter(a => a.estado === 'Desistente' || a.estado === 'Transferido').length;
@@ -1264,14 +1290,14 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
 
       const resEsc = calcularAproveitamentoPautaGeralAlunos({
         alunos: alunosEsc,
-        notasConsolidadas: notasBase.filter(n => !n.escolaId || n.escolaId === esc.id || alunosEsc.some(a => a.id === n.alunoId)),
-        avaliacoes: avaliacoesStat,
-        notas: notasAvStat,
+        notasConsolidadas: notasBase.filter(n => (n.escolaId === esc.id || (!n.escolaId && alunosEscIds.has(n.alunoId))) && (!anoEsc || n.anoLectivo === anoEsc)),
+        avaliacoes: avaliacoesStat.filter(av => (!av.escolaId || av.escolaId === esc.id) && (!anoEsc || av.anoLectivo === anoEsc)),
+        notas: notasAvStat.filter(nt => (!nt.escolaId || nt.escolaId === esc.id) && (!anoEsc || nt.anoLectivo === anoEsc)),
         turmas: turmasEsc,
         regrasMAC,
-        juris: jurisTodos,
+        juris: jurisTodos.filter(j => (!j.escolaId || j.escolaId === esc.id) && (!anoEsc || j.anoLectivo === anoEsc)),
         trimestreFiltro: triFiltroCanonical,
-        anoLectivo: anoFiltroCanonical,
+        anoLectivo: anoEsc || 'todos',
         nppAtivo: esc.nppAtivo !== false,
         escolaId: esc.id
       });
@@ -1281,7 +1307,7 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
       const taxaAprovacao = avaliados > 0 ? parseFloat(((aprovados / avaliados) * 100).toFixed(1)) : 0;
       const mediaGeral = avaliados > 0 ? String(Math.round(resEsc.mediaNotas)) : '—';
 
-      const presEsc = presencasTodas.filter(p => p.escolaId === esc.id);
+      const presEsc = presencasTodas.filter(p => p.escolaId === esc.id && (!anoEsc || p.anoLectivo === anoEsc));
       const assiduidadePct = presEsc.length > 0
         ? `${((presEsc.filter(p => p.estado === 'Presente').length / presEsc.length) * 100).toFixed(1)}%`
         : '—';

@@ -236,17 +236,17 @@ export const EnrollmentReceiptSheetModal: React.FC<EnrollmentReceiptSheetModalPr
 
   const turnosDisponiveis = useMemo(() => {
     const fromCfg = dbService
-      .getTurnosConfigs(escola.id)
+      .getTurnosConfigs(escola.id, anoPadrao)
       .filter(t => t.ativo !== false)
       .map(t => t.nome)
       .filter(Boolean);
     const fromTurmas = turmas.map(t => t.turno).filter(Boolean);
     return Array.from(new Set([...fromCfg, ...fromTurmas, 'Manhã', 'Tarde', 'Noite']));
-  }, [escola.id, turmas]);
+  }, [escola.id, anoPadrao, turmas]);
 
   const turmasDoAnoAtivo = useMemo(() => {
     if (!anoPadrao) return turmas;
-    const filtradas = turmas.filter(t => !t.anoLectivo || t.anoLectivo === anoPadrao);
+    const filtradas = turmas.filter(t => t.anoLectivo === anoPadrao);
     return filtradas.length > 0 ? filtradas : turmas;
   }, [turmas, anoPadrao]);
 
@@ -842,7 +842,7 @@ export const EnrollmentReceiptSheetModal: React.FC<EnrollmentReceiptSheetModalPr
                                 </div>
                               </div>
 
-                              <div className={`text-center ${duasColunasA4 ? 'text-[6.5px]' : 'text-[8px]'} text-gray-500 mt-0.5`}>
+                              <div className={`text-center font-bold ${duasColunasA4 ? 'text-[6.5px]' : 'text-[8px]'} text-gray-800 mt-0.5`}>
                                 Emitido aos {formatarDataHoraAngolana(slot.dataEmissao)}
                                 {escola.municipio || escola.provincia
                                   ? ` • ${[escola.municipio, escola.provincia].filter(Boolean).join(', ')}`

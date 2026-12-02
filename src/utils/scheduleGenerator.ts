@@ -244,7 +244,7 @@ export function gerarHorariosAutomaticosSemConflitos(params: GeracaoHorarioParam
 
   for (const h of horariosExistentes) {
     if (h.escolaId !== escolaId) continue;
-    if (anoLectivo && h.anoLectivo && h.anoLectivo !== anoLectivo) continue;
+    if (anoLectivo && h.anoLectivo !== anoLectivo) continue;
     if (modo === 'regenerar_tudo' && turmasAlvoMap.has(h.turmaId)) {
       idsSubstituidos.push(h.id);
     } else {
@@ -258,7 +258,7 @@ export function gerarHorariosAutomaticosSemConflitos(params: GeracaoHorarioParam
 
   for (const turma of turmasAlvo) {
     const atribsDaTurma = atribuicoes.filter(
-      a => a.turmaId === turma.id && (!anoLectivo || !a.anoLectivo || a.anoLectivo === anoLectivo)
+      a => a.turmaId === turma.id && (!anoLectivo || a.anoLectivo === anoLectivo)
     );
 
     // Deduplicar por disciplinaId (pegar atribuição mais recente se houver duplicada)
@@ -286,7 +286,7 @@ export function gerarHorariosAutomaticosSemConflitos(params: GeracaoHorarioParam
     ) {
       const profTit = funcsMap.get(turma.coordenadorId);
       if (profTit && profTit.ativo !== false) {
-        const discsCompat = disciplinas.filter(d => d.escolaId === escolaId && disciplinaPertenceTurma(d, turma));
+        const discsCompat = disciplinas.filter(d => d.escolaId === escolaId && (!anoLectivo || d.anoLectivo === anoLectivo) && disciplinaPertenceTurma(d, turma));
         for (const d of discsCompat) {
           mapaDiscProf.set(d.id, {
             disciplinaId: d.id,

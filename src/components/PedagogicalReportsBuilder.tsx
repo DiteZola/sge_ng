@@ -193,30 +193,30 @@ export const PedagogicalReportsBuilder: React.FC<PedagogicalReportsBuilderProps>
       turmas.filter(
         t =>
           t.escolaId === escola.id &&
-          (!anoLectivo || !t.anoLectivo || t.anoLectivo === anoLectivo)
+          (!anoLectivo || t.anoLectivo === anoLectivo)
       ),
     [turmas, escola.id, anoLectivo]
   );
 
   const regrasMAC = useMemo(() => dbService.obterRegrasMAC(), [refreshTick]);
   const presencasEscola = useMemo(
-    () => dbService.obterPresencasAlunos().filter(p => p.escolaId === escola.id),
-    [escola.id, refreshTick]
+    () => dbService.obterPresencasAlunos(undefined, undefined, escola.id, anoLectivo),
+    [escola.id, anoLectivo, refreshTick]
   );
 
   const notasBaseConsolidadas = useMemo(() => {
-    const armazenadas = dbService.getNotasConsolidadas();
+    const armazenadas = dbService.getNotasConsolidadas(escola.id, anoLectivo);
     const mapa = new Map<string, NotaTrimestralConsolidada>();
     [...armazenadas, ...notasConsolidadas].forEach(n => {
       if (n && n.id) mapa.set(n.id, n);
     });
     return Array.from(mapa.values()).filter(
-      n => (!n.escolaId || n.escolaId === escola.id) && (!anoLectivo || !n.anoLectivo || n.anoLectivo === anoLectivo)
+      n => (!n.escolaId || n.escolaId === escola.id) && (!anoLectivo || n.anoLectivo === anoLectivo)
     );
   }, [notasConsolidadas, escola.id, anoLectivo, refreshTick]);
 
-  const todasNotasLancadas = useMemo(() => dbService.getNotas(), [refreshTick]);
-  const todasAvaliacoes = useMemo(() => dbService.getAvaliacoes(), [refreshTick]);
+  const todasNotasLancadas = useMemo(() => dbService.getNotas(escola.id, anoLectivo), [escola.id, anoLectivo, refreshTick]);
+  const todasAvaliacoes = useMemo(() => dbService.getAvaliacoes(escola.id, anoLectivo), [escola.id, anoLectivo, refreshTick]);
 
   // =========================================================
   // 1. RESOLUÇÃO DE COORDENAÇÕES DISPONÍVEIS (MODE COORDENACAO)
@@ -408,7 +408,7 @@ export const PedagogicalReportsBuilder: React.FC<PedagogicalReportsBuilderProps>
       a =>
         a.escolaId === escola.id &&
         a.professorId === professorAtual.id &&
-        (!anoLectivo || !a.anoLectivo || a.anoLectivo === anoLectivo)
+        (!anoLectivo || a.anoLectivo === anoLectivo)
     );
   }, [atribuicoes, escola.id, professorAtual, anoLectivo]);
 
@@ -419,13 +419,13 @@ export const PedagogicalReportsBuilder: React.FC<PedagogicalReportsBuilderProps>
       if (a.turmaId) ids.add(a.turmaId);
     });
     const horariosProf = dbService
-      .obterHorarios(escola.id)
+      .obterHorarios(escola.id, anoLectivo)
       .filter(h => h.professorId === professorAtual.id);
     horariosProf.forEach(h => {
       if (h.turmaId) ids.add(h.turmaId);
     });
     return turmasDoAno.filter(t => ids.has(t.id) || isProfessorCoordenadorTurma(t, professorAtual.id));
-  }, [professorAtual, atribuicoesDoProfessor, escola.id, turmasDoAno]);
+  }, [professorAtual, atribuicoesDoProfessor, escola.id, anoLectivo, turmasDoAno]);
 
   const [filtroTurmaDocenteId, setFiltroTurmaDocenteId] = useState<string>('TODAS');
   const [filtroDisciplinaDocenteId, setFiltroDisciplinaDocenteId] = useState<string>('TODAS');
@@ -2142,7 +2142,7 @@ export const PedagogicalReportsBuilder: React.FC<PedagogicalReportsBuilderProps>
 
               {/* ASSINATURAS COM CONCORDÂNCIA DE GÉNERO */}
               <div className="pt-6 border-t-2 border-black space-y-6 font-sans">
-                <p className="text-[11px] text-center font-semibold">
+                <p className="text-[11px] text-center font-bold">
                   {escola.municipio}, {escola.provincia}, aos {formatarDataAngolana(new Date())}.
                 </p>
 

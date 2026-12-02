@@ -136,7 +136,7 @@ export const StudentClassListPdfDocument: React.FC<StudentClassListPdfDocumentPr
 
   const turmasBase = useMemo(() => {
     if (!turmasDisponiveis) return turma ? [turma] : [];
-    return turmasDisponiveis.filter((t) => !anoBase || !t.anoLectivo || t.anoLectivo === anoBase);
+    return turmasDisponiveis.filter((t) => !anoBase || t.anoLectivo === anoBase);
   }, [turmasDisponiveis, turma, anoBase]);
 
   // Classes disponíveis na escola / alunos

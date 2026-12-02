@@ -32,7 +32,13 @@ import {
   Coins,
   Edit,
   CheckSquare,
-  Square
+  Square,
+  Zap,
+  MessageCircle,
+  History,
+  Scale,
+  Copy,
+  ExternalLink
 } from 'lucide-react';
 import { 
   ResponsiveContainer, 
@@ -62,7 +68,8 @@ import {
   DelegacaoCobrancaFinanceira,
   TipoEmolumento,
   ItemEmolumentoConfig,
-  PresencaAlunoItem
+  PresencaAlunoItem,
+  RegistoSalario
 } from '../types';
 import { dbService } from '../services/storage';
 import { InsigniaAngola } from '../constants/insignia';
@@ -94,7 +101,18 @@ interface AdministrativeFinanceViewProps {
   alunos: Aluno[];
   turmas: Turma[];
   onSalvarAluno?: (aluno: Aluno) => void;
-  initialSubTab?: 'visao_geral' | 'pagamentos' | 'despesas' | 'devedores' | 'patrimonio' | 'configuracao' | 'relatorios';
+  initialSubTab?:
+    | 'visao_geral'
+    | 'pagamentos'
+    | 'despesas'
+    | 'devedores'
+    | 'patrimonio'
+    | 'configuracao'
+    | 'relatorios'
+    | 'cobranca_rapida'
+    | 'lembrete_whatsapp'
+    | 'registo_anulacoes'
+    | 'receitas_despesas';
 }
 
 export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps> = ({
@@ -115,18 +133,32 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
 
   // Abas do Módulo do Subdirector Administrativo e Delegações
   const [activeSubTab, setActiveSubTab] = useState<
-    'visao_geral' | 'pagamentos' | 'despesas' | 'devedores' | 'patrimonio' | 'configuracao' | 'relatorios' | 'delegacoes' | 'emolumentos'
-  >(isUsuarioDelegado ? 'pagamentos' : (initialSubTab || 'visao_geral'));
+    | 'visao_geral'
+    | 'pagamentos'
+    | 'despesas'
+    | 'devedores'
+    | 'patrimonio'
+    | 'configuracao'
+    | 'relatorios'
+    | 'delegacoes'
+    | 'emolumentos'
+    | 'cobranca_rapida'
+    | 'lembrete_whatsapp'
+    | 'registo_anulacoes'
+    | 'receitas_despesas'
+  >(isUsuarioDelegado ? (initialSubTab === 'cobranca_rapida' ? 'cobranca_rapida' : 'pagamentos') : (initialSubTab || 'visao_geral'));
 
   useEffect(() => {
-    if (isUsuarioDelegado && activeSubTab !== 'pagamentos') {
+    if (isUsuarioDelegado && activeSubTab !== 'pagamentos' && activeSubTab !== 'cobranca_rapida') {
       setActiveSubTab('pagamentos');
     }
   }, [isUsuarioDelegado]);
 
   useEffect(() => {
-    if (initialSubTab && !isUsuarioDelegado) {
-      setActiveSubTab(initialSubTab);
+    if (initialSubTab) {
+      if (!isUsuarioDelegado || initialSubTab === 'pagamentos' || initialSubTab === 'cobranca_rapida') {
+        setActiveSubTab(initialSubTab);
+      }
     }
   }, [initialSubTab, isUsuarioDelegado]);
 
@@ -147,30 +179,48 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
     dbService.getEmolumentosPersonalizados(escola.id)
   );
   const [presencasAlunos, setPresencasAlunos] = useState<PresencaAlunoItem[]>(() =>
-    dbService.obterPresencasAlunos()
+    dbService.obterPresencasAlunos(undefined, undefined, escola.id, escola.anoLectivoActivo)
   );
+  const [salariosFolha, setSalariosFolha] = useState<RegistoSalario[]>(() =>
+    dbService.getRegistosSalarios(escola.id, escola.anoLectivoActivo)
+  );
+  const [quickSearch, setQuickSearch] = useState('');
+  const [quickAlunoId, setQuickAlunoId] = useState('');
+  const [whatsBusca, setWhatsBusca] = useState('');
+  const [whatsTemplate, setWhatsTemplate] = useState(
+    'Prezado(a) Encarregado(a), a {ESCOLA} informa que o(a) estudante {ALUNO} ({CLASSE}) apresenta um saldo pendente de {DIVIDA} referente ao ano letivo {ANO}. Agradecemos a regularização na Secretaria/Caixa.'
+  );
+  const [copiadoWaId, setCopiadoWaId] = useState<string | null>(null);
+  const [anulacoesBusca, setAnulacoesBusca] = useState('');
+
   const [configSistema, setConfigSistema] = useState(() => dbService.getConfiguracaoSistema());
   useEffect(() => {
     const syncConfig = () => {
       setConfigSistema(dbService.getConfiguracaoSistema());
-      setPresencasAlunos(dbService.obterPresencasAlunos());
+      setPresencasAlunos(dbService.obterPresencasAlunos(undefined, undefined, escola.id, escola.anoLectivoActivo));
       setTransacoes(dbService.getTransacoesFinanceiras(escola.id, escola.anoLectivoActivo));
+      setDespesas(dbService.getDespesasEscolares(escola.id, escola.anoLectivoActivo));
+      setSalariosFolha(dbService.getRegistosSalarios(escola.id, escola.anoLectivoActivo));
       setConfigFinanceira(dbService.getConfiguracaoFinanceira(escola.id));
     };
     const handleLocalWrite = (e: Event) => {
       const key = (e as CustomEvent<{ key?: string }>).detail?.key;
       if (key === 'sge_presencas_alunos') {
-        setPresencasAlunos(dbService.obterPresencasAlunos());
+        setPresencasAlunos(dbService.obterPresencasAlunos(undefined, undefined, escola.id, escola.anoLectivoActivo));
       } else if (key === 'sge_configuracoes_financeiras') {
         setConfigFinanceira(dbService.getConfiguracaoFinanceira(escola.id));
       } else if (key === 'sge_transacoes_financeiras') {
         setTransacoes(dbService.getTransacoesFinanceiras(escola.id, escola.anoLectivoActivo));
+      } else if (key === 'sge_registos_salarios') {
+        setSalariosFolha(dbService.getRegistosSalarios(escola.id, escola.anoLectivoActivo));
       }
     };
     window.addEventListener('sge_dados_atualizados_remoto', syncConfig);
+    window.addEventListener('sge_ano_lectivo_alterado', syncConfig);
     window.addEventListener('sge_local_write', handleLocalWrite);
     return () => {
       window.removeEventListener('sge_dados_atualizados_remoto', syncConfig);
+      window.removeEventListener('sge_ano_lectivo_alterado', syncConfig);
       window.removeEventListener('sge_local_write', handleLocalWrite);
     };
   }, [escola.id, escola.anoLectivoActivo]);
@@ -179,13 +229,16 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
   useEffect(() => {
     setTransacoes(dbService.getTransacoesFinanceiras(escola.id, escola.anoLectivoActivo));
     setDespesas(dbService.getDespesasEscolares(escola.id, escola.anoLectivoActivo));
+    setSalariosFolha(dbService.getRegistosSalarios(escola.id, escola.anoLectivoActivo));
     setPatrimonio(dbService.getPatrimonio(escola.id));
     setConfigFinanceira(dbService.getConfiguracaoFinanceira(escola.id));
     setEmolumentosCustomizados(dbService.getEmolumentosPersonalizados(escola.id));
     setDelegacoesLista(dbService.getDelegacoesCobranca(escola.id));
-    setPresencasAlunos(dbService.obterPresencasAlunos());
+    setPresencasAlunos(dbService.obterPresencasAlunos(undefined, undefined, escola.id, escola.anoLectivoActivo));
     setRecibosMatriculaPorFolha(dbService.getRecibosMatriculaPorFolhaA4(escola.id));
     setRecibosEmolumentosPorFolha(dbService.getRecibosEmolumentosPorFolhaA4(escola.id));
+    setFiltroTurmaDevedor('TODAS');
+    setSelectedRecibosA4Ids([]);
   }, [escola.id, escola.anoLectivoActivo]);
 
   // Estados de feedback
@@ -336,7 +389,7 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
       if (p.alunoId !== aluno.id) return false;
       if (p.estado !== 'Falta_Injustificada') return false;
       if (escola.id !== 'todas' && p.escolaId && p.escolaId !== escola.id) return false;
-      if (anoActivo && p.anoLectivo && p.anoLectivo !== anoActivo) return false;
+      if (anoActivo && p.anoLectivo !== anoActivo) return false;
       return true;
     }).length;
   };
@@ -787,7 +840,7 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
     if (!mostrarTodosAnosPagamento) {
       const anoActivo = escola.anoLectivoActivo || '';
       if (anoActivo) {
-        list = list.filter(a => !a.anoLectivo || a.anoLectivo === anoActivo || a.anoMatricula === anoActivo);
+        list = list.filter(a => a.anoLectivo === anoActivo || a.anoMatricula === anoActivo);
       }
     }
     if (modalPagFiltroClasse !== 'TODAS') {
@@ -952,6 +1005,46 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
       }
     }
 
+    // Sincronização automática: Taxa de Transporte do Aluno (quando configurada na Ficha 360°)
+    const taxaTransportePrevista = Math.max(0, Number(aluno.taxaTransporteKz || 0));
+    if (taxaTransportePrevista > 0) {
+      const pagamentosTransp = transacoesLista.filter(
+        t =>
+          t.status === 'Confirmado' &&
+          t.alunoId === aluno.id &&
+          (t.emolumentoId === 'emol-transporte-escolar' ||
+            t.tipo.trim().toLowerCase() === 'taxa de transporte escolar')
+      );
+      const pagoTransp = Math.round(pagamentosTransp.reduce((acc, t) => acc + (t.valorTotalKz || t.valorKz || 0), 0) * 100) / 100;
+      valorAnualTotal += taxaTransportePrevista;
+      totalPagoAplicavel += Math.min(pagoTransp, taxaTransportePrevista);
+      const dividaTransp = Math.max(0, Math.round((taxaTransportePrevista - pagoTransp) * 100) / 100);
+      if (dividaTransp > 0.01) {
+        if (pagoTransp > 0.01) temPagamentoParcial = true;
+        itensPendentes.push({
+          emolumento: {
+            id: 'emol-transporte-escolar',
+            escolaId: escola.id,
+            nome: 'Taxa de Transporte Escolar',
+            descricao: `Transporte escolar anual (${escola.anoLectivoActivo})`,
+            valorPadraoKz: taxaTransportePrevista,
+            periodicidade: 'Anual',
+            classesAbrangidas: ['Todas'],
+            niveisAcademicos: ['Todos'],
+            obrigatorio: true,
+            permitirPagamentoParcial: true,
+            ativo: true,
+            dataCriacao: new Date().toISOString()
+          },
+          previstoTotal: taxaTransportePrevista,
+          pago: pagoTransp,
+          restante: dividaTransp,
+          proximaParcela: dividaTransp,
+          parcial: pagoTransp > 0.01
+        });
+      }
+    }
+
     const saldoBruto = valorAnualTotal - totalPagoAplicavel;
     const saldoAnualRestante = saldoBruto <= 0.01 ? 0 : Math.round(saldoBruto * 100) / 100;
     if (itensPendentes.length > 0) {
@@ -988,8 +1081,8 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
 
   const recibosEscola = useMemo(() => {
     const anoRef = (escola.anoLectivoActivo || '').trim();
-    return dbService.getRecibos().filter(
-      r => r.escolaId === escola.id && (!anoRef || !r.anoLectivo || r.anoLectivo === anoRef)
+    return dbService.getRecibos(escola.id, anoRef || undefined).filter(
+      r => r.escolaId === escola.id && (!anoRef || r.anoLectivo === anoRef)
     );
   }, [escola.id, escola.anoLectivoActivo, transacoes]);
 
@@ -1024,13 +1117,9 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
       if (filtroTurmaDevedor !== 'TODAS' && aluno.turmaId !== filtroTurmaDevedor) return false;
 
       const turmaDoAluno = turmas.find(t => t.id === aluno.turmaId);
-      const anoDoAluno = aluno.anoLectivo || aluno.anoMatricula || turmaDoAluno?.anoLectivo || anoActivo;
+      const anoDoAluno = aluno.anoLectivo || aluno.anoMatricula || turmaDoAluno?.anoLectivo || '';
       if (!mostrarAnosPassadosDevedores && anoActivo && anoDoAluno !== anoActivo) {
-        const temAlunosNoAno = alunosDaEscola.some(a => {
-          const t = turmas.find(tm => tm.id === a.turmaId);
-          return (a.anoLectivo || a.anoMatricula || t?.anoLectivo) === anoActivo;
-        });
-        if (temAlunosNoAno) return false;
+        return false;
       }
 
       const det = obterDetalhesDividaAluno(aluno);
@@ -1513,6 +1602,16 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
           )}
         </button>
 
+        <button
+          onClick={() => setActiveSubTab('cobranca_rapida')}
+          className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
+            activeSubTab === 'cobranca_rapida' ? 'bg-white text-emerald-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+          }`}
+        >
+          <Zap className="h-4 w-4 text-emerald-600" />
+          <span>Cobrança Rápida</span>
+        </button>
+
         {!isUsuarioDelegado && (
           <>
             <button
@@ -1533,6 +1632,36 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
             >
               <AlertTriangle className="h-4 w-4" />
               <span>Alunos Devedores ({devedores.length})</span>
+            </button>
+
+            <button
+              onClick={() => setActiveSubTab('lembrete_whatsapp')}
+              className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
+                activeSubTab === 'lembrete_whatsapp' ? 'bg-white text-emerald-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+              }`}
+            >
+              <MessageCircle className="h-4 w-4 text-emerald-600" />
+              <span>Lembrete WhatsApp</span>
+            </button>
+
+            <button
+              onClick={() => setActiveSubTab('registo_anulacoes')}
+              className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
+                activeSubTab === 'registo_anulacoes' ? 'bg-white text-rose-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+              }`}
+            >
+              <History className="h-4 w-4 text-rose-600" />
+              <span>Registo de Anulações ({transacoes.filter(t => t.status === 'Anulado').length})</span>
+            </button>
+
+            <button
+              onClick={() => setActiveSubTab('receitas_despesas')}
+              className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
+                activeSubTab === 'receitas_despesas' ? 'bg-white text-indigo-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+              }`}
+            >
+              <Scale className="h-4 w-4 text-indigo-600" />
+              <span>Receitas vs Despesas</span>
             </button>
 
             <button
@@ -3899,6 +4028,531 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
         );
       })()}
 
+      {/* ================================================== */}
+      {/* ABA: COBRANÇA RÁPIDA (BALCÃO DE ATENDIMENTO POS)  */}
+      {/* ================================================== */}
+      {activeSubTab === 'cobranca_rapida' && (() => {
+        const termo = quickSearch.toLowerCase().trim();
+        const alunosBusca = alunos
+          .filter(a => (a.escolaId === escola.id || escola.id === 'todas') && a.estado !== 'Desistente' && a.estado !== 'Transferido')
+          .filter(a => {
+            if (!termo) return true;
+            return (
+              a.nomeCompleto.toLowerCase().includes(termo) ||
+              (a.codigoMatricula || '').toLowerCase().includes(termo) ||
+              (a.numeroBI || a.numeroDocumento || '').toLowerCase().includes(termo)
+            );
+          })
+          .slice(0, 20);
+        const alunoAlvo = alunos.find(a => a.id === quickAlunoId) || alunosBusca[0] || null;
+        const detAlvo = alunoAlvo ? obterDetalhesDividaAluno(alunoAlvo) : null;
+        const turmaAlvo = alunoAlvo ? turmas.find(t => t.id === alunoAlvo.turmaId) : undefined;
+
+        return (
+          <div className="space-y-5">
+            <div className="bg-white rounded-2xl border border-gray-200 shadow-xs p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-black text-gray-900 flex items-center gap-2">
+                    <Zap className="h-5 w-5 text-emerald-600" />
+                    <span>Cobrança Rápida de Balcão (Ano: {escola.anoLectivoActivo})</span>
+                  </h3>
+                  <p className="text-xs text-gray-500">
+                    Pesquise o estudante pelo nome ou matrícula, consulte as rubricas em aberto e emita o recibo em 1 clique.
+                  </p>
+                </div>
+                <div className="relative w-full sm:w-80">
+                  <Search className="h-4 w-4 absolute left-3 top-2.5 text-gray-400" />
+                  <input
+                    type="text"
+                    value={quickSearch}
+                    onChange={(e) => setQuickSearch(sanitizeSearchInput(e.target.value, 80))}
+                    placeholder="Nome, nº de matrícula ou BI do aluno..."
+                    className="w-full pl-9 pr-3 py-2 text-xs border border-gray-300 rounded-xl focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                {/* Lista Rápida de Estudantes */}
+                <div className="lg:col-span-5 border border-gray-200 rounded-xl overflow-hidden max-h-[380px] overflow-y-auto divide-y divide-gray-100">
+                  {alunosBusca.length === 0 ? (
+                    <div className="p-6 text-center text-xs text-gray-500">Nenhum estudante encontrado.</div>
+                  ) : (
+                    alunosBusca.map(al => {
+                      const tr = turmas.find(t => t.id === al.turmaId);
+                      const selecionado = alunoAlvo?.id === al.id;
+                      return (
+                        <button
+                          key={`qk-${al.id}`}
+                          type="button"
+                          onClick={() => setQuickAlunoId(al.id)}
+                          className={`w-full text-left p-3 flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                            selecionado ? 'bg-emerald-50 border-l-4 border-emerald-600' : 'hover:bg-gray-50'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-gray-900 truncate">{al.nomeCompleto}</p>
+                            <p className="text-[11px] text-gray-500 font-mono">
+                              {al.codigoMatricula} · {al.classeId || tr?.classe || '—'} {tr ? `(${tr.nome})` : ''}
+                            </p>
+                          </div>
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                            al.propinaStatus === 'Regularizada'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : al.propinaStatus === 'Isento'
+                              ? 'bg-blue-100 text-blue-800'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}>
+                            {al.propinaStatus}
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Painel do Aluno Selecionado */}
+                <div className="lg:col-span-7 border border-gray-200 rounded-xl p-4 space-y-4 bg-slate-50/50">
+                  {!alunoAlvo || !detAlvo ? (
+                    <div className="py-16 text-center text-xs text-gray-500">
+                      Selecione um estudante à esquerda para visualizar as taxas pendentes.
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 pb-3">
+                        <div>
+                          <h4 className="text-sm font-black text-gray-950">{alunoAlvo.nomeCompleto}</h4>
+                          <p className="text-xs text-gray-500">
+                            {alunoAlvo.classeId || turmaAlvo?.classe} · {turmaAlvo?.nome || 'Sem Turma'} · Matrícula: {alunoAlvo.codigoMatricula}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPagAlunoId(alunoAlvo.id);
+                            setPagQuitacaoTotal(false);
+                            setShowNovoPagamentoModal(true);
+                          }}
+                          className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Cobrar Outro Emolumento</span>
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-3 text-center">
+                        <div className="p-3 bg-white rounded-xl border border-blue-200">
+                          <span className="text-[10px] font-bold uppercase text-gray-500 block">Previsto Anual</span>
+                          <span className="text-sm font-black text-blue-700 tabular-nums">
+                            {detAlvo.valorAnualTotal.toLocaleString('pt-AO')} Kz
+                          </span>
+                        </div>
+                        <div className="p-3 bg-white rounded-xl border border-emerald-200">
+                          <span className="text-[10px] font-bold uppercase text-gray-500 block">Total Pago</span>
+                          <span className="text-sm font-black text-emerald-700 tabular-nums">
+                            {detAlvo.totalPagoPropinas.toLocaleString('pt-AO')} Kz
+                          </span>
+                        </div>
+                        <div className="p-3 bg-white rounded-xl border border-rose-200">
+                          <span className="text-[10px] font-bold uppercase text-gray-500 block">Em Dívida</span>
+                          <span className="text-sm font-black text-rose-700 tabular-nums">
+                            {detAlvo.saldoAnualRestante.toLocaleString('pt-AO')} Kz
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="space-y-2">
+                        <h5 className="text-[11px] font-black uppercase text-gray-500">Rubricas Pendentes para Liquidação</h5>
+                        {detAlvo.itensPendentes.length === 0 ? (
+                          <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-bold text-emerald-800 text-center">
+                            Sem dívidas pendentes obrigatórias neste ano letivo.
+                          </div>
+                        ) : (
+                          <div className="space-y-2 max-h-56 overflow-y-auto">
+                            {detAlvo.itensPendentes.map((item, idx) => (
+                              <div
+                                key={`qk-item-${item.emolumento.id}-${idx}`}
+                                className="flex items-center justify-between gap-2 p-2.5 bg-white rounded-xl border border-gray-200 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <p className="font-bold text-gray-900 truncate">
+                                    {item.emolumento.nome}
+                                  </p>
+                                  <p className="text-[10px] text-gray-500">
+                                    Pago: {item.pago.toLocaleString('pt-AO')} Kz · Resta: <strong className="text-rose-700">{item.restante.toLocaleString('pt-AO')} Kz</strong>
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setPagAlunoId(alunoAlvo.id);
+                                    setPagEmolumentoId(item.emolumento.id);
+                                    setPagTipo(item.emolumento.nome as TipoPagamentoEscolar);
+                                    setPagValor(item.restante);
+                                    setPagModalidade('Total');
+                                    setPagQuitacaoTotal(false);
+                                    setShowNovoPagamentoModal(true);
+                                  }}
+                                  className="px-3 py-1.5 bg-blue-700 hover:bg-blue-800 text-white rounded-lg text-[11px] font-bold cursor-pointer shrink-0"
+                                >
+                                  Cobrar {item.restante.toLocaleString('pt-AO')} Kz
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ================================================== */}
+      {/* ABA: LEMBRETE WHATSAPP A ENCARREGADOS              */}
+      {/* ================================================== */}
+      {activeSubTab === 'lembrete_whatsapp' && (() => {
+        const listaWa = devedores.filter(a => {
+          const t = whatsBusca.toLowerCase().trim();
+          if (!t) return true;
+          return a.nomeCompleto.toLowerCase().includes(t) || (a.codigoMatricula || '').toLowerCase().includes(t);
+        });
+
+        const montarMensagemWa = (aluno: Aluno, saldo: number) => {
+          const turmaAl = turmas.find(t => t.id === aluno.turmaId);
+          return whatsTemplate
+            .replace(/\{ALUNO\}/g, aluno.nomeCompleto)
+            .replace(/\{CLASSE\}/g, `${aluno.classeId || turmaAl?.classe || ''}${turmaAl ? ` ${turmaAl.nome}` : ''}`.trim())
+            .replace(/\{DIVIDA\}/g, `${saldo.toLocaleString('pt-AO')} Kz`)
+            .replace(/\{ESCOLA\}/g, escola.nomeOficial)
+            .replace(/\{ANO\}/g, escola.anoLectivoActivo || '');
+        };
+
+        const normalizarTelefoneWa = (tel?: string) => {
+          const digits = String(tel || '').replace(/\D/g, '');
+          if (!digits) return '';
+          if (digits.startsWith('244')) return digits;
+          if (digits.length === 9 && digits.startsWith('9')) return `244${digits}`;
+          return digits;
+        };
+
+        return (
+          <div className="bg-white rounded-2xl border border-gray-200 shadow-xs p-6 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-4">
+              <div>
+                <h3 className="text-base font-black text-gray-900 flex items-center gap-2">
+                  <MessageCircle className="w-5 h-5 text-emerald-600" />
+                  <span>Lembretes de Cobrança via WhatsApp ({listaWa.length} Devedores)</span>
+                </h3>
+                <p className="text-xs text-gray-500">
+                  Envie avisos de propinas e taxas pendentes diretamente aos encarregados de educação.
+                </p>
+              </div>
+              <div className="relative w-full sm:w-64">
+                <Search className="w-4 h-4 absolute left-3 top-2.5 text-gray-400" />
+                <input
+                  type="text"
+                  value={whatsBusca}
+                  onChange={(e) => setWhatsBusca(sanitizeSearchInput(e.target.value, 60))}
+                  placeholder="Filtrar estudante..."
+                  className="w-full pl-9 pr-3 py-2 text-xs border border-gray-300 rounded-xl"
+                />
+              </div>
+            </div>
+
+            <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-1.5 text-xs">
+              <label className="font-bold text-emerald-950 block">
+                Modelo da Mensagem (Variáveis: {'{ALUNO}'}, {'{CLASSE}'}, {'{DIVIDA}'}, {'{ESCOLA}'}, {'{ANO}'})
+              </label>
+              <textarea
+                rows={2}
+                value={whatsTemplate}
+                onChange={(e) => setWhatsTemplate(e.target.value)}
+                className="w-full p-2.5 border border-emerald-300 rounded-lg bg-white text-xs text-gray-800"
+              />
+            </div>
+
+            <div className="overflow-x-auto border border-gray-200 rounded-xl">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 text-slate-600 font-bold uppercase text-[10px] border-b border-gray-200">
+                  <tr>
+                    <th className="py-2.5 px-3">Estudante / Classe</th>
+                    <th className="py-2.5 px-3">Encarregado / Telefone</th>
+                    <th className="py-2.5 px-3 text-right">Saldo em Dívida</th>
+                    <th className="py-2.5 px-3 text-right">Ações WhatsApp</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {listaWa.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="py-8 text-center text-gray-500">
+                        Nenhum estudante devedor para enviar lembrete.
+                      </td>
+                    </tr>
+                  ) : (
+                    listaWa.map(aluno => {
+                      const det = obterDetalhesDividaAluno(aluno);
+                      const saldo = det.saldoAnualRestante > 0 ? det.saldoAnualRestante : det.saldoDevedor;
+                      const telRaw = aluno.telefoneEncarregado || aluno.telefone || '';
+                      const telWa = normalizarTelefoneWa(telRaw);
+                      const msg = montarMensagemWa(aluno, saldo);
+                      const tr = turmas.find(t => t.id === aluno.turmaId);
+                      return (
+                        <tr key={`wa-${aluno.id}`} className="hover:bg-slate-50/70">
+                          <td className="py-2.5 px-3">
+                            <p className="font-bold text-gray-900">{aluno.nomeCompleto}</p>
+                            <p className="text-[10px] text-gray-500">{aluno.classeId || tr?.classe} {tr ? `· ${tr.nome}` : ''}</p>
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <p className="font-semibold text-gray-800">{aluno.nomeEncarregado || 'Encarregado'}</p>
+                            <p className="text-[11px] font-mono text-gray-600">{telRaw || 'Sem contacto'}</p>
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-black text-rose-700 tabular-nums">
+                            {saldo.toLocaleString('pt-AO')} Kz
+                          </td>
+                          <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigator.clipboard?.writeText(msg).catch(() => {});
+                                  setCopiadoWaId(aluno.id);
+                                  setTimeout(() => setCopiadoWaId(null), 2000);
+                                }}
+                                className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Copy className="w-3 h-3" />
+                                <span>{copiadoWaId === aluno.id ? 'Copiado!' : 'Copiar'}</span>
+                              </button>
+                              {telWa ? (
+                                <a
+                                  href={`https://wa.me/${telWa}?text=${encodeURIComponent(msg)}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold inline-flex items-center gap-1"
+                                >
+                                  <ExternalLink className="w-3 h-3" />
+                                  <span>Abrir WhatsApp</span>
+                                </a>
+                              ) : (
+                                <span className="text-[10px] text-gray-400 px-2">Sem nº WhatsApp</span>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ================================================== */}
+      {/* ABA: REGISTO DE ANULAÇÕES DE RECIBOS               */}
+      {/* ================================================== */}
+      {activeSubTab === 'registo_anulacoes' && (() => {
+        const tBusca = anulacoesBusca.toLowerCase().trim();
+        const anuladas = transacoes
+          .filter(t => t.status === 'Anulado')
+          .filter(t => {
+            if (!tBusca) return true;
+            return (
+              t.alunoNome.toLowerCase().includes(tBusca) ||
+              t.numeroRecibo.toLowerCase().includes(tBusca) ||
+              (t.anuladoPorNome || '').toLowerCase().includes(tBusca) ||
+              (t.motivoAnulacao || '').toLowerCase().includes(tBusca)
+            );
+          });
+        const totalAnuladoKz = anuladas.reduce((acc, t) => acc + (t.valorTotalKz || t.valorKz || 0), 0);
+        const localidadeData = `${escola.municipio || escola.provincia || 'Luanda'}, ${formatarDataAngolana(new Date(), 'extenso')}`;
+
+        return (
+          <div className="bg-white rounded-2xl border border-gray-200 shadow-xs p-6 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-4">
+              <div>
+                <h3 className="text-base font-black text-gray-900 flex items-center gap-2">
+                  <History className="w-5 h-5 text-rose-600" />
+                  <span>Registo de Anulações e Estornos Financeiros ({anuladas.length})</span>
+                </h3>
+                <p className="text-xs text-gray-500">
+                  Trilha de auditoria de recibos anulados por erro de lançamento ou retificação no ano letivo {escola.anoLectivoActivo}.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="relative">
+                  <Search className="w-4 h-4 absolute left-3 top-2.5 text-gray-400" />
+                  <input
+                    type="text"
+                    value={anulacoesBusca}
+                    onChange={(e) => setAnulacoesBusca(sanitizeSearchInput(e.target.value, 60))}
+                    placeholder="Buscar recibo, aluno ou motivo..."
+                    className="pl-9 pr-3 py-2 text-xs border border-gray-300 rounded-xl w-56"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const el = document.getElementById('mapa-anulacoes-print');
+                    if (el) imprimirElementoDiretamente(el, `Registo_Anulacoes_${escola.anoLectivoActivo}`, { orientation: 'landscape', format: 'a4' });
+                  }}
+                  className="px-3 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Imprimir Registo</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="p-4 bg-rose-50/70 border border-rose-200 rounded-xl">
+                <span className="text-[10px] font-bold uppercase text-rose-700 block">Recibos Anulados</span>
+                <span className="text-2xl font-black text-rose-900 tabular-nums">{anuladas.length}</span>
+              </div>
+              <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl">
+                <span className="text-[10px] font-bold uppercase text-slate-600 block">Montante Total Anulado</span>
+                <span className="text-2xl font-black text-slate-900 tabular-nums">{totalAnuladoKz.toLocaleString('pt-AO')} Kz</span>
+              </div>
+            </div>
+
+            <div id="mapa-anulacoes-print" className="overflow-x-auto border border-gray-200 rounded-xl">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 text-slate-600 font-bold uppercase text-[10px] border-b border-gray-200">
+                  <tr>
+                    <th className="py-2.5 px-3">Recibo Nº</th>
+                    <th className="py-2.5 px-3">Estudante / Classe</th>
+                    <th className="py-2.5 px-3">Rubrica</th>
+                    <th className="py-2.5 px-3 text-right">Valor Anulado</th>
+                    <th className="py-2.5 px-3">Anulado Por / Data</th>
+                    <th className="py-2.5 px-3">Motivo Justificado</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {anuladas.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-gray-500">
+                        Nenhuma anulação de recibo registada neste ano letivo.
+                      </td>
+                    </tr>
+                  ) : (
+                    anuladas.map(t => (
+                      <tr key={`anul-${t.id}`} className="hover:bg-rose-50/30">
+                        <td className="py-2.5 px-3 font-mono font-bold text-rose-700 line-through">{t.numeroRecibo}</td>
+                        <td className="py-2.5 px-3">
+                          <p className="font-bold text-gray-900">{t.alunoNome}</p>
+                          <p className="text-[10px] text-gray-500">{t.classe || t.turmaNome || '—'}</p>
+                        </td>
+                        <td className="py-2.5 px-3 text-gray-800">{t.tipo}</td>
+                        <td className="py-2.5 px-3 text-right font-bold text-rose-700 tabular-nums">
+                          {(t.valorTotalKz || t.valorKz || 0).toLocaleString('pt-AO')} Kz
+                        </td>
+                        <td className="py-2.5 px-3 text-gray-700">
+                          <span className="font-bold block">{t.anuladoPorNome || t.operadorNome}</span>
+                          <span className="text-[10px] text-gray-500">{t.anuladoEm ? formatarDataHoraAngolana(t.anuladoEm) : t.dataHora}</span>
+                        </td>
+                        <td className="py-2.5 px-3 text-gray-700">{t.motivoAnulacao || t.observacao || '—'}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+              <div className="hidden print:block text-center font-bold py-4 text-xs">{localidadeData}</div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ================================================== */}
+      {/* ABA: RECEITAS VS DESPESAS (BALANÇO CONSOLIDADO)    */}
+      {/* ================================================== */}
+      {activeSubTab === 'receitas_despesas' && (() => {
+        const salariosPagosExtra = salariosFolha.filter(
+          s => s.statusPagamento === 'Pago' && !despesas.some(d => d.observacao?.includes(s.id))
+        );
+        const totalSalariosPagosRh = salariosPagosExtra.reduce((acc, s) => acc + (s.liquidoKz || 0), 0);
+        const totalSaidasConsolidadas = totalDespesas + totalSalariosPagosRh;
+        const resultadoLiquido = totalReceitas - totalSaidasConsolidadas;
+        const localidadeData = `${escola.municipio || escola.provincia || 'Luanda'}, ${formatarDataAngolana(new Date(), 'extenso')}`;
+
+        const comparativoDados = [
+          { nome: 'Receitas (Taxas & Propinas)', Valor: totalReceitas },
+          { nome: 'Despesas Correntes', Valor: totalDespesas },
+          { nome: 'Folha Salarial (RH Extra)', Valor: totalSalariosPagosRh },
+          { nome: 'Resultado Líquido', Valor: Math.max(0, resultadoLiquido) }
+        ];
+
+        return (
+          <div className="space-y-5">
+            <div className="bg-white rounded-2xl border border-gray-200 shadow-xs p-6 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-4">
+                <div>
+                  <h3 className="text-base font-black text-gray-900 flex items-center gap-2">
+                    <Scale className="w-5 h-5 text-indigo-600" />
+                    <span>Receitas vs Despesas & Folha Salarial ({escola.anoLectivoActivo})</span>
+                  </h3>
+                  <p className="text-xs text-gray-500">
+                    Comparativo financeiro integral combinando entradas de propinas/emolumentos, despesas operacionais e folha salarial paga.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const el = document.getElementById('receitas-vs-despesas-print');
+                    if (el) imprimirElementoDiretamente(el, `Receitas_vs_Despesas_${escola.anoLectivoActivo}`, { orientation: 'portrait', format: 'a4' });
+                  }}
+                  className="px-3.5 py-2 bg-indigo-700 hover:bg-indigo-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>Imprimir Balanço</span>
+                </button>
+              </div>
+
+              <div id="receitas-vs-despesas-print" className="space-y-5">
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+                  <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200">
+                    <span className="text-[10px] font-bold uppercase text-emerald-700 block">Receitas Totais</span>
+                    <span className="text-xl font-black text-emerald-900 tabular-nums">{totalReceitas.toLocaleString('pt-AO')} Kz</span>
+                  </div>
+                  <div className="p-4 rounded-xl bg-rose-50 border border-rose-200">
+                    <span className="text-[10px] font-bold uppercase text-rose-700 block">Despesas Correntes</span>
+                    <span className="text-xl font-black text-rose-900 tabular-nums">{totalDespesas.toLocaleString('pt-AO')} Kz</span>
+                  </div>
+                  <div className="p-4 rounded-xl bg-amber-50 border border-amber-200">
+                    <span className="text-[10px] font-bold uppercase text-amber-800 block">Folha Salarial Paga (RH)</span>
+                    <span className="text-xl font-black text-amber-950 tabular-nums">{totalSalariosPagosRh.toLocaleString('pt-AO')} Kz</span>
+                  </div>
+                  <div className={`p-4 rounded-xl border ${resultadoLiquido >= 0 ? 'bg-blue-50 border-blue-200' : 'bg-red-50 border-red-200'}`}>
+                    <span className="text-[10px] font-bold uppercase text-slate-600 block">Resultado Líquido</span>
+                    <span className={`text-xl font-black tabular-nums ${resultadoLiquido >= 0 ? 'text-blue-800' : 'text-red-700'}`}>
+                      {resultadoLiquido.toLocaleString('pt-AO')} Kz
+                    </span>
+                  </div>
+                </div>
+
+                <div className="h-64 w-full border border-gray-200 rounded-xl p-3 no-print">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={comparativoDados}>
+                      <XAxis dataKey="nome" stroke="#64748b" fontSize={11} />
+                      <YAxis stroke="#64748b" fontSize={11} tickFormatter={(v) => `${Math.round(v / 1000)}k`} />
+                      <Tooltip formatter={(v: any) => [`${Number(v).toLocaleString('pt-AO')} Kz`, 'Montante']} />
+                      <Bar dataKey="Valor" fill="#4f46e5" radius={[6, 6, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+
+                <div className="text-center font-bold pt-2 text-xs text-slate-900">{localidadeData}</div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* ========================================== */}
       {/* MODAL: REGISTAR NOVO PAGAMENTO             */}
       {/* ========================================== */}
@@ -4505,9 +5159,19 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
                   <span className="text-slate-500">Nº Matrícula:</span>
                   <span className="font-mono font-bold text-slate-900">{reciboParaImprimir.codigoMatricula}</span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Turma / Classe:</span>
-                  <span className="font-medium text-slate-900">{reciboParaImprimir.turmaNome || reciboParaImprimir.classe}</span>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">Classe / Turma:</span>
+                  <span className="font-bold text-slate-900 text-right">
+                    {(() => {
+                      const alRec = alunos.find(a => a.id === reciboParaImprimir.alunoId);
+                      const trRec = alRec ? turmas.find(t => t.id === alRec.turmaId) : undefined;
+                      const classeRec = reciboParaImprimir.classe || trRec?.classe || alRec?.classeId || '';
+                      const turmaRec = reciboParaImprimir.turmaNome || trRec?.nome || '';
+                      return classeRec
+                        ? `${classeRec}${turmaRec && turmaRec !== classeRec ? ` • ${turmaRec}` : ''}`
+                        : turmaRec || '—';
+                    })()}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500">Descrição:</span>
@@ -4616,22 +5280,31 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
         escola={escola}
         todosRecibos={transacoes
           .filter(t => t.status !== 'Anulado')
-          .map((t): ReciboEmolumentoA4Item => ({
-            id: t.id,
-            numeroRecibo: t.numeroRecibo,
-            alunoId: t.alunoId,
-            alunoNome: t.alunoNome,
-            codigoMatricula: t.codigoMatricula,
-            classeTurma: t.turmaNome || t.classe,
-            descricao: `${t.tipo}${t.mesReferencia ? ` (${t.mesReferencia})` : ''}`,
-            valorKz: t.valorKz,
-            multaKz: t.multaKz,
-            valorTotalKz: t.valorTotalKz,
-            metodoPagamento: t.metodoPagamento,
-            numeroComprovativo: t.numeroComprovativo,
-            dataHora: t.dataHora,
-            operadorNome: t.operadorNome
-          }))}
+          .map((t): ReciboEmolumentoA4Item => {
+            const alRec = alunos.find(a => a.id === t.alunoId);
+            const trRec = alRec ? turmas.find(tr => tr.id === alRec.turmaId) : undefined;
+            const classeRec = t.classe || trRec?.classe || alRec?.classeId || '';
+            const turmaRec = t.turmaNome || trRec?.nome || '';
+            const classeTurmaFmt = classeRec
+              ? `${classeRec}${turmaRec && turmaRec !== classeRec ? ` • ${turmaRec}` : ''}`
+              : turmaRec;
+            return {
+              id: t.id,
+              numeroRecibo: t.numeroRecibo,
+              alunoId: t.alunoId,
+              alunoNome: t.alunoNome,
+              codigoMatricula: t.codigoMatricula,
+              classeTurma: classeTurmaFmt,
+              descricao: `${t.tipo}${t.mesReferencia ? ` (${t.mesReferencia})` : ''}`,
+              valorKz: t.valorKz,
+              multaKz: t.multaKz,
+              valorTotalKz: t.valorTotalKz,
+              metodoPagamento: t.metodoPagamento,
+              numeroComprovativo: t.numeroComprovativo,
+              dataHora: t.dataHora,
+              operadorNome: t.operadorNome
+            };
+          })}
         initialSelectedIds={selectedRecibosA4Ids}
         nomeAtendentePadrao={currentUser.nomeCompleto}
         canConfigureA4={isDirecao}
