@@ -165,7 +165,14 @@ export const Header: React.FC<HeaderProps> = ({
   }, [escola?.id, escola?.anoLectivoActivo, currentUser, refreshTick]);
 
   return (
-    <header className="w-full bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 sticky top-0 z-30 shadow-xs no-print transition-colors">
+    <header
+      style={uiDesignMode === 'moderno_hub' ? { borderTop: `3px solid ${hubCorDestaque}` } : undefined}
+      className={`w-full backdrop-blur-md border-b sticky top-0 z-30 shadow-xs no-print transition-colors ${
+        uiDesignMode === 'moderno_hub'
+          ? 'bg-white/98 dark:bg-[#0b1635]/95 border-slate-200/80 dark:border-slate-800'
+          : 'bg-white/95 dark:bg-slate-900/95 border-slate-200 dark:border-slate-800'
+      }`}
+    >
       <div className="w-full max-w-[1600px] mx-auto px-3 sm:px-5 lg:px-8">
         <div className="flex items-center justify-between gap-2 sm:gap-4 h-16 min-w-0">
           {/* Zona 1: Menu Mobile + Logótipo & Instituição (flexível sem estourar largura) */}
@@ -183,6 +190,7 @@ export const Header: React.FC<HeaderProps> = ({
 
             <div className="flex items-center gap-2.5 min-w-0">
               <div
+                style={uiDesignMode === 'moderno_hub' ? { borderColor: `${hubCorDestaque}55` } : undefined}
                 className="h-9 w-9 sm:h-10 sm:w-10 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center shadow-2xs shrink-0 p-1 overflow-hidden"
                 title="Logótipo Oficial do Sistema"
               >
@@ -246,9 +254,19 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* Zona 2: Ano Lectivo & Trimestre (oculto ou apenas informativo para Encarregado) */}
           {!isAdminGeral && !parentReadOnly && (
-            <div className="hidden xl:flex items-center gap-2.5 bg-slate-50 dark:bg-slate-800/80 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs shrink-0">
+            <div
+              style={uiDesignMode === 'moderno_hub' ? { borderColor: `${hubCorDestaque}40` } : undefined}
+              className={`hidden xl:flex items-center gap-2.5 px-3 py-1.5 rounded-xl border text-xs shrink-0 ${
+                uiDesignMode === 'moderno_hub'
+                  ? 'bg-slate-50/90 dark:bg-slate-900/90'
+                  : 'bg-slate-50 dark:bg-slate-800/80 border-slate-200 dark:border-slate-700'
+              }`}
+            >
               <div className="flex items-center gap-1.5 text-slate-700 dark:text-slate-200">
-                <Calendar className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                <Calendar
+                  style={uiDesignMode === 'moderno_hub' ? { color: hubCorDestaque } : undefined}
+                  className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400 shrink-0"
+                />
                 <span className="font-medium text-slate-500 dark:text-slate-400">Ano:</span>
                 <select
                   value={escola?.anoLectivoActivo || ''}
@@ -423,7 +441,10 @@ export const Header: React.FC<HeaderProps> = ({
                     className="w-8 h-8 rounded-full object-cover border border-blue-300 dark:border-blue-500/60 shrink-0"
                   />
                 ) : (
-                  <div className="w-8 h-8 rounded-full bg-blue-100 dark:bg-blue-900/60 text-blue-700 dark:text-blue-200 flex items-center justify-center font-bold text-xs border border-blue-200 dark:border-blue-700 shrink-0">
+                  <div
+                    style={uiDesignMode === 'moderno_hub' ? { backgroundColor: `${hubCorDestaque}22`, color: hubCorDestaque, borderColor: `${hubCorDestaque}55` } : undefined}
+                    className="w-8 h-8 rounded-full bg-blue-100 dark:bg-blue-900/60 text-blue-700 dark:text-blue-200 flex items-center justify-center font-bold text-xs border border-blue-200 dark:border-blue-700 shrink-0"
+                  >
                     {userInitials}
                   </div>
                 )}
@@ -432,7 +453,10 @@ export const Header: React.FC<HeaderProps> = ({
                   <span className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
                     {currentUser.nomeCompleto}
                   </span>
-                  <span className="text-[10px] text-blue-700 dark:text-blue-400 font-semibold truncate">
+                  <span
+                    style={uiDesignMode === 'moderno_hub' ? { color: hubCorDestaque } : undefined}
+                    className="text-[10px] text-blue-700 dark:text-blue-400 font-semibold truncate"
+                  >
                     {currentUser.cargo || currentUser.role}
                   </span>
                 </div>

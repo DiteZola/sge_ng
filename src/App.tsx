@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef, startTransition, lazy, Suspense, Profiler } from 'react';
 import { ShieldCheck, ShieldAlert, ArrowLeft, LifeBuoy, LogOut, Phone, Mail, MapPin } from 'lucide-react';
-import { dbService, DEFAULT_ADMIN_GERAL_PRODUCAO, STORAGE_KEYS } from './services/storage';
+import { dbService, DEFAULT_ADMIN_GERAL_PRODUCAO, STORAGE_KEYS, aplicarDesignGlobalNoDOM } from './services/storage';
 import { getCachedRawMarker } from './services/localCache';
 import { verificarIntegridadeSistema, SystemIntegrityStatus } from './services/firebaseClient';
 import { 
@@ -231,8 +231,12 @@ export default function App() {
 
   useEffect(() => {
     const syncUiDesign = () => {
-      setUiDesignMode(dbService.getUiDesignMode());
+      const nextMode = dbService.getUiDesignMode();
+      const nextCor = dbService.getHubCorDestaque();
+      setUiDesignMode(nextMode);
+      aplicarDesignGlobalNoDOM(nextMode, nextCor);
     };
+    syncUiDesign();
     window.addEventListener('sge_ui_design_changed', syncUiDesign);
     window.addEventListener('sge_configuracao_sistema_atualizada', syncUiDesign);
     window.addEventListener('sge_dados_atualizados_remoto', syncUiDesign);
@@ -283,6 +287,9 @@ export default function App() {
     try {
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem('sge_active_tab', tab);
+      }
+      if (typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
       }
     } catch {}
   }, []);
@@ -1032,6 +1039,7 @@ export default function App() {
       'termos_exame',
       'minhas_financas',
       'biblioteca',
+      'auditoria_logs',
       'meu_perfil',
       'academico',
       'estudantes',
@@ -1073,6 +1081,7 @@ export default function App() {
       'termos_exame',
       'minhas_financas',
       'biblioteca',
+      'auditoria_logs',
       'meu_perfil',
       'academico',
       'estudantes',
@@ -1088,6 +1097,10 @@ export default function App() {
       'dashboard',
       'calendario_escolar',
       'plano_atividades',
+      'turnos',
+      'professores',
+      'coordenacao',
+      'rh',
       'alunos',
       'consultas_admissao',
       'historico_escolar',
@@ -1111,6 +1124,7 @@ export default function App() {
       'patrimonio',
       'estoque_limpeza',
       'mapa_ferias',
+      'auditoria_logs',
       'meu_perfil',
       'estudantes',
       'financeiro',
@@ -1125,6 +1139,10 @@ export default function App() {
       'dashboard',
       'calendario_escolar',
       'plano_atividades',
+      'turnos',
+      'professores',
+      'coordenacao',
+      'rh',
       'alunos',
       'consultas_admissao',
       'historico_escolar',
@@ -1148,6 +1166,7 @@ export default function App() {
       'patrimonio',
       'estoque_limpeza',
       'mapa_ferias',
+      'auditoria_logs',
       'meu_perfil',
       'estudantes',
       'financeiro',
@@ -1168,11 +1187,14 @@ export default function App() {
       'presencas',
       'coordenacao',
       'comissao_juri',
+      'direcao',
       'pautas',
       'boletins',
       'minhas_financas',
       'biblioteca',
+      'auditoria_logs',
       'meu_perfil',
+      'academico',
       'estudantes',
       'avaliacoes',
       'comunicacao',
@@ -1196,6 +1218,7 @@ export default function App() {
       'historico_escolar',
       'arquivo_finalistas',
       'comissao_juri',
+      'direcao',
       'declaracoes',
       'certificados',
       'pautas',
@@ -1207,6 +1230,7 @@ export default function App() {
       'minhas_financas',
       'biblioteca',
       'mapa_ferias',
+      'auditoria_logs',
       'meu_perfil',
       'academico',
       'estudantes',
@@ -1233,6 +1257,7 @@ export default function App() {
       'historico_escolar',
       'arquivo_finalistas',
       'comissao_juri',
+      'direcao',
       'declaracoes',
       'certificados',
       'pautas',
@@ -1278,6 +1303,7 @@ export default function App() {
       'historico_escolar',
       'arquivo_finalistas',
       'comissao_juri',
+      'direcao',
       'declaracoes',
       'certificados',
       'pautas',
@@ -1289,6 +1315,7 @@ export default function App() {
       'minhas_financas',
       'biblioteca',
       'mapa_ferias',
+      'auditoria_logs',
       'meu_perfil',
       'academico',
       'estudantes',
@@ -1318,10 +1345,12 @@ export default function App() {
       'professores',
       'coordenacao',
       'comissao_juri',
+      'direcao',
       'pautas',
       'boletins',
       'minhas_financas',
       'biblioteca',
+      'auditoria_logs',
       'meu_perfil',
       'academico',
       'estudantes',
@@ -1351,6 +1380,7 @@ export default function App() {
       'consultas_admissao',
       'historico_escolar',
       'arquivo_finalistas',
+      'direcao',
       'declaracoes',
       'certificados',
       'pautas',
@@ -1369,6 +1399,7 @@ export default function App() {
       'biblioteca',
       'mapa_ferias',
       'usuarios_perfis',
+      'auditoria_logs',
       'meu_perfil',
       'comunicacao',
       'documentos',
@@ -1384,10 +1415,12 @@ export default function App() {
       'historico_escolar',
       'presencas',
       'horarios',
+      'direcao',
       'pautas',
       'boletins',
       'minhas_financas',
       'biblioteca',
+      'auditoria_logs',
       'meu_perfil',
       'comunicacao',
       'relatorios',
@@ -1409,6 +1442,7 @@ export default function App() {
       'biblioteca',
       'patrimonio',
       'mapa_ferias',
+      'auditoria_logs',
       'meu_perfil',
       'comunicacao'
     ],
@@ -1419,6 +1453,7 @@ export default function App() {
       'biblioteca',
       'horarios',
       'mapa_ferias',
+      'auditoria_logs',
       'meu_perfil',
       'comunicacao'
     ],
@@ -1430,6 +1465,7 @@ export default function App() {
       'minhas_financas',
       'biblioteca',
       'mapa_ferias',
+      'auditoria_logs',
       'meu_perfil',
       'comunicacao'
     ],
@@ -1457,6 +1493,7 @@ export default function App() {
       'calendario_escolar',
       'comunicacao',
       'minhas_financas',
+      'auditoria_logs',
       'meu_perfil'
     ]
   };
@@ -1939,9 +1976,22 @@ export default function App() {
   const ehCoordenadorEscolarAtivo = dbService
     .getCoordenacoes(escola?.id, anoActivo)
     .some(c => (c.funcionarioId === effectiveUser.id || c.professorId === effectiveUser.id) && c.ativo !== false);
+  const ehMembroComissaoTrabalhoAtiva = dbService
+    .getComissoesTrabalho(escola?.id, anoActivo)
+    .some(
+      c =>
+        c.estado === 'Ativa' &&
+        c.membros?.some(
+          m =>
+            m.funcionarioId === effectiveUser.id ||
+            (effectiveUser.nomeCompleto &&
+              m.nome.trim().toLowerCase() === effectiveUser.nomeCompleto.trim().toLowerCase())
+        )
+    );
   const podeAcederDelegacoesDirecao =
     ['DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'ChefeSecretaria', 'Secretaria', 'Secretario', 'SecretarioEscolar', 'AdminGeral'].includes(effectiveUser.role) ||
-    ehCoordenadorTurmaAtiva;
+    ehCoordenadorTurmaAtiva ||
+    ehMembroComissaoTrabalhoAtiva;
   const podeAcederPlanoAtividades =
     ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar', 'Tesoureiro'].includes(effectiveUser.role) ||
     ehCoordenadorTurmaAtiva ||

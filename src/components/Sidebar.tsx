@@ -332,11 +332,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {
           id: 'direcao',
           label: ['Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar', 'CoordenadorTurno', 'CoordenadorDisciplina', 'Professor'].includes(userRole)
-            ? 'Delegação & Interinidade'
+            ? 'Direção, Comissões & Delegação'
             : 'Presidência / Direção',
           icon: ShieldAlert,
-          roles: ['DiretorGeral', 'SubdirectorAdministrativo', 'SubdiretorAdministrativo', 'SubdiretorPedagogico', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'ChefeSecretaria', 'Secretaria', 'Secretario', 'SecretarioEscolar', 'Professor'],
-          badge: 'Executivo'
+          roles: ['DiretorGeral', 'SubdirectorAdministrativo', 'SubdiretorAdministrativo', 'SubdiretorPedagogico', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'ChefeSecretaria', 'Secretaria', 'Secretario', 'SecretarioEscolar', 'Professor', 'Tesoureiro', 'Bibliotecario', 'TecnicoTI', 'Estagiario'],
+          badge: 'Comissões'
         },
         {
           id: 'mapa_ferias',
@@ -374,7 +374,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           label: 'Boletins de Notas',
           icon: FileBox,
           roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'Professor', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar', 'Encarregado'],
-          badge: '4 por A4'
+          badge: '2 ou 4 / A4'
         },
         {
           id: 'passes_escolares',
@@ -528,10 +528,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
         },
         {
           id: 'auditoria_logs',
-          label: 'Auditoria & Segurança AES-256',
+          label: 'Auditoria & Segurança',
           icon: ShieldCheck,
-          roles: ['AdminGeral', 'DiretorGeral', 'TecnicoTI'],
-          badge: 'Forense'
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'ChefeSecretaria', 'Secretaria', 'Secretario', 'SecretarioEscolar', 'Professor', 'Tesoureiro', 'Bibliotecario', 'TecnicoTI', 'Estagiario', 'AuxiliarLimpeza'],
+          badge: 'Hierarquia'
         },
         {
           id: 'backup_restauro',
@@ -583,7 +583,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     };
     const onLocalWrite = (ev: Event) => {
       const key = (ev as CustomEvent<{ key?: string }>).detail?.key;
-      if (!key || ['sge_juris', 'sge_turmas', 'sge_coordenacoes', 'sge_atribuicoes', 'sge_delegacoes_poderes', 'sge_delegacoes_cobranca', 'sge_escolas', 'sge_active_escola_id', 'sge_configuracao_sistema'].includes(key)) {
+      if (!key || ['sge_juris', 'sge_turmas', 'sge_coordenacoes', 'sge_atribuicoes', 'sge_delegacoes_poderes', 'sge_delegacoes_cobranca', 'sge_comissoes_trabalho', 'sge_escolas', 'sge_active_escola_id', 'sge_configuracao_sistema'].includes(key)) {
         refresh();
       }
     };
@@ -641,6 +641,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
       ? dbService.getAtribuicoes(escId, anoAtivo).filter(a => a.professorId === currentUser.id && Boolean(a.ehCoordenadorTurma))
       : [];
 
+    const ehMembroComissaoTrabalho = currentUser
+      ? dbService.getComissoesTrabalho(escId, anoAtivo).some(
+          c =>
+            c.estado === 'Ativa' &&
+            c.membros?.some(
+              m =>
+                m.funcionarioId === currentUser.id ||
+                (currentUser.nomeCompleto &&
+                  m.nome.trim().toLowerCase() === currentUser.nomeCompleto.trim().toLowerCase())
+            )
+        )
+      : false;
+
     return {
       escolaAtiva,
       visibilidade,
@@ -649,6 +662,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       temDelegacaoCobranca,
       estaEmComissaoJuri: jurisProf.length > 0,
       ehCoordenadorTurma: turmasCoordProf.length > 0,
+      ehMembroComissaoTrabalho,
       podeAcederPlanoAtividadesProf: turmasCoordProf.length > 0 || coordsProf.length > 0 || atribsCoordProf.length > 0
     };
   }, [userRole, currentUser?.id, currentUser?.nomeCompleto, sidebarTick]);
@@ -768,6 +782,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               temDelegacaoCobranca,
               estaEmComissaoJuri,
               ehCoordenadorTurma,
+              ehMembroComissaoTrabalho,
               podeAcederPlanoAtividadesProf
             } = menuContext;
             return menuGrupos.map((grupo) => {
@@ -848,8 +863,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 return false;
               }
 
-              if (item.id === 'direcao' && userRole === 'Professor' && currentUser) {
-                return ehCoordenadorTurma;
+              if (item.id === 'direcao' && currentUser) {
+                if (['Professor', 'Tesoureiro', 'Bibliotecario', 'Estagiario'].includes(userRole)) {
+                  return ehCoordenadorTurma || ehMembroComissaoTrabalho;
+                }
               }
 
               if (item.id === 'plano_atividades' && userRole === 'Professor' && currentUser) {

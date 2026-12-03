@@ -93,7 +93,11 @@ const STORAGE_KEYS = {
   ESTOQUE_LIMPEZA: 'sge_estoque_limpeza',
   MOVIMENTOS_LIMPEZA: 'sge_movimentos_limpeza',
   CONSULTAS_ADMISSAO: 'sge_consultas_admissao',
-  REGISTOS_SALARIOS: 'sge_registo_salarios'
+  REGISTOS_SALARIOS: 'sge_registo_salarios',
+  COMISSOES_TRABALHO: 'sge_comissoes_trabalho',
+  REUNIOES_COMISSOES: 'sge_reunioes_comissoes',
+  VISITAS_SUPERVISAO: 'sge_visitas_supervisao',
+  FICHAS_AVALIACAO_DESEMPENHO: 'sge_fichas_avaliacao_desempenho'
 };
 
 const MOCK_NAMES = ['manuel zola', 'dr. manuel zola', 'manuel almeida lula', 'garcia antónio vunge', 'esperança maria kwanza'];
@@ -1672,7 +1676,32 @@ class FirebaseSyncEngine {
       resultMap.set(id, preserveFieldFn ? preserveFieldFn(existing, r) : { ...existing, ...r });
     }
 
-    const finalArray = Array.from(resultMap.values());
+    let finalArray = Array.from(resultMap.values());
+    if (colecao === 'auditoria') {
+      const parseLogTime = (l: any): number => {
+        if (l?.timestamp) {
+          const t = Date.parse(String(l.timestamp));
+          if (!isNaN(t)) return t;
+        }
+        if (l?.dataHora) {
+          const s = String(l.dataHora).trim();
+          const tIso = Date.parse(s.includes('T') ? s : s.replace(' ', 'T'));
+          if (!isNaN(tIso)) return tIso;
+          const m = s.match(/^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}):(\d{2})(?::(\d{2}))?)?/);
+          if (m) {
+            return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]), Number(m[4] || 0), Number(m[5] || 0), Number(m[6] || 0)).getTime();
+          }
+        }
+        if (l?.atualizadoEm) {
+          const tAt = Date.parse(String(l.atualizadoEm));
+          if (!isNaN(tAt)) return tAt;
+        }
+        const mId = String(l?.id || '').match(/^log-(\d{10,})/);
+        if (mId) return Number(mId[1]);
+        return 0;
+      };
+      finalArray = [...finalArray].sort((a, b) => parseLogTime(b) - parseLogTime(a));
+    }
     if (remotosValidos.length > 0 || finalArray.length > 0 || jaSincronizouAntes) {
       const serialized = JSON.stringify(finalArray);
       const existingRaw = localStorage.getItem(storageKey);
@@ -2116,6 +2145,10 @@ class FirebaseSyncEngine {
         registrarEscutaArray<any>("movimentos_estoque_limpeza", STORAGE_KEYS.MOVIMENTOS_LIMPEZA, (mv) => Boolean(mv && mv.id));
         registrarEscutaArray<any>("consultas_admissao", STORAGE_KEYS.CONSULTAS_ADMISSAO, (c) => Boolean(c && c.id));
         registrarEscutaArray<any>("registo_salarios", STORAGE_KEYS.REGISTOS_SALARIOS, (s) => Boolean(s && s.id));
+        registrarEscutaArray<any>("comissoes_trabalho", STORAGE_KEYS.COMISSOES_TRABALHO, (c) => Boolean(c && c.id));
+        registrarEscutaArray<any>("reunioes_comissoes", STORAGE_KEYS.REUNIOES_COMISSOES, (r) => Boolean(r && r.id));
+        registrarEscutaArray<any>("visitas_supervisao", STORAGE_KEYS.VISITAS_SUPERVISAO, (v) => Boolean(v && v.id));
+        registrarEscutaArray<any>("fichas_avaliacao_desempenho", STORAGE_KEYS.FICHAS_AVALIACAO_DESEMPENHO, (f) => Boolean(f && f.id));
       },
       () => {
         registrarEscutaMapa("configuracoes_financeiras", STORAGE_KEYS.CONFIGURACOES_FINANCEIRAS, (docId, d) => d.escolaId || docId);
@@ -2932,6 +2965,10 @@ class FirebaseSyncEngine {
             () => this.puxarColecaoArray<any>("movimentos_estoque_limpeza", STORAGE_KEYS.MOVIMENTOS_LIMPEZA, { filterValid: (mv) => Boolean(mv && mv.id), uploadLocalIfRemoteEmpty: true }),
             () => this.puxarColecaoArray<any>("consultas_admissao", STORAGE_KEYS.CONSULTAS_ADMISSAO, { filterValid: (c) => Boolean(c && c.id), uploadLocalIfRemoteEmpty: true }),
             () => this.puxarColecaoArray<any>("registo_salarios", STORAGE_KEYS.REGISTOS_SALARIOS, { filterValid: (s) => Boolean(s && s.id), uploadLocalIfRemoteEmpty: true }),
+            () => this.puxarColecaoArray<any>("comissoes_trabalho", STORAGE_KEYS.COMISSOES_TRABALHO, { filterValid: (c) => Boolean(c && c.id), uploadLocalIfRemoteEmpty: true }),
+            () => this.puxarColecaoArray<any>("reunioes_comissoes", STORAGE_KEYS.REUNIOES_COMISSOES, { filterValid: (r) => Boolean(r && r.id), uploadLocalIfRemoteEmpty: true }),
+            () => this.puxarColecaoArray<any>("visitas_supervisao", STORAGE_KEYS.VISITAS_SUPERVISAO, { filterValid: (v) => Boolean(v && v.id), uploadLocalIfRemoteEmpty: true }),
+            () => this.puxarColecaoArray<any>("fichas_avaliacao_desempenho", STORAGE_KEYS.FICHAS_AVALIACAO_DESEMPENHO, { filterValid: (f) => Boolean(f && f.id), uploadLocalIfRemoteEmpty: true }),
             () => this.puxarColecaoArray<any>("delegacoes_poderes", STORAGE_KEYS.DELEGACOES_PODERES, { filterValid: (d) => Boolean(d && d.id) }),
             () => this.puxarColecaoArray<any>("acoes_delegadas_logs", STORAGE_KEYS.ACOES_DELEGADAS_LOGS, { filterValid: (l) => Boolean(l && l.id) }),
             () => this.puxarColecaoArray<any>("auditoria", STORAGE_KEYS.AUDITORIA, { filterValid: (l) => Boolean(l && l.id), uploadLocalIfRemoteEmpty: true }),
@@ -3122,6 +3159,10 @@ class FirebaseSyncEngine {
             uploadArray(STORAGE_KEYS.MOVIMENTOS_LIMPEZA, "movimentos_estoque_limpeza"),
             uploadArray(STORAGE_KEYS.CONSULTAS_ADMISSAO, "consultas_admissao"),
             uploadArray(STORAGE_KEYS.REGISTOS_SALARIOS, "registo_salarios"),
+            uploadArray(STORAGE_KEYS.COMISSOES_TRABALHO, "comissoes_trabalho"),
+            uploadArray(STORAGE_KEYS.REUNIOES_COMISSOES, "reunioes_comissoes"),
+            uploadArray(STORAGE_KEYS.VISITAS_SUPERVISAO, "visitas_supervisao"),
+            uploadArray(STORAGE_KEYS.FICHAS_AVALIACAO_DESEMPENHO, "fichas_avaliacao_desempenho"),
             uploadArray(STORAGE_KEYS.DELEGACOES_PODERES, "delegacoes_poderes"),
             uploadArray(STORAGE_KEYS.ACOES_DELEGADAS_LOGS, "acoes_delegadas_logs"),
             uploadArray(STORAGE_KEYS.AUDITORIA, "auditoria"),
@@ -3757,7 +3798,8 @@ class FirebaseSyncEngine {
           "relatorios_acontecimentos", "coordenacoes", "tipos_coordenacao",
           "relatorios_pedagogicos", "planos_atividades", "horarios_provas",
           "mapas_fiscalizacao", "atas_provas", "mapas_ferias", "estoque_limpeza",
-          "movimentos_estoque_limpeza", "consultas_admissao", "registo_salarios", "auditoria", "sessoes_ativas",
+          "movimentos_estoque_limpeza", "consultas_admissao", "registo_salarios", "comissoes_trabalho",
+          "reunioes_comissoes", "visitas_supervisao", "fichas_avaliacao_desempenho", "auditoria", "sessoes_ativas",
           "historico_completo", "financas_pessoais", "configuracoes_documentos",
           "configuracoes_financeiras", "configuracoes_passes", "delegacoes_cobranca"
         ];
@@ -4385,6 +4427,38 @@ class FirebaseSyncEngine {
 
   public async eliminarRegistoSalario(id: string): Promise<boolean> {
     return this.eliminarDocumentoDireto("registo_salarios", id, undefined, `Eliminação de registo salarial ${id}`);
+  }
+
+  public async salvarComissaoTrabalho(comissao: any): Promise<boolean> {
+    return this.gravarDocumentoDireto("comissoes_trabalho", comissao.id, comissao, undefined, `Comissão de trabalho ${comissao.nome || comissao.id}`);
+  }
+
+  public async eliminarComissaoTrabalho(id: string): Promise<boolean> {
+    return this.eliminarDocumentoDireto("comissoes_trabalho", id, undefined, `Eliminação de comissão de trabalho ${id}`);
+  }
+
+  public async salvarReuniaoComissao(reuniao: any): Promise<boolean> {
+    return this.gravarDocumentoDireto("reunioes_comissoes", reuniao.id, reuniao, undefined, `Reunião comissão ${reuniao.titulo || reuniao.id}`);
+  }
+
+  public async eliminarReuniaoComissao(id: string): Promise<boolean> {
+    return this.eliminarDocumentoDireto("reunioes_comissoes", id, undefined, `Eliminação de reunião de comissão ${id}`);
+  }
+
+  public async salvarVisitaSupervisao(visita: any): Promise<boolean> {
+    return this.gravarDocumentoDireto("visitas_supervisao", visita.id, visita, undefined, `Visita de supervisão ${visita.avaliadoNome || visita.id}`);
+  }
+
+  public async eliminarVisitaSupervisao(id: string): Promise<boolean> {
+    return this.eliminarDocumentoDireto("visitas_supervisao", id, undefined, `Eliminação de visita de supervisão ${id}`);
+  }
+
+  public async salvarFichaAvaliacaoDesempenho(ficha: any): Promise<boolean> {
+    return this.gravarDocumentoDireto("fichas_avaliacao_desempenho", ficha.id, ficha, undefined, `Avaliação de desempenho ${ficha.funcionarioNome || ficha.id}`);
+  }
+
+  public async eliminarFichaAvaliacaoDesempenho(id: string): Promise<boolean> {
+    return this.eliminarDocumentoDireto("fichas_avaliacao_desempenho", id, undefined, `Eliminação de avaliação de desempenho ${id}`);
   }
 
   public async eliminarDadosAnoLectivoCascata(

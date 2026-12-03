@@ -58,6 +58,11 @@ function sgeBuildVersionPlugin(version: string, buildTime: string): Plugin {
         fileName: 'version.json',
         source: payload
       });
+    },
+    transformIndexHtml(html: string) {
+      const metaTags = `<meta name="sge-build-version" content="${version}" />\n    <meta name="sge-build-time" content="${buildTime}" />`;
+      if (html.includes('name="sge-build-version"')) return html;
+      return html.replace('</head>', `    ${metaTags}\n  </head>`);
     }
   };
 }
@@ -96,7 +101,7 @@ export default defineConfig(() => {
             '**/version.json'
           ],
           navigateFallback: 'index.html',
-          navigateFallbackDenylist: [/robots\.txt$/i, /sitemap\.xml$/i, /version\.json$/i],
+          navigateFallbackDenylist: [/robots\.txt$/i, /sitemap\.xml$/i, /version\.json$/i, /\.json$/i, /sw\.js$/i],
           cleanupOutdatedCaches: true,
           skipWaiting: false,
           clientsClaim: false,

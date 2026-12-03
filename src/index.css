@@ -44,6 +44,110 @@
   }
 }
 
+:root {
+  --sge-accent: #1d4ed8;
+  --sge-accent-rgb: 29, 78, 216;
+  --sge-accent-soft: rgba(29, 78, 216, 0.10);
+  --sge-accent-soft-strong: rgba(29, 78, 216, 0.18);
+  --sge-accent-border: rgba(29, 78, 216, 0.30);
+}
+
+/* Alinhamento numérico consistente nas tabelas do sistema */
+main table td,
+main table th {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================================
+   DESIGN 2: MODERNO HUB PRO — APLICADO A TODAS AS JANELAS, CARDS E MODAIS
+   (Preserva integralmente os papéis A4, pautas e recibos de impressão)
+   ============================================================================ */
+html[data-ui-design="moderno_hub"] body {
+  background-color: #eef3fa;
+}
+
+html.dark[data-ui-design="moderno_hub"] body {
+  background-color: #060d1c;
+}
+
+/* Superfície e elevação HUB para cartões e painéis principais em todas as janelas */
+html[data-ui-design="moderno_hub"] main > div .bg-white.rounded-2xl,
+html[data-ui-design="moderno_hub"] main > div .bg-white.rounded-xl {
+  box-shadow: 0 4px 20px -6px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.04);
+  border-color: rgba(148, 163, 184, 0.32);
+}
+
+html.dark[data-ui-design="moderno_hub"] main > div .dark\:bg-slate-900.rounded-2xl,
+html.dark[data-ui-design="moderno_hub"] main > div .dark\:bg-slate-900.rounded-xl {
+  box-shadow: 0 6px 24px -8px rgba(0, 0, 0, 0.5);
+  border-color: rgba(51, 65, 85, 0.85);
+}
+
+/* Cabeçalho das janelas com barra de destaque superior da cor ativa */
+html[data-ui-design="moderno_hub"] .sge-hub-accent-bg {
+  background-color: var(--sge-accent) !important;
+  color: #ffffff !important;
+}
+
+html[data-ui-design="moderno_hub"] .sge-hub-accent-text {
+  color: var(--sge-accent) !important;
+}
+
+html[data-ui-design="moderno_hub"] .sge-hub-accent-border {
+  border-color: var(--sge-accent-border) !important;
+}
+
+html[data-ui-design="moderno_hub"] .sge-hub-accent-soft {
+  background-color: var(--sge-accent-soft) !important;
+}
+
+/* Botões primários azuis respondem à cor selecionada no Design Moderno HUB */
+html[data-ui-design="moderno_hub"] main button.bg-blue-700:not([data-doc-root="true"] *),
+html[data-ui-design="moderno_hub"] main button.bg-blue-600:not([data-doc-root="true"] *),
+html[data-ui-design="moderno_hub"] .fixed button.bg-blue-700:not([data-doc-root="true"] *),
+html[data-ui-design="moderno_hub"] .fixed button.bg-blue-600:not([data-doc-root="true"] *) {
+  background-color: var(--sge-accent);
+  border-color: var(--sge-accent);
+  box-shadow: 0 4px 12px -2px rgba(var(--sge-accent-rgb), 0.28);
+}
+
+html[data-ui-design="moderno_hub"] main button.bg-blue-700:hover:not(:disabled):not([data-doc-root="true"] *),
+html[data-ui-design="moderno_hub"] main button.bg-blue-600:hover:not(:disabled):not([data-doc-root="true"] *),
+html[data-ui-design="moderno_hub"] .fixed button.bg-blue-700:hover:not(:disabled):not([data-doc-root="true"] *),
+html[data-ui-design="moderno_hub"] .fixed button.bg-blue-600:hover:not(:disabled):not([data-doc-root="true"] *) {
+  filter: brightness(0.92);
+}
+
+/* Tabelas estilizadas com realce suave no Design Moderno HUB */
+html[data-ui-design="moderno_hub"] main table:not([data-doc-root="true"] table):not(.documento-oficial-print table) thead {
+  background-color: var(--sge-accent-soft);
+}
+
+html.dark[data-ui-design="moderno_hub"] main table:not([data-doc-root="true"] table):not(.documento-oficial-print table) thead {
+  background-color: var(--sge-accent-soft-strong);
+}
+
+html[data-ui-design="moderno_hub"] main table:not([data-doc-root="true"] table):not(.documento-oficial-print table) tbody tr:hover {
+  background-color: rgba(var(--sge-accent-rgb), 0.045);
+}
+
+/* Foco de inputs e selects consistente com a cor HUB */
+html[data-ui-design="moderno_hub"] main input:not([type="checkbox"]):not([type="radio"]):focus,
+html[data-ui-design="moderno_hub"] main select:focus,
+html[data-ui-design="moderno_hub"] main textarea:focus,
+html[data-ui-design="moderno_hub"] .fixed input:not([type="checkbox"]):not([type="radio"]):focus,
+html[data-ui-design="moderno_hub"] .fixed select:focus,
+html[data-ui-design="moderno_hub"] .fixed textarea:focus {
+  border-color: var(--sge-accent);
+  box-shadow: 0 0 0 2px rgba(var(--sge-accent-rgb), 0.18);
+  outline: none;
+}
+
+/* Modais no Design Moderno HUB ganham borda superior de identidade */
+html[data-ui-design="moderno_hub"] .fixed > div.rounded-2xl:not([data-doc-root="true"]):not(.documento-oficial-print) {
+  border-top: 3px solid var(--sge-accent);
+}
+
 /* Proteção absoluta de legibilidade para documentos oficiais, pautas A4, recibos e passes em papel branco */
 [data-doc-root="true"],
 .documento-oficial-print,
@@ -70,6 +174,28 @@
     .page-break {
       page-break-after: always;
       break-after: page;
+    }
+    .boletins-grid-4 {
+      display: grid !important;
+      grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+      gap: 6px !important;
+      width: 100% !important;
+    }
+    .boletins-stack-2 {
+      display: flex !important;
+      flex-direction: column !important;
+      gap: 8px !important;
+      width: 100% !important;
+    }
+    [data-pdf-page="true"] {
+      break-inside: avoid !important;
+      page-break-inside: avoid !important;
+      break-after: page !important;
+      page-break-after: always !important;
+    }
+    [data-pdf-page="true"]:last-child {
+      break-after: auto !important;
+      page-break-after: auto !important;
     }
   }
 }

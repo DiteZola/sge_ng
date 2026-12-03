@@ -45,7 +45,12 @@ import {
   Palette
 } from 'lucide-react';
 import { LogAuditoria, Escola, Funcionario, Aluno, ConfiguracaoSistema, UserRole, RegraCalculoMAC, NivelEnsino } from '../types';
-import { dbService, IncrementalBackupSummary } from '../services/storage';
+import {
+  dbService,
+  IncrementalBackupSummary,
+  ordenarLogsMaisRecentesPrimeiro,
+  podeVerLogAuditoriaPorHierarquia
+} from '../services/storage';
 import { locationService } from '../services/locationService';
 import { InsigniaAngola } from '../constants/insignia';
 import { DocumentTemplateConfigModal } from './DocumentTemplateConfigModal';
@@ -100,8 +105,14 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
 }) => {
   const isAdminGeral = currentUser.role === 'AdminGeral';
   const isDiretorGeral = currentUser.role === 'DiretorGeral' || isAdminGeral;
+  const podeGerirSistemaEBackup = isAdminGeral || currentUser.role === 'DiretorGeral' || currentUser.role === 'TecnicoTI';
+  const podeGerirUsuariosSecretaria = ['ChefeSecretaria', 'SecretarioEscolar'].includes(currentUser.role);
 
-  const [activeTab, setActiveTab] = useState<'backup_restauracao' | 'configuracoes_gerais' | 'interruptores_configuracao' | 'configuracoes_globais' | 'logotipo_escola' | 'auditoria' | 'excel' | 'usuarios_perfis' | 'dizeres_documentos' | 'formulas_notas' | 'geografia_territorio'>(initialTab || 'backup_restauracao');
+  const [activeTab, setActiveTab] = useState<'backup_restauracao' | 'configuracoes_gerais' | 'interruptores_configuracao' | 'configuracoes_globais' | 'logotipo_escola' | 'auditoria' | 'excel' | 'usuarios_perfis' | 'dizeres_documentos' | 'formulas_notas' | 'geografia_territorio'>(
+    !podeGerirSistemaEBackup
+      ? (initialTab === 'usuarios_perfis' && podeGerirUsuariosSecretaria ? 'usuarios_perfis' : initialTab === 'formulas_notas' && currentUser.role === 'SubdiretorPedagogico' ? 'formulas_notas' : 'auditoria')
+      : (initialTab || 'backup_restauracao')
+  );
   const [modalConfigDocOpen, setModalConfigDocOpen] = useState(false);
   const [docConfigSelecionado, setDocConfigSelecionado] = useState('pauta_trimestral');
   const [perfMetrics, setPerfMetrics] = useState<LoadingPerformanceMetrics>(() => measureLoadingPerformance());
@@ -110,9 +121,15 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
 
   useEffect(() => {
     if (initialTab) {
-      setActiveTab(initialTab);
+      if (!podeGerirSistemaEBackup) {
+        if (initialTab === 'usuarios_perfis' && podeGerirUsuariosSecretaria) setActiveTab('usuarios_perfis');
+        else if (initialTab === 'formulas_notas' && currentUser.role === 'SubdiretorPedagogico') setActiveTab('formulas_notas');
+        else setActiveTab('auditoria');
+      } else {
+        setActiveTab(initialTab);
+      }
     }
-  }, [initialTab]);
+  }, [initialTab, podeGerirSistemaEBackup, podeGerirUsuariosSecretaria, currentUser.role]);
   const [filtroAcao, setFiltroAcao] = useState('TODAS');
   const [filtroEscolaAudit, setFiltroEscolaAudit] = useState<string>(() => (isAdminGeral ? 'TODAS' : escola.id));
   const [buscaAudit, setBuscaAudit] = useState('');
@@ -996,27 +1013,12 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
 
   const logsVisiveis = useMemo(() => {
     const baseLogs = isAdminGeral ? dbService.getAuditoriaBruta() : logs;
+    const ordenados = ordenarLogsMaisRecentesPrimeiro(baseLogs);
     if (isAdminGeral) {
-      return baseLogs;
+      return ordenados;
     }
-    return baseLogs.filter(l => {
-      if (
-        l.escolaId !== escola.id ||
-        l.escolaId === 'ADMIN_GLOBAL' ||
-        l.escolaId === 'SISTEMA' ||
-        l.origemAdminGeral ||
-        l.usuarioRole === 'AdminGeral' ||
-        l.papel === 'AdminGeral' ||
-        (l.papel || '').includes('AdminGeral') ||
-        (l.papel || '').includes('Apoio Técnico') ||
-        (l.detalhe || '').includes('[APOIO TÉCNICO AUTORIZADO') ||
-        (l.detalhes || '').includes('[APOIO TÉCNICO AUTORIZADO')
-      ) {
-        return false;
-      }
-      return true;
-    });
-  }, [logs, isAdminGeral, escola.id]);
+    return ordenados.filter(l => podeVerLogAuditoriaPorHierarquia(l, currentUser, funcionarios));
+  }, [logs, isAdminGeral, currentUser, funcionarios]);
 
   const logsFiltrados = useMemo(() => {
     const termo = buscaAudit.trim().toLowerCase();
@@ -1088,59 +1090,67 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
           <div className="inline-flex items-center space-x-2 px-3 py-0.5 rounded-full bg-slate-100 border border-slate-300 text-slate-800 text-xs font-bold mb-1.5">
             <ShieldCheck className="h-3.5 w-3.5 text-slate-700" />
             <span>
-              {isAdminGeral ? 'Administração Central do Sistema' : 'Direcção Geral Escolar'} • {escola.nomeOficial}
+              {isAdminGeral ? 'Administração Central do Sistema' : (currentUser.cargo || currentUser.role)} • {escola.nomeOficial}
             </span>
           </div>
           <h2 className="text-xl sm:text-2xl font-black text-gray-900">
-            Cópias de Segurança, Configurações & Auditoria
+            {podeGerirSistemaEBackup ? 'Cópias de Segurança, Configurações & Auditoria' : 'Trilha de Auditoria & Segurança Hierárquica'}
           </h2>
           <p className="text-xs sm:text-sm text-gray-500 mt-1 max-w-3xl">
-            Gestão de snapshots de dados, restauração de segurança, parametrização da insígnia nacional para documentos oficiais, logotipo escolar e trilha de auditoria MED.
+            {podeGerirSistemaEBackup
+              ? 'Gestão de snapshots de dados, restauração de segurança, parametrização da insígnia nacional para documentos oficiais, logotipo escolar e trilha de auditoria MED.'
+              : 'Registo cronológico das suas ações e dos seus subordinados (ações mais recentes sempre no topo, respeitando a hierarquia institucional).'}
           </p>
         </div>
 
-        <div className="flex items-center space-x-2 shrink-0">
-          <button
-            onClick={handleSincronizarNuvem}
-            className="px-4 py-2.5 bg-blue-700 hover:bg-blue-800 text-white rounded-xl text-xs font-bold flex items-center space-x-2 shadow-sm transition-all cursor-pointer"
-          >
-            <Cloud className="h-4 w-4" />
-            <span>Sincronizar Nuvem</span>
-          </button>
-        </div>
+        {podeGerirSistemaEBackup && (
+          <div className="flex items-center space-x-2 shrink-0">
+            <button
+              onClick={handleSincronizarNuvem}
+              className="px-4 py-2.5 bg-blue-700 hover:bg-blue-800 text-white rounded-xl text-xs font-bold flex items-center space-x-2 shadow-sm transition-all cursor-pointer"
+            >
+              <Cloud className="h-4 w-4" />
+              <span>Sincronizar Nuvem</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Sub-Aba Navigation */}
       <div className="flex flex-wrap gap-1.5 border-b border-gray-200 bg-gray-50/80 p-1.5 rounded-xl">
-        <button
-          onClick={() => setActiveTab('backup_restauracao')}
-          className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
-            activeTab === 'backup_restauracao' ? 'bg-white text-blue-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
-          }`}
-        >
-          <Database className="h-4 w-4" />
-          <span>Backup & Restauração</span>
-        </button>
+        {podeGerirSistemaEBackup && (
+          <>
+            <button
+              onClick={() => setActiveTab('backup_restauracao')}
+              className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
+                activeTab === 'backup_restauracao' ? 'bg-white text-blue-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+              }`}
+            >
+              <Database className="h-4 w-4" />
+              <span>Backup & Restauração</span>
+            </button>
 
-        <button
-          onClick={() => setActiveTab('configuracoes_gerais')}
-          className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
-            activeTab === 'configuracoes_gerais' ? 'bg-white text-blue-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
-          }`}
-        >
-          <Sliders className="h-4 w-4" />
-          <span>Configurações Gerais</span>
-        </button>
+            <button
+              onClick={() => setActiveTab('configuracoes_gerais')}
+              className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
+                activeTab === 'configuracoes_gerais' ? 'bg-white text-blue-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+              }`}
+            >
+              <Sliders className="h-4 w-4" />
+              <span>Configurações Gerais</span>
+            </button>
 
-        <button
-          onClick={() => setActiveTab('interruptores_configuracao')}
-          className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
-            activeTab === 'interruptores_configuracao' ? 'bg-white text-blue-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
-          }`}
-        >
-          <Lock className="h-4 w-4" />
-          <span>Interruptores & Chaves do Sistema</span>
-        </button>
+            <button
+              onClick={() => setActiveTab('interruptores_configuracao')}
+              className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
+                activeTab === 'interruptores_configuracao' ? 'bg-white text-blue-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+              }`}
+            >
+              <Lock className="h-4 w-4" />
+              <span>Interruptores & Chaves do Sistema</span>
+            </button>
+          </>
+        )}
 
         {isAdminGeral && (
           <button
@@ -1166,15 +1176,17 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
           </button>
         )}
 
-        <button
-          onClick={() => setActiveTab('dizeres_documentos')}
-          className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
-            activeTab === 'dizeres_documentos' ? 'bg-white text-indigo-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
-          }`}
-        >
-          <FileText className="h-4 w-4" />
-          <span>Dizeres & Disposição de Documentos</span>
-        </button>
+        {podeGerirSistemaEBackup && (
+          <button
+            onClick={() => setActiveTab('dizeres_documentos')}
+            className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
+              activeTab === 'dizeres_documentos' ? 'bg-white text-indigo-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+            }`}
+          >
+            <FileText className="h-4 w-4" />
+            <span>Dizeres & Disposição de Documentos</span>
+          </button>
+        )}
 
         <button
           onClick={() => setActiveTab('auditoria')}
@@ -1186,35 +1198,41 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
           <span>Trilha de Auditoria ({logsVisiveis.length})</span>
         </button>
 
-        <button
-          onClick={() => setActiveTab('usuarios_perfis')}
-          className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
-            activeTab === 'usuarios_perfis' ? 'bg-white text-blue-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
-          }`}
-        >
-          <UserCog className="h-4 w-4" />
-          <span>Usuários e Perfis RBAC</span>
-        </button>
+        {(podeGerirSistemaEBackup || podeGerirUsuariosSecretaria) && (
+          <button
+            onClick={() => setActiveTab('usuarios_perfis')}
+            className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
+              activeTab === 'usuarios_perfis' ? 'bg-white text-blue-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+            }`}
+          >
+            <UserCog className="h-4 w-4" />
+            <span>Usuários e Perfis RBAC</span>
+          </button>
+        )}
 
-        <button
-          onClick={() => setActiveTab('excel')}
-          className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
-            activeTab === 'excel' ? 'bg-white text-emerald-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
-          }`}
-        >
-          <FileSpreadsheet className="h-4 w-4" />
-          <span>Folhas Excel (.xlsx)</span>
-        </button>
+        {podeGerirSistemaEBackup && (
+          <button
+            onClick={() => setActiveTab('excel')}
+            className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
+              activeTab === 'excel' ? 'bg-white text-emerald-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+            }`}
+          >
+            <FileSpreadsheet className="h-4 w-4" />
+            <span>Folhas Excel (.xlsx)</span>
+          </button>
+        )}
 
-        <button
-          onClick={() => setActiveTab('formulas_notas')}
-          className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
-            activeTab === 'formulas_notas' ? 'bg-white text-purple-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
-          }`}
-        >
-          <Calculator className="h-4 w-4" />
-          <span>Editor de Fórmulas de Notas</span>
-        </button>
+        {(podeGerirSistemaEBackup || currentUser.role === 'SubdiretorPedagogico') && (
+          <button
+            onClick={() => setActiveTab('formulas_notas')}
+            className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
+              activeTab === 'formulas_notas' ? 'bg-white text-purple-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+            }`}
+          >
+            <Calculator className="h-4 w-4" />
+            <span>Editor de Fórmulas de Notas</span>
+          </button>
+        )}
       </div>
 
       {/* ======================================================== */}
@@ -2881,40 +2899,43 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
                 </div>
 
                 {/* 8. Layout Oficial de Impressão dos Boletins */}
-                <div className="p-4 rounded-xl border border-gray-200 bg-gray-50/60 flex items-start justify-between gap-3">
+                <div className="p-4 rounded-xl border border-gray-200 bg-gray-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="space-y-1">
-                    <div className="flex items-center space-x-2">
-                      <span className="text-xs font-black text-gray-900">Formato Padrão de Boletins de Notas</span>
-                      <span className={`px-2 py-0.2 rounded-full text-[10px] font-bold ${
-                        escolaData.layoutBoletinsPadrao === '1_por_folha' ? 'bg-indigo-100 text-indigo-800' : 'bg-emerald-100 text-emerald-800'
-                      }`}>
-                        {escolaData.layoutBoletinsPadrao === '1_por_folha' ? '1 por Folha A4' : '4 por Folha A4 Económico'}
-                      </span>
-                    </div>
+                    <span className="text-xs font-black text-gray-900">Formato Padrão de Boletins de Notas (A4)</span>
                     <p className="text-[11px] text-gray-600">
-                      Configura a grelha de impressão dos boletins oficiais (4 por folha reduz custos de papel e impressão).
+                      Escolha quantos boletins individuais são organizados por folha A4 (1, 2 ou 4 por folha).
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const novo: '1_por_folha' | '4_por_folha' = escolaData.layoutBoletinsPadrao === '1_por_folha' ? '4_por_folha' : '1_por_folha';
-                      const at: Escola = { ...escolaData, layoutBoletinsPadrao: novo };
-                      dbService.salvarEscola(at);
-                      setEscolaData(at);
-                      if (onAtualizarEscola) onAtualizarEscola(at);
-                      notificar(`Formato de boletins definido para: ${novo === '1_por_folha' ? '1 por folha' : '4 por folha'}.`);
-                    }}
-                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                      escolaData.layoutBoletinsPadrao !== '1_por_folha' ? 'bg-emerald-600' : 'bg-indigo-600'
-                    }`}
-                  >
-                    <span
-                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
-                        escolaData.layoutBoletinsPadrao !== '1_por_folha' ? 'translate-x-5' : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
+                  <div className="inline-flex items-center gap-1 p-1 bg-white border border-gray-200 rounded-xl shrink-0">
+                    {([
+                      { id: '1_por_folha', label: '1 por A4' },
+                      { id: '2_por_folha', label: '2 por A4' },
+                      { id: '4_por_folha', label: '4 por A4' }
+                    ] as const).map(opt => {
+                      const atual = escolaData.layoutBoletinsPadrao || '4_por_folha';
+                      const ativo = atual === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            const at: Escola = { ...escolaData, layoutBoletinsPadrao: opt.id };
+                            dbService.salvarEscola(at);
+                            setEscolaData(at);
+                            if (onAtualizarEscola) onAtualizarEscola(at);
+                            notificar(`Formato padrão de boletins definido para: ${opt.label}.`);
+                          }}
+                          className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                            ativo
+                              ? 'bg-emerald-600 text-white shadow-xs'
+                              : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {/* 9. Permissão de Cadastro de RH para Subdiretor Pedagógico */}

@@ -15,7 +15,10 @@ import {
   CheckCheck,
   RotateCcw,
   Save,
-  Briefcase
+  Briefcase,
+  Coins,
+  Filter,
+  Printer
 } from 'lucide-react';
 import {
   Escola,
@@ -30,10 +33,12 @@ import {
 } from '../types';
 import { dbService } from '../services/storage';
 import { InsigniaAngola } from '../constants/insignia';
-import { downloadElementAsPdf } from '../utils/pdfGenerator';
+import { downloadElementAsPdf, imprimirElementoDiretamente } from '../utils/pdfGenerator';
 import {
   getTurmasPorClasse,
   normalizarClasse,
+  isEnsinoPrimario,
+  isPrimeiroCiclo,
   isSegundoCiclo,
   CLASSES_ENSINO_PRIMARIO,
   CLASSES_PRIMEIRO_CICLO,
@@ -115,7 +120,7 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   }, []);
 
-  const [abaAtiva, setAbaAtiva] = useState<'chamada_diaria' | 'mapa_periodo' | 'ponto_professores'>('chamada_diaria');
+  const [abaAtiva, setAbaAtiva] = useState<'chamada_diaria' | 'mapa_periodo' | 'lista_faltas_taxas' | 'ponto_professores'>('chamada_diaria');
   const [alunoParaJustificar, setAlunoParaJustificar] = useState<Aluno | null>(null);
   const [funcionarioParaJustificar, setFuncionarioParaJustificar] = useState<Funcionario | null>(null);
 
@@ -197,6 +202,16 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
   const [qrScanData, setQrScanData] = useState<string>(hojeIso);
   const [qrFeedback, setQrFeedback] = useState<{ nome: string; turmaNome: string; hora: string; data: string } | null>(null);
   const [configSistema, setConfigSistema] = useState(() => dbService.getConfiguracaoSistema());
+
+  // Estado para Lista de Faltas & Taxas (Mensal, Trimestral ou Anual por Turma, Classe ou Curso)
+  const [escopoFaltas, setEscopoFaltas] = useState<'turma' | 'classe' | 'curso'>('turma');
+  const [periodoFaltas, setPeriodoFaltas] = useState<'mensal' | 'trimestral' | 'anual'>('mensal');
+  const [trimestreFaltas, setTrimestreFaltas] = useState<'1' | '2' | '3'>('1');
+  const [cursoFaltas, setCursoFaltas] = useState<string>('TODOS');
+  const [apenasComFaltas, setApenasComFaltas] = useState<boolean>(false);
+  const [presencasTodasEscola, setPresencasTodasEscola] = useState<PresencaAlunoItem[]>(() =>
+    dbService.obterPresencasAlunos(undefined, undefined, escola.id, escola.anoLectivoActivo)
+  );
 
   // Estado para Ponto Manual de Professores & Pessoal
   const [dataPontoDocentes, setDataPontoDocentes] = useState<string>(hojeIso);
@@ -288,11 +303,13 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
 
   useEffect(() => {
     setPresencas(dbService.obterPresencasAlunos(selectedTurmaId, undefined, escola.id, escola.anoLectivoActivo));
+    setPresencasTodasEscola(dbService.obterPresencasAlunos(undefined, undefined, escola.id, escola.anoLectivoActivo));
   }, [selectedTurmaId, escola.id, escola.anoLectivoActivo]);
 
   useEffect(() => {
     const atualizarRemoto = () => {
       setPresencas(dbService.obterPresencasAlunos(selectedTurmaId, undefined, escola.id, escola.anoLectivoActivo));
+      setPresencasTodasEscola(dbService.obterPresencasAlunos(undefined, undefined, escola.id, escola.anoLectivoActivo));
       setPresencasDocentesLocal(dbService.getPresencas(escola.id, escola.anoLectivoActivo));
       setConfigSistema(dbService.getConfiguracaoSistema());
     };
@@ -745,6 +762,366 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
     }
   };
 
+  // =====================================================================
+  // DADOS & EXPORTAÇÕES: LISTA DE FALTAS & TAXAS (MENSAL/TRIMESTRAL/ANUAL)
+  // =====================================================================
+  const cursosDisponiveisFaltas = useMemo(() => {
+    const setCursos = new Set<string>();
+    turmasDisponiveis.forEach(t => {
+      const c = (t.curso || '').trim();
+      if (c) setCursos.add(c);
+    });
+    alunos.forEach(a => {
+      const c = (a.curso || '').trim();
+      if (c) setCursos.add(c);
+    });
+    return Array.from(setCursos).sort((a, b) => a.localeCompare(b, 'pt'));
+  }, [turmasDisponiveis, alunos]);
+
+  const periodosLetivosEscola = useMemo(
+    () => dbService.getPeriodosLetivos(escola.id, escola.anoLectivoActivo),
+    [escola.id, escola.anoLectivoActivo]
+  );
+
+  const intervaloTrimestreFaltas = useMemo(() => {
+    const encontrado = periodosLetivosEscola.find(
+      p => String(p.numero) === trimestreFaltas || String(p.trimestre).startsWith(trimestreFaltas)
+    );
+    if (encontrado?.dataInicio && encontrado?.dataFim) {
+      return {
+        inicio: encontrado.dataInicio,
+        fim: encontrado.dataFim,
+        nome: encontrado.nome || `${trimestreFaltas}º Trimestre`
+      };
+    }
+    return {
+      inicio: '',
+      fim: '',
+      nome: `${trimestreFaltas}º Trimestre`
+    };
+  }, [periodosLetivosEscola, trimestreFaltas]);
+
+  const configFinanceiraEscola = useMemo(
+    () => dbService.getConfiguracaoFinanceira(escola.id),
+    [escola.id]
+  );
+
+  const transacoesFaltasEscola = useMemo(
+    () => dbService.getTransacoesFinanceiras(escola.id, escola.anoLectivoActivo),
+    [escola.id, escola.anoLectivoActivo]
+  );
+
+  const getNivelAcademicoClasseLocal = (classeStr?: string): 'Primario' | 'ICiclo' | 'IICiclo' => {
+    if (isEnsinoPrimario(classeStr)) return 'Primario';
+    if (isPrimeiroCiclo(classeStr)) return 'ICiclo';
+    if (isSegundoCiclo(classeStr)) return 'IICiclo';
+    return 'Primario';
+  };
+
+  const formatarLabelNivelCurto = (nivel: 'Primario' | 'ICiclo' | 'IICiclo'): string => {
+    if (nivel === 'Primario') return 'Primário';
+    if (nivel === 'ICiclo') return 'Iº Ciclo';
+    return 'IIº Ciclo';
+  };
+
+  const resolverTaxaFaltaAluno = (classeAluno?: string): { taxaEfetiva: number; taxaConfigurada: number; ativa: boolean; nivel: 'Primario' | 'ICiclo' | 'IICiclo' } => {
+    const nivel = getNivelAcademicoClasseLocal(classeAluno);
+    const cfg = configFinanceiraEscola.taxasFaltaInjustificada;
+    const ativa = !cfg ? false : cfg.ativo !== false;
+    let taxaRef = 0;
+    const cls = (classeAluno || '').trim();
+    if (cfg) {
+      if (cls && cfg.porClasse) {
+        if (Number(cfg.porClasse[cls]) > 0) {
+          taxaRef = Number(cfg.porClasse[cls]);
+        } else {
+          const matchKey = Object.keys(cfg.porClasse).find(k => normalizarClasse(k) === normalizarClasse(cls));
+          if (matchKey && Number(cfg.porClasse[matchKey]) > 0) {
+            taxaRef = Number(cfg.porClasse[matchKey]);
+          }
+        }
+      }
+      if (taxaRef === 0) {
+        const valNv = Number(cfg.porNivel?.[nivel] || 0);
+        if (valNv > 0) taxaRef = valNv;
+      }
+      if (taxaRef === 0) {
+        taxaRef = Number(cfg.valorPadraoKz || 0);
+      }
+    }
+    return {
+      taxaEfetiva: ativa ? taxaRef : 0,
+      taxaConfigurada: taxaRef,
+      ativa,
+      nivel
+    };
+  };
+
+  const listaFaltasTaxas = useMemo(() => {
+    const turmasEscopoMap = new Map(turmasDisponiveis.map(t => [t.id, t]));
+    const normClasseSel = normalizarClasse(selectedClasse);
+
+    const alunosEscopo = alunos
+      .filter(a => {
+        const tAluno = turmasEscopoMap.get(a.turmaId);
+        if (isProfessor && !tAluno) return false;
+        const classeAluno = normalizarClasse(tAluno?.classe || a.classeId || '');
+        const cursoAluno = (tAluno?.curso || a.curso || '').trim();
+
+        if (escopoFaltas === 'turma') {
+          if (a.turmaId !== selectedTurmaId) return false;
+        } else if (escopoFaltas === 'classe') {
+          if (classeAluno !== normClasseSel) return false;
+        } else if (escopoFaltas === 'curso') {
+          if (cursoFaltas !== 'TODOS' && cursoAluno.toLowerCase() !== cursoFaltas.toLowerCase()) return false;
+          if (cursoFaltas === 'TODOS' && !cursoAluno) return false;
+        }
+
+        if (searchTerm.trim()) {
+          const ok =
+            safeSearchMatch(a.nomeCompleto, searchTerm) ||
+            safeSearchMatch(a.numeroProcesso || a.codigoMatricula, searchTerm) ||
+            safeSearchMatch(a.numeroBI, searchTerm);
+          if (!ok) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const tA = turmasEscopoMap.get(a.turmaId);
+        const tB = turmasEscopoMap.get(b.turmaId);
+        const cmpClasse = (tA?.classe || a.classeId || '').localeCompare(tB?.classe || b.classeId || '', 'pt');
+        if (cmpClasse !== 0) return cmpClasse;
+        const cmpTurma = (tA?.nome || '').localeCompare(tB?.nome || '', 'pt');
+        if (cmpTurma !== 0) return cmpTurma;
+        return (a.numeroOrdem || 0) - (b.numeroOrdem || 0) || a.nomeCompleto.localeCompare(b.nomeCompleto, 'pt-AO');
+      });
+
+    const presencasDoPeriodo = presencasTodasEscola.filter(p => {
+      if (selectedDisciplinaId !== 'todas' && p.disciplinaId && p.disciplinaId !== selectedDisciplinaId) {
+        return false;
+      }
+      if (periodoFaltas === 'mensal') {
+        return Boolean(p.data && p.data.startsWith(selectedMes));
+      }
+      if (periodoFaltas === 'trimestral') {
+        if (!intervaloTrimestreFaltas.inicio || !intervaloTrimestreFaltas.fim) return true;
+        return p.data >= intervaloTrimestreFaltas.inicio && p.data <= intervaloTrimestreFaltas.fim;
+      }
+      return true;
+    });
+
+    const porAlunoMap = new Map<string, { p: number; fi: number; fj: number }>();
+    presencasDoPeriodo.forEach(item => {
+      const cur = porAlunoMap.get(item.alunoId) || { p: 0, fi: 0, fj: 0 };
+      if (item.estado === 'Presente') cur.p++;
+      else if (item.estado === 'Falta_Injustificada') cur.fi++;
+      else if (item.estado === 'Falta_Justificada') cur.fj++;
+      porAlunoMap.set(item.alunoId, cur);
+    });
+
+    const pagoPorAlunoMap = new Map<string, number>();
+    transacoesFaltasEscola.forEach(t => {
+      if (t.status === 'Anulado' || t.status === 'Pendente') return;
+      const ehTaxaFalta =
+        t.emolumentoId === 'emol-falta-injustificada' ||
+        (t.tipo || '').toLowerCase().includes('falta') ||
+        (t.observacoes || '').toLowerCase().includes('falta');
+      if (!ehTaxaFalta) return;
+      pagoPorAlunoMap.set(t.alunoId, (pagoPorAlunoMap.get(t.alunoId) || 0) + Number(t.valorKz ?? t.valorTotalKz ?? 0));
+    });
+
+    const linhas = alunosEscopo.map((aluno) => {
+      const turmaAl = turmasEscopoMap.get(aluno.turmaId);
+      const classeLabel = normalizarClasse(turmaAl?.classe || aluno.classeId || '');
+      const cursoLabel = (turmaAl?.curso || aluno.curso || '').trim();
+      const contagem = porAlunoMap.get(aluno.id) || { p: 0, fi: 0, fj: 0 };
+      const totalReg = contagem.p + contagem.fi + contagem.fj;
+      const pctAssiduidade = totalReg > 0 ? Math.round((contagem.p / totalReg) * 100) : null;
+      const infoTaxa = resolverTaxaFaltaAluno(classeLabel);
+      const valorAplicadoKz = Math.round(contagem.fi * infoTaxa.taxaEfetiva * 100) / 100;
+      const valorPagoAnoKz = Math.round((pagoPorAlunoMap.get(aluno.id) || 0) * 100) / 100;
+      const emDividaKz = Math.max(0, Math.round((valorAplicadoKz - valorPagoAnoKz) * 100) / 100);
+
+      return {
+        aluno,
+        turmaNome: turmaAl?.nome || '—',
+        classe: classeLabel || '—',
+        curso: cursoLabel || '—',
+        nivelLabel: formatarLabelNivelCurto(infoTaxa.nivel),
+        presencas: contagem.p,
+        faltasInjustificadas: contagem.fi,
+        faltasJustificadas: contagem.fj,
+        pctAssiduidade,
+        taxaUnitariaKz: infoTaxa.taxaEfetiva,
+        taxaConfiguradaKz: infoTaxa.taxaConfigurada,
+        taxaAtiva: infoTaxa.ativa,
+        valorAplicadoKz,
+        valorPagoAnoKz,
+        emDividaKz
+      };
+    });
+
+    return apenasComFaltas
+      ? linhas.filter(l => l.faltasInjustificadas > 0 || l.faltasJustificadas > 0)
+      : linhas;
+  }, [
+    turmasDisponiveis,
+    alunos,
+    isProfessor,
+    escopoFaltas,
+    selectedTurmaId,
+    selectedClasse,
+    cursoFaltas,
+    searchTerm,
+    presencasTodasEscola,
+    selectedDisciplinaId,
+    periodoFaltas,
+    selectedMes,
+    intervaloTrimestreFaltas,
+    transacoesFaltasEscola,
+    configFinanceiraEscola,
+    apenasComFaltas
+  ]);
+
+  const resumoListaFaltas = useMemo(() => {
+    return listaFaltasTaxas.reduce(
+      (acc, l) => {
+        acc.totalAlunos += 1;
+        acc.totalP += l.presencas;
+        acc.totalFI += l.faltasInjustificadas;
+        acc.totalFJ += l.faltasJustificadas;
+        acc.totalValorAplicado += l.valorAplicadoKz;
+        acc.totalPago += l.valorPagoAnoKz;
+        acc.totalDivida += l.emDividaKz;
+        return acc;
+      },
+      { totalAlunos: 0, totalP: 0, totalFI: 0, totalFJ: 0, totalValorAplicado: 0, totalPago: 0, totalDivida: 0 }
+    );
+  }, [listaFaltasTaxas]);
+
+  const rotuloEscopoFaltas = useMemo(() => {
+    if (escopoFaltas === 'turma') {
+      return `Turma ${turmaSelecionada?.nome || '—'} (${turmaSelecionada?.classe || selectedClasse})`;
+    }
+    if (escopoFaltas === 'classe') {
+      return `${selectedClasse} ${selectedClasse !== 'Iniciação' ? 'Classe' : ''} (Todas as Turmas)`;
+    }
+    return cursoFaltas === 'TODOS' ? 'Todos os Cursos' : `Curso: ${cursoFaltas}`;
+  }, [escopoFaltas, turmaSelecionada, selectedClasse, cursoFaltas]);
+
+  const rotuloPeriodoFaltas = useMemo(() => {
+    if (periodoFaltas === 'mensal') return `Mensal (${selectedMes})`;
+    if (periodoFaltas === 'trimestral') return `${intervaloTrimestreFaltas.nome} (${escola.anoLectivoActivo || ''})`;
+    return `Anual — Ano Letivo ${escola.anoLectivoActivo || ''}`;
+  }, [periodoFaltas, selectedMes, intervaloTrimestreFaltas.nome, escola.anoLectivoActivo]);
+
+  const handleExportarListaFaltasXLSX = async () => {
+    const XLSX = await import('xlsx');
+    const wb = XLSX.utils.book_new();
+    const cab = [
+      ['REPÚBLICA DE ANGOLA - MINISTÉRIO DA EDUCAÇÃO'],
+      [escola.nomeOficial],
+      [`LISTA DE FALTAS E TAXAS APLICADAS — ${rotuloPeriodoFaltas.toUpperCase()}`],
+      [`Âmbito: ${rotuloEscopoFaltas}`, `Ano Letivo: ${escola.anoLectivoActivo || '—'}`],
+      []
+    ];
+    const colunas = [
+      'Nº',
+      'Processo / Matrícula',
+      'Nome Completo do Estudante',
+      'Classe',
+      'Turma',
+      'Curso',
+      'Nível de Ensino',
+      'Presenças (P)',
+      'Faltas Just. (FJ)',
+      'Faltas Injust. (FI)',
+      '% Assiduidade',
+      'Taxa Unitária (Kz)',
+      'Valor Total Faltas (Kz)',
+      'Pago no Ano (Kz)',
+      'Em Dívida (Kz)'
+    ];
+    const linhas = listaFaltasTaxas.map((l, idx) => [
+      idx + 1,
+      l.aluno.numeroProcesso || l.aluno.codigoMatricula,
+      l.aluno.nomeCompleto,
+      l.classe,
+      l.turmaNome,
+      l.curso,
+      l.nivelLabel,
+      l.presencas,
+      l.faltasJustificadas,
+      l.faltasInjustificadas,
+      l.pctAssiduidade !== null ? `${l.pctAssiduidade}%` : '—',
+      l.taxaUnitariaKz,
+      l.valorAplicadoKz,
+      l.valorPagoAnoKz,
+      l.emDividaKz
+    ]);
+    const totais = [
+      '',
+      '',
+      'TOTAIS GERAIS',
+      '',
+      '',
+      '',
+      `${resumoListaFaltas.totalAlunos} estudante(s)`,
+      resumoListaFaltas.totalP,
+      resumoListaFaltas.totalFJ,
+      resumoListaFaltas.totalFI,
+      '',
+      '',
+      resumoListaFaltas.totalValorAplicado,
+      resumoListaFaltas.totalPago,
+      resumoListaFaltas.totalDivida
+    ];
+    const ws = XLSX.utils.aoa_to_sheet([...cab, colunas, ...linhas, totais]);
+    XLSX.utils.book_append_sheet(wb, ws, 'Faltas_e_Taxas');
+    const nomeLimpo = `${escopoFaltas}_${periodoFaltas}_${(escopoFaltas === 'turma' ? turmaSelecionada?.nome : escopoFaltas === 'classe' ? selectedClasse : cursoFaltas) || 'Geral'}`.replace(/[^a-zA-Z0-9_-]/g, '_');
+    XLSX.writeFile(wb, `Lista_Faltas_Taxas_${nomeLimpo}.xlsx`);
+  };
+
+  const handleBaixarListaFaltasHTML = () => {
+    const el = document.getElementById('lista-faltas-taxas-print');
+    if (!el) return;
+    const html = `<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8">
+  <title>Lista de Faltas e Taxas - ${rotuloEscopoFaltas}</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @page { size: A4 landscape; margin: 10mm; }
+    body { font-family: system-ui, -apple-system, sans-serif; background: #fff; padding: 16px; color: #000; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { border: 1px solid #000; }
+  </style>
+</head>
+<body class="p-4">
+  ${el.innerHTML}
+</body>
+</html>`;
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `Lista_Faltas_Taxas_${escopoFaltas}_${periodoFaltas}.html`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleBaixarListaFaltasPdf = async () => {
+    const el = document.getElementById('lista-faltas-taxas-print');
+    if (!el) return;
+    setGerandoPdf(true);
+    try {
+      await downloadElementAsPdf(el, `Lista_Faltas_Taxas_${escopoFaltas}_${periodoFaltas}`, { orientation: 'landscape' });
+    } finally {
+      setGerandoPdf(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Cabeçalho e Alternador Principal de Abas: Chamada Manual / Mapa Mensal / Ponto de Professores */}
@@ -808,6 +1185,50 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
                 </button>
               </>
             )}
+
+            {abaAtiva === 'lista_faltas_taxas' && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleExportarListaFaltasXLSX}
+                  className="px-3.5 py-2 text-xs font-bold text-emerald-950 bg-emerald-100 hover:bg-emerald-200 border border-emerald-300 rounded-xl transition-colors flex items-center space-x-1.5 cursor-pointer shadow-2xs"
+                >
+                  <FileSpreadsheet className="h-4 w-4 text-emerald-700" />
+                  <span>Baixar Excel (.xlsx)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleBaixarListaFaltasHTML}
+                  className="px-3.5 py-2 text-xs font-bold text-blue-950 bg-blue-50 hover:bg-blue-100 border border-blue-300 rounded-xl transition-colors flex items-center space-x-1.5 cursor-pointer shadow-2xs"
+                >
+                  <Download className="h-4 w-4 text-blue-700" />
+                  <span>Baixar HTML</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleBaixarListaFaltasPdf}
+                  disabled={gerandoPdf}
+                  className="px-4 py-2 text-xs font-bold text-white bg-blue-700 hover:bg-blue-800 rounded-xl shadow-xs transition-colors flex items-center space-x-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  <Download className="h-4 w-4" />
+                  <span>{gerandoPdf ? 'A Gerar PDF...' : 'Baixar em PDF (.pdf)'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const el = document.getElementById('lista-faltas-taxas-print');
+                    if (el) imprimirElementoDiretamente(el, `Lista_Faltas_Taxas_${escopoFaltas}_${periodoFaltas}`, { orientation: 'landscape' });
+                  }}
+                  className="px-3.5 py-2 text-xs font-bold text-slate-900 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-xl transition-colors flex items-center space-x-1.5 cursor-pointer shadow-2xs"
+                >
+                  <Printer className="h-4 w-4 text-slate-700" />
+                  <span>Imprimir A4</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -837,6 +1258,19 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
           >
             <CalendarDays className="h-4 w-4" />
             <span>Mapa Mensal / Período (PDF & Excel)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setAbaAtiva('lista_faltas_taxas')}
+            className={`px-4 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-2 cursor-pointer ${
+              abaAtiva === 'lista_faltas_taxas'
+                ? 'bg-amber-700 text-white shadow-xs'
+                : 'text-slate-700 hover:bg-white'
+            }`}
+          >
+            <Coins className="h-4 w-4" />
+            <span>Lista de Faltas &amp; Taxas</span>
           </button>
 
           <button
@@ -1582,6 +2016,350 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
             </div>
           </div>
         </>
+      )}
+
+      {/* ===================================================================== */}
+      {/* ABA 2B: LISTA DE FALTAS & TAXAS (CLASSE, TURMA OU CURSO)              */}
+      {/* ===================================================================== */}
+      {abaAtiva === 'lista_faltas_taxas' && (
+        <div className="space-y-4">
+          <div className="bg-white border border-gray-200 rounded-2xl p-5 shadow-xs space-y-4 no-print">
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-bold text-slate-700 flex items-center gap-1">
+                  <Filter className="w-3.5 h-3.5 text-amber-700" />
+                  <span>Agrupar Lista por:</span>
+                </span>
+                <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5">
+                  {[
+                    { id: 'turma', label: 'Turma' },
+                    { id: 'classe', label: 'Classe (Todas Turmas)' },
+                    { id: 'curso', label: 'Curso (IIº Ciclo / Técnico)' }
+                  ].map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setEscopoFaltas(item.id as any)}
+                      className={`px-3 py-1 rounded-md font-bold text-xs transition-all cursor-pointer ${
+                        escopoFaltas === item.id
+                          ? 'bg-amber-700 text-white shadow-2xs'
+                          : 'text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-bold text-slate-700">Período:</span>
+                <div className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5">
+                  {[
+                    { id: 'mensal', label: 'Mensal' },
+                    { id: 'trimestral', label: 'Trimestral' },
+                    { id: 'anual', label: 'Anual' }
+                  ].map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setPeriodoFaltas(item.id as any)}
+                      className={`px-3 py-1 rounded-md font-bold text-xs transition-all cursor-pointer ${
+                        periodoFaltas === item.id
+                          ? 'bg-blue-700 text-white shadow-2xs'
+                          : 'text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {configFinanceiraEscola.taxasFaltaInjustificada?.ativo === false && (
+              <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-900 font-semibold flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 text-amber-700 shrink-0" />
+                <span>
+                  A cobrança automática de taxa por falta injustificada encontra-se desativada nas Finanças da escola — os valores cobrados exibidos são 0 Kz.
+                </span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              {escopoFaltas !== 'curso' && (
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">Classe Curricular</label>
+                  <select
+                    value={selectedClasse}
+                    onChange={(e) => {
+                      const novaC = e.target.value;
+                      setSelectedClasse(novaC);
+                      const validas = getTurmasPorClasse(turmasDisponiveis, novaC);
+                      if (validas.length > 0) {
+                        setSelectedTurmaId(validas[0].id);
+                      }
+                    }}
+                    className="w-full p-2 border border-gray-300 rounded-lg font-bold text-gray-900 bg-white"
+                  >
+                    {todasClasses.map(c => (
+                      <option key={`lft-cl-${c}`} value={c}>
+                        {c} {c !== 'Iniciação' ? 'Classe' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {escopoFaltas === 'turma' && (
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">Turma ({turmasDaClasse.length})</label>
+                  <select
+                    value={selectedTurmaId}
+                    onChange={(e) => setSelectedTurmaId(e.target.value)}
+                    className="w-full p-2 border border-gray-300 rounded-lg font-bold text-gray-900 bg-white"
+                  >
+                    {turmasDaClasse.map(t => (
+                      <option key={t.id} value={t.id}>
+                        {t.nome} • {t.turno} {isSegundoCiclo(t.classe) && t.curso ? `• ${t.curso}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {escopoFaltas === 'curso' && (
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">Curso</label>
+                  <select
+                    value={cursoFaltas}
+                    onChange={(e) => setCursoFaltas(e.target.value)}
+                    className="w-full p-2 border border-gray-300 rounded-lg font-bold text-gray-900 bg-white"
+                  >
+                    <option value="TODOS">Todos os Cursos</option>
+                    {cursosDisponiveisFaltas.map(c => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {periodoFaltas === 'mensal' && (
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">Mês de Referência</label>
+                  <input
+                    type="month"
+                    value={selectedMes}
+                    onChange={(e) => setSelectedMes(e.target.value)}
+                    className="w-full p-2 border border-gray-300 rounded-lg font-bold text-gray-900 bg-white"
+                  />
+                </div>
+              )}
+
+              {periodoFaltas === 'trimestral' && (
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">Trimestre Letivo</label>
+                  <select
+                    value={trimestreFaltas}
+                    onChange={(e) => setTrimestreFaltas(e.target.value as any)}
+                    className="w-full p-2 border border-gray-300 rounded-lg font-bold text-gray-900 bg-white"
+                  >
+                    <option value="1">1º Trimestre</option>
+                    <option value="2">2º Trimestre</option>
+                    <option value="3">3º Trimestre</option>
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">Pesquisar Estudante</label>
+                <div className="relative">
+                  <Search className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(sanitizeSearchInput(e.target.value, 80))}
+                    placeholder="Nome, processo ou matrícula..."
+                    className="w-full p-2 pl-9 border border-gray-300 rounded-lg font-semibold text-gray-900"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-gray-100 text-xs">
+              <label className="flex items-center space-x-2 font-bold text-gray-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={apenasComFaltas}
+                  onChange={(e) => setApenasComFaltas(e.target.checked)}
+                  className="rounded text-amber-700"
+                />
+                <span>Listar apenas estudantes com faltas (FI &gt; 0 ou FJ &gt; 0)</span>
+              </label>
+
+              <span className="text-[11px] text-gray-500">
+                Taxas calculadas automaticamente conforme tabela configurada por Classe e Nível de Ensino nas Finanças.
+              </span>
+            </div>
+          </div>
+
+          {/* KPIs */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 no-print">
+            <div className="bg-white border border-gray-200 rounded-xl p-3 shadow-2xs">
+              <span className="text-[11px] font-bold text-gray-500 uppercase block">Estudantes</span>
+              <span className="text-xl font-black text-gray-900 tabular-nums">{resumoListaFaltas.totalAlunos}</span>
+            </div>
+            <div className="bg-red-50 border border-red-200 rounded-xl p-3 shadow-2xs">
+              <span className="text-[11px] font-bold text-red-700 uppercase block">Faltas Injust. (FI)</span>
+              <span className="text-xl font-black text-red-800 tabular-nums">{resumoListaFaltas.totalFI}</span>
+            </div>
+            <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 shadow-2xs">
+              <span className="text-[11px] font-bold text-amber-700 uppercase block">Faltas Just. (FJ)</span>
+              <span className="text-xl font-black text-amber-800 tabular-nums">{resumoListaFaltas.totalFJ}</span>
+            </div>
+            <div className="bg-blue-50 border border-blue-200 rounded-xl p-3 shadow-2xs">
+              <span className="text-[11px] font-bold text-blue-700 uppercase block">Valor Taxas Aplicadas</span>
+              <span className="text-lg font-black text-blue-900 tabular-nums">{resumoListaFaltas.totalValorAplicado.toLocaleString('pt-AO')} Kz</span>
+            </div>
+            <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 shadow-2xs">
+              <span className="text-[11px] font-bold text-emerald-700 uppercase block">Pago (Ano Letivo)</span>
+              <span className="text-lg font-black text-emerald-800 tabular-nums">{resumoListaFaltas.totalPago.toLocaleString('pt-AO')} Kz</span>
+            </div>
+            <div className="bg-rose-50 border border-rose-200 rounded-xl p-3 shadow-2xs">
+              <span className="text-[11px] font-bold text-rose-700 uppercase block">Em Dívida</span>
+              <span className="text-lg font-black text-rose-800 tabular-nums">{resumoListaFaltas.totalDivida.toLocaleString('pt-AO')} Kz</span>
+            </div>
+          </div>
+
+          {/* Documento Oficial Imprimível e Exportável */}
+          <div id="lista-faltas-taxas-print" className="bg-white border-2 border-black rounded-xl p-6 shadow-md text-black print:border-none print:p-0">
+            <div className="text-center border-b-2 border-black pb-3 mb-4">
+              <div className="flex justify-center mb-1">
+                {configSistema.insigniaNacionalUrl && configSistema.insigniaNacionalUrl.trim() !== '' ? (
+                  <img src={configSistema.insigniaNacionalUrl} alt="Insígnia" className="h-12 w-12 object-contain mx-auto" />
+                ) : (
+                  <InsigniaAngola size={44} />
+                )}
+              </div>
+              <p className="text-[10px] font-black uppercase tracking-wider">REPÚBLICA DE ANGOLA • MINISTÉRIO DA EDUCAÇÃO</p>
+              <p className="text-[9.5px] font-bold uppercase">
+                {escola.governoProvincial || 'GOVERNO PROVINCIAL'} • {escola.gabineteEducacao || 'GABINETE DA EDUCAÇÃO'}
+              </p>
+              <h2 className="text-sm sm:text-base font-black uppercase text-gray-950 mt-0.5">{escola.nomeOficial}</h2>
+              <div className="inline-block bg-gray-100 border border-black px-4 py-1 mt-1 rounded text-xs font-black uppercase tracking-wide">
+                LISTA DE FALTAS E TAXAS APLICADAS — {rotuloPeriodoFaltas.toUpperCase()}
+              </div>
+              <div className="flex flex-wrap justify-center gap-x-6 gap-y-1 text-[10px] sm:text-[11px] font-bold text-gray-800 pt-2">
+                <span>Âmbito: <strong>{rotuloEscopoFaltas}</strong></span>
+                <span>Ano Letivo: <strong>{escola.anoLectivoActivo || '—'}</strong></span>
+                <span>Estudantes: <strong>{resumoListaFaltas.totalAlunos}</strong></span>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse border border-black text-[10px] text-center">
+                <thead>
+                  <tr className="bg-gray-100 font-extrabold border-b-2 border-black">
+                    <th className="p-1.5 border-r border-black w-8">Nº</th>
+                    <th className="p-1.5 border-r border-black w-24">PROCESSO</th>
+                    <th className="p-1.5 border-r border-black text-left min-w-[160px]">NOME COMPLETO DO ESTUDANTE</th>
+                    <th className="p-1.5 border-r border-black w-16">CLASSE</th>
+                    <th className="p-1.5 border-r border-black w-20">TURMA</th>
+                    <th className="p-1.5 border-r border-black text-left min-w-[110px]">CURSO / NÍVEL</th>
+                    <th className="p-1.5 border-r border-black w-10 bg-emerald-50 text-emerald-900">P</th>
+                    <th className="p-1.5 border-r border-black w-10 bg-amber-50 text-amber-900">FJ</th>
+                    <th className="p-1.5 border-r border-black w-10 bg-red-50 text-red-900">FI</th>
+                    <th className="p-1.5 border-r border-black w-20">TAXA UNIT.</th>
+                    <th className="p-1.5 border-r border-black w-24 bg-blue-50 text-blue-950">VALOR FALTAS</th>
+                    <th className="p-1.5 border-r border-black w-24 bg-emerald-50 text-emerald-950">PAGO (ANO)</th>
+                    <th className="p-1.5 w-24 bg-rose-50 text-rose-950">EM DÍVIDA</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-black">
+                  {listaFaltasTaxas.length === 0 ? (
+                    <tr>
+                      <td colSpan={13} className="p-6 text-center text-gray-500 font-semibold">
+                        Nenhum estudante encontrado para os filtros selecionados.
+                      </td>
+                    </tr>
+                  ) : (
+                    <>
+                      {listaFaltasTaxas.map((l, idx) => (
+                        <tr key={l.aluno.id} className="hover:bg-gray-50/80">
+                          <td className="p-1.5 border-r border-black font-mono font-bold tabular-nums">{idx + 1}</td>
+                          <td className="p-1.5 border-r border-black font-mono">{l.aluno.numeroProcesso || l.aluno.codigoMatricula || '—'}</td>
+                          <td className="p-1.5 border-r border-black text-left font-bold uppercase whitespace-normal break-words">{l.aluno.nomeCompleto}</td>
+                          <td className="p-1.5 border-r border-black font-semibold">{l.classe}</td>
+                          <td className="p-1.5 border-r border-black font-semibold">{l.turmaNome}</td>
+                          <td className="p-1.5 border-r border-black text-left whitespace-normal break-words">
+                            {l.curso !== '—' ? `${l.curso} (${l.nivelLabel})` : l.nivelLabel}
+                          </td>
+                          <td className="p-1.5 border-r border-black font-mono font-bold text-emerald-800 tabular-nums">{l.presencas}</td>
+                          <td className="p-1.5 border-r border-black font-mono font-bold text-amber-800 tabular-nums">{l.faltasJustificadas}</td>
+                          <td className="p-1.5 border-r border-black font-mono font-black text-red-700 bg-red-50/40 tabular-nums">{l.faltasInjustificadas}</td>
+                          <td className="p-1.5 border-r border-black font-mono tabular-nums">
+                            {l.taxaUnitariaKz.toLocaleString('pt-AO')} Kz
+                          </td>
+                          <td className="p-1.5 border-r border-black font-mono font-black text-blue-950 bg-blue-50/40 tabular-nums">
+                            {l.valorAplicadoKz.toLocaleString('pt-AO')} Kz
+                          </td>
+                          <td className="p-1.5 border-r border-black font-mono font-bold text-emerald-900 tabular-nums">
+                            {l.valorPagoAnoKz.toLocaleString('pt-AO')} Kz
+                          </td>
+                          <td className="p-1.5 font-mono font-black text-rose-800 bg-rose-50/40 tabular-nums">
+                            {l.emDividaKz.toLocaleString('pt-AO')} Kz
+                          </td>
+                        </tr>
+                      ))}
+                      <tr className="bg-gray-100 font-black border-t-2 border-black">
+                        <td colSpan={6} className="p-2 border-r border-black text-right uppercase">
+                          Totais Consolidados ({resumoListaFaltas.totalAlunos} estudantes):
+                        </td>
+                        <td className="p-2 border-r border-black font-mono tabular-nums text-emerald-900">{resumoListaFaltas.totalP}</td>
+                        <td className="p-2 border-r border-black font-mono tabular-nums text-amber-900">{resumoListaFaltas.totalFJ}</td>
+                        <td className="p-2 border-r border-black font-mono tabular-nums text-red-900">{resumoListaFaltas.totalFI}</td>
+                        <td className="p-2 border-r border-black">—</td>
+                        <td className="p-2 border-r border-black font-mono tabular-nums text-blue-950">{resumoListaFaltas.totalValorAplicado.toLocaleString('pt-AO')} Kz</td>
+                        <td className="p-2 border-r border-black font-mono tabular-nums text-emerald-900">{resumoListaFaltas.totalPago.toLocaleString('pt-AO')} Kz</td>
+                        <td className="p-2 font-mono tabular-nums text-rose-900">{resumoListaFaltas.totalDivida.toLocaleString('pt-AO')} Kz</td>
+                      </tr>
+                    </>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <p className="text-center font-bold text-gray-900 text-xs mt-5">
+              {escola.municipio || escola.provincia || 'Angola'}, aos {formatarDataAngolana(hojeIso, 'extenso')}.
+            </p>
+
+            <div className="grid grid-cols-3 gap-4 items-end pt-6 text-center text-xs mt-4 border-t border-black">
+              <div className="flex flex-col items-center justify-end">
+                <p className="font-bold text-gray-900">{obterTituloSubdiretorPedagogico(escola, funcionarios)}</p>
+                <div className="h-8" />
+                <div className="w-40 border-b border-black mx-auto my-1" />
+                <p className="text-gray-800 font-semibold text-[11px]">{obterNomeSubdiretorPedagogico(escola, funcionarios)}</p>
+              </div>
+              <div className="flex flex-col items-center justify-end">
+                <p className="font-bold text-gray-900">{obterTituloDiretorSimples(escola, funcionarios)}</p>
+                <div className="h-8" />
+                <div className="w-40 border-b border-black mx-auto my-1" />
+                <p className="text-gray-800 font-semibold text-[11px]">{obterNomeDiretorGeral(escola, funcionarios)}</p>
+              </div>
+              <div className="flex flex-col items-center justify-center">
+                <OfficialQrCode
+                  value={gerarPayloadQrDocumento({
+                    docType: 'FICHA_PRESENCAS',
+                    escolaId: escola.id,
+                    docRef: `FALTAS-${escopoFaltas}-${periodoFaltas}`,
+                    anoLectivo: escola.anoLectivoActivo
+                  })}
+                  size={52}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* ===================================================================== */}

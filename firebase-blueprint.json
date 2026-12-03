@@ -419,6 +419,65 @@
         "statusPagamento": { "type": "string", "enum": ["Pendente", "Pago"] }
       },
       "required": ["id", "escolaId", "anoLectivo", "mesReferencia", "funcionarioId", "funcionarioNome", "liquidoKz", "statusPagamento"]
+    },
+    "WorkCommission": {
+      "title": "WorkCommission",
+      "description": "Comissões internas de trabalho criadas pela direção escolar (ex.: Avaliação de Desempenho)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "escolaId": { "type": "string", "maxLength": 128 },
+        "anoLectivo": { "type": "string", "maxLength": 32 },
+        "nome": { "type": "string", "maxLength": 200 },
+        "tipo": { "type": "string", "maxLength": 60 },
+        "estado": { "type": "string", "enum": ["Ativa", "Encerrada"] }
+      },
+      "required": ["id", "escolaId", "anoLectivo", "nome", "tipo"]
+    },
+    "CommissionMeeting": {
+      "title": "CommissionMeeting",
+      "description": "Reuniões agendadas e atas das comissões de trabalho escolares",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "escolaId": { "type": "string", "maxLength": 128 },
+        "anoLectivo": { "type": "string", "maxLength": 32 },
+        "comissaoId": { "type": "string", "maxLength": 128 },
+        "titulo": { "type": "string", "maxLength": 250 },
+        "data": { "type": "string", "maxLength": 32 },
+        "estado": { "type": "string", "enum": ["Agendada", "Realizada", "Cancelada"] }
+      },
+      "required": ["id", "escolaId", "comissaoId", "titulo", "data"]
+    },
+    "SupervisionVisit": {
+      "title": "SupervisionVisit",
+      "description": "Visitas de supervisão e apoio técnico-pedagógico com pontos positivos e negativos",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "escolaId": { "type": "string", "maxLength": 128 },
+        "anoLectivo": { "type": "string", "maxLength": 32 },
+        "avaliadoId": { "type": "string", "maxLength": 128 },
+        "supervisorId": { "type": "string", "maxLength": 128 },
+        "dataVisita": { "type": "string", "maxLength": 32 },
+        "estado": { "type": "string", "enum": ["Agendada", "Realizada"] }
+      },
+      "required": ["id", "escolaId", "avaliadoId", "supervisorId", "dataVisita"]
+    },
+    "PerformanceEvaluationAngola": {
+      "title": "PerformanceEvaluationAngola",
+      "description": "Fichas de avaliação de desempenho docente e administrativo segundo o modelo angolano",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "escolaId": { "type": "string", "maxLength": 128 },
+        "anoLectivo": { "type": "string", "maxLength": 32 },
+        "funcionarioId": { "type": "string", "maxLength": 128 },
+        "pontuacaoFinal20": { "type": "number" },
+        "classificacaoQualitativa": { "type": "string", "enum": ["Muito Bom", "Bom", "Suficiente", "Insuficiente"] },
+        "estado": { "type": "string", "enum": ["Rascunho", "Revisao_Comissao", "Homologada"] }
+      },
+      "required": ["id", "escolaId", "anoLectivo", "funcionarioId", "pontuacaoFinal20", "classificacaoQualitativa"]
     }
   },
   "firestore": {
@@ -525,6 +584,22 @@
     "/registo_salarios/{salarioId}": {
       "schema": "RegistoSalario",
       "description": "Folha salarial mensal, pagamentos e recibos de salários dos colaboradores"
+    },
+    "/comissoes_trabalho/{comissaoId}": {
+      "schema": "WorkCommission",
+      "description": "Comissões internas de trabalho e avaliação institucional criadas pela direção escolar"
+    },
+    "/reunioes_comissoes/{reuniaoId}": {
+      "schema": "CommissionMeeting",
+      "description": "Reuniões agendadas e atas das comissões de trabalho"
+    },
+    "/visitas_supervisao/{visitaId}": {
+      "schema": "SupervisionVisit",
+      "description": "Visitas de supervisão e apoio técnico-pedagógico aos docentes e administrativos"
+    },
+    "/fichas_avaliacao_desempenho/{fichaId}": {
+      "schema": "PerformanceEvaluationAngola",
+      "description": "Fichas de avaliação de desempenho automático-editáveis segundo o modelo angolano"
     }
   }
 }

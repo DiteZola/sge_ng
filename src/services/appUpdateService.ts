@@ -144,12 +144,20 @@ class AppUpdateService {
         if (isDev) {
           const swUrl = new URL('./sw-notifications.js', document.baseURI).href;
           navigator.serviceWorker
-            .register(swUrl)
+            .register(swUrl, { updateViaCache: 'none' })
             .then((reg) => {
               this.vincularRegistration(reg);
             })
             .catch(() => {});
         } else {
+          const swProdUrl = new URL('./sw.js', document.baseURI).href;
+          navigator.serviceWorker
+            .register(swProdUrl, { updateViaCache: 'none' })
+            .then((reg) => {
+              this.vincularRegistration(reg);
+            })
+            .catch(() => {});
+
           this.updateSWFn = registerSW({
             immediate: true,
             onNeedRefresh: () => {
@@ -311,6 +319,7 @@ class AppUpdateService {
     } catch {}
 
     // 2. Verificar manifesto version.json sem cache (compatível com raiz, /docs e /documentos)
+    let versionConfirmadaViaJson = false;
     try {
       const candidatos = this.obterCandidatosVersionUrl();
       for (const versionUrl of candidatos) {
@@ -329,6 +338,9 @@ class AppUpdateService {
           const data = await resp.json().catch(() => null);
           const serverVersion = typeof data?.version === 'string' ? data.version.trim() : '';
           const localVersion = this.state.currentVersion;
+          if (serverVersion) {
+            versionConfirmadaViaJson = true;
+          }
           if (
             serverVersion &&
             localVersion &&
@@ -342,6 +354,30 @@ class AppUpdateService {
         } catch {}
       }
     } catch {}
+
+    // 3. Fallback adicional: verificar meta sge-build-version diretamente no index.html remoto caso o CDN tenha falhado version.json
+    if (!hasUpdate && !versionConfirmadaViaJson && this.state.currentVersion !== 'dev-local') {
+      try {
+        const htmlUrl = new URL(`./index.html?t=${Date.now()}`, document.baseURI).href;
+        const resp = await fetch(htmlUrl, {
+          method: 'GET',
+          cache: 'no-store',
+          headers: {
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+            Pragma: 'no-cache'
+          }
+        });
+        if (resp.ok) {
+          const htmlTxt = await resp.text();
+          const match = htmlTxt.match(/<meta\s+name=["']sge-build-version["']\s+content=["']([^"']+)["']/i);
+          const htmlVersion = match?.[1]?.trim() || '';
+          if (htmlVersion && htmlVersion !== this.state.currentVersion) {
+            hasUpdate = true;
+            this.marcarAtualizacaoDisponivel(htmlVersion, 'version_json');
+          }
+        }
+      } catch {}
+    }
 
     this.setState({ lastCheckedAt: nowIso });
     return { hasUpdate: hasUpdate || this.state.updateAvailable, state: this.getState() };
@@ -374,6 +410,22 @@ class AppUpdateService {
     return false;
   }
 
+  private async limparCachesStaleEPreCaches(incluirWorkboxPrecache: boolean): Promise<void> {
+    if (typeof window === 'undefined' || !('caches' in window)) return;
+    try {
+      const keys = await caches.keys();
+      await Promise.all(
+        keys
+          .filter((k) => {
+            if (k.includes('google-fonts') || k.includes('gstatic-fonts')) return false;
+            if (!incluirWorkboxPrecache && k.includes('workbox-precache')) return false;
+            return true;
+          })
+          .map((k) => caches.delete(k).catch(() => {}))
+      );
+    } catch {}
+  }
+
   private executarReloadSeguro() {
     if (typeof window === 'undefined') return;
     try {
@@ -383,7 +435,13 @@ class AppUpdateService {
       }
       sessionStorage.setItem(RELOAD_GUARD_KEY, String(Date.now()));
     } catch {}
-    window.location.reload();
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('_sge_v', this.state.latestVersion || String(Date.now()));
+      window.location.replace(url.toString());
+    } catch {
+      window.location.reload();
+    }
   }
 
   public async aplicarAtualizacaoESincronizar(): Promise<void> {
@@ -418,17 +476,43 @@ class AppUpdateService {
         new Promise<void>((r) => setTimeout(r, 3500))
       ]);
 
-      // 4. Ativar SW em espera (skipWaiting) ou updateSW — mantendo o precache íntegro via Workbox cleanupOutdatedCaches
-      if (this.swRegistration?.waiting) {
-        this.swRegistration.waiting.postMessage({ type: 'SKIP_WAITING' });
+      // 4. Forçar atualização do Service Worker e limpar caches antigos (incluindo workbox-precache se o SW novo ainda não estiver em espera)
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        const reg = this.swRegistration || (await navigator.serviceWorker.getRegistration().catch(() => null));
+        if (reg) {
+          this.swRegistration = reg;
+          await reg.update().catch(() => {});
+          if (reg.installing) {
+            await new Promise<void>((resolve) => {
+              const timer = setTimeout(resolve, 2500);
+              reg.installing?.addEventListener('statechange', () => {
+                if (reg.installing?.state === 'installed' || reg.waiting) {
+                  clearTimeout(timer);
+                  resolve();
+                }
+              });
+            });
+          }
+        }
       }
-      if (this.updateSWFn) {
-        try {
-          await Promise.race([
-            this.updateSWFn(true),
-            new Promise<void>((r) => setTimeout(r, 2500))
-          ]);
-        } catch {}
+
+      const temSwEmEspera = Boolean(this.swRegistration?.waiting);
+      await this.limparCachesStaleEPreCaches(!temSwEmEspera || this.state.checkSource === 'version_json');
+
+      if (temSwEmEspera && this.swRegistration?.waiting) {
+        this.swRegistration.waiting.postMessage({ type: 'SKIP_WAITING' });
+        if (this.updateSWFn) {
+          try {
+            await Promise.race([
+              this.updateSWFn(true),
+              new Promise<void>((r) => setTimeout(r, 2500))
+            ]);
+          } catch {}
+        }
+      } else if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        // Sem SW em espera mas há nova versão no GitHub Pages: desregistar SW antigo para que o próximo reload carregue os ficheiros novos
+        const regs = await navigator.serviceWorker.getRegistrations().catch(() => []);
+        await Promise.all(regs.map((r) => r.unregister().catch(() => {})));
       }
 
       const reloadPayload = { type: 'SGE_RELOAD_AFTER_UPDATE', ts: Date.now() };

@@ -42,6 +42,14 @@ try {
   enforceHttpsTransport(true);
 }
 
+try {
+  if (typeof window !== 'undefined' && window.location.search.includes('_sge_v=')) {
+    const cleanUrl = new URL(window.location.href);
+    cleanUrl.searchParams.delete('_sge_v');
+    window.history.replaceState({}, document.title, cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
+  }
+} catch {}
+
 interface ErrorBoundaryProps {
   children: ReactNode;
 }

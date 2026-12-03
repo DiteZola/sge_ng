@@ -57,22 +57,6 @@ export const VersionUpdateBanner: React.FC = () => {
         setAtualizando(false);
         return;
       }
-      if (typeof window !== 'undefined' && navigator.onLine !== false) {
-        if ('caches' in window) {
-          const keys = await caches.keys().catch(() => []);
-          await Promise.all(
-            keys
-              .filter(
-                (k) =>
-                  !k.includes('google-fonts') &&
-                  !k.includes('gstatic-fonts') &&
-                  !k.includes('workbox-precache')
-              )
-              .map((k) => caches.delete(k).catch(() => {}))
-          );
-        }
-        window.location.reload();
-      }
     } catch {
       setAtualizando(false);
     }
@@ -112,7 +96,7 @@ export const VersionUpdateBanner: React.FC = () => {
         className="fixed bottom-4 left-4 z-[98] max-w-[calc(100vw-2rem)] bg-slate-900/95 dark:bg-slate-950/95 text-white rounded-xl shadow-2xl border border-amber-400/70 px-3.5 py-2.5 flex flex-wrap items-center gap-2.5 no-print backdrop-blur-md"
       >
         <div className="flex items-center gap-2 min-w-0">
-          <span className="h-2.5 w-2.5 rounded-full bg-amber-400 animate-pulse shrink-0" />
+          <ArrowUpCircle className="h-4 w-4 text-amber-400 shrink-0" />
           <div className="text-[11px] leading-tight">
             <span className="font-bold text-amber-300 block">Nova atualização aguardando aceitação</span>
             <span className="text-slate-300 font-mono text-[10px]">

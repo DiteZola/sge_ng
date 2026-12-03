@@ -45,6 +45,7 @@ import { downloadElementAsPdf, imprimirElementoDiretamente } from '../utils/pdfG
 import { formatarDataAngolana } from '../utils/dateFormat';
 import { obterGeneroDiretorGeral } from '../utils/directorHelper';
 import { DelegationsManagementView } from './DelegationsManagementView';
+import { WorkCommissionsModule } from './WorkCommissionsModule';
 
 export interface DespachoDirecao {
   id: string;
@@ -96,8 +97,24 @@ export const ExecutiveDirectionView: React.FC<ExecutiveDirectionViewProps> = ({
   onNavigate
 }) => {
   const ehExecutivoDirecao = ['DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'AdminGeral'].includes(currentUser.role);
+  const ehMembroComissaoTrabalhoAtiva = React.useMemo(
+    () =>
+      dbService
+        .getComissoesTrabalho(escola.id, escola.anoLectivoActivo)
+        .some(
+          c =>
+            c.estado === 'Ativa' &&
+            c.membros?.some(
+              m =>
+                m.funcionarioId === currentUser.id ||
+                (currentUser.nomeCompleto &&
+                  m.nome.trim().toLowerCase() === currentUser.nomeCompleto.trim().toLowerCase())
+            )
+        ),
+    [escola.id, escola.anoLectivoActivo, currentUser.id, currentUser.nomeCompleto]
+  );
   const [subAba, setSubAba] = useState<'painel' | 'despachos' | 'reunioes' | 'comissoes' | 'delegacoes' | 'visibilidade'>(
-    ehExecutivoDirecao ? 'painel' : 'delegacoes'
+    ehExecutivoDirecao ? 'painel' : ehMembroComissaoTrabalhoAtiva ? 'comissoes' : 'delegacoes'
   );
   const [feedback, setFeedback] = useState<string | null>(null);
   const [visConfig, setVisConfig] = useState<ConfiguracaoVisibilidadeEmpregados>(() => dbService.getVisibilidadeEmpregados(escola.id));
@@ -549,74 +566,94 @@ export const ExecutiveDirectionView: React.FC<ExecutiveDirectionViewProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              onClick={() => setShowNovoDespachoModal(true)}
-              className="px-4 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold flex items-center space-x-2 shadow-lg transition-all cursor-pointer"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Emitir Novo Despacho</span>
-            </button>
-            <button
-              onClick={() => setShowNovaReuniaoModal(true)}
-              className="px-4 py-2.5 bg-emerald-700 hover:bg-emerald-600 text-white rounded-xl text-xs font-bold flex items-center space-x-2 shadow-lg transition-all cursor-pointer"
-            >
-              <FileCheck2 className="h-4 w-4" />
-              <span>Averbar Reunião de Direção</span>
-            </button>
-          </div>
+          {ehExecutivoDirecao && (
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                onClick={() => setShowNovoDespachoModal(true)}
+                className="px-4 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold flex items-center space-x-2 shadow-lg transition-all cursor-pointer"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Emitir Novo Despacho</span>
+              </button>
+              <button
+                onClick={() => setShowNovaReuniaoModal(true)}
+                className="px-4 py-2.5 bg-emerald-700 hover:bg-emerald-600 text-white rounded-xl text-xs font-bold flex items-center space-x-2 shadow-lg transition-all cursor-pointer"
+              >
+                <FileCheck2 className="h-4 w-4" />
+                <span>Averbar Reunião de Direção</span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
       {/* Navegação entre Sub-abas */}
-      <div className="flex flex-wrap gap-2 border-b border-gray-200 bg-white p-2 rounded-2xl shadow-xs">
-        <button
-          onClick={() => setSubAba('painel')}
-          className={`px-4 py-2.5 rounded-xl text-xs font-black transition-all flex items-center space-x-2 cursor-pointer ${
-            subAba === 'painel'
-              ? 'bg-blue-700 text-white shadow-xs'
-              : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-          }`}
-        >
-          <TrendingUp className="h-4 w-4" />
-          <span>Painel de Governação & Decisão</span>
-        </button>
+      <div className="flex flex-wrap gap-2 border-b border-gray-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2 rounded-2xl shadow-xs">
+        {ehExecutivoDirecao && (
+          <>
+            <button
+              onClick={() => setSubAba('painel')}
+              className={`px-4 py-2.5 rounded-xl text-xs font-black transition-all flex items-center space-x-2 cursor-pointer ${
+                subAba === 'painel'
+                  ? 'bg-blue-700 text-white shadow-xs'
+                  : 'text-gray-600 dark:text-slate-300 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <TrendingUp className="h-4 w-4" />
+              <span>Painel de Governação & Decisão</span>
+            </button>
 
-        <button
-          onClick={() => setSubAba('despachos')}
-          className={`px-4 py-2.5 rounded-xl text-xs font-black transition-all flex items-center space-x-2 cursor-pointer ${
-            subAba === 'despachos'
-              ? 'bg-blue-700 text-white shadow-xs'
-              : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-          }`}
-        >
-          <FileText className="h-4 w-4" />
-          <span>Despachos & Ordens de Serviço ({despachos.length})</span>
-        </button>
+            <button
+              onClick={() => setSubAba('despachos')}
+              className={`px-4 py-2.5 rounded-xl text-xs font-black transition-all flex items-center space-x-2 cursor-pointer ${
+                subAba === 'despachos'
+                  ? 'bg-blue-700 text-white shadow-xs'
+                  : 'text-gray-600 dark:text-slate-300 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <FileText className="h-4 w-4" />
+              <span>Despachos & Ordens de Serviço ({despachos.length})</span>
+            </button>
 
-        <button
-          onClick={() => setSubAba('reunioes')}
-          className={`px-4 py-2.5 rounded-xl text-xs font-black transition-all flex items-center space-x-2 cursor-pointer ${
-            subAba === 'reunioes'
-              ? 'bg-blue-700 text-white shadow-xs'
-              : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-          }`}
-        >
-          <Gavel className="h-4 w-4" />
-          <span>Conselho de Direção & Atas ({reunioes.length})</span>
-        </button>
+            <button
+              onClick={() => setSubAba('reunioes')}
+              className={`px-4 py-2.5 rounded-xl text-xs font-black transition-all flex items-center space-x-2 cursor-pointer ${
+                subAba === 'reunioes'
+                  ? 'bg-blue-700 text-white shadow-xs'
+                  : 'text-gray-600 dark:text-slate-300 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Gavel className="h-4 w-4" />
+              <span>Conselho de Direção & Atas ({reunioes.length})</span>
+            </button>
 
-        <button
-          onClick={() => setSubAba('comissoes')}
-          className={`px-4 py-2.5 rounded-xl text-xs font-black transition-all flex items-center space-x-2 cursor-pointer ${
-            subAba === 'comissoes'
-              ? 'bg-blue-700 text-white shadow-xs'
-              : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-          }`}
-        >
-          <Users className="h-4 w-4" />
-          <span>Comissões Institucionais</span>
-        </button>
+            <button
+              onClick={() => setSubAba('comissoes')}
+              className={`px-4 py-2.5 rounded-xl text-xs font-black transition-all flex items-center space-x-2 cursor-pointer ${
+                subAba === 'comissoes'
+                  ? 'bg-blue-700 text-white shadow-xs'
+                  : 'text-gray-600 dark:text-slate-300 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Users className="h-4 w-4" />
+              <span>Comissões, Supervisão &amp; Desempenho</span>
+            </button>
+          </>
+        )}
+
+        {!ehExecutivoDirecao && ehMembroComissaoTrabalhoAtiva && (
+          <button
+            onClick={() => setSubAba('comissoes')}
+            className={`px-4 py-2.5 rounded-xl text-xs font-black transition-all flex items-center space-x-2 cursor-pointer ${
+              subAba === 'comissoes'
+                ? 'bg-blue-700 text-white shadow-xs'
+                : 'text-gray-600 dark:text-slate-300 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Users className="h-4 w-4" />
+            <span>Comissões, Supervisão &amp; Desempenho</span>
+          </button>
+        )}
 
         <button
           onClick={() => setSubAba('delegacoes')}
@@ -1119,79 +1156,15 @@ export const ExecutiveDirectionView: React.FC<ExecutiveDirectionViewProps> = ({
         </div>
       )}
 
-      {/* 4. ABA: COMISSÕES INSTITUCIONAIS DE TRABALHO */}
+      {/* 4. ABA: COMISSÕES DE TRABALHO, SUPERVISÃO & AVALIAÇÃO DE DESEMPENHO */}
       {subAba === 'comissoes' && (
-        <div className="space-y-4">
-          <div className="bg-white p-6 rounded-2xl border border-gray-200 space-y-3">
-            <h3 className="text-base font-black text-gray-900">
-              Comissões Internas e Órgãos Consultivos da Instituição
-            </h3>
-            <p className="text-xs text-gray-600 leading-relaxed max-w-3xl">
-              Equipas de trabalho nomeadas pelo Diretor Geral para suporte à governação, disciplina discente, garantia da qualidade pedagógica e segurança escolar.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-xs space-y-3">
-              <div className="flex items-center space-x-2 text-rose-700">
-                <ShieldAlert className="h-5 w-5" />
-                <h4 className="text-sm font-black text-gray-900">Comissão de Disciplina e Ética Escolar</h4>
-              </div>
-              <p className="text-xs text-gray-600">
-                Apreciação de infrações disciplinares discentes, termos de ocorrência graves e mediação de conflitos escolares.
-              </p>
-              <div className="p-3 bg-gray-50 rounded-xl text-xs space-y-1">
-                <p className="font-bold text-gray-800">Composição:</p>
-                <p className="text-gray-600">• Presidente: Subdiretor Pedagógico</p>
-                <p className="text-gray-600">• Vogais: 2 Professores Coordenadores de Turno + 1 Representante da Associação de Pais</p>
-              </div>
-            </div>
-
-            <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-xs space-y-3">
-              <div className="flex items-center space-x-2 text-blue-700">
-                <Gavel className="h-5 w-5" />
-                <h4 className="text-sm font-black text-gray-900">Comissão de Exames e Avaliação Institucional</h4>
-              </div>
-              <p className="text-xs text-gray-600">
-                Supervisão de provas trimestrais, exames de ciclo, termos de exame e auditoria de pautas oficiais.
-              </p>
-              <div className="p-3 bg-gray-50 rounded-xl text-xs space-y-1">
-                <p className="font-bold text-gray-800">Composição:</p>
-                <p className="text-gray-600">• Presidente: Diretor Geral da Instituição</p>
-                <p className="text-gray-600">• Secretário: Chefe de Secretaria Escolar</p>
-              </div>
-            </div>
-
-            <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-xs space-y-3">
-              <div className="flex items-center space-x-2 text-emerald-700">
-                <DollarSign className="h-5 w-5" />
-                <h4 className="text-sm font-black text-gray-900">Comissão de Gestão Patrimonial e Financeira</h4>
-              </div>
-              <p className="text-xs text-gray-600">
-                Inventariação de bens, aprovação de orçamentos de manutenção, fiscalização do livro de caixa e património escolar.
-              </p>
-              <div className="p-3 bg-gray-50 rounded-xl text-xs space-y-1">
-                <p className="font-bold text-gray-800">Composição:</p>
-                <p className="text-gray-600">• Coordenador: Subdirector Administrativo</p>
-                <p className="text-gray-600">• Técnico de Património e Tesoureiro Escolar</p>
-              </div>
-            </div>
-
-            <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-xs space-y-3">
-              <div className="flex items-center space-x-2 text-indigo-700">
-                <Users className="h-5 w-5" />
-                <h4 className="text-sm font-black text-gray-900">Comissão de Saúde, Higiene e Segurança Escolar</h4>
-              </div>
-              <p className="text-xs text-gray-600">
-                Plano de prevenção de riscos, controlo de higienização dos sanitários, primeiros socorros e merenda escolar.
-              </p>
-              <div className="p-3 bg-gray-50 rounded-xl text-xs space-y-1">
-                <p className="font-bold text-gray-800">Composição:</p>
-                <p className="text-gray-600">• Responsável de Higiene + 2 Professores de Biologia/Educação Física</p>
-              </div>
-            </div>
-          </div>
-        </div>
+        <WorkCommissionsModule
+          escola={escola}
+          currentUser={currentUser}
+          funcionarios={funcionarios}
+          turmas={turmas}
+          onNotify={notificar}
+        />
       )}
 
       {/* 5. ABA: DELEGAÇÃO DE PODERES (MATRÍCULAS & COBRANÇA DE EMOLUMENTOS) */}

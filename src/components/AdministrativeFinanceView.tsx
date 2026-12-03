@@ -186,6 +186,7 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
   );
   const [quickSearch, setQuickSearch] = useState('');
   const [quickAlunoId, setQuickAlunoId] = useState('');
+  const [quickSelectedEmolIds, setQuickSelectedEmolIds] = useState<string[]>([]);
   const [whatsBusca, setWhatsBusca] = useState('');
   const [whatsTemplate, setWhatsTemplate] = useState(
     'Prezado(a) Encarregado(a), a {ESCOLA} informa que o(a) estudante {ALUNO} ({CLASSE}) apresenta um saldo pendente de {DIVIDA} referente ao ano letivo {ANO}. Agradecemos a regularização na Secretaria/Caixa.'
@@ -288,6 +289,7 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
   const [showNovaDespesaModal, setShowNovaDespesaModal] = useState(false);
   const [showNovoPatrimonioModal, setShowNovoPatrimonioModal] = useState(false);
   const [reciboParaImprimir, setReciboParaImprimir] = useState<TransacaoFinanceira | null>(null);
+  const [recibosLoteEmitidos, setRecibosLoteEmitidos] = useState<TransacaoFinanceira[]>([]);
   const [selectedRecibosA4Ids, setSelectedRecibosA4Ids] = useState<string[]>([]);
   const [showRecibosA4Modal, setShowRecibosA4Modal] = useState(false);
 
@@ -457,9 +459,10 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
     return todosEmolumentosDisponiveis;
   }, [isUsuarioDelegado, minhaDelegacao, todosEmolumentosDisponiveis]);
 
-  // Estados Formulário Pagamento
+  // Estados Formulário Pagamento (Suporta seleção múltipla de emolumentos e vários meses de propina)
   const [pagAlunoId, setPagAlunoId] = useState('');
   const [pagEmolumentoId, setPagEmolumentoId] = useState('');
+  const [pagEmolumentoIds, setPagEmolumentoIds] = useState<string[]>([]);
   const [pagTipo, setPagTipo] = useState<TipoPagamentoEscolar>(() => {
     return (todosEmolumentosDisponiveis[0] as TipoPagamentoEscolar) || ('' as any);
   });
@@ -469,6 +472,13 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
       : ['Setembro', 'Outubro', 'Novembro', 'Dezembro', 'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho'];
     return iniciais[0] || 'Setembro';
   });
+  const [pagMesesSelecionados, setPagMesesSelecionados] = useState<string[]>(() => {
+    const iniciais = configFinanceira.mesesPropinasAtivos && configFinanceira.mesesPropinasAtivos.length > 0
+      ? configFinanceira.mesesPropinasAtivos
+      : ['Setembro', 'Outubro', 'Novembro', 'Dezembro', 'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho'];
+    return iniciais[0] ? [iniciais[0]] : ['Setembro'];
+  });
+  const [pagValoresPorLinha, setPagValoresPorLinha] = useState<Record<string, number>>({});
   const [pagModalidade, setPagModalidade] = useState<'Total' | 'Parcial'>('Total');
   const [pagValor, setPagValor] = useState<number>(0);
   const [pagMetodo, setPagMetodo] = useState<MetodoPagamentoEscolar>('Multicaixa / TPA');
@@ -509,44 +519,60 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
   useEffect(() => {
     if (emolumentosAplicaveisAoAluno.length === 0) {
       if (pagEmolumentoId) setPagEmolumentoId('');
+      if (pagEmolumentoIds.length > 0) setPagEmolumentoIds([]);
       if (pagTipo) setPagTipo('' as any);
       return;
     }
-    const atual = emolumentosAplicaveisAoAluno.find(
-      e => (pagEmolumentoId && e.id === pagEmolumentoId) || e.nome.trim().toLowerCase() === String(pagTipo || '').trim().toLowerCase()
-    );
-    if (!atual) {
-      const primeiro = emolumentosAplicaveisAoAluno[0];
-      setPagEmolumentoId(primeiro.id);
-      setPagTipo(primeiro.nome.trim() as TipoPagamentoEscolar);
-    } else if (atual.id !== pagEmolumentoId) {
+    const validIds = new Set(emolumentosAplicaveisAoAluno.map(e => e.id));
+    const filtrados = pagEmolumentoIds.filter(id => validIds.has(id));
+    if (filtrados.length === 0) {
+      const atual = emolumentosAplicaveisAoAluno.find(
+        e => (pagEmolumentoId && e.id === pagEmolumentoId) || e.nome.trim().toLowerCase() === String(pagTipo || '').trim().toLowerCase()
+      ) || emolumentosAplicaveisAoAluno[0];
       setPagEmolumentoId(atual.id);
+      setPagEmolumentoIds([atual.id]);
+      setPagTipo(atual.nome.trim() as TipoPagamentoEscolar);
+    } else if (filtrados.length !== pagEmolumentoIds.length) {
+      setPagEmolumentoIds(filtrados);
+      setPagEmolumentoId(filtrados[0]);
     }
   }, [emolumentosAplicaveisAoAluno]);
 
   useEffect(() => {
-    if (mesesPropinasConfigurados.length > 0 && !mesesPropinasConfigurados.includes(pagMes)) {
-      setPagMes(mesesPropinasConfigurados[0]);
+    if (mesesPropinasConfigurados.length > 0) {
+      if (!mesesPropinasConfigurados.includes(pagMes)) {
+        setPagMes(mesesPropinasConfigurados[0]);
+      }
+      setPagMesesSelecionados(prev => {
+        const val = prev.filter(m => mesesPropinasConfigurados.includes(m));
+        return val.length > 0 ? val : [mesesPropinasConfigurados[0]];
+      });
     }
   }, [mesesPropinasConfigurados]);
 
-  const emolumentoSelecionadoModal = useMemo(
-    () =>
+  const emolumentosSelecionadosModal = useMemo(() => {
+    const idsSet = new Set(pagEmolumentoIds);
+    const list = emolumentosAplicaveisAoAluno.filter(e => idsSet.has(e.id));
+    if (list.length > 0) return list;
+    const single =
       emolumentosAplicaveisAoAluno.find(e => e.id === pagEmolumentoId) ||
-      emolumentosAplicaveisAoAluno.find(e => e.nome.trim().toLowerCase() === String(pagTipo || '').trim().toLowerCase()) ||
-      null,
-    [emolumentosAplicaveisAoAluno, pagEmolumentoId, pagTipo]
+      emolumentosAplicaveisAoAluno.find(e => e.nome.trim().toLowerCase() === String(pagTipo || '').trim().toLowerCase());
+    return single ? [single] : [];
+  }, [emolumentosAplicaveisAoAluno, pagEmolumentoIds, pagEmolumentoId, pagTipo]);
+
+  const emolumentoSelecionadoModal = useMemo(
+    () => emolumentosSelecionadosModal[0] || null,
+    [emolumentosSelecionadosModal]
   );
 
   const pagTipoEhMensal = useMemo(() => {
-    if (emolumentoSelecionadoModal) {
-      return (
-        emolumentoSelecionadoModal.periodicidade === 'Mensal' ||
-        emolumentoSelecionadoModal.nome.toLowerCase().includes('propina')
+    if (emolumentosSelecionadosModal.length > 0) {
+      return emolumentosSelecionadosModal.some(
+        em => em.periodicidade === 'Mensal' || em.nome.toLowerCase().includes('propina')
       );
     }
     return String(pagTipo || '').toLowerCase().includes('propina');
-  }, [emolumentoSelecionadoModal, pagTipo]);
+  }, [emolumentosSelecionadosModal, pagTipo]);
 
   const resolverValorPadraoEmolumento = (tipoPag: string, alunoIdSel: string, emolIdSel?: string): number | null => {
     const alunoSel = alunos.find(a => a.id === alunoIdSel);
@@ -1146,7 +1172,72 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
     }, 0);
   }, [devedores, transacoes, emolumentosAtivosRegistrados, mesesPropinasConfigurados]);
 
-  // Submissão de Novo Pagamento (Apenas Emolumentos Cadastrados + Taxa por Faltas Injustificadas)
+  // Submissão de Novo Pagamento (Suporta vários emolumentos e vários meses simultaneamente)
+  const construirLinhasPagamento = (
+    alunoSelId: string,
+    emolsSel: ItemEmolumentoConfig[],
+    mesesSel: string[],
+    valoresCustom: Record<string, number>,
+    modalidadeGeral: 'Total' | 'Parcial',
+    valorUnicoManual: number
+  ) => {
+    const linhas: Array<{
+      key: string;
+      emolumento: ItemEmolumentoConfig;
+      mes?: string;
+      saldoCtx: { valorPrevisto: number; jaPago: number; saldoRestante: number };
+      valorCobrar: number;
+    }> = [];
+
+    const mesesLista = mesesSel.length > 0 ? mesesSel : [pagMes || mesesPropinasConfigurados[0] || 'Setembro'];
+    emolsSel.forEach(emol => {
+      const ehMensal = emol.periodicidade === 'Mensal' || emol.nome.toLowerCase().includes('propina');
+      const mesesParaItem = ehMensal ? mesesLista : [undefined];
+      mesesParaItem.forEach(mesItem => {
+        const key = `${emol.id}::${mesItem || ''}`;
+        const saldoCtx = calcularSaldoEmolumentoAluno(alunoSelId, emol, mesItem);
+        const padraoLinha = saldoCtx.saldoRestante > 0 ? saldoCtx.saldoRestante : saldoCtx.valorPrevisto;
+        const valCalc = valoresCustom[key] !== undefined
+          ? Math.max(0, Number(valoresCustom[key]))
+          : (modalidadeGeral === 'Parcial' && emol.permitirPagamentoParcial !== false
+              ? Math.max(1, Math.round((padraoLinha / 2) * 100) / 100)
+              : padraoLinha);
+        linhas.push({
+          key,
+          emolumento: emol,
+          mes: mesItem,
+          saldoCtx,
+          valorCobrar: valCalc
+        });
+      });
+    });
+
+    if (linhas.length === 1 && valorUnicoManual > 0 && valoresCustom[linhas[0].key] === undefined) {
+      linhas[0].valorCobrar = valorUnicoManual;
+    }
+
+    return linhas;
+  };
+
+  const linhasPagamentoModal = useMemo(
+    () =>
+      construirLinhasPagamento(
+        pagAlunoId,
+        emolumentosSelecionadosModal,
+        pagMesesSelecionados,
+        pagValoresPorLinha,
+        pagModalidade,
+        pagValor
+      ),
+    [pagAlunoId, emolumentosSelecionadosModal, pagMesesSelecionados, pagValoresPorLinha, pagModalidade, pagValor, transacoes, mesesPropinasConfigurados, pagMes]
+  );
+
+  const totalCobrarModal = useMemo(() => {
+    if (linhasPagamentoModal.length === 0) return 0;
+    if (linhasPagamentoModal.length === 1 && pagValor > 0) return pagValor;
+    return Math.round(linhasPagamentoModal.reduce((acc, l) => acc + Math.max(0, l.valorCobrar), 0) * 100) / 100;
+  }, [linhasPagamentoModal, pagValor]);
+
   const handleRegistrarPagamento = (e: React.FormEvent) => {
     e.preventDefault();
     const aluno = alunos.find(a => a.id === pagAlunoId);
@@ -1161,92 +1252,107 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
       return;
     }
 
-    const candidatos = emolVirtualFaltas
-      ? [...emolumentosAtivosRegistrados, emolVirtualFaltas]
-      : emolumentosAtivosRegistrados;
+    const linhasEfetivas = linhasPagamentoModal.map(l => ({
+      ...l,
+      valorCobrar: linhasPagamentoModal.length === 1 && pagValor > 0 ? pagValor : l.valorCobrar
+    })).filter(l => l.valorCobrar > 0);
 
-    const emolConfig =
-      (pagEmolumentoId ? candidatos.find(em => em.id === pagEmolumentoId) : undefined) ||
-      candidatos.find(em => em.nome.trim().toLowerCase() === String(pagTipo || '').trim().toLowerCase());
-
-    if (!emolConfig) {
-      notificar('Selecione um emolumento oficialmente cadastrado no sistema.');
+    if (linhasEfetivas.length === 0) {
+      notificar('Selecione pelo menos um emolumento (e mês, se aplicável) com valor superior a 0 Kz.');
       return;
     }
 
     const turma = turmas.find(t => t.id === aluno.turmaId);
     const classeAluno = aluno.classeId || turma?.classe || '';
-    if (!emolumentoAplicaAoAluno(emolConfig, classeAluno)) {
-      const niveisTxt = (emolConfig.niveisAcademicos || ['Todos']).map(formatarLabelNivel).join(', ');
-      const classesTxt = (emolConfig.classesAbrangidas || ['Todas']).join(', ');
-      notificar(
-        `Cobrança Inválida! "${emolConfig.nome}" destina-se apenas a: Nível (${niveisTxt}) • Classes (${classesTxt}). O aluno pertence à ${classeAluno || 'classe não definida'}.`
-      );
+
+    for (const linha of linhasEfetivas) {
+      const emolConfig = linha.emolumento;
+      if (!emolumentoAplicaAoAluno(emolConfig, classeAluno)) {
+        const niveisTxt = (emolConfig.niveisAcademicos || ['Todos']).map(formatarLabelNivel).join(', ');
+        const classesTxt = (emolConfig.classesAbrangidas || ['Todas']).join(', ');
+        notificar(
+          `Cobrança Inválida! "${emolConfig.nome}" destina-se apenas a: Nível (${niveisTxt}) • Classes (${classesTxt}). O aluno pertence à ${classeAluno || 'classe não definida'}.`
+        );
+        return;
+      }
+      const ehParcialLinha =
+        linha.valorCobrar + 0.01 < (linha.saldoCtx.saldoRestante > 0 ? linha.saldoCtx.saldoRestante : linha.saldoCtx.valorPrevisto) ||
+        pagModalidade === 'Parcial';
+      if (ehParcialLinha && emolConfig.permitirPagamentoParcial === false) {
+        notificar(`O emolumento "${emolConfig.nome}" está configurado para aceitar apenas pagamento total.`);
+        return;
+      }
+    }
+
+    const totalGeralCobrado = Math.round(linhasEfetivas.reduce((acc, l) => acc + l.valorCobrar, 0) * 100) / 100;
+    if (minhaDelegacao?.valorMaximoPorCobrancaKz && totalGeralCobrado > minhaDelegacao.valorMaximoPorCobrancaKz) {
+      notificar(`Valor total de ${totalGeralCobrado.toLocaleString('pt-AO')} Kz excede o limite máximo autorizado pelo Diretor Geral (${minhaDelegacao.valorMaximoPorCobrancaKz.toLocaleString('pt-AO')} Kz).`);
       return;
     }
 
-    if (pagValor <= 0) {
-      notificar('O valor a cobrar deve ser superior a 0 Kz.');
-      return;
-    }
+    const anoAtualRec = new Date().getFullYear();
+    let seqBase = transacoes.length + 1;
+    const timestampBase = Date.now();
+    const criadas: TransacaoFinanceira[] = [];
+    const resumoLoteTxt = linhasEfetivas.length > 1
+      ? `Pagamento conjunto (${linhasEfetivas.length} itens · Total ${totalGeralCobrado.toLocaleString('pt-AO')} Kz)`
+      : '';
 
-    if (pagModalidade === 'Parcial' && emolConfig.permitirPagamentoParcial === false) {
-      notificar(`O emolumento "${emolConfig.nome}" está configurado para aceitar apenas pagamento total.`);
-      return;
-    }
+    linhasEfetivas.forEach((linha, idx) => {
+      const emolConfig = linha.emolumento;
+      const saldoCtx = linha.saldoCtx;
+      const acumulado = Math.round((saldoCtx.jaPago + linha.valorCobrar) * 100) / 100;
+      const restantePos = Math.max(0, Math.round((saldoCtx.valorPrevisto - acumulado) * 100) / 100);
+      const modalidadeFinal: 'Total' | 'Parcial' =
+        restantePos > 0.01 || (linhasEfetivas.length === 1 && pagModalidade === 'Parcial') ? 'Parcial' : 'Total';
 
-    if (minhaDelegacao?.valorMaximoPorCobrancaKz && pagValor > minhaDelegacao.valorMaximoPorCobrancaKz) {
-      notificar(`Valor de ${pagValor.toLocaleString('pt-AO')} Kz excede o limite máximo autorizado pelo Diretor Geral (${minhaDelegacao.valorMaximoPorCobrancaKz.toLocaleString('pt-AO')} Kz).`);
-      return;
-    }
+      const numeroRecibo = `REC-${anoAtualRec}-${String(seqBase + idx).padStart(4, '0')}`;
+      const partesObs = [
+        pagObservacao?.trim(),
+        resumoLoteTxt,
+        minhaDelegacao ? `Cobrança efetuada sob delegação executiva da Direção (${minhaDelegacao.delegadoPorNome})` : ''
+      ].filter(Boolean);
+      const obsFinal = partesObs.join(' · ');
 
-    const saldoCtx = calcularSaldoEmolumentoAluno(aluno.id, emolConfig, pagTipoEhMensal ? pagMes : undefined);
-    const acumulado = Math.round((saldoCtx.jaPago + pagValor) * 100) / 100;
-    const restantePos = Math.max(0, Math.round((saldoCtx.valorPrevisto - acumulado) * 100) / 100);
-    const modalidadeFinal: 'Total' | 'Parcial' =
-      restantePos > 0.01 || pagModalidade === 'Parcial' ? 'Parcial' : 'Total';
+      const novaTransacao: TransacaoFinanceira = {
+        id: `trans-${timestampBase}-${idx}`,
+        escolaId: escola.id,
+        alunoId: aluno.id,
+        alunoNome: aluno.nomeCompleto,
+        codigoMatricula: aluno.codigoMatricula,
+        turmaNome: turma?.nome || aluno.classeId,
+        classe: classeAluno,
+        nivelAcademico: getNivelAcademicoClasse(classeAluno),
+        emolumentoId: emolConfig.id,
+        tipo: emolConfig.nome.trim() as TipoPagamentoEscolar,
+        mesReferencia: linha.mes ? `${linha.mes}${escola.anoLectivoActivo ? ` (${escola.anoLectivoActivo})` : ''}` : undefined,
+        anoLectivo: escola.anoLectivoActivo,
+        valorKz: linha.valorCobrar,
+        multaKz: 0,
+        valorTotalKz: linha.valorCobrar,
+        valorPrevistoKz: saldoCtx.valorPrevisto,
+        valorPagoAcumuladoKz: acumulado,
+        saldoDevedorRestanteKz: restantePos,
+        modalidadePagamento: modalidadeFinal,
+        metodoPagamento: pagMetodo,
+        numeroComprovativo: pagComprovativo || undefined,
+        numeroRecibo,
+        dataHora: formatarDataHoraAngolana(new Date()),
+        operadorId: currentUser.id,
+        operadorNome: currentUser.nomeCompleto,
+        status: 'Confirmado',
+        observacao: obsFinal || undefined,
+        observacoes: obsFinal || undefined
+      };
 
-    const numeroRecibo = `REC-${new Date().getFullYear()}-${String(transacoes.length + 1).padStart(4, '0')}`;
-    const obsFinal = minhaDelegacao
-      ? `${pagObservacao ? pagObservacao + ' · ' : ''}Cobrança efetuada sob delegação executiva da Direção (${minhaDelegacao.delegadoPorNome})`
-      : pagObservacao;
+      dbService.salvarTransacaoFinanceira(novaTransacao);
+      criadas.push(novaTransacao);
+    });
 
-    const novaTransacao: TransacaoFinanceira = {
-      id: `trans-${Date.now()}`,
-      escolaId: escola.id,
-      alunoId: aluno.id,
-      alunoNome: aluno.nomeCompleto,
-      codigoMatricula: aluno.codigoMatricula,
-      turmaNome: turma?.nome || aluno.classeId,
-      classe: classeAluno,
-      nivelAcademico: getNivelAcademicoClasse(classeAluno),
-      emolumentoId: emolConfig.id,
-      tipo: emolConfig.nome.trim() as TipoPagamentoEscolar,
-      mesReferencia: pagTipoEhMensal ? `${pagMes}${escola.anoLectivoActivo ? ` (${escola.anoLectivoActivo})` : ''}` : undefined,
-      anoLectivo: escola.anoLectivoActivo,
-      valorKz: pagValor,
-      multaKz: 0,
-      valorTotalKz: pagValor,
-      valorPrevistoKz: saldoCtx.valorPrevisto,
-      valorPagoAcumuladoKz: acumulado,
-      saldoDevedorRestanteKz: restantePos,
-      modalidadePagamento: modalidadeFinal,
-      metodoPagamento: pagMetodo,
-      numeroComprovativo: pagComprovativo || undefined,
-      numeroRecibo,
-      dataHora: formatarDataHoraAngolana(new Date()),
-      operadorId: currentUser.id,
-      operadorNome: currentUser.nomeCompleto,
-      status: 'Confirmado',
-      observacao: obsFinal || undefined,
-      observacoes: obsFinal || undefined
-    };
-
-    dbService.salvarTransacaoFinanceira(novaTransacao);
     const novasTransacoes = dbService.getTransacoesFinanceiras(escola.id, escola.anoLectivoActivo);
     setTransacoes(novasTransacoes);
 
-    // Atualiza propinaStatus considerando o saldo real recalculado após o pagamento
+    // Atualiza propinaStatus considerando o saldo real recalculado após os pagamentos
     const detApos = obterDetalhesDividaAluno(aluno, novasTransacoes);
     const quitouTodasDividas =
       aluno.propinaStatus === 'Isento' ||
@@ -1266,27 +1372,38 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
     try {
       const poderes = dbService.verificarPoderesDelegados(currentUser.id, escola.id);
       if (poderes.podeCobrarEmolumentos) {
-        dbService.registarAcaoDelegada({
-          escolaId: escola.id,
-          funcionarioId: currentUser.id,
-          funcionarioNome: currentUser.nomeCompleto,
-          tipo: 'CobrancaEmolumentos',
-          acao: 'Cobranca',
-          alunoNome: aluno?.nomeCompleto || 'Discente',
-          alunoId: aluno?.id,
-          valorCobrado: pagValor,
-          numeroRecibo: numeroRecibo,
-          formaPagamento: pagMetodo,
-          detalhes: `Recebimento ${modalidadeFinal.toLowerCase()} de emolumento (${emolConfig.nome}) de ${pagValor.toLocaleString('pt-AO')} Kz (Recibo nº ${numeroRecibo}).`
+        criadas.forEach(tr => {
+          dbService.registarAcaoDelegada({
+            escolaId: escola.id,
+            funcionarioId: currentUser.id,
+            funcionarioNome: currentUser.nomeCompleto,
+            tipo: 'CobrancaEmolumentos',
+            acao: 'Cobranca',
+            alunoNome: aluno?.nomeCompleto || 'Discente',
+            alunoId: aluno?.id,
+            valorCobrado: tr.valorTotalKz,
+            numeroRecibo: tr.numeroRecibo,
+            formaPagamento: pagMetodo,
+            detalhes: `Recebimento ${tr.modalidadePagamento?.toLowerCase()} de emolumento (${tr.tipo}${tr.mesReferencia ? ` · ${tr.mesReferencia}` : ''}) de ${tr.valorTotalKz.toLocaleString('pt-AO')} Kz (Recibo nº ${tr.numeroRecibo}).`
+          });
         });
       }
     } catch {}
 
     setShowNovoPagamentoModal(false);
-    setReciboParaImprimir(novaTransacao);
-    notificar(
-      `Pagamento ${modalidadeFinal} registado! Recibo nº ${numeroRecibo} emitido${restantePos > 0 ? ` • Saldo em dívida neste item: ${restantePos.toLocaleString('pt-AO')} Kz` : ''}.`
-    );
+    setPagValoresPorLinha({});
+    setRecibosLoteEmitidos(criadas);
+    setReciboParaImprimir(criadas[0] || null);
+    if (criadas.length > 1) {
+      notificar(
+        `${criadas.length} recibos emitidos num total de ${totalGeralCobrado.toLocaleString('pt-AO')} Kz (${criadas.map(c => c.numeroRecibo).join(', ')}).`
+      );
+    } else if (criadas[0]) {
+      const c0 = criadas[0];
+      notificar(
+        `Pagamento ${c0.modalidadePagamento} registado! Recibo nº ${c0.numeroRecibo} emitido${c0.saldoDevedorRestanteKz && c0.saldoDevedorRestanteKz > 0 ? ` • Saldo em dívida neste item: ${c0.saldoDevedorRestanteKz.toLocaleString('pt-AO')} Kz` : ''}.`
+      );
+    }
   };
 
   // Gestão de Novos Tipos de Emolumentos Criados pelo Diretor
@@ -1533,7 +1650,25 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
         <div className="flex flex-wrap gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => setShowNovoPagamentoModal(true)}
+            onClick={() => {
+              const primEmol = emolumentosAplicaveisAoAluno[0] || emolumentosAtivosRegistrados[0];
+              setPagEmolumentoId(primEmol?.id || '');
+              setPagEmolumentoIds(primEmol ? [primEmol.id] : []);
+              setPagTipo((primEmol?.nome as TipoPagamentoEscolar) || ('' as any));
+              setPagMesesSelecionados(mesesPropinasConfigurados[0] ? [mesesPropinasConfigurados[0]] : ['Setembro']);
+              setPagValoresPorLinha({});
+              setPagModalidade('Total');
+              setPagQuitacaoTotal(false);
+              if (primEmol && pagAlunoId) {
+                const ctx = calcularSaldoEmolumentoAluno(pagAlunoId, primEmol, mesesPropinasConfigurados[0] || pagMes);
+                setPagValor(ctx.saldoRestante > 0 ? ctx.saldoRestante : ctx.valorPrevisto);
+              } else if (primEmol) {
+                setPagValor(primEmol.valorPadraoKz || 0);
+              } else {
+                setPagValor(0);
+              }
+              setShowNovoPagamentoModal(true);
+            }}
             className="px-4 py-2.5 bg-blue-700 hover:bg-blue-800 text-white rounded-xl text-xs font-bold flex items-center space-x-2 shadow-sm transition-all cursor-pointer"
           >
             <Plus className="h-4 w-4" />
@@ -1948,7 +2083,10 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
                 onClick={() => {
                   const defaultEmol = emolumentosAplicaveisAoAluno[0] || emolumentosAtivosRegistrados[0];
                   setPagEmolumentoId(defaultEmol?.id || '');
+                  setPagEmolumentoIds(defaultEmol ? [defaultEmol.id] : []);
                   setPagTipo((defaultEmol?.nome as TipoPagamentoEscolar) || ('' as any));
+                  setPagMesesSelecionados(mesesPropinasConfigurados[0] ? [mesesPropinasConfigurados[0]] : ['Setembro']);
+                  setPagValoresPorLinha({});
                   setPagModalidade('Total');
                   setPagQuitacaoTotal(false);
                   if (defaultEmol) {
@@ -2401,7 +2539,10 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
                                 const alvoEmol = itemPrincipal?.emolumento || emolumentosAtivosRegistrados.find(e => emolumentoAplicaAoAluno(e, aluno.classeId || turma?.classe)) || null;
                                 setPagAlunoId(aluno.id);
                                 setPagEmolumentoId(alvoEmol?.id || '');
+                                setPagEmolumentoIds(alvoEmol ? [alvoEmol.id] : []);
                                 setPagTipo((alvoEmol?.nome as TipoPagamentoEscolar) || ('' as any));
+                                setPagMesesSelecionados([mesesPropinasConfigurados[0] || pagMes || 'Setembro']);
+                                setPagValoresPorLinha({});
                                 setPagModalidade('Total');
                                 setPagValor(valorParcela > 0 ? valorParcela : valorACobrarTotal);
                                 setPagQuitacaoTotal(valorParcela >= valorACobrarTotal);
@@ -2419,7 +2560,10 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
                                 const sugerido = Math.max(1000, Math.round((valorParcela > 0 ? valorParcela : valorACobrarTotal) / 2));
                                 setPagAlunoId(aluno.id);
                                 setPagEmolumentoId(alvoEmol?.id || '');
+                                setPagEmolumentoIds(alvoEmol ? [alvoEmol.id] : []);
                                 setPagTipo((alvoEmol?.nome as TipoPagamentoEscolar) || ('' as any));
+                                setPagMesesSelecionados([mesesPropinasConfigurados[0] || pagMes || 'Setembro']);
+                                setPagValoresPorLinha({});
                                 setPagModalidade('Parcial');
                                 setPagValor(sugerido);
                                 setPagQuitacaoTotal(false);
@@ -4130,7 +4274,23 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
                         <button
                           type="button"
                           onClick={() => {
+                            const clsAlvo = alunoAlvo.classeId || turmaAlvo?.classe || '';
+                            const baseValidos = emolumentosAtivosRegistrados.filter(em => emolumentoAplicaAoAluno(em, clsAlvo));
+                            const prim = baseValidos[0] || emolumentosAtivosRegistrados[0];
+                            const primeiroMes = mesesPropinasConfigurados[0] || pagMes || 'Setembro';
                             setPagAlunoId(alunoAlvo.id);
+                            setPagEmolumentoId(prim?.id || '');
+                            setPagEmolumentoIds(prim ? [prim.id] : []);
+                            setPagTipo((prim?.nome as TipoPagamentoEscolar) || ('' as any));
+                            setPagMesesSelecionados([primeiroMes]);
+                            setPagValoresPorLinha({});
+                            setPagModalidade('Total');
+                            if (prim) {
+                              const ctx = calcularSaldoEmolumentoAluno(alunoAlvo.id, prim, primeiroMes);
+                              setPagValor(ctx.saldoRestante > 0 ? ctx.saldoRestante : ctx.valorPrevisto);
+                            } else {
+                              setPagValor(0);
+                            }
                             setPagQuitacaoTotal(false);
                             setShowNovoPagamentoModal(true);
                           }}
@@ -4163,43 +4323,112 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
                       </div>
 
                       <div className="space-y-2">
-                        <h5 className="text-[11px] font-black uppercase text-gray-500">Rubricas Pendentes para Liquidação</h5>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h5 className="text-[11px] font-black uppercase text-gray-500">
+                            Rubricas Pendentes para Liquidação
+                          </h5>
+                          {detAlvo.itensPendentes.length > 0 && (
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const allIds = detAlvo.itensPendentes.map(i => i.emolumento.id);
+                                  const todosMarcados = allIds.every(id => quickSelectedEmolIds.includes(id));
+                                  setQuickSelectedEmolIds(todosMarcados ? [] : allIds);
+                                }}
+                                className="text-[11px] font-bold text-blue-700 hover:underline cursor-pointer"
+                              >
+                                {detAlvo.itensPendentes.every(i => quickSelectedEmolIds.includes(i.emolumento.id))
+                                  ? 'Desmarcar Todos'
+                                  : 'Selecionar Todos'}
+                              </button>
+                              {quickSelectedEmolIds.length > 0 && (() => {
+                                const itensMarcados = detAlvo.itensPendentes.filter(i => quickSelectedEmolIds.includes(i.emolumento.id));
+                                const somaMarcados = itensMarcados.reduce((acc, i) => acc + i.restante, 0);
+                                if (itensMarcados.length === 0) return null;
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setPagAlunoId(alunoAlvo.id);
+                                      const idsMarcados = itensMarcados.map(i => i.emolumento.id);
+                                      setPagEmolumentoId(idsMarcados[0]);
+                                      setPagEmolumentoIds(idsMarcados);
+                                      setPagTipo(itensMarcados[0].emolumento.nome as TipoPagamentoEscolar);
+                                      setPagMesesSelecionados([mesesPropinasConfigurados[0] || pagMes || 'Setembro']);
+                                      setPagValoresPorLinha({});
+                                      setPagModalidade('Total');
+                                      setPagValor(itensMarcados[0].restante);
+                                      setPagQuitacaoTotal(false);
+                                      setShowNovoPagamentoModal(true);
+                                    }}
+                                    className="px-3 py-1 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-[11px] font-black cursor-pointer shadow-2xs"
+                                  >
+                                    Cobrar {itensMarcados.length} Itens ({somaMarcados.toLocaleString('pt-AO')} Kz)
+                                  </button>
+                                );
+                              })()}
+                            </div>
+                          )}
+                        </div>
                         {detAlvo.itensPendentes.length === 0 ? (
                           <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-bold text-emerald-800 text-center">
                             Sem dívidas pendentes obrigatórias neste ano letivo.
                           </div>
                         ) : (
                           <div className="space-y-2 max-h-56 overflow-y-auto">
-                            {detAlvo.itensPendentes.map((item, idx) => (
-                              <div
-                                key={`qk-item-${item.emolumento.id}-${idx}`}
-                                className="flex items-center justify-between gap-2 p-2.5 bg-white rounded-xl border border-gray-200 text-xs"
-                              >
-                                <div className="min-w-0">
-                                  <p className="font-bold text-gray-900 truncate">
-                                    {item.emolumento.nome}
-                                  </p>
-                                  <p className="text-[10px] text-gray-500">
-                                    Pago: {item.pago.toLocaleString('pt-AO')} Kz · Resta: <strong className="text-rose-700">{item.restante.toLocaleString('pt-AO')} Kz</strong>
-                                  </p>
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setPagAlunoId(alunoAlvo.id);
-                                    setPagEmolumentoId(item.emolumento.id);
-                                    setPagTipo(item.emolumento.nome as TipoPagamentoEscolar);
-                                    setPagValor(item.restante);
-                                    setPagModalidade('Total');
-                                    setPagQuitacaoTotal(false);
-                                    setShowNovoPagamentoModal(true);
-                                  }}
-                                  className="px-3 py-1.5 bg-blue-700 hover:bg-blue-800 text-white rounded-lg text-[11px] font-bold cursor-pointer shrink-0"
+                            {detAlvo.itensPendentes.map((item, idx) => {
+                              const marcado = quickSelectedEmolIds.includes(item.emolumento.id);
+                              return (
+                                <div
+                                  key={`qk-item-${item.emolumento.id}-${idx}`}
+                                  className={`flex items-center justify-between gap-2 p-2.5 rounded-xl border text-xs transition-colors ${
+                                    marcado ? 'bg-blue-50/70 border-blue-300' : 'bg-white border-gray-200'
+                                  }`}
                                 >
-                                  Cobrar {item.restante.toLocaleString('pt-AO')} Kz
-                                </button>
-                              </div>
-                            ))}
+                                  <label className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={marcado}
+                                      onChange={(e) => {
+                                        if (e.target.checked) {
+                                          setQuickSelectedEmolIds(prev => [...prev, item.emolumento.id]);
+                                        } else {
+                                          setQuickSelectedEmolIds(prev => prev.filter(id => id !== item.emolumento.id));
+                                        }
+                                      }}
+                                      className="rounded text-blue-600 focus:ring-blue-500 shrink-0"
+                                    />
+                                    <div className="min-w-0">
+                                      <p className="font-bold text-gray-900 truncate">
+                                        {item.emolumento.nome}
+                                      </p>
+                                      <p className="text-[10px] text-gray-500">
+                                        Pago: {item.pago.toLocaleString('pt-AO')} Kz · Resta: <strong className="text-rose-700">{item.restante.toLocaleString('pt-AO')} Kz</strong>
+                                      </p>
+                                    </div>
+                                  </label>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setPagAlunoId(alunoAlvo.id);
+                                      setPagEmolumentoId(item.emolumento.id);
+                                      setPagEmolumentoIds([item.emolumento.id]);
+                                      setPagTipo(item.emolumento.nome as TipoPagamentoEscolar);
+                                      setPagMesesSelecionados([mesesPropinasConfigurados[0] || pagMes || 'Setembro']);
+                                      setPagValoresPorLinha({});
+                                      setPagValor(item.restante);
+                                      setPagModalidade('Total');
+                                      setPagQuitacaoTotal(false);
+                                      setShowNovoPagamentoModal(true);
+                                    }}
+                                    className="px-3 py-1.5 bg-blue-700 hover:bg-blue-800 text-white rounded-lg text-[11px] font-bold cursor-pointer shrink-0"
+                                  >
+                                    Cobrar {item.restante.toLocaleString('pt-AO')} Kz
+                                  </button>
+                                </div>
+                              );
+                            })}
                           </div>
                         )}
                       </div>
@@ -4558,19 +4787,18 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
       {/* ========================================== */}
       {showNovoPagamentoModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-gray-200 space-y-4 max-h-[90vh] overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-gray-200 space-y-4 max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-gray-100 pb-3">
               <div className="flex items-center space-x-2 text-blue-700">
                 <Receipt className="h-5 w-5" />
                 <h3 className="text-base font-bold text-gray-900">Lançar Pagamento & Emitir Recibo</h3>
               </div>
-              <button onClick={() => setShowNovoPagamentoModal(false)} className="text-gray-400 hover:text-gray-600 p-1">
+              <button onClick={() => setShowNovoPagamentoModal(false)} className="text-gray-400 hover:text-gray-600 p-1 cursor-pointer">
                 <X className="h-5 w-5" />
               </button>
             </div>
 
             <form onSubmit={handleRegistrarPagamento} className="space-y-4 text-xs">
-              {/* Seleção do Aluno */}
               {/* Seleção do Aluno com Hierarquia de Classe e Pesquisa */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
@@ -4619,13 +4847,18 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
                   onChange={(e) => {
                     const idAluno = e.target.value;
                     setPagAlunoId(idAluno);
+                    setPagValoresPorLinha({});
                     const al = alunos.find(a => a.id === idAluno);
                     const tr = al ? turmas.find(tm => tm.id === al.turmaId) : undefined;
                     const cls = al?.classeId || tr?.classe || '';
                     const virt = obterEmolumentoVirtualFaltas(idAluno);
                     const baseValidos = emolumentosAtivosRegistrados.filter(em => emolumentoAplicaAoAluno(em, cls));
                     const validos = virt ? [...baseValidos, virt] : baseValidos;
-                    const alvo = validos.find(em => em.id === pagEmolumentoId) || validos[0] || null;
+                    const idsValidos = new Set(validos.map(v => v.id));
+                    const mantidos = pagEmolumentoIds.filter(id => idsValidos.has(id));
+                    const selecionados = mantidos.length > 0 ? mantidos : (validos[0] ? [validos[0].id] : []);
+                    setPagEmolumentoIds(selecionados);
+                    const alvo = validos.find(em => em.id === selecionados[0]) || validos[0] || null;
                     if (alvo) {
                       setPagEmolumentoId(alvo.id);
                       setPagTipo(alvo.nome.trim() as TipoPagamentoEscolar);
@@ -4641,150 +4874,355 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
                     const t = turmas.find(tm => tm.id === a.turmaId);
                     return (
                       <option key={a.id} value={a.id}>
-                        {a.nomeCompleto} ({a.codigoMatricula} - {a.classeId} • {t?.nome || 'Turma'} • {t?.sala || 'Sala'})
+                        {a.nomeCompleto} ({a.codigoMatricula} - {a.classeId || t?.classe || '—'} • {t?.nome || 'Turma'} • {t?.sala || 'Sala'})
                       </option>
                     );
                   })}
                 </select>
               </div>
 
-              {/* Tipo de Pagamento (Apenas Emolumentos Cadastrados para a Classe / Nível do Aluno) e Mês */}
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-gray-700 mb-1">
-                    Emolumento Cadastrado *
+              {/* Seleção Múltipla de Emolumentos Cadastrados */}
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="block font-bold text-gray-700">
+                    Emolumentos a Pagar ({emolumentosSelecionadosModal.length} selecionado{emolumentosSelecionadosModal.length === 1 ? '' : 's'}) *
                     {isUsuarioDelegado && (
                       <span className="text-[10px] text-amber-700 font-normal ml-1">
                         (Restrito à delegação)
                       </span>
                     )}
                   </label>
-                  <select
-                    value={pagEmolumentoId}
-                    onChange={(e) => {
-                      const idEm = e.target.value;
-                      const emObj = emolumentosAplicaveisAoAluno.find(x => x.id === idEm) || null;
-                      setPagEmolumentoId(idEm);
-                      setPagTipo((emObj?.nome.trim() as TipoPagamentoEscolar) || ('' as any));
-                      if (emObj) {
-                        const ehM = emObj.periodicidade === 'Mensal' || emObj.nome.toLowerCase().includes('propina');
-                        const ctx = calcularSaldoEmolumentoAluno(pagAlunoId, emObj, ehM ? pagMes : undefined);
-                        const totalAlvo = ctx.saldoRestante > 0 ? ctx.saldoRestante : ctx.valorPrevisto;
-                        if (emObj.permitirPagamentoParcial === false) setPagModalidade('Total');
-                        setPagValor(pagModalidade === 'Parcial' && emObj.permitirPagamentoParcial !== false ? Math.max(1, Math.round((totalAlvo / 2) * 100) / 100) : totalAlvo);
-                      }
-                    }}
-                    className="w-full p-2 border border-gray-300 rounded-lg font-bold"
-                  >
-                    {emolumentosAplicaveisAoAluno.length === 0 ? (
-                      <option value="">Nenhum emolumento cadastrado para {classeAlunoPagamento || 'esta escola'}</option>
-                    ) : (
-                      emolumentosAplicaveisAoAluno.map(em => (
-                        <option key={em.id} value={em.id}>
-                          {em.nome} ({(em.id === 'emol-falta-injustificada' ? Number(em.valorPadraoKz || 0) : valorBaseEmolumentoParaClasse(em, classeAlunoPagamento)).toLocaleString('pt-AO')} Kz)
-                        </option>
-                      ))
-                    )}
-                  </select>
-                  {emolumentosAplicaveisAoAluno.length === 0 && (
-                    <span className="text-[10px] text-rose-700 font-bold block mt-1">
-                      Cadastre um emolumento para {classeAlunoPagamento ? `${classeAlunoPagamento} (${formatarLabelNivel(getNivelAcademicoClasse(classeAlunoPagamento))})` : 'a escola'} na aba Emolumentos.
-                    </span>
-                  )}
-                  {isUsuarioDelegado && minhaDelegacao?.valorMaximoPorCobrancaKz && (
-                    <span className="text-[10px] text-amber-700 font-semibold block mt-1">
-                      Limite máx. autorizado: {minhaDelegacao.valorMaximoPorCobrancaKz.toLocaleString('pt-AO')} Kz
-                    </span>
+                  {emolumentosAplicaveisAoAluno.length > 1 && (
+                    <div className="flex items-center gap-2 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const all = emolumentosAplicaveisAoAluno.map(em => em.id);
+                          setPagEmolumentoIds(all);
+                          setPagEmolumentoId(all[0] || '');
+                          setPagValoresPorLinha({});
+                        }}
+                        className="font-bold text-blue-700 hover:underline cursor-pointer"
+                      >
+                        Selecionar Todos
+                      </button>
+                      <span className="text-gray-300">|</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const prim = emolumentosAplicaveisAoAluno[0];
+                          setPagEmolumentoIds(prim ? [prim.id] : []);
+                          setPagEmolumentoId(prim?.id || '');
+                          setPagTipo((prim?.nome.trim() as TipoPagamentoEscolar) || ('' as any));
+                          setPagValoresPorLinha({});
+                          if (prim) {
+                            const ctx = calcularSaldoEmolumentoAluno(pagAlunoId, prim, pagMesesSelecionados[0] || pagMes);
+                            setPagValor(ctx.saldoRestante > 0 ? ctx.saldoRestante : ctx.valorPrevisto);
+                          }
+                        }}
+                        className="font-semibold text-gray-600 hover:underline cursor-pointer"
+                      >
+                        Apenas 1º
+                      </button>
+                    </div>
                   )}
                 </div>
-                <div>
-                  <label className="block font-bold text-gray-700 mb-1">Mês de Referência</label>
-                  <select
-                    value={pagMes}
-                    onChange={(e) => {
-                      const novoMes = e.target.value;
-                      setPagMes(novoMes);
-                      if (emolumentoSelecionadoModal) {
-                        const ctx = calcularSaldoEmolumentoAluno(pagAlunoId, emolumentoSelecionadoModal, novoMes);
-                        const totalAlvo = ctx.saldoRestante > 0 ? ctx.saldoRestante : ctx.valorPrevisto;
-                        setPagValor(pagModalidade === 'Parcial' ? Math.max(1, Math.round((totalAlvo / 2) * 100) / 100) : totalAlvo);
-                      }
-                    }}
-                    disabled={!pagTipoEhMensal}
-                    className="w-full p-2 border border-gray-300 rounded-lg font-bold disabled:bg-gray-100"
-                  >
-                    {mesesPropinasConfigurados.map(mes => (
-                      <option key={`sel-pag-mes-${mes}`} value={mes}>
-                        {mes}{escola.anoLectivoActivo ? ` (${escola.anoLectivoActivo})` : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+
+                {emolumentosAplicaveisAoAluno.length === 0 ? (
+                  <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-[11px] text-rose-800 font-bold">
+                    Cadastre um emolumento para {classeAlunoPagamento ? `${classeAlunoPagamento} (${formatarLabelNivel(getNivelAcademicoClasse(classeAlunoPagamento))})` : 'a escola'} na aba Emolumentos.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-44 overflow-y-auto p-2 bg-slate-50 border border-slate-200 rounded-xl">
+                    {emolumentosAplicaveisAoAluno.map(em => {
+                      const selecionado = pagEmolumentoIds.includes(em.id);
+                      const ehMensal = em.periodicidade === 'Mensal' || em.nome.toLowerCase().includes('propina');
+                      const valorBase = em.id === 'emol-falta-injustificada'
+                        ? Number(em.valorPadraoKz || 0)
+                        : valorBaseEmolumentoParaClasse(em, classeAlunoPagamento);
+                      const saldoEmol = !ehMensal && pagAlunoId ? calcularSaldoEmolumentoAluno(pagAlunoId, em, undefined) : null;
+                      return (
+                        <label
+                          key={`multi-emol-${em.id}`}
+                          className={`flex items-start justify-between gap-2 p-2.5 rounded-lg border cursor-pointer transition-all ${
+                            selecionado
+                              ? 'bg-blue-50 border-blue-400 text-blue-950 shadow-2xs'
+                              : 'bg-white border-gray-200 text-gray-700 hover:border-blue-300'
+                          }`}
+                        >
+                          <div className="flex items-start gap-2 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={selecionado}
+                              onChange={(e) => {
+                                let proxIds: string[];
+                                if (e.target.checked) {
+                                  proxIds = [...pagEmolumentoIds, em.id];
+                                } else {
+                                  proxIds = pagEmolumentoIds.filter(x => x !== em.id);
+                                }
+                                setPagEmolumentoIds(proxIds);
+                                const primId = proxIds[0] || '';
+                                const primObj = emolumentosAplicaveisAoAluno.find(x => x.id === primId) || null;
+                                setPagEmolumentoId(primId);
+                                setPagTipo((primObj?.nome.trim() as TipoPagamentoEscolar) || ('' as any));
+                                if (proxIds.length === 1 && primObj) {
+                                  const ehM = primObj.periodicidade === 'Mensal' || primObj.nome.toLowerCase().includes('propina');
+                                  const ctx = calcularSaldoEmolumentoAluno(pagAlunoId, primObj, ehM ? (pagMesesSelecionados[0] || pagMes) : undefined);
+                                  const totalAlvo = ctx.saldoRestante > 0 ? ctx.saldoRestante : ctx.valorPrevisto;
+                                  if (primObj.permitirPagamentoParcial === false) setPagModalidade('Total');
+                                  setPagValor(pagModalidade === 'Parcial' && primObj.permitirPagamentoParcial !== false ? Math.max(1, Math.round((totalAlvo / 2) * 100) / 100) : totalAlvo);
+                                }
+                              }}
+                              className="mt-0.5 rounded text-blue-600 focus:ring-blue-500 shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <span className="font-bold block truncate">{em.nome}</span>
+                              <span className="text-[10px] text-gray-500 block">
+                                {ehMensal ? 'Mensal (Por Mês)' : em.periodicidade.replace('_', ' ')}
+                                {saldoEmol && pagAlunoId ? (
+                                  saldoEmol.saldoRestante <= 0 ? ' · ✓ Liquidado' : ` · Falta: ${saldoEmol.saldoRestante.toLocaleString('pt-AO')} Kz`
+                                ) : ''}
+                              </span>
+                            </div>
+                          </div>
+                          <span className="text-[11px] font-black text-emerald-700 whitespace-nowrap tabular-nums shrink-0">
+                            {valorBase.toLocaleString('pt-AO')} Kz
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {isUsuarioDelegado && minhaDelegacao?.valorMaximoPorCobrancaKz && (
+                  <span className="text-[10px] text-amber-700 font-semibold block">
+                    Limite máx. autorizado: {minhaDelegacao.valorMaximoPorCobrancaKz.toLocaleString('pt-AO')} Kz
+                  </span>
+                )}
               </div>
 
-              {/* Modalidade: Pagamento Total vs Pagamento Parcial + Resumo Saldo */}
-              {emolumentoSelecionadoModal && (() => {
-                const ctxSaldo = calcularSaldoEmolumentoAluno(
-                  pagAlunoId,
-                  emolumentoSelecionadoModal,
-                  pagTipoEhMensal ? pagMes : undefined
-                );
-                const permiteParcial = emolumentoSelecionadoModal.permitirPagamentoParcial !== false;
-                const restanteAposEste = Math.max(0, Math.round((ctxSaldo.valorPrevisto - (ctxSaldo.jaPago + (Number(pagValor) || 0))) * 100) / 100);
+              {/* Seleção Múltipla de Meses (Sempre que incluir Propina ou Emolumento Mensal) */}
+              {pagTipoEhMensal && (
+                <div className="p-3 bg-blue-50/70 border border-blue-200 rounded-xl space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="font-bold text-blue-950 flex items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5 text-blue-700" />
+                      <span>Meses a Liquidar ({pagMesesSelecionados.length} selecionado{pagMesesSelecionados.length === 1 ? '' : 's'})</span>
+                    </label>
+                    <div className="flex items-center gap-2 text-[10px]">
+                      {pagAlunoId && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const emolMensalRef = emolumentosSelecionadosModal.find(
+                              e => e.periodicidade === 'Mensal' || e.nome.toLowerCase().includes('propina')
+                            );
+                            if (!emolMensalRef) return;
+                            const pendentes = mesesPropinasConfigurados.filter(m => calcularSaldoEmolumentoAluno(pagAlunoId, emolMensalRef, m).saldoRestante > 0.01);
+                            const alvoMeses = pendentes.length > 0 ? pendentes : [mesesPropinasConfigurados[0]];
+                            setPagMesesSelecionados(alvoMeses);
+                            setPagMes(alvoMeses[0]);
+                            setPagValoresPorLinha({});
+                          }}
+                          className="font-bold text-blue-700 hover:underline cursor-pointer"
+                        >
+                          Todos Pendentes
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const emolMensalRef = emolumentosSelecionadosModal.find(
+                            e => e.periodicidade === 'Mensal' || e.nome.toLowerCase().includes('propina')
+                          );
+                          const base = pagAlunoId && emolMensalRef
+                            ? mesesPropinasConfigurados.filter(m => calcularSaldoEmolumentoAluno(pagAlunoId, emolMensalRef, m).saldoRestante > 0.01)
+                            : mesesPropinasConfigurados;
+                          const tres = (base.length > 0 ? base : mesesPropinasConfigurados).slice(0, 3);
+                          setPagMesesSelecionados(tres);
+                          if (tres[0]) setPagMes(tres[0]);
+                          setPagValoresPorLinha({});
+                        }}
+                        className="font-bold text-emerald-700 hover:underline cursor-pointer"
+                      >
+                        Próximos 3 Meses
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const prim = mesesPropinasConfigurados[0] || 'Setembro';
+                          setPagMesesSelecionados([prim]);
+                          setPagMes(prim);
+                          setPagValoresPorLinha({});
+                        }}
+                        className="font-semibold text-gray-600 hover:underline cursor-pointer"
+                      >
+                        Apenas 1º
+                      </button>
+                    </div>
+                  </div>
 
+                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
+                    {mesesPropinasConfigurados.map(mes => {
+                      const marcado = pagMesesSelecionados.includes(mes);
+                      const emolMensalRef = emolumentosSelecionadosModal.find(
+                        e => e.periodicidade === 'Mensal' || e.nome.toLowerCase().includes('propina')
+                      );
+                      const saldoMes = pagAlunoId && emolMensalRef
+                        ? calcularSaldoEmolumentoAluno(pagAlunoId, emolMensalRef, mes)
+                        : null;
+                      const pagoTotalMes = Boolean(saldoMes && saldoMes.valorPrevisto > 0 && saldoMes.saldoRestante <= 0.01);
+                      const parcialMes = Boolean(saldoMes && saldoMes.jaPago > 0 && saldoMes.saldoRestante > 0.01);
+
+                      return (
+                        <button
+                          key={`multi-mes-${mes}`}
+                          type="button"
+                          onClick={() => {
+                            let prox: string[];
+                            if (marcado) {
+                              prox = pagMesesSelecionados.filter(m => m !== mes);
+                              if (prox.length === 0) prox = [mes];
+                            } else {
+                              prox = mesesPropinasConfigurados.filter(m => pagMesesSelecionados.includes(m) || m === mes);
+                            }
+                            setPagMesesSelecionados(prox);
+                            if (prox[0]) setPagMes(prox[0]);
+                            if (prox.length === 1 && emolumentoSelecionadoModal && pagEmolumentoIds.length === 1) {
+                              const ctx = calcularSaldoEmolumentoAluno(pagAlunoId, emolumentoSelecionadoModal, prox[0]);
+                              const totalAlvo = ctx.saldoRestante > 0 ? ctx.saldoRestante : ctx.valorPrevisto;
+                              setPagValor(pagModalidade === 'Parcial' ? Math.max(1, Math.round((totalAlvo / 2) * 100) / 100) : totalAlvo);
+                            }
+                          }}
+                          className={`px-2 py-1.5 rounded-lg border text-[11px] font-bold text-left transition-all cursor-pointer flex items-center justify-between gap-1 ${
+                            marcado
+                              ? 'bg-blue-700 text-white border-blue-800 shadow-2xs'
+                              : pagoTotalMes
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                              : parcialMes
+                              ? 'bg-amber-50 text-amber-900 border-amber-200 hover:bg-amber-100'
+                              : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-100'
+                          }`}
+                        >
+                          <span className="truncate">{mes}</span>
+                          {pagoTotalMes && !marcado && <span className="text-[9px] font-black">✓</span>}
+                          {parcialMes && !marcado && <span className="text-[9px] font-black">½</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Modalidade e Discriminação de Linhas Selecionadas */}
+              {linhasPagamentoModal.length > 0 && (() => {
+                const permiteParcialUnico = linhasPagamentoModal.length === 1 && linhasPagamentoModal[0].emolumento.permitirPagamentoParcial !== false;
                 return (
                   <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                      <span>Valor do Item: <strong className="text-slate-900">{ctxSaldo.valorPrevisto.toLocaleString('pt-AO')} Kz</strong></span>
-                      <span>Já Pago: <strong className="text-emerald-700">{ctxSaldo.jaPago.toLocaleString('pt-AO')} Kz</strong></span>
-                      <span>Em Dívida: <strong className="text-rose-700">{ctxSaldo.saldoRestante.toLocaleString('pt-AO')} Kz</strong></span>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPagModalidade('Total');
-                          setPagValor(ctxSaldo.saldoRestante > 0 ? ctxSaldo.saldoRestante : ctxSaldo.valorPrevisto);
-                        }}
-                        className={`py-1.5 px-3 rounded-lg border text-xs font-bold cursor-pointer transition-colors ${
-                          pagModalidade === 'Total'
-                            ? 'bg-emerald-600 text-white border-emerald-700'
-                            : 'bg-white text-gray-700 border-gray-300 hover:bg-emerald-50'
-                        }`}
-                      >
-                        Pagamento Total
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!permiteParcial}
-                        onClick={() => {
-                          setPagModalidade('Parcial');
-                          setPagQuitacaoTotal(false);
-                          const ref = ctxSaldo.saldoRestante > 0 ? ctxSaldo.saldoRestante : ctxSaldo.valorPrevisto;
-                          setPagValor(Math.max(1, Math.round((ref / 2) * 100) / 100));
-                        }}
-                        className={`py-1.5 px-3 rounded-lg border text-xs font-bold cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
-                          pagModalidade === 'Parcial'
-                            ? 'bg-amber-600 text-white border-amber-700'
-                            : 'bg-white text-gray-700 border-gray-300 hover:bg-amber-50'
-                        }`}
-                      >
-                        {permiteParcial ? 'Pagamento Parcial' : 'Parcial Desativado'}
-                      </button>
-                    </div>
-
-                    {pagAlunoId && (
-                      <div className="text-[11px] font-semibold text-slate-700">
-                        {restanteAposEste > 0 ? (
-                          <span className="text-amber-800">
-                            Após esta cobrança ficará em dívida neste item: <strong>{restanteAposEste.toLocaleString('pt-AO')} Kz</strong>
-                          </span>
-                        ) : (
-                          <span className="text-emerald-700">
-                            ✓ Este item ficará 100% liquidado com esta cobrança.
-                          </span>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-black uppercase text-slate-600">
+                        Discriminação da Cobrança ({linhasPagamentoModal.length} {linhasPagamentoModal.length === 1 ? 'item' : 'itens'})
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPagModalidade('Total');
+                            setPagValoresPorLinha({});
+                            if (linhasPagamentoModal.length === 1) {
+                              const ctx = linhasPagamentoModal[0].saldoCtx;
+                              setPagValor(ctx.saldoRestante > 0 ? ctx.saldoRestante : ctx.valorPrevisto);
+                            }
+                          }}
+                          className={`py-1 px-2.5 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors ${
+                            pagModalidade === 'Total'
+                              ? 'bg-emerald-600 text-white border-emerald-700'
+                              : 'bg-white text-gray-700 border-gray-300 hover:bg-emerald-50'
+                          }`}
+                        >
+                          Pagamento Total
+                        </button>
+                        {linhasPagamentoModal.length === 1 && (
+                          <button
+                            type="button"
+                            disabled={!permiteParcialUnico}
+                            onClick={() => {
+                              setPagModalidade('Parcial');
+                              setPagQuitacaoTotal(false);
+                              setPagValoresPorLinha({});
+                              const ctx = linhasPagamentoModal[0].saldoCtx;
+                              const ref = ctx.saldoRestante > 0 ? ctx.saldoRestante : ctx.valorPrevisto;
+                              setPagValor(Math.max(1, Math.round((ref / 2) * 100) / 100));
+                            }}
+                            className={`py-1 px-2.5 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+                              pagModalidade === 'Parcial'
+                                ? 'bg-amber-600 text-white border-amber-700'
+                                : 'bg-white text-gray-700 border-gray-300 hover:bg-amber-50'
+                            }`}
+                          >
+                            {permiteParcialUnico ? 'Pagamento Parcial' : 'Parcial Desativado'}
+                          </button>
                         )}
+                      </div>
+                    </div>
+
+                    {linhasPagamentoModal.length === 1 ? (() => {
+                      const ctxSaldo = linhasPagamentoModal[0].saldoCtx;
+                      const restanteAposEste = Math.max(0, Math.round((ctxSaldo.valorPrevisto - (ctxSaldo.jaPago + (Number(pagValor) || 0))) * 100) / 100);
+                      return (
+                        <div className="space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                            <span>Valor do Item: <strong className="text-slate-900">{ctxSaldo.valorPrevisto.toLocaleString('pt-AO')} Kz</strong></span>
+                            <span>Já Pago: <strong className="text-emerald-700">{ctxSaldo.jaPago.toLocaleString('pt-AO')} Kz</strong></span>
+                            <span>Em Dívida: <strong className="text-rose-700">{ctxSaldo.saldoRestante.toLocaleString('pt-AO')} Kz</strong></span>
+                          </div>
+                          {pagAlunoId && (
+                            <div className="text-[11px] font-semibold text-slate-700">
+                              {restanteAposEste > 0 ? (
+                                <span className="text-amber-800">
+                                  Após esta cobrança ficará em dívida neste item: <strong>{restanteAposEste.toLocaleString('pt-AO')} Kz</strong>
+                                </span>
+                              ) : (
+                                <span className="text-emerald-700">
+                                  ✓ Este item ficará 100% liquidado com esta cobrança.
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })() : (
+                      <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                        {linhasPagamentoModal.map(linha => (
+                          <div
+                            key={`linha-disc-${linha.key}`}
+                            className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-slate-200 text-[11px]"
+                          >
+                            <div className="min-w-0">
+                              <span className="font-bold text-slate-900">
+                                {linha.emolumento.nome}{linha.mes ? ` · ${linha.mes}` : ''}
+                              </span>
+                              <span className="block text-[10px] text-slate-500">
+                                Previsto: {linha.saldoCtx.valorPrevisto.toLocaleString('pt-AO')} Kz · Em dívida: {linha.saldoCtx.saldoRestante.toLocaleString('pt-AO')} Kz
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <input
+                                type="number"
+                                min={0}
+                                step="any"
+                                value={linha.valorCobrar}
+                                onChange={(e) => {
+                                  const v = parseValorLivre(e.target.value);
+                                  setPagValoresPorLinha(prev => ({ ...prev, [linha.key]: v }));
+                                }}
+                                className="w-24 px-2 py-1 border border-gray-300 rounded font-bold text-right text-emerald-700 tabular-nums"
+                              />
+                              <span className="text-[10px] font-bold text-slate-500">Kz</span>
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     )}
                   </div>
@@ -4794,16 +5232,24 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
               {/* Valor e Método */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-bold text-gray-700 mb-1">Valor a Cobrar (Kz) *</label>
-                  <input
-                    type="number"
-                    required
-                    min={0.01}
-                    step="any"
-                    value={pagValor}
-                    onChange={(e) => setPagValor(parseValorLivre(e.target.value))}
-                    className="w-full p-2 border border-gray-300 rounded-lg font-black text-emerald-700 text-sm"
-                  />
+                  <label className="block font-bold text-gray-700 mb-1">
+                    {linhasPagamentoModal.length > 1 ? 'Total Consolidado a Cobrar (Kz) *' : 'Valor a Cobrar (Kz) *'}
+                  </label>
+                  {linhasPagamentoModal.length > 1 ? (
+                    <div className="w-full p-2 border border-emerald-300 bg-emerald-50 rounded-lg font-black text-emerald-800 text-sm tabular-nums">
+                      {totalCobrarModal.toLocaleString('pt-AO')} Kz ({linhasPagamentoModal.length} recibos)
+                    </div>
+                  ) : (
+                    <input
+                      type="number"
+                      required
+                      min={0.01}
+                      step="any"
+                      value={pagValor}
+                      onChange={(e) => setPagValor(parseValorLivre(e.target.value))}
+                      className="w-full p-2 border border-gray-300 rounded-lg font-black text-emerald-700 text-sm"
+                    />
+                  )}
                 </div>
                 <div>
                   <label className="block font-bold text-gray-700 mb-1">Método de Pagamento *</label>
@@ -4821,26 +5267,27 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
               </div>
 
               {/* Comprovativo e Observações */}
-              <div>
-                <label className="block font-bold text-gray-700 mb-1">N.º do Comprovativo / Talão TPA</label>
-                <input
-                  type="text"
-                  value={pagComprovativo}
-                  onChange={(e) => setPagComprovativo(e.target.value)}
-                  placeholder="Ex: TPA-99214 ou BAI-TRF-0012"
-                  className="w-full p-2 border border-gray-300 rounded-lg font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-gray-700 mb-1">Observações</label>
-                <input
-                  type="text"
-                  value={pagObservacao}
-                  onChange={(e) => setPagObservacao(e.target.value)}
-                  placeholder="Ex: Pagamento regularizado"
-                  className="w-full p-2 border border-gray-300 rounded-lg"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">N.º do Comprovativo / Talão TPA</label>
+                  <input
+                    type="text"
+                    value={pagComprovativo}
+                    onChange={(e) => setPagComprovativo(e.target.value)}
+                    placeholder="Ex: TPA-99214 ou BAI-TRF-0012"
+                    className="w-full p-2 border border-gray-300 rounded-lg font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">Observações</label>
+                  <input
+                    type="text"
+                    value={pagObservacao}
+                    onChange={(e) => setPagObservacao(e.target.value)}
+                    placeholder="Ex: Pagamento regularizado"
+                    className="w-full p-2 border border-gray-300 rounded-lg"
+                  />
+                </div>
               </div>
 
               {/* Checkbox de Quitação Total da Dívida */}
@@ -4865,17 +5312,21 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
                 <button
                   type="button"
                   onClick={() => setShowNovoPagamentoModal(false)}
-                  className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg font-bold"
+                  className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg font-bold cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  disabled={!pagAlunoId || emolumentosAplicaveisAoAluno.length === 0 || pagValor <= 0}
+                  disabled={!pagAlunoId || emolumentosAplicaveisAoAluno.length === 0 || totalCobrarModal <= 0}
                   className="px-5 py-2 bg-blue-700 hover:bg-blue-800 disabled:bg-gray-300 text-white rounded-lg font-bold flex items-center space-x-1.5 shadow-md cursor-pointer"
                 >
                   <CheckCircle2 className="h-4 w-4" />
-                  <span>Emitir Recibo Oficial</span>
+                  <span>
+                    {linhasPagamentoModal.length > 1
+                      ? `Emitir ${linhasPagamentoModal.length} Recibos (${totalCobrarModal.toLocaleString('pt-AO')} Kz)`
+                      : 'Emitir Recibo Oficial'}
+                  </span>
                 </button>
               </div>
             </form>
@@ -5122,21 +5573,31 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
       {/* ========================================== */}
       {/* MODAL: VISUALIZAÇÃO / IMPRESSÃO DE RECIBO  */}
       {/* ========================================== */}
-      {reciboParaImprimir && (
+      {reciboParaImprimir && (() => {
+        const loteAtivo = recibosLoteEmitidos.length > 1 && recibosLoteEmitidos.some(r => r.id === reciboParaImprimir.id)
+          ? recibosLoteEmitidos
+          : [reciboParaImprimir];
+        const ehLote = loteAtivo.length > 1;
+        const totalLoteKz = Math.round(loteAtivo.reduce((acc, r) => acc + (r.valorTotalKz || r.valorKz || 0), 0) * 100) / 100;
+        const tituloRecibo = ehLote
+          ? `${loteAtivo[0].numeroRecibo} a ${loteAtivo[loteAtivo.length - 1].numeroRecibo}`
+          : `N.º ${reciboParaImprimir.numeroRecibo}`;
+
+        return (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-200 space-y-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-200 space-y-4 max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-gray-100 pb-2">
               <span className="text-xs font-bold text-emerald-700 flex items-center space-x-1">
                 <CheckCircle2 className="h-4 w-4" />
-                <span>Recibo Oficial de Pagamento</span>
+                <span>{ehLote ? `Recibo Consolidado (${loteAtivo.length} itens)` : 'Recibo Oficial de Pagamento'}</span>
               </span>
-              <button onClick={() => setReciboParaImprimir(null)} className="text-gray-400 hover:text-gray-600 p-1">
+              <button onClick={() => { setReciboParaImprimir(null); setRecibosLoteEmitidos([]); }} className="text-gray-400 hover:text-gray-600 p-1 cursor-pointer">
                 <X className="h-5 w-5" />
               </button>
             </div>
 
             {/* Layout do Recibo com Insígnia da República de Angola */}
-            <div id="recibo-imprimir-modal" className="p-4 bg-slate-50 border-2 border-slate-300 rounded-xl space-y-3 text-xs">
+            <div id="recibo-imprimir-modal" data-print-paper="true" className="p-4 bg-slate-50 border-2 border-slate-300 rounded-xl space-y-3 text-xs">
               <div className="text-center space-y-0.5">
                 <div className="flex justify-center mb-1">
                   {configSistema.insigniaNacionalUrl && configSistema.insigniaNacionalUrl.trim() !== '' ? (
@@ -5147,7 +5608,7 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
                 </div>
                 <p className="text-[10px] font-black uppercase tracking-widest text-amber-700">República de Angola</p>
                 <p className="text-xs font-bold text-slate-900">{escola.nomeOficial}</p>
-                <p className="text-[10px] font-mono text-blue-800 font-bold">N.º {reciboParaImprimir.numeroRecibo}</p>
+                <p className="text-[10px] font-mono text-blue-800 font-bold">{tituloRecibo}</p>
               </div>
 
               <div className="border-t border-b border-dashed border-slate-300 py-2 space-y-1">
@@ -5173,12 +5634,33 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
                     })()}
                   </span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Descrição:</span>
-                  <span className="font-bold text-slate-900">
-                    {reciboParaImprimir.tipo} {reciboParaImprimir.mesReferencia ? `(${reciboParaImprimir.mesReferencia})` : ''}
-                  </span>
-                </div>
+                {ehLote ? (
+                  <div className="pt-1.5 pb-1 space-y-1">
+                    <span className="text-[10px] font-bold uppercase text-slate-500 block">Itens / Meses Liquidados:</span>
+                    <div className="bg-white border border-slate-200 rounded-lg divide-y divide-slate-100">
+                      {loteAtivo.map(item => (
+                        <div key={item.id} className="flex items-center justify-between gap-2 px-2 py-1 text-[11px]">
+                          <div className="min-w-0">
+                            <span className="font-bold text-slate-900 block truncate">
+                              {item.tipo}{item.mesReferencia ? ` (${item.mesReferencia})` : ''}
+                            </span>
+                            <span className="text-[9px] font-mono text-slate-500">{item.numeroRecibo}</span>
+                          </div>
+                          <span className="font-bold text-emerald-700 tabular-nums shrink-0">
+                            {item.valorTotalKz.toLocaleString('pt-AO')} Kz
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Descrição:</span>
+                    <span className="font-bold text-slate-900">
+                      {reciboParaImprimir.tipo} {reciboParaImprimir.mesReferencia ? `(${reciboParaImprimir.mesReferencia})` : ''}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <span className="text-slate-500">Forma de Pagamento:</span>
                   <span className="font-medium text-slate-900">{reciboParaImprimir.metodoPagamento}</span>
@@ -5197,13 +5679,15 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
 
               <div className="flex justify-between items-center py-1">
                 <span className="font-bold text-slate-700">
-                  VALOR PAGO ({reciboParaImprimir.modalidadePagamento === 'Parcial' ? 'PARCIAL' : 'TOTAL'}):
+                  {ehLote
+                    ? 'TOTAL PAGO:'
+                    : `VALOR PAGO (${reciboParaImprimir.modalidadePagamento === 'Parcial' ? 'PARCIAL' : 'TOTAL'}):`}
                 </span>
-                <span className="text-base font-black text-emerald-700">
-                  {reciboParaImprimir.valorTotalKz.toLocaleString()} Kz
+                <span className="text-base font-black text-emerald-700 tabular-nums">
+                  {totalLoteKz.toLocaleString('pt-AO')} Kz
                 </span>
               </div>
-              {reciboParaImprimir.saldoDevedorRestanteKz !== undefined && reciboParaImprimir.saldoDevedorRestanteKz > 0 && (
+              {!ehLote && reciboParaImprimir.saldoDevedorRestanteKz !== undefined && reciboParaImprimir.saldoDevedorRestanteKz > 0 && (
                 <div className="flex justify-between items-center text-[11px] text-amber-800 font-bold bg-amber-50 px-2 py-1 rounded border border-amber-200">
                   <span>SALDO RESTANTE EM DÍVIDA:</span>
                   <span>{reciboParaImprimir.saldoDevedorRestanteKz.toLocaleString('pt-AO')} Kz</span>
@@ -5223,7 +5707,7 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
                     value={gerarPayloadQrDocumento({
                       docType: 'RECIBO_PAGAMENTO',
                       escolaId: escola.id,
-                      docRef: reciboParaImprimir.numeroRecibo,
+                      docRef: tituloRecibo,
                       alunoId: reciboParaImprimir.alunoId,
                       alunoNome: reciboParaImprimir.alunoNome,
                       anoLectivo: escola.anoLectivoActivo
@@ -5234,10 +5718,24 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
               </div>
             </div>
 
-            <div className="flex justify-end space-x-2 pt-2">
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
+              {ehLote && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedRecibosA4Ids(loteAtivo.map(r => r.id));
+                    setReciboParaImprimir(null);
+                    setRecibosLoteEmitidos([]);
+                    setShowRecibosA4Modal(true);
+                  }}
+                  className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold cursor-pointer"
+                >
+                  Imprimir em Folha A4
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => setReciboParaImprimir(null)}
+                onClick={() => { setReciboParaImprimir(null); setRecibosLoteEmitidos([]); }}
                 className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-xs font-bold cursor-pointer"
               >
                 Fechar
@@ -5271,7 +5769,8 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* MODAL: EMISSÃO DE RECIBOS EM FOLHA A4 (CONFIGURÁVEL) */}
       <FeeReceiptsA4Modal

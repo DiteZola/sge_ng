@@ -217,6 +217,12 @@ const FIXED_PDF_LAYOUT_CSS = `
     gap: 8px !important;
     width: 100% !important;
   }
+  .boletins-stack-2 {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 8px !important;
+    width: 100% !important;
+  }
   [data-passes-grid="true"] .passes-sheet-grid,
   .passes-sheet-grid {
     display: grid !important;

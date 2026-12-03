@@ -161,34 +161,67 @@ const RoleHeaderCard: React.FC<{
   configSistema: ConfiguracaoSistema;
   escola: Escola;
   actions: React.ReactNode;
-}> = ({ badge, badgeClass, title, subtitle, configSistema, escola, actions }) => (
-  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-    <div className="flex items-start sm:items-center space-x-3.5 min-w-0">
-      <div className="p-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 flex items-center justify-center">
-        <InsigniaAngola
-          size={44}
-          customUrl={configSistema.insigniaNacionalUrl}
-          className="object-contain"
-        />
-      </div>
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className={`px-2.5 py-0.5 text-[11px] font-bold rounded-md border ${badgeClass}`}>
-            {badge}
-          </span>
-          <span className="text-xs text-slate-500 dark:text-slate-400 font-semibold truncate">
-            {escola.nomeOficial} · {escola.anoLectivoActivo || 'Sem Ano'}
-          </span>
+}> = ({ badge, badgeClass, title, subtitle, configSistema, escola, actions }) => {
+  const [uiDesignMode, setUiDesignMode] = React.useState<'classico' | 'moderno_hub'>(() => dbService.getUiDesignMode());
+  const [hubCorDestaque, setHubCorDestaque] = React.useState<string>(() => dbService.getHubCorDestaque());
+
+  React.useEffect(() => {
+    const sync = () => {
+      setUiDesignMode(dbService.getUiDesignMode());
+      setHubCorDestaque(dbService.getHubCorDestaque());
+    };
+    window.addEventListener('sge_ui_design_changed', sync);
+    window.addEventListener('sge_configuracao_sistema_atualizada', sync);
+    return () => {
+      window.removeEventListener('sge_ui_design_changed', sync);
+      window.removeEventListener('sge_configuracao_sistema_atualizada', sync);
+    };
+  }, []);
+
+  const isHub = uiDesignMode === 'moderno_hub';
+
+  return (
+    <div
+      style={isHub ? { borderTop: `3px solid ${hubCorDestaque}` } : undefined}
+      className={`border rounded-2xl p-5 sm:p-6 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition-colors ${
+        isHub
+          ? 'bg-white dark:bg-[#0f172a] border-slate-200/80 dark:border-slate-800'
+          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
+      }`}
+    >
+      <div className="flex items-start sm:items-center space-x-3.5 min-w-0">
+        <div
+          style={isHub ? { borderColor: `${hubCorDestaque}55` } : undefined}
+          className="p-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 flex items-center justify-center"
+        >
+          <InsigniaAngola
+            size={44}
+            customUrl={configSistema.insigniaNacionalUrl}
+            className="object-contain"
+          />
         </div>
-        <h1 className="text-lg sm:text-xl font-black text-slate-950 dark:text-white tracking-tight mt-1 truncate">
-          {title}
-        </h1>
-        <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 line-clamp-2">{subtitle}</p>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              style={isHub ? { backgroundColor: `${hubCorDestaque}18`, color: hubCorDestaque, borderColor: `${hubCorDestaque}45` } : undefined}
+              className={`px-2.5 py-0.5 text-[11px] font-bold rounded-md border ${isHub ? '' : badgeClass}`}
+            >
+              {badge}
+            </span>
+            <span className="text-xs text-slate-500 dark:text-slate-400 font-semibold truncate">
+              {escola.nomeOficial} · {escola.anoLectivoActivo || 'Sem Ano'}
+            </span>
+          </div>
+          <h1 className="text-lg sm:text-xl font-black text-slate-950 dark:text-white tracking-tight mt-1 truncate">
+            {title}
+          </h1>
+          <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 line-clamp-2">{subtitle}</p>
+        </div>
       </div>
+      <div className="flex flex-wrap items-center gap-2 shrink-0">{actions}</div>
     </div>
-    <div className="flex flex-wrap items-center gap-2 shrink-0">{actions}</div>
-  </div>
-);
+  );
+};
 
 const RecentNoticesCard: React.FC<{
   mensagens: MensagemInterna[];

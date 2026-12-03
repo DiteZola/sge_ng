@@ -2444,6 +2444,161 @@ export interface RegistoSalario {
   atualizadoEm?: string;
 }
 
+export type TipoComissaoTrabalho =
+  | 'Avaliacao_Desempenho'
+  | 'Disciplina_Etica'
+  | 'Exames_Qualidade'
+  | 'Patrimonio_Financas'
+  | 'Saude_Seguranca'
+  | 'Personalizada';
+
+export type PapelNaComissao = 'Presidente' | 'Secretario' | 'Vogal' | 'Relator';
+
+export interface MembroComissaoTrabalho {
+  funcionarioId: string;
+  nome: string;
+  cargoOriginal: string;
+  roleOriginal?: string;
+  papelNaComissao: PapelNaComissao;
+}
+
+export interface ComissaoTrabalhoEscola {
+  id: string;
+  escolaId: string;
+  anoLectivo: string;
+  nome: string;
+  tipo: TipoComissaoTrabalho;
+  grupoAlvo?: 'Docentes' | 'Administrativos' | 'Docentes_e_Administrativos' | 'Geral';
+  objetivo: string;
+  mandatoInicio?: string;
+  mandatoFim?: string;
+  estado: 'Ativa' | 'Encerrada';
+  membros: MembroComissaoTrabalho[];
+  criadoPorId: string;
+  criadoPorNome: string;
+  criadoEm: string;
+  atualizadoEm?: string;
+}
+
+export interface ReuniaoComissaoTrabalho {
+  id: string;
+  escolaId: string;
+  anoLectivo: string;
+  comissaoId: string;
+  comissaoNome: string;
+  titulo: string;
+  tipo: 'Ordinaria' | 'Extraordinaria';
+  data: string;
+  hora: string;
+  local: string;
+  ordemDoDia: string[];
+  participantesIds: string[];
+  participantesNomes: string[];
+  estado: 'Agendada' | 'Realizada' | 'Cancelada';
+  sinteseActa?: string;
+  deliberacoes?: string[];
+  criadoPorId: string;
+  criadoPorNome: string;
+  criadoEm: string;
+  atualizadoEm?: string;
+}
+
+export interface IndicadoresVisitaSupervisao {
+  competenciaTecnicaPedagogica: number;
+  planificacaoCumprimento: number;
+  assiduidadePontualidade: number;
+  relacionamentoEticaDeontologia: number;
+  iniciativaOrganizacaoDisciplina: number;
+}
+
+export interface VisitaSupervisaoApoio {
+  id: string;
+  escolaId: string;
+  anoLectivo: string;
+  comissaoId?: string;
+  comissaoNome?: string;
+  supervisorId: string;
+  supervisorNome: string;
+  supervisorCargo: string;
+  avaliadoId: string;
+  avaliadoNome: string;
+  avaliadoCargo: string;
+  avaliadoEhDocente: boolean;
+  turmaId?: string;
+  turmaNome?: string;
+  disciplinaNome?: string;
+  dataVisita: string;
+  horaVisita: string;
+  tipoApoio: 'Supervisao_Pedagogica' | 'Apoio_Tecnico' | 'Observacao_Aula' | 'Avaliacao_Administrativa';
+  objetivosVisita: string;
+  pontosPositivos: string[];
+  pontosNegativos: string[];
+  recomendacoesApoio: string;
+  indicadoresObservados?: IndicadoresVisitaSupervisao;
+  estado: 'Agendada' | 'Realizada';
+  criadoEm: string;
+  atualizadoEm?: string;
+}
+
+export interface CriterioAvaliacaoDesempenhoAngola {
+  id: string;
+  codigo: string;
+  dimensao: string;
+  indicador: string;
+  pesoPercentual: number;
+  notaEscala5: number;
+  notaEscala20: number;
+  evidenciasAutomaticas?: string;
+  observacoes?: string;
+}
+
+export type ClassificacaoDesempenhoAngola = 'Muito Bom' | 'Bom' | 'Suficiente' | 'Insuficiente';
+
+export interface FichaAvaliacaoDesempenhoAngola {
+  id: string;
+  escolaId: string;
+  anoLectivo: string;
+  periodoAvaliacao: string;
+  funcionarioId: string;
+  funcionarioNome: string;
+  numeroAgente?: string;
+  categoriaProfissional?: string;
+  cargo: string;
+  departamentoOuGrupo: 'Docente' | 'Administrativo_Direcao';
+  comissaoId?: string;
+  comissaoNome?: string;
+  criterios: CriterioAvaliacaoDesempenhoAngola[];
+  assiduidadeResumo: {
+    presencas: number;
+    faltasJustificadas: number;
+    faltasInjustificadas: number;
+    totalRegistos: number;
+    taxaAssiduidade: number;
+  };
+  visitasResumo: {
+    totalVisitas: number;
+    pontosPositivosConsolidados: string[];
+    pontosNegativosConsolidados: string[];
+  };
+  pontuacaoFinal20: number;
+  pontuacaoFinal5: number;
+  classificacaoQualitativa: ClassificacaoDesempenhoAngola;
+  pontosFortes: string;
+  aspetosMelhorar: string;
+  recomendacoesComissao: string;
+  parecerSubdiretorPedagogico: string;
+  estado: 'Rascunho' | 'Revisao_Comissao' | 'Homologada';
+  avaliadoPorId?: string;
+  avaliadoPorNome?: string;
+  avaliadoPorCargo?: string;
+  avaliadoEm?: string;
+  homologadoPorDiretorNome?: string;
+  homologadoEm?: string;
+  criadoEm: string;
+  atualizadoEm?: string;
+}
+
+
 
 
 

@@ -193,17 +193,28 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [resumoProvincia, setResumoProvincia] = useState('TODAS');
   const [resumoApenasPendencias, setResumoApenasPendencias] = useState(false);
 
+  const [uiDesignMode, setUiDesignMode] = useState<'classico' | 'moderno_hub'>(() => dbService.getUiDesignMode());
+  const [hubCorDestaque, setHubCorDestaque] = useState<string>(() => dbService.getHubCorDestaque());
+
   useEffect(() => {
-    const refreshLiveData = () => setSyncTick(t => t + 1);
+    const refreshLiveData = () => {
+      setSyncTick(t => t + 1);
+      setUiDesignMode(dbService.getUiDesignMode());
+      setHubCorDestaque(dbService.getHubCorDestaque());
+    };
     window.addEventListener('sge_dados_atualizados_remoto', refreshLiveData);
     window.addEventListener('sge_ano_lectivo_alterado', refreshLiveData);
     window.addEventListener('storage', refreshLiveData);
     window.addEventListener('sge_presencas_atualizadas', refreshLiveData);
+    window.addEventListener('sge_ui_design_changed', refreshLiveData);
+    window.addEventListener('sge_configuracao_sistema_atualizada', refreshLiveData);
     return () => {
       window.removeEventListener('sge_dados_atualizados_remoto', refreshLiveData);
       window.removeEventListener('sge_ano_lectivo_alterado', refreshLiveData);
       window.removeEventListener('storage', refreshLiveData);
       window.removeEventListener('sge_presencas_atualizadas', refreshLiveData);
+      window.removeEventListener('sge_ui_design_changed', refreshLiveData);
+      window.removeEventListener('sge_configuracao_sistema_atualizada', refreshLiveData);
     };
   }, []);
 
@@ -2181,7 +2192,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {isAdminGeral && (
         <div className="space-y-6">
           {/* Cabeçalho Ministerial Executivo */}
-          <div className="bg-gradient-to-r from-blue-900 via-indigo-900 to-slate-900 text-white rounded-2xl p-6 shadow-md border border-blue-800">
+          <div
+            style={uiDesignMode === 'moderno_hub' ? { borderTop: `3px solid ${hubCorDestaque}` } : undefined}
+            className={`text-white rounded-2xl p-6 shadow-md border ${
+              uiDesignMode === 'moderno_hub'
+                ? 'bg-[#081028] border-slate-800'
+                : 'bg-gradient-to-r from-blue-900 via-indigo-900 to-slate-900 border-blue-800'
+            }`}
+          >
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
               <div className="flex items-start sm:items-center space-x-4">
                 <div className="p-2.5 rounded-2xl bg-white/10 border border-white/20 shrink-0 shadow-inner flex items-center justify-center">
@@ -3092,9 +3110,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {isDiretor && (
         <div className="space-y-6">
           {/* Banner da Direção Escolar */}
-          <div className="bg-white dark:bg-slate-900 border-2 border-blue-600 dark:border-blue-500/80 rounded-2xl p-5 sm:p-6 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div
+            style={uiDesignMode === 'moderno_hub' ? { borderTop: `3px solid ${hubCorDestaque}`, borderColor: `${hubCorDestaque}40` } : undefined}
+            className={`rounded-2xl p-5 sm:p-6 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4 border ${
+              uiDesignMode === 'moderno_hub'
+                ? 'bg-white dark:bg-[#0f172a]'
+                : 'bg-white dark:bg-slate-900 border-2 border-blue-600 dark:border-blue-500/80'
+            }`}
+          >
             <div className="flex items-start sm:items-center space-x-4 min-w-0">
-              <div className="p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 shadow-2xs flex items-center justify-center">
+              <div
+                style={uiDesignMode === 'moderno_hub' ? { borderColor: `${hubCorDestaque}50` } : undefined}
+                className="p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 shadow-2xs flex items-center justify-center"
+              >
                 <InsigniaAngola 
                   size={48} 
                   customUrl={configSistema.insigniaNacionalUrl} 
@@ -3103,7 +3131,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="px-2.5 py-0.5 text-xs font-bold rounded-full bg-blue-100 dark:bg-blue-950/70 text-blue-800 dark:text-blue-200 border border-blue-200 dark:border-blue-800">
+                  <span
+                    style={uiDesignMode === 'moderno_hub' ? { backgroundColor: `${hubCorDestaque}18`, color: hubCorDestaque, borderColor: `${hubCorDestaque}45` } : undefined}
+                    className="px-2.5 py-0.5 text-xs font-bold rounded-full bg-blue-100 dark:bg-blue-950/70 text-blue-800 dark:text-blue-200 border border-blue-200 dark:border-blue-800"
+                  >
                     {currentUser.cargo || 'Diretor Geral'}
                   </span>
                   <span className="text-xs text-gray-500 dark:text-slate-400 font-semibold truncate">{escola.nomeOficial}</span>
@@ -3122,6 +3153,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigate('direcao')}
+                style={uiDesignMode === 'moderno_hub' ? { backgroundColor: hubCorDestaque } : undefined}
                 className="px-3.5 py-2 text-xs font-black text-white bg-blue-700 hover:bg-blue-800 rounded-xl shadow-xs transition-colors flex items-center space-x-1.5 cursor-pointer whitespace-nowrap shrink-0"
               >
                 <ShieldCheck className="h-4 w-4 text-amber-300 shrink-0" />

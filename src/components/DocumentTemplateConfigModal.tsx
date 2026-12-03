@@ -74,6 +74,9 @@ export const DocumentTemplateConfigModal: React.FC<DocumentTemplateConfigModalPr
     dbService.getConfiguracoesDocumentos(escola.id)
   );
   const [campoFocado, setCampoFocado] = useState<'textoCabecalho' | 'textoCorpoAbertura' | 'textoFechamento' | 'textoRodape'>('textoCorpoAbertura');
+  const [layoutBoletimModal, setLayoutBoletimModal] = useState<'1_por_folha' | '2_por_folha' | '4_por_folha'>(
+    (escola.layoutBoletinsPadrao as any) || '4_por_folha'
+  );
   const [sucessoMsg, setSucessoMsg] = useState<string | null>(null);
 
   if (!isOpen) return null;
@@ -200,6 +203,10 @@ export const DocumentTemplateConfigModal: React.FC<DocumentTemplateConfigModalPr
 
   const handleSalvar = () => {
     dbService.salvarConfiguracaoDocumento(configAtual);
+    if (docSelecionado === 'boletim_oficial' && escola.layoutBoletinsPadrao !== layoutBoletimModal) {
+      dbService.salvarEscola({ ...escola, layoutBoletinsPadrao: layoutBoletimModal });
+      window.dispatchEvent(new CustomEvent('sge_dados_atualizados_remoto'));
+    }
     setSucessoMsg(`Dizeres, campos selecionados e disposição de "${DOCUMENT_OPTIONS.find(d => d.id === docSelecionado)?.label}" guardados com sucesso!`);
     if (onSaved) onSaved();
     setTimeout(() => setSucessoMsg(null), 3500);
@@ -481,6 +488,37 @@ export const DocumentTemplateConfigModal: React.FC<DocumentTemplateConfigModalPr
                 </div>
               </div>
 
+              {docSelecionado === 'boletim_oficial' && (
+                <div className="pt-2 border-t border-gray-100 dark:border-slate-800">
+                  <label className="block text-[11px] font-bold text-gray-700 dark:text-slate-300 mb-1.5">
+                    Disposição de Boletins por Folha A4
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { id: '1_por_folha', label: '1 por Folha A4', desc: 'Página inteira' },
+                      { id: '2_por_folha', label: '2 por Folha A4', desc: 'Meia página c/ corte' },
+                      { id: '4_por_folha', label: '4 por Folha A4', desc: 'Grade 2×2 c/ corte' }
+                    ].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setLayoutBoletimModal(opt.id as any)}
+                        className={`p-2 rounded-lg border text-left transition-all cursor-pointer ${
+                          layoutBoletimModal === opt.id
+                            ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                            : 'bg-gray-50 dark:bg-slate-800 text-gray-700 dark:text-slate-200 border-gray-200 dark:border-slate-700 hover:bg-gray-100'
+                        }`}
+                      >
+                        <div className="text-[11px] font-black leading-tight">{opt.label}</div>
+                        <div className={`text-[9px] mt-0.5 ${layoutBoletimModal === opt.id ? 'text-blue-100' : 'text-gray-500 dark:text-slate-400'}`}>
+                          {opt.desc}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Toggles de Elementos */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 text-xs">
                 <label className="flex items-center space-x-2 text-gray-700 dark:text-slate-300 cursor-pointer">
@@ -672,6 +710,12 @@ export const DocumentTemplateConfigModal: React.FC<DocumentTemplateConfigModalPr
                   {/* Corpo Simulado Dinâmico de Acordo com o Tipo de Documento e os Campos Selecionados */}
                   {docSelecionado === 'boletim_oficial' && (
                     <div className="border border-black p-3 bg-white rounded text-[10px] space-y-2 mb-3 font-sans">
+                      <div className="flex items-center justify-between text-[8.5px] font-bold text-blue-900 bg-blue-50 border border-blue-200 rounded px-2 py-1">
+                        <span>Disposição Ativa por Folha A4:</span>
+                        <span className="uppercase">
+                          {layoutBoletimModal === '2_por_folha' ? '2 Boletins / Folha A4' : layoutBoletimModal === '1_por_folha' ? '1 Boletim / Folha A4' : '4 Boletins / Folha A4 (2×2)'}
+                        </span>
+                      </div>
                       <div className="grid grid-cols-3 border-b border-gray-300 pb-1.5 text-[9px] gap-2">
                         <div><span className="text-gray-500">Estudante:</span> <strong>{alunoAmostra?.nomeCompleto || '[Nome do Estudante]'}</strong></div>
                         {camposDoc.mostrarNumeroProcessoMatricula && (

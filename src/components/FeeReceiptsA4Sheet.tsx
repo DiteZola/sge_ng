@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Download, Printer, X, CheckSquare, Square, Search, Receipt } from 'lucide-react';
 import { Escola } from '../types';
 import { InsigniaAngola } from '../constants/insignia';
@@ -260,6 +260,12 @@ export const FeeReceiptsA4Modal: React.FC<FeeReceiptsA4ModalProps> = ({
     return todosRecibos.slice(0, inicialQtd).map((r) => r.id);
   });
   const [gerandoPdf, setGerandoPdf] = useState(false);
+
+  useEffect(() => {
+    if (isOpen && initialSelectedIds && initialSelectedIds.length > 0) {
+      setSelectedIds(initialSelectedIds);
+    }
+  }, [isOpen, initialSelectedIds]);
 
   if (!isOpen) return null;
 

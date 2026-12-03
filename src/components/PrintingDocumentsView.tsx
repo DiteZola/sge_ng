@@ -579,6 +579,11 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
   const [layoutBoletim, setLayoutBoletim] = useState<'4_por_folha' | '2_por_folha' | '1_por_folha'>(
     (escola.layoutBoletinsPadrao as any) || '4_por_folha'
   );
+  useEffect(() => {
+    if (escola.layoutBoletinsPadrao) {
+      setLayoutBoletim(escola.layoutBoletinsPadrao as any);
+    }
+  }, [escola.id, escola.layoutBoletinsPadrao]);
   const [passConfig, setPassConfig] = useState<ConfiguracaoPassesEscola>(() =>
     dbService.obterConfiguracaoPasses(escola.id)
   );
@@ -2671,17 +2676,41 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                   <option value="anual">Boletim Anual (1º, 2º, 3º T &amp; MFD)</option>
                 </select>
               </div>
-              <div className="flex items-center space-x-2">
-                <span className="font-bold text-slate-700">Disposição do Boletim:</span>
-                <select
-                  value={layoutBoletim}
-                  onChange={(e) => setLayoutBoletim(e.target.value as any)}
-                  className="p-1.5 border border-slate-300 rounded-lg bg-white font-bold text-xs"
-                >
-                  <option value="4_por_folha">4 Boletins por Folha A4 (Grade 2x2 c/ corte)</option>
-                  <option value="2_por_folha">2 Boletins por Folha A4 (Meia página)</option>
-                  <option value="1_por_folha">1 Boletim Grande (Página inteira A4)</option>
-                </select>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-bold text-slate-700">Disposição na Folha A4:</span>
+                <div className="inline-flex rounded-lg border border-slate-300 bg-slate-100 p-0.5">
+                  {[
+                    { id: '4_por_folha', label: '4 por A4 (2×2)' },
+                    { id: '2_por_folha', label: '2 por A4 (Meia pág.)' },
+                    { id: '1_por_folha', label: '1 por A4' }
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setLayoutBoletim(opt.id as any)}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
+                        layoutBoletim === opt.id
+                          ? 'bg-blue-700 text-white shadow-2xs'
+                          : 'text-slate-700 hover:bg-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                {escola.layoutBoletinsPadrao !== layoutBoletim && currentUser?.role && ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'ChefeSecretaria'].includes(currentUser.role) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      dbService.salvarEscola({ ...escola, layoutBoletinsPadrao: layoutBoletim });
+                      window.dispatchEvent(new CustomEvent('sge_dados_atualizados_remoto'));
+                    }}
+                    className="px-2 py-1 rounded-md border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-[10px] font-bold cursor-pointer"
+                    title="Guardar esta disposição como padrão da escola"
+                  >
+                    Fixar Padrão
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -3455,15 +3484,20 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
 
           const coordNome = obterNomeCoordenadorTurma(turmaAl, funcionariosEscola);
           const coordTitulo = obterTituloCoordenadorTurma(turmaAl, funcionariosEscola);
+          const tabelaDensaBoletim = linhasNotas.length >= 10;
 
           return (
             <div
               key={alunoAlvo.id}
               className={`bg-white border-2 border-gray-900 text-black flex flex-col justify-between box-border ${
                 isCompact4
-                  ? 'p-2 rounded-lg text-[8.5px] leading-tight min-h-[420px]'
+                  ? tabelaDensaBoletim
+                    ? 'p-1.5 rounded-lg text-[7.5px] leading-tight min-h-[440px]'
+                    : 'p-2 rounded-lg text-[8.5px] leading-tight min-h-[455px]'
                   : isHalf2
-                  ? 'p-2.5 rounded-lg text-[9.5px] leading-snug min-h-[430px]'
+                  ? tabelaDensaBoletim
+                    ? 'p-2 rounded-lg text-[8.5px] leading-tight min-h-[465px]'
+                    : 'p-2.5 rounded-lg text-[9.5px] leading-snug min-h-[475px]'
                   : 'p-5 sm:p-6 rounded-xl text-[11px] leading-normal'
               }`}
             >
@@ -3472,7 +3506,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                 <div
                   data-pdf-fixed-header="true"
                   className={`grid grid-cols-[auto_1fr_auto] items-start gap-2 border-b-2 border-black ${
-                    isCompact4 ? 'pb-1.5 mb-1.5' : isHalf2 ? 'pb-1.5 mb-1.5' : 'pb-3 mb-2.5'
+                    isCompact4 ? (tabelaDensaBoletim ? 'pb-1 mb-1' : 'pb-1.5 mb-1.5') : isHalf2 ? 'pb-1.5 mb-1.5' : 'pb-3 mb-2.5'
                   }`}
                 >
                   {/* VISTO DO DIRECTOR GERAL (100% Centralizado no Retângulo) */}
@@ -3694,15 +3728,15 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                           1 +
                           (camposDoc.mostrarFaltas ? 1 : 0) +
                           (camposDoc.mostrarComportamento && !isCompact4 ? 1 : 0);
-                    const headPadDisc = isCompact4 ? 'px-1.5 py-1' : isHalf2 ? 'px-2 py-1.5' : 'px-2.5 py-2';
-                    const headPadNum = isCompact4 ? 'px-1 py-1' : isHalf2 ? 'px-1.5 py-1.5' : 'px-2 py-2';
-                    const cellPadDisc = isCompact4 ? 'px-1.5 py-1' : isHalf2 ? 'px-2 py-1.5' : 'px-2.5 py-1.5';
-                    const cellPadNum = isCompact4 ? 'px-1 py-1' : isHalf2 ? 'px-1.5 py-1.5' : 'px-2 py-1.5';
+                    const headPadDisc = isCompact4 ? (tabelaDensaBoletim ? 'px-1 py-[2px]' : 'px-1.5 py-1') : isHalf2 ? (tabelaDensaBoletim ? 'px-1.5 py-0.5' : 'px-2 py-1.5') : 'px-2.5 py-2';
+                    const headPadNum = isCompact4 ? (tabelaDensaBoletim ? 'px-0.5 py-[2px]' : 'px-1 py-1') : isHalf2 ? (tabelaDensaBoletim ? 'px-1 py-0.5' : 'px-1.5 py-1.5') : 'px-2 py-2';
+                    const cellPadDisc = isCompact4 ? (tabelaDensaBoletim ? 'px-1 py-[2px]' : 'px-1.5 py-1') : isHalf2 ? (tabelaDensaBoletim ? 'px-1.5 py-0.5' : 'px-2 py-1.5') : 'px-2.5 py-1.5';
+                    const cellPadNum = isCompact4 ? (tabelaDensaBoletim ? 'px-0.5 py-[2px]' : 'px-1 py-1') : isHalf2 ? (tabelaDensaBoletim ? 'px-1 py-0.5' : 'px-1.5 py-1.5') : 'px-2 py-1.5';
 
                     return (
                       <table
                         className={`w-full table-auto border border-black border-collapse ${
-                          isCompact4 ? 'text-[8px]' : isHalf2 ? 'text-[9.5px]' : 'text-[10.5px]'
+                          isCompact4 ? (tabelaDensaBoletim ? 'text-[7.2px]' : 'text-[8px]') : isHalf2 ? (tabelaDensaBoletim ? 'text-[8.5px]' : 'text-[9.5px]') : 'text-[10.5px]'
                         }`}
                       >
                         <thead className="bg-gray-100 font-bold text-center">
@@ -3905,19 +3939,19 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                 <div
                   data-pdf-fixed-signatures="true"
                   className={`grid grid-cols-2 gap-3 text-center ${
-                    isCompact4 ? 'pt-2 mt-1.5 text-[7.5px]' : isHalf2 ? 'pt-2.5 mt-1.5 text-[8.5px]' : 'pt-6 mt-4 text-[11px]'
+                    isCompact4 ? (tabelaDensaBoletim ? 'pt-1 mt-1 text-[7px]' : 'pt-2 mt-1.5 text-[7.5px]') : isHalf2 ? (tabelaDensaBoletim ? 'pt-1.5 mt-1 text-[8px]' : 'pt-2.5 mt-1.5 text-[8.5px]') : 'pt-6 mt-4 text-[11px]'
                   }`}
                 >
                   <div className="min-w-0">
                     <p className="font-bold text-gray-950 uppercase whitespace-normal break-words">{coordTitulo}</p>
-                    <div className={isCompact4 ? 'h-3' : isHalf2 ? 'h-4' : 'h-6'} />
+                    <div className={isCompact4 ? (tabelaDensaBoletim ? 'h-2' : 'h-3') : isHalf2 ? (tabelaDensaBoletim ? 'h-2.5' : 'h-4') : 'h-6'} />
                     <div className={`${isCompact4 ? 'w-28' : isHalf2 ? 'w-36' : 'w-48'} border-b border-black mx-auto my-1`} />
                     <p className="font-bold text-gray-900 uppercase whitespace-normal break-words leading-tight">{coordNome}</p>
                   </div>
                   {exibirAssinSubdiretorDoc && (
                     <div className="min-w-0">
                       <p className="font-bold text-gray-950 uppercase whitespace-normal break-words">{getTituloSubPedagogico(escola)}</p>
-                      <div className={isCompact4 ? 'h-3' : isHalf2 ? 'h-4' : 'h-6'} />
+                      <div className={isCompact4 ? (tabelaDensaBoletim ? 'h-2' : 'h-3') : isHalf2 ? (tabelaDensaBoletim ? 'h-2.5' : 'h-4') : 'h-6'} />
                       <div className={`${isCompact4 ? 'w-28' : isHalf2 ? 'w-36' : 'w-48'} border-b border-black mx-auto my-1`} />
                       <p className="font-bold text-gray-900 uppercase whitespace-normal break-words leading-tight">{subdirectorPedagogicoNome}</p>
                     </div>
@@ -3947,15 +3981,15 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                 key={`boletim-page-${pIdx}`}
                 data-pdf-page="true"
                 className={`documento-oficial-print bg-white mx-auto ${
-                  layoutBoletim === '1_por_folha' ? 'max-w-[794px]' : 'max-w-[820px] p-2 sm:p-3 border border-dashed border-gray-300 rounded-xl print:border-none print:p-0'
+                  layoutBoletim === '1_por_folha' ? 'max-w-[794px]' : 'max-w-[794px] p-2 sm:p-2.5 border border-dashed border-gray-300 rounded-xl print:border-none print:p-0'
                 }`}
               >
                 {layoutBoletim === '4_por_folha' ? (
-                  <div className="boletins-grid-4 grid grid-cols-1 md:grid-cols-2 print:grid-cols-2 gap-2.5 print:gap-2">
+                  <div className="boletins-grid-4 grid grid-cols-1 md:grid-cols-2 print:grid-cols-2 gap-2 print:gap-1.5">
                     {grupo.map(al => renderBoletimCard(al))}
                   </div>
                 ) : layoutBoletim === '2_por_folha' ? (
-                  <div className="space-y-3">
+                  <div className="boletins-stack-2 flex flex-col justify-between gap-2.5">
                     {grupo.map((al, i) => (
                       <React.Fragment key={al.id}>
                         {i > 0 && (

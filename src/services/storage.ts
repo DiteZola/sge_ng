@@ -87,7 +87,11 @@ import {
   UnidadeMedidaLimpeza,
   TipoMovimentoEstoqueLimpeza,
   ConsultaAdmissao,
-  RegistoSalario
+  RegistoSalario,
+  ComissaoTrabalhoEscola,
+  ReuniaoComissaoTrabalho,
+  VisitaSupervisaoApoio,
+  FichaAvaliacaoDesempenhoAngola
 } from '../types';
 import { isClasseFinal } from './macEngine';
 import {
@@ -180,7 +184,11 @@ export const STORAGE_KEYS = {
   ESTOQUE_LIMPEZA: 'sge_estoque_limpeza',
   MOVIMENTOS_LIMPEZA: 'sge_movimentos_limpeza',
   CONSULTAS_ADMISSAO: 'sge_consultas_admissao',
-  REGISTOS_SALARIOS: 'sge_registo_salarios'
+  REGISTOS_SALARIOS: 'sge_registo_salarios',
+  COMISSOES_TRABALHO: 'sge_comissoes_trabalho',
+  REUNIOES_COMISSOES: 'sge_reunioes_comissoes',
+  VISITAS_SUPERVISAO: 'sge_visitas_supervisao',
+  FICHAS_AVALIACAO_DESEMPENHO: 'sge_fichas_avaliacao_desempenho'
 };
 
 export const DEFAULT_CURSOS: CursoConfig[] = [
@@ -1560,6 +1568,136 @@ function coletarSnapshotEstadoAtualParaIncremental(escolaId?: string) {
   };
 }
 
+export function obterTimestampLogMs(log: Partial<LogAuditoria> & Record<string, any>): number {
+  if (!log) return 0;
+  if (log.timestamp) {
+    const t = Date.parse(String(log.timestamp));
+    if (!isNaN(t)) return t;
+  }
+  if (log.dataHora) {
+    const raw = String(log.dataHora).trim();
+    const tIso = Date.parse(raw.includes('T') ? raw : raw.replace(' ', 'T'));
+    if (!isNaN(tIso)) return tIso;
+    const m = raw.match(/^(\d{2})\/(\d{2})\/(\d{4})(?:[,\s]+(\d{2}):(\d{2})(?::(\d{2}))?)?/);
+    if (m) {
+      return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]), Number(m[4] || 0), Number(m[5] || 0), Number(m[6] || 0)).getTime();
+    }
+  }
+  if (log.atualizadoEm) {
+    const tAtu = Date.parse(String(log.atualizadoEm));
+    if (!isNaN(tAtu)) return tAtu;
+  }
+  const mId = String(log.id || '').match(/^log-(\d{10,})/);
+  if (mId) return Number(mId[1]);
+  return 0;
+}
+
+export function ordenarLogsMaisRecentesPrimeiro(logs: LogAuditoria[]): LogAuditoria[] {
+  if (!Array.isArray(logs)) return [];
+  return [...logs].sort((a, b) => obterTimestampLogMs(b) - obterTimestampLogMs(a));
+}
+
+const HIERARQUIA_ROLES_MAP: Record<string, number> = {
+  admingeral: 100,
+  diretorgeral: 90,
+  directorgeral: 90,
+  subdiretorpedagogico: 75,
+  subdirectorpedagogico: 75,
+  subdiretoradministrativo: 75,
+  subdirectoradministrativo: 75,
+  coordenadorpedagogico: 60,
+  chefesecretaria: 60,
+  coordenadorturno: 48,
+  tecnicoti: 48,
+  coordenadordisciplina: 38,
+  tesoureiro: 38,
+  secretaria: 28,
+  secretario: 28,
+  secretarioescolar: 28,
+  professor: 18,
+  bibliotecario: 18,
+  estagiario: 8,
+  auxiliarlimpeza: 8,
+  encarregado: 2
+};
+
+export function obterNivelHierarquicoRole(roleOuPapel?: string | null): number {
+  if (!roleOuPapel) return 0;
+  const norm = String(roleOuPapel)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+  if (HIERARQUIA_ROLES_MAP[norm] !== undefined) {
+    return HIERARQUIA_ROLES_MAP[norm];
+  }
+  if (norm.includes('admingeral') || norm.includes('apoiotecnicoautorizado')) return 100;
+  if (norm.includes('diretorgeral') || norm.includes('directorgeral')) return 90;
+  if (norm.includes('subdiretor') || norm.includes('subdirector')) return 75;
+  if (norm.includes('coordenadorpedagogico') || norm.includes('chefedesecretaria') || norm.includes('chefesecretaria')) return 60;
+  if (norm.includes('coordenadordeturno') || norm.includes('tecnicoti') || norm.includes('tecnicodeti')) return 48;
+  if (norm.includes('coordenadordedisciplina') || norm.includes('tesoureiro')) return 38;
+  if (norm.includes('secretari')) return 28;
+  if (norm.includes('professor') || norm.includes('docente') || norm.includes('bibliotecari')) return 18;
+  if (norm.includes('estagiari') || norm.includes('auxiliar') || norm.includes('limpeza')) return 8;
+  if (norm.includes('encarregado')) return 2;
+  return 15;
+}
+
+export function podeVerLogAuditoriaPorHierarquia(
+  log: LogAuditoria,
+  currentUser: Pick<Funcionario, 'id' | 'nomeCompleto' | 'role' | 'cargo' | 'escolaId'>,
+  funcionariosEscola?: Funcionario[]
+): boolean {
+  if (!currentUser) return false;
+  if (currentUser.role === 'AdminGeral') return true;
+
+  // Bloquear estritamente logs globais ou do AdminGeral / Apoio Técnico DTI
+  if (
+    log.escolaId === 'ADMIN_GLOBAL' ||
+    log.escolaId === 'SISTEMA' ||
+    log.origemAdminGeral ||
+    log.usuarioRole === 'AdminGeral' ||
+    log.papel === 'AdminGeral' ||
+    (log.papel || '').includes('AdminGeral') ||
+    (log.papel || '').includes('Apoio Técnico') ||
+    (log.detalhe || '').includes('[APOIO TÉCNICO AUTORIZADO') ||
+    (log.detalhes || '').includes('[APOIO TÉCNICO AUTORIZADO')
+  ) {
+    return false;
+  }
+
+  // Isolamento por escola
+  if (currentUser.escolaId && log.escolaId && log.escolaId !== currentUser.escolaId) {
+    return false;
+  }
+
+  // 1. O utilizador vê sempre as suas próprias ações
+  if (log.utilizadorId && currentUser.id && log.utilizadorId === currentUser.id) {
+    return true;
+  }
+  const nomeUserNorm = (currentUser.nomeCompleto || '').trim().toLowerCase();
+  const nomeLogNorm = (log.utilizadorNome || log.usuarioNome || '').trim().toLowerCase();
+  if (!log.utilizadorId && nomeUserNorm && nomeLogNorm && nomeUserNorm === nomeLogNorm) {
+    return true;
+  }
+
+  // 2. Resolver nível hierárquico do autor do log
+  const rankAtual = obterNivelHierarquicoRole(currentUser.role || currentUser.cargo);
+  let roleAlvo = log.usuarioRole;
+  if (!roleAlvo && funcionariosEscola && log.utilizadorId) {
+    const fEncontrado = funcionariosEscola.find(f => f.id === log.utilizadorId);
+    if (fEncontrado) roleAlvo = fEncontrado.role;
+  }
+  const rankAlvo = Math.max(
+    obterNivelHierarquicoRole(roleAlvo),
+    roleAlvo ? 0 : obterNivelHierarquicoRole(log.papel)
+  );
+
+  // Vê apenas subordinados (nível estritamente inferior), nunca superiores ou pares de outro utilizador
+  return rankAlvo < rankAtual;
+}
+
 // Data Access API
 export const dbService = {
   // Getters brutos internos (apenas para autenticação, setup, sync e manipulação segura sem apagar dados do AdminGeral)
@@ -1569,7 +1707,7 @@ export const dbService = {
     return hidratarFotoDeLista(lista, 'funcionario');
   },
   hidratarDadosOffline: (): Promise<boolean> => offlineStorage.hidratarArmazenamentoDoIndexedDB(),
-  getAuditoriaBruta: (): LogAuditoria[] => getLocal<LogAuditoria[]>(STORAGE_KEYS.AUDITORIA, DEFAULT_AUDITORIA),
+  getAuditoriaBruta: (): LogAuditoria[] => ordenarLogsMaisRecentesPrimeiro(getLocal<LogAuditoria[]>(STORAGE_KEYS.AUDITORIA, DEFAULT_AUDITORIA)),
   getMensagensBrutas: (): MensagemInterna[] => getLocal<MensagemInterna[]>(STORAGE_KEYS.MENSAGENS, DEFAULT_MENSAGENS),
   getSolicitacoesApoioBrutas: (): SolicitacaoApoioTecnico[] => getLocal<SolicitacaoApoioTecnico[]>(STORAGE_KEYS.SOLICITACOES_APOIO, DEFAULT_SOLICITACOES_APOIO),
   getSessoesAtivasBrutas: (): SessaoAtivaUsuario[] => getLocal<SessaoAtivaUsuario[]>(STORAGE_KEYS.SESSOES_ATIVAS, []),
@@ -5821,30 +5959,35 @@ export const dbService = {
     dbService.registarLog('Assiduidade', `Registo de ponto do funcionário ${funcionarioId} na data ${data} removido por retificação.`);
   },
 
-  // Auditoria (Isolada por escola para utilizadores escolares; visão global completa para AdminGeral)
+  // Auditoria (Isolada por escola e hierarquia RBAC; sempre ordenada com ações mais recentes no topo e mais antigas por baixo)
   getAuditoria: (escolaIdOverride?: string): LogAuditoria[] => {
     const logs = dbService.getAuditoriaBruta();
     const isNonAdmin = isSessaoAutenticadaNaoAdminGeral();
     if (!isNonAdmin) {
       if (escolaIdOverride && escolaIdOverride !== 'todas' && escolaIdOverride !== 'TODAS') {
-        return logs.filter(l => l.escolaId === escolaIdOverride);
+        return ordenarLogsMaisRecentesPrimeiro(logs.filter(l => l.escolaId === escolaIdOverride));
       }
-      return logs;
+      return ordenarLogsMaisRecentesPrimeiro(logs);
     }
     const { ids, nomes } = getAdminGeralIdsAndNomes();
     const activeId = getLocal<string>(STORAGE_KEYS.ACTIVE_ESCOLA_ID, '');
     const user = getAuthenticatedUserFromStorage();
+    const funcionariosEscola = dbService.getFuncionariosBruto();
     const targetEscolaId =
       (escolaIdOverride && escolaIdOverride !== 'todas' && escolaIdOverride !== 'TODAS' ? escolaIdOverride : '') ||
       activeId ||
       user?.escolaId ||
       '';
-    return logs.filter(l => {
+    const filtrados = logs.filter(l => {
       if (isLogOuAcaoDoAdminGeral(l, ids, nomes)) return false;
       if (l.escolaId === 'ADMIN_GLOBAL' || l.escolaId === 'SISTEMA') return false;
-      if (targetEscolaId) return l.escolaId === targetEscolaId;
+      if (targetEscolaId && l.escolaId !== targetEscolaId) return false;
+      if (user) {
+        return podeVerLogAuditoriaPorHierarquia(l, { ...user, escolaId: targetEscolaId || user.escolaId }, funcionariosEscola);
+      }
       return true;
     });
+    return ordenarLogsMaisRecentesPrimeiro(filtrados);
   },
   registarLog: (acao: string, detalhe: string, escolaIdOverride?: string) => {
     const logs = dbService.getAuditoriaBruta();
@@ -5884,6 +6027,10 @@ export const dbService = {
       papelFinal = 'AdminGeral (Apoio Técnico Autorizado)';
     }
 
+    const agoraDate = new Date();
+    const agoraIso = agoraDate.toISOString();
+    const dataHoraLocal = `${agoraDate.getFullYear()}-${String(agoraDate.getMonth() + 1).padStart(2, '0')}-${String(agoraDate.getDate()).padStart(2, '0')} ${String(agoraDate.getHours()).padStart(2, '0')}:${String(agoraDate.getMinutes()).padStart(2, '0')}:${String(agoraDate.getSeconds()).padStart(2, '0')}`;
+
     const newLog: LogAuditoria = {
       id: `log-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
       escolaId: targetEscolaId,
@@ -5895,12 +6042,13 @@ export const dbService = {
       acao,
       detalhe: detalheFinal,
       ip: '197.234.' + Math.floor(Math.random() * 250) + '.' + Math.floor(Math.random() * 250),
-      dataHora: new Date().toISOString().replace('T', ' ').substring(0, 19)
+      dataHora: dataHoraLocal,
+      timestamp: agoraIso
     };
-    logs.unshift(newLog);
+    const ordenados = ordenarLogsMaisRecentesPrimeiro([newLog, ...logs]);
     // Limite de 500 logs locais para performance
-    if (logs.length > 500) logs.length = 500;
-    setLocal(STORAGE_KEYS.AUDITORIA, logs);
+    if (ordenados.length > 500) ordenados.length = 500;
+    setLocal(STORAGE_KEYS.AUDITORIA, ordenados);
     firebaseSyncEngine.salvarLogAuditoria(newLog);
 
     // Registar batimento cardíaco da sessão do utilizador
@@ -11470,6 +11618,7 @@ export const dbService = {
         uiDesignMode: mode,
         ...(corDestaque ? { hubCorDestaque: corDestaque } : {})
       });
+      aplicarDesignGlobalNoDOM(mode, corDestaque);
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('sge_ui_design_changed', { detail: { mode, corDestaque } }));
       }
@@ -11485,8 +11634,215 @@ export const dbService = {
     } catch {}
     const cfg = dbService.getConfiguracaoSistema();
     return cfg.hubCorDestaque || '#1d6ef2';
+  },
+
+  // ============================================================================
+  // COMISSÕES DE TRABALHO, REUNIÕES, VISITAS DE SUPERVISÃO & AVALIAÇÃO ANGOLANA
+  // ============================================================================
+  getComissoesTrabalho: (escolaId?: string, anoLectivo?: string): ComissaoTrabalhoEscola[] => {
+    const lista = getLocal<ComissaoTrabalhoEscola[]>(STORAGE_KEYS.COMISSOES_TRABALHO, []);
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
+    return [...lista]
+      .filter(c => {
+        if (escolaId && escolaId !== 'todas' && escolaId !== 'TODAS' && c.escolaId !== escolaId) return false;
+        if (filtroAno && c.anoLectivo && c.anoLectivo !== anoLectivo) return false;
+        return true;
+      })
+      .sort((a, b) => (b.atualizadoEm || b.criadoEm || '').localeCompare(a.atualizadoEm || a.criadoEm || ''));
+  },
+
+  salvarComissaoTrabalho: (comissao: ComissaoTrabalhoEscola): ComissaoTrabalhoEscola => {
+    const lista = getLocal<ComissaoTrabalhoEscola[]>(STORAGE_KEYS.COMISSOES_TRABALHO, []);
+    const esc = comissao.escolaId ? dbService.getEscolaPorId(comissao.escolaId) : dbService.getEscolaAtiva();
+    const agora = new Date().toISOString();
+    const itemFinal: ComissaoTrabalhoEscola = {
+      ...comissao,
+      anoLectivo: comissao.anoLectivo || esc?.anoLectivoActivo || '',
+      criadoEm: comissao.criadoEm || agora,
+      atualizadoEm: agora
+    };
+    const idx = lista.findIndex(c => c.id === itemFinal.id);
+    if (idx >= 0) lista[idx] = itemFinal;
+    else lista.unshift(itemFinal);
+    setLocal(STORAGE_KEYS.COMISSOES_TRABALHO, lista);
+    firebaseSyncEngine.salvarComissaoTrabalho(itemFinal);
+    dbService.registarLog('Comissões de Trabalho', `Comissão "${itemFinal.nome}" (${itemFinal.tipo}) guardada com ${itemFinal.membros.length} membro(s).`, itemFinal.escolaId);
+    return itemFinal;
+  },
+
+  eliminarComissaoTrabalho: (id: string): boolean => {
+    const lista = getLocal<ComissaoTrabalhoEscola[]>(STORAGE_KEYS.COMISSOES_TRABALHO, []);
+    const alvo = lista.find(c => c.id === id);
+    if (!alvo) return false;
+    setLocal(STORAGE_KEYS.COMISSOES_TRABALHO, lista.filter(c => c.id !== id));
+    firebaseSyncEngine.eliminarComissaoTrabalho(id);
+    dbService.registarLog('Comissões de Trabalho', `Comissão "${alvo.nome}" removida.`, alvo.escolaId);
+    return true;
+  },
+
+  getReunioesComissoes: (escolaId?: string, anoLectivo?: string, comissaoId?: string): ReuniaoComissaoTrabalho[] => {
+    const lista = getLocal<ReuniaoComissaoTrabalho[]>(STORAGE_KEYS.REUNIOES_COMISSOES, []);
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
+    return [...lista]
+      .filter(r => {
+        if (escolaId && escolaId !== 'todas' && escolaId !== 'TODAS' && r.escolaId !== escolaId) return false;
+        if (filtroAno && r.anoLectivo && r.anoLectivo !== anoLectivo) return false;
+        if (comissaoId && comissaoId !== 'TODAS' && r.comissaoId !== comissaoId) return false;
+        return true;
+      })
+      .sort((a, b) => (b.data || '').localeCompare(a.data || '') || (b.hora || '').localeCompare(a.hora || ''));
+  },
+
+  salvarReuniaoComissao: (reuniao: ReuniaoComissaoTrabalho): ReuniaoComissaoTrabalho => {
+    const lista = getLocal<ReuniaoComissaoTrabalho[]>(STORAGE_KEYS.REUNIOES_COMISSOES, []);
+    const esc = reuniao.escolaId ? dbService.getEscolaPorId(reuniao.escolaId) : dbService.getEscolaAtiva();
+    const agora = new Date().toISOString();
+    const itemFinal: ReuniaoComissaoTrabalho = {
+      ...reuniao,
+      anoLectivo: reuniao.anoLectivo || esc?.anoLectivoActivo || '',
+      criadoEm: reuniao.criadoEm || agora,
+      atualizadoEm: agora
+    };
+    const idx = lista.findIndex(r => r.id === itemFinal.id);
+    if (idx >= 0) lista[idx] = itemFinal;
+    else lista.unshift(itemFinal);
+    setLocal(STORAGE_KEYS.REUNIOES_COMISSOES, lista);
+    firebaseSyncEngine.salvarReuniaoComissao(itemFinal);
+    dbService.registarLog('Reuniões de Comissão', `Reunião "${itemFinal.titulo}" (${itemFinal.comissaoNome}) agendada/registada para ${itemFinal.data}.`, itemFinal.escolaId);
+    return itemFinal;
+  },
+
+  eliminarReuniaoComissao: (id: string): boolean => {
+    const lista = getLocal<ReuniaoComissaoTrabalho[]>(STORAGE_KEYS.REUNIOES_COMISSOES, []);
+    const alvo = lista.find(r => r.id === id);
+    if (!alvo) return false;
+    setLocal(STORAGE_KEYS.REUNIOES_COMISSOES, lista.filter(r => r.id !== id));
+    firebaseSyncEngine.eliminarReuniaoComissao(id);
+    dbService.registarLog('Reuniões de Comissão', `Reunião "${alvo.titulo}" removida.`, alvo.escolaId);
+    return true;
+  },
+
+  getVisitasSupervisao: (escolaId?: string, anoLectivo?: string, avaliadoId?: string): VisitaSupervisaoApoio[] => {
+    const lista = getLocal<VisitaSupervisaoApoio[]>(STORAGE_KEYS.VISITAS_SUPERVISAO, []);
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
+    return [...lista]
+      .filter(v => {
+        if (escolaId && escolaId !== 'todas' && escolaId !== 'TODAS' && v.escolaId !== escolaId) return false;
+        if (filtroAno && v.anoLectivo && v.anoLectivo !== anoLectivo) return false;
+        if (avaliadoId && avaliadoId !== 'TODOS' && v.avaliadoId !== avaliadoId) return false;
+        return true;
+      })
+      .sort((a, b) => (b.dataVisita || '').localeCompare(a.dataVisita || '') || (b.criadoEm || '').localeCompare(a.criadoEm || ''));
+  },
+
+  salvarVisitaSupervisao: (visita: VisitaSupervisaoApoio): VisitaSupervisaoApoio => {
+    const lista = getLocal<VisitaSupervisaoApoio[]>(STORAGE_KEYS.VISITAS_SUPERVISAO, []);
+    const esc = visita.escolaId ? dbService.getEscolaPorId(visita.escolaId) : dbService.getEscolaAtiva();
+    const agora = new Date().toISOString();
+    const itemFinal: VisitaSupervisaoApoio = {
+      ...visita,
+      anoLectivo: visita.anoLectivo || esc?.anoLectivoActivo || '',
+      criadoEm: visita.criadoEm || agora,
+      atualizadoEm: agora
+    };
+    const idx = lista.findIndex(v => v.id === itemFinal.id);
+    if (idx >= 0) lista[idx] = itemFinal;
+    else lista.unshift(itemFinal);
+    setLocal(STORAGE_KEYS.VISITAS_SUPERVISAO, lista);
+    firebaseSyncEngine.salvarVisitaSupervisao(itemFinal);
+    dbService.registarLog('Supervisão & Apoio Técnico-Pedagógico', `Visita a ${itemFinal.avaliadoNome} (${itemFinal.dataVisita}) — ${itemFinal.pontosPositivos.length} ponto(s) positivos e ${itemFinal.pontosNegativos.length} a melhorar.`, itemFinal.escolaId);
+    return itemFinal;
+  },
+
+  eliminarVisitaSupervisao: (id: string): boolean => {
+    const lista = getLocal<VisitaSupervisaoApoio[]>(STORAGE_KEYS.VISITAS_SUPERVISAO, []);
+    const alvo = lista.find(v => v.id === id);
+    if (!alvo) return false;
+    setLocal(STORAGE_KEYS.VISITAS_SUPERVISAO, lista.filter(v => v.id !== id));
+    firebaseSyncEngine.eliminarVisitaSupervisao(id);
+    dbService.registarLog('Supervisão & Apoio Técnico-Pedagógico', `Visita de supervisão a ${alvo.avaliadoNome} removida.`, alvo.escolaId);
+    return true;
+  },
+
+  getFichasAvaliacaoDesempenho: (escolaId?: string, anoLectivo?: string): FichaAvaliacaoDesempenhoAngola[] => {
+    const lista = getLocal<FichaAvaliacaoDesempenhoAngola[]>(STORAGE_KEYS.FICHAS_AVALIACAO_DESEMPENHO, []);
+    const filtroAno = isFiltroAnoEspecifico(anoLectivo);
+    return [...lista]
+      .filter(f => {
+        if (escolaId && escolaId !== 'todas' && escolaId !== 'TODAS' && f.escolaId !== escolaId) return false;
+        if (filtroAno && f.anoLectivo && f.anoLectivo !== anoLectivo) return false;
+        return true;
+      })
+      .sort((a, b) => (b.atualizadoEm || b.criadoEm || '').localeCompare(a.atualizadoEm || a.criadoEm || ''));
+  },
+
+  salvarFichaAvaliacaoDesempenho: (ficha: FichaAvaliacaoDesempenhoAngola): FichaAvaliacaoDesempenhoAngola => {
+    const lista = getLocal<FichaAvaliacaoDesempenhoAngola[]>(STORAGE_KEYS.FICHAS_AVALIACAO_DESEMPENHO, []);
+    const esc = ficha.escolaId ? dbService.getEscolaPorId(ficha.escolaId) : dbService.getEscolaAtiva();
+    const agora = new Date().toISOString();
+    const itemFinal: FichaAvaliacaoDesempenhoAngola = {
+      ...ficha,
+      anoLectivo: ficha.anoLectivo || esc?.anoLectivoActivo || '',
+      criadoEm: ficha.criadoEm || agora,
+      atualizadoEm: agora
+    };
+    const idx = lista.findIndex(f => f.id === itemFinal.id);
+    if (idx >= 0) lista[idx] = itemFinal;
+    else lista.unshift(itemFinal);
+    setLocal(STORAGE_KEYS.FICHAS_AVALIACAO_DESEMPENHO, lista);
+    firebaseSyncEngine.salvarFichaAvaliacaoDesempenho(itemFinal);
+    dbService.registarLog('Avaliação de Desempenho', `Ficha de Avaliação de ${itemFinal.funcionarioNome}: ${itemFinal.pontuacaoFinal20.toFixed(1)}/20 (${itemFinal.classificacaoQualitativa}) — ${itemFinal.estado}.`, itemFinal.escolaId);
+    return itemFinal;
+  },
+
+  eliminarFichaAvaliacaoDesempenho: (id: string): boolean => {
+    const lista = getLocal<FichaAvaliacaoDesempenhoAngola[]>(STORAGE_KEYS.FICHAS_AVALIACAO_DESEMPENHO, []);
+    const alvo = lista.find(f => f.id === id);
+    if (!alvo) return false;
+    setLocal(STORAGE_KEYS.FICHAS_AVALIACAO_DESEMPENHO, lista.filter(f => f.id !== id));
+    firebaseSyncEngine.eliminarFichaAvaliacaoDesempenho(id);
+    dbService.registarLog('Avaliação de Desempenho', `Ficha de avaliação de ${alvo.funcionarioNome} removida.`, alvo.escolaId);
+    return true;
   }
 };
+
+export const aplicarDesignGlobalNoDOM = (
+  mode?: 'classico' | 'moderno_hub',
+  corDestaque?: string
+): void => {
+  if (typeof document === 'undefined') return;
+  try {
+    const modoAtivo = mode || dbService.getUiDesignMode();
+    const corHex = (corDestaque || dbService.getHubCorDestaque() || '#1d6ef2').trim();
+    const root = document.documentElement;
+    root.dataset.uiDesign = modoAtivo;
+
+    // Extrair RGB para variáveis CSS translúcidas (--sge-accent-soft, hover, foco)
+    let r = 29, g = 110, b = 242;
+    const clean = corHex.replace('#', '');
+    if (/^[0-9a-fA-F]{6}$/.test(clean)) {
+      r = parseInt(clean.slice(0, 2), 16);
+      g = parseInt(clean.slice(2, 4), 16);
+      b = parseInt(clean.slice(4, 6), 16);
+    }
+
+    const accentEff = modoAtivo === 'moderno_hub' ? corHex : '#1d4ed8';
+    const rgbEff = modoAtivo === 'moderno_hub' ? `${r}, ${g}, ${b}` : '29, 78, 216';
+    root.style.setProperty('--sge-accent', accentEff);
+    root.style.setProperty('--sge-accent-rgb', rgbEff);
+    root.style.setProperty('--sge-accent-soft', `rgba(${rgbEff}, 0.10)`);
+    root.style.setProperty('--sge-accent-soft-strong', `rgba(${rgbEff}, 0.18)`);
+    root.style.setProperty('--sge-accent-border', `rgba(${rgbEff}, 0.30)`);
+  } catch {}
+};
+
+// Aplicar imediatamente no arranque antes da primeira pintura
+try {
+  if (typeof document !== 'undefined') {
+    aplicarDesignGlobalNoDOM();
+  }
+} catch {}
+
 
 
 

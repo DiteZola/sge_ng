@@ -59,6 +59,15 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [configSistema, setConfigSistema] = useState<ConfiguracaoSistema>(() => dbService.getConfiguracaoSistema());
   const [redeOnline, setRedeOnline] = useState<boolean>(() => typeof navigator !== 'undefined' ? navigator.onLine : true);
   const { isDark, toggleDarkMode } = useTheme();
+  const [uiDesignMode, setUiDesignMode] = useState<'classico' | 'moderno_hub'>(() => dbService.getUiDesignMode());
+  const [hubCorDestaque, setHubCorDestaque] = useState<string>(() => dbService.getHubCorDestaque());
+
+  const handleSwitchDesign = (mode: 'classico' | 'moderno_hub', cor?: string) => {
+    const nextCor = cor || hubCorDestaque;
+    dbService.setUiDesignMode(mode, nextCor);
+    setUiDesignMode(mode);
+    if (cor) setHubCorDestaque(cor);
+  };
 
   const [identificador, setIdentificador] = useState('');
   const [senha, setSenha] = useState('');
@@ -78,17 +87,23 @@ export const LoginView: React.FC<LoginViewProps> = ({
     const handleRemoteCfg = () => {
       if (ativo) {
         setConfigSistema(dbService.getConfiguracaoSistema());
+        setUiDesignMode(dbService.getUiDesignMode());
+        setHubCorDestaque(dbService.getHubCorDestaque());
       }
     };
     const handleOnline = () => setRedeOnline(true);
     const handleOffline = () => setRedeOnline(false);
     window.addEventListener('sge_dados_atualizados_remoto', handleRemoteCfg);
+    window.addEventListener('sge_ui_design_changed', handleRemoteCfg);
+    window.addEventListener('sge_configuracao_sistema_atualizada', handleRemoteCfg);
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
 
     return () => {
       ativo = false;
       window.removeEventListener('sge_dados_atualizados_remoto', handleRemoteCfg);
+      window.removeEventListener('sge_ui_design_changed', handleRemoteCfg);
+      window.removeEventListener('sge_configuracao_sistema_atualizada', handleRemoteCfg);
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
@@ -360,12 +375,63 @@ export const LoginView: React.FC<LoginViewProps> = ({
   };
 
   return (
-    <div className="min-h-screen w-full overflow-x-hidden bg-slate-950 text-slate-100 flex flex-col justify-between selection:bg-blue-600 selection:text-white relative">
+    <div
+      className={`min-h-screen w-full overflow-x-hidden text-slate-100 flex flex-col justify-between selection:bg-blue-600 selection:text-white relative transition-colors ${
+        uiDesignMode === 'moderno_hub' ? 'bg-[#081028]' : 'bg-slate-950'
+      }`}
+    >
       {/* Luz ambiente suave */}
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,_var(--tw-gradient-stops))] from-blue-900/20 via-slate-950 to-slate-950 pointer-events-none" />
+      <div
+        style={
+          uiDesignMode === 'moderno_hub'
+            ? { backgroundImage: `radial-gradient(circle at top, ${hubCorDestaque}33 0%, #081028 58%, #050b1c 100%)` }
+            : undefined
+        }
+        className={`absolute inset-0 pointer-events-none ${
+          uiDesignMode === 'classico'
+            ? 'bg-[radial-gradient(circle_at_top,_var(--tw-gradient-stops))] from-blue-900/20 via-slate-950 to-slate-950'
+            : ''
+        }`}
+      />
 
-      {/* Botão flutuante discreto de Tema (Claro / Escuro) no Login */}
-      <div className="absolute top-3 right-3 sm:top-5 sm:right-5 z-20">
+      {/* Alternador discreto de Design + Tema (Claro / Escuro) no Login */}
+      <div className="absolute top-3 right-3 sm:top-5 sm:right-5 z-20 flex items-center gap-2">
+        <div className="hidden sm:flex items-center gap-1 rounded-xl bg-slate-900/85 border border-slate-700/80 p-1 text-[11px] font-bold backdrop-blur-xs">
+          <button
+            type="button"
+            onClick={() => handleSwitchDesign('classico')}
+            className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+              uiDesignMode === 'classico' ? 'bg-blue-600 text-white' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            Clássico
+          </button>
+          <button
+            type="button"
+            onClick={() => handleSwitchDesign('moderno_hub')}
+            style={uiDesignMode === 'moderno_hub' ? { backgroundColor: hubCorDestaque, color: '#ffffff' } : undefined}
+            className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+              uiDesignMode === 'moderno_hub' ? 'text-white' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            Moderno
+          </button>
+          {uiDesignMode === 'moderno_hub' && (
+            <div className="flex items-center gap-1 px-1.5 border-l border-slate-700">
+              {['#1d6ef2', '#059669', '#4f46e5'].map(hex => (
+                <button
+                  key={hex}
+                  type="button"
+                  onClick={() => handleSwitchDesign('moderno_hub', hex)}
+                  style={{ backgroundColor: hex }}
+                  aria-label={`Cor ${hex}`}
+                  className={`w-3.5 h-3.5 rounded-full cursor-pointer ${hubCorDestaque === hex ? 'ring-2 ring-white scale-110' : 'opacity-70 hover:opacity-100'}`}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+
         <button
           type="button"
           onClick={toggleDarkMode}
@@ -405,7 +471,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
       {/* Formulário Central Limpo */}
       <main className="flex-1 flex items-center justify-center p-4 sm:p-6 z-10">
-        <div className="w-full max-w-md bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700/80 p-6 sm:p-8 space-y-5 transition-colors">
+        <div
+          style={uiDesignMode === 'moderno_hub' ? { borderTop: `4px solid ${hubCorDestaque}` } : undefined}
+          className="w-full max-w-md bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700/80 p-6 sm:p-8 space-y-5 transition-colors"
+        >
           
           <div className="text-center space-y-1">
             {/* Logótipo Oficial Sem Palavras (Apenas o Símbolo) */}
@@ -431,7 +500,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                   ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
                   : 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800'
               }`}>
-                <span className={`w-1.5 h-1.5 rounded-full mr-1.5 ${redeOnline ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
+                <span className={`w-1.5 h-1.5 rounded-full mr-1.5 ${redeOnline ? 'bg-emerald-500' : 'bg-amber-500'}`} />
                 {redeOnline ? 'Firebase Firestore (Online) · Sincronizado com Dispositivo' : 'Modo Offline: Sincronização no Dispositivo Ativa'}
               </span>
             </div>
@@ -530,6 +599,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             <button
               type="submit"
               disabled={isLoading}
+              style={uiDesignMode === 'moderno_hub' ? { backgroundColor: hubCorDestaque } : undefined}
               className="w-full py-2.5 px-4 bg-blue-700 hover:bg-blue-800 text-white rounded-lg text-xs font-bold tracking-wide uppercase flex items-center justify-center space-x-2 shadow-md hover:shadow-lg transition-all cursor-pointer disabled:opacity-50"
             >
               {isLoading ? (
