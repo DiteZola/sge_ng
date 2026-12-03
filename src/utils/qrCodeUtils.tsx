@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { Aluno, Escola, Turma } from '../types';
+import { Aluno, Escola, Funcionario, Turma } from '../types';
 
 export type QrDocumentType =
   | 'PASS'
+  | 'PASS_FUNC'
   | 'CERT'
   | 'DECL'
   | 'BOL'
@@ -91,6 +92,25 @@ export function gerarPayloadQrEstudante(
   const tur = sanitizeQrField(turma?.nome || '');
   const ano = sanitizeQrField(turma?.anoLectivo || escola?.anoLectivoActivo || '');
   const core = `SGE1|PASS|${escId}|${alId}|${mat}|${proc}|${bi}|${cl}|${tur}|${ano}`;
+  const sig = calcularAssinaturaQr(core);
+  return `${core}|${sig}`;
+}
+
+/**
+ * Gera payload oficial verificável para Cartão / Passe Profissional de Funcionário
+ */
+export function gerarPayloadQrFuncionario(
+  funcionario: Pick<Funcionario, 'id' | 'numeroAgente' | 'numeroBI' | 'numeroDocumento' | 'cargo' | 'escolaId'>,
+  escola?: Pick<Escola, 'id' | 'sigla' | 'anoLectivoActivo'> | null,
+  periodoValidade?: string
+): string {
+  const escId = sanitizeQrField(escola?.id || funcionario.escolaId || 'MED');
+  const funcId = sanitizeQrField(funcionario.id);
+  const agente = sanitizeQrField(funcionario.numeroAgente || funcId);
+  const bi = sanitizeQrField(funcionario.numeroDocumento || funcionario.numeroBI || '');
+  const cargo = sanitizeQrField(funcionario.cargo || 'Funcionário');
+  const val = sanitizeQrField(periodoValidade || escola?.anoLectivoActivo || '');
+  const core = `SGE1|PASS_FUNC|${escId}|${funcId}|${agente}|${bi}|${cargo}|${val}`;
   const sig = calcularAssinaturaQr(core);
   return `${core}|${sig}`;
 }

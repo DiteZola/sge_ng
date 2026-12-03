@@ -202,7 +202,11 @@ export const EnrollmentReceiptSheetModal: React.FC<EnrollmentReceiptSheetModalPr
   }, [isOpen, initialSlots, escola.id]);
 
   const handleAlterarRecibosPorFolha = (novoValor: number) => {
-    const valido = dbService.salvarRecibosMatriculaPorFolhaA4(escola.id, novoValor);
+    const valido = isDirecao
+      ? dbService.salvarRecibosMatriculaPorFolhaA4(escola.id, novoValor)
+      : [2, 3, 4, 5, 6].includes(novoValor)
+      ? novoValor
+      : 4;
     setRecibosPorFolha(valido);
     setSlots(prev => {
       const preenchidos = prev.filter(s => s.nomeCompleto.trim().length > 0);
@@ -332,11 +336,7 @@ export const EnrollmentReceiptSheetModal: React.FC<EnrollmentReceiptSheetModalPr
   const pageWidthPx = orientacao === 'landscape' ? 1123 : 794;
   const pageMinHeightPx = orientacao === 'landscape' ? 740 : 1050;
   const cardMinHeightPx =
-    recibosPorFolha === 1
-      ? orientacao === 'landscape'
-        ? 630
-        : 920
-      : recibosPorFolha === 2
+    recibosPorFolha === 2
       ? orientacao === 'landscape'
         ? 315
         : 470
@@ -350,7 +350,7 @@ export const EnrollmentReceiptSheetModal: React.FC<EnrollmentReceiptSheetModalPr
         : 465
       : orientacao === 'landscape'
       ? 205
-      : 310;
+      : 300;
 
   return (
     <div className="fixed inset-0 bg-gray-900/75 dark:bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 z-50 overflow-y-auto">
@@ -384,23 +384,21 @@ export const EnrollmentReceiptSheetModal: React.FC<EnrollmentReceiptSheetModalPr
               </select>
             </div>
 
-            {isDirecao && (
-              <div className="flex items-center space-x-1.5 bg-indigo-50 dark:bg-indigo-950/50 px-2.5 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800">
-                <span className="text-[11px] font-bold text-indigo-900 dark:text-indigo-200">Por A4:</span>
-                <select
-                  value={recibosPorFolha}
-                  onChange={e => handleAlterarRecibosPorFolha(Number(e.target.value))}
-                  className="text-xs font-black bg-white dark:bg-slate-900 border border-indigo-300 dark:border-indigo-700 rounded px-1.5 py-0.5 text-indigo-950 dark:text-indigo-100"
-                  title="Configurar quantos recibos cabem em cada folha A4"
-                >
-                  <option value={1}>1 / A4</option>
-                  <option value={2}>2 / A4</option>
-                  <option value={3}>3 / A4</option>
-                  <option value={4}>4 / A4</option>
-                  <option value={6}>6 / A4</option>
-                </select>
-              </div>
-            )}
+            <div className="flex items-center space-x-1.5 bg-indigo-50 dark:bg-indigo-950/50 px-2.5 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800">
+              <span className="text-[11px] font-bold text-indigo-900 dark:text-indigo-200">Por A4:</span>
+              <select
+                value={recibosPorFolha}
+                onChange={e => handleAlterarRecibosPorFolha(Number(e.target.value))}
+                className="text-xs font-black bg-white dark:bg-slate-900 border border-indigo-300 dark:border-indigo-700 rounded px-1.5 py-0.5 text-indigo-950 dark:text-indigo-100 tabular-nums"
+                title="Configurar quantos recibos cabem em cada folha A4 (2 a 6)"
+              >
+                <option value={2}>2 / A4</option>
+                <option value={3}>3 / A4</option>
+                <option value={4}>4 / A4</option>
+                <option value={5}>5 / A4</option>
+                <option value={6}>6 / A4</option>
+              </select>
+            </div>
 
             <button
               type="button"

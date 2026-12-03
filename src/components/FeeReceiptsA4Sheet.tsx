@@ -31,6 +31,7 @@ interface FeeReceiptsA4GridProps {
   nomeAtendentePadrao?: string;
   gridId?: string;
   recibosPorFolha?: number;
+  orientacao?: 'portrait' | 'landscape';
 }
 
 export const FeeReceiptsA4Grid: React.FC<FeeReceiptsA4GridProps> = ({
@@ -38,12 +39,16 @@ export const FeeReceiptsA4Grid: React.FC<FeeReceiptsA4GridProps> = ({
   recibos,
   nomeAtendentePadrao = '',
   gridId = 'recibos-emolumentos-a4-grid',
-  recibosPorFolha
+  recibosPorFolha,
+  orientacao = 'portrait'
 }) => {
   const configSistema = useMemo(() => dbService.getConfiguracaoSistema(), []);
   const porFolha = useMemo(() => {
-    const val = recibosPorFolha ?? dbService.getRecibosEmolumentosPorFolhaA4(escola.id);
-    return [1, 2, 4, 6, 8].includes(val) ? val : 8;
+    const val = Number(recibosPorFolha ?? dbService.getRecibosEmolumentosPorFolhaA4(escola.id));
+    if ([2, 3, 4, 5, 6].includes(val)) return val;
+    if (val < 2) return 2;
+    if (val > 6) return 6;
+    return 4;
   }, [recibosPorFolha, escola.id]);
 
   const paginas = useMemo(() => {
@@ -63,15 +68,32 @@ export const FeeReceiptsA4Grid: React.FC<FeeReceiptsA4GridProps> = ({
   }
 
   const cardMinHeightClass =
-    porFolha === 1
-      ? 'min-h-[600px]'
-      : porFolha === 2
-      ? 'min-h-[460px]'
+    porFolha === 2
+      ? orientacao === 'landscape'
+        ? 'min-h-[560px]'
+        : 'min-h-[455px]'
+      : porFolha === 3
+      ? orientacao === 'landscape'
+        ? 'min-h-[560px]'
+        : 'min-h-[305px]'
       : porFolha === 4
-      ? 'min-h-[340px]'
-      : 'min-h-[240px]';
+      ? orientacao === 'landscape'
+        ? 'min-h-[295px]'
+        : 'min-h-[435px]'
+      : orientacao === 'landscape'
+      ? 'min-h-[205px]'
+      : 'min-h-[290px]';
 
-  const gridColsClass = porFolha === 1 ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2';
+  const gridColsClass =
+    porFolha === 2
+      ? orientacao === 'landscape'
+        ? 'grid-cols-1 md:grid-cols-2 print:grid-cols-2'
+        : 'grid-cols-1'
+      : porFolha === 3
+      ? orientacao === 'landscape'
+        ? 'grid-cols-1 md:grid-cols-3 print:grid-cols-3'
+        : 'grid-cols-1'
+      : 'grid-cols-1 md:grid-cols-2 print:grid-cols-2';
 
   return (
     <div id={gridId} data-passes-grid="true" data-doc-root="true" className="space-y-6 documento-oficial-print">
@@ -350,25 +372,29 @@ export const FeeReceiptsA4Modal: React.FC<FeeReceiptsA4ModalProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {canConfigureA4 && (
-              <div className="flex items-center space-x-1 bg-white border border-gray-300 rounded-xl px-2 py-1">
-                <span className="text-[11px] font-bold text-gray-600 mr-1">Recibos/A4:</span>
-                {[1, 2, 4, 6, 8].map((n) => (
-                  <button
-                    key={n}
-                    type="button"
-                    onClick={() => handleAlterarPorFolha(n)}
-                    className={`px-2 py-0.5 rounded-lg text-[11px] font-black cursor-pointer transition-colors ${
-                      recibosPorFolha === n
-                        ? 'bg-emerald-600 text-white'
-                        : 'text-gray-700 hover:bg-gray-100'
-                    }`}
-                  >
-                    {n}
-                  </button>
-                ))}
-              </div>
-            )}
+            <div className="flex items-center space-x-1 bg-white border border-gray-300 rounded-xl px-2 py-1">
+              <span className="text-[11px] font-bold text-gray-600 mr-1">Recibos/A4:</span>
+              {[2, 3, 4, 5, 6].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => {
+                    if (canConfigureA4) {
+                      handleAlterarPorFolha(n);
+                    } else {
+                      setRecibosPorFolha(n);
+                    }
+                  }}
+                  className={`px-2 py-0.5 rounded-lg text-[11px] font-black cursor-pointer transition-colors tabular-nums ${
+                    recibosPorFolha === n
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-gray-700 hover:bg-gray-100'
+                  }`}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
             <select
               value={orientacao}
               onChange={(e) => setOrientacao(e.target.value as 'portrait' | 'landscape')}
@@ -481,6 +507,7 @@ export const FeeReceiptsA4Modal: React.FC<FeeReceiptsA4ModalProps> = ({
               nomeAtendentePadrao={nomeAtendentePadrao}
               gridId="modal-recibos-emolumentos-a4-grid"
               recibosPorFolha={recibosPorFolha}
+              orientacao={orientacao}
             />
           </div>
         </div>

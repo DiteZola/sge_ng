@@ -3194,15 +3194,15 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-xl space-y-2">
                 <label className="block text-xs font-bold text-blue-950">
-                  Recibos de Matrícula / Confirmação por Folha A4
+                  Recibos de Matrícula / Confirmação por Folha A4 (2 a 6)
                 </label>
                 <div className="flex flex-wrap gap-1.5">
-                  {[1, 2, 3, 4, 6].map((qtd) => (
+                  {[2, 3, 4, 5, 6].map((qtd) => (
                     <button
                       key={`cfg-mat-a4-${qtd}`}
                       type="button"
                       onClick={() => setRecibosMatriculaPorFolha(qtd)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-black border cursor-pointer transition-colors ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-black border cursor-pointer transition-colors tabular-nums ${
                         recibosMatriculaPorFolha === qtd
                           ? 'bg-blue-700 text-white border-blue-800 shadow-xs'
                           : 'bg-white text-gray-700 border-gray-300 hover:bg-blue-100'
@@ -3216,15 +3216,15 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
 
               <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-2">
                 <label className="block text-xs font-bold text-emerald-950">
-                  Recibos de Propinas & Emolumentos por Folha A4
+                  Recibos de Propinas & Emolumentos por Folha A4 (2 a 6)
                 </label>
                 <div className="flex flex-wrap gap-1.5">
-                  {[1, 2, 4, 6, 8].map((qtd) => (
+                  {[2, 3, 4, 5, 6].map((qtd) => (
                     <button
                       key={`cfg-emol-a4-${qtd}`}
                       type="button"
                       onClick={() => setRecibosEmolumentosPorFolha(qtd)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-black border cursor-pointer transition-colors ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-black border cursor-pointer transition-colors tabular-nums ${
                         recibosEmolumentosPorFolha === qtd
                           ? 'bg-emerald-700 text-white border-emerald-800 shadow-xs'
                           : 'bg-white text-gray-700 border-gray-300 hover:bg-emerald-100'

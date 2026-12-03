@@ -2572,12 +2572,14 @@ export default function App() {
                 />
               )}
 
-              {/* PASSES ESCOLARES (8 POR FOLHA A4 & CONFIGURADOR DE ELEMENTOS/CORES) */}
+              {/* PASSES ESCOLARES (ESTUDANTES & FUNCIONÁRIOS) */}
               {activeTab === 'passes_escolares' && (
                 <StudentPassesView
                   escola={escola}
                   alunos={alunosDoAnoActivo}
                   turmas={turmasDoAnoActivo}
+                  funcionarios={funcionariosDaEscola}
+                  atribuicoes={atribuicoesDoAnoActivo}
                   currentUser={effectiveUser}
                   onSalvarEscola={handleSalvarEscola}
                 />

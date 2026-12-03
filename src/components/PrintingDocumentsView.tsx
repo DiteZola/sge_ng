@@ -61,7 +61,7 @@ import {
 } from '../services/academicHierarchyService';
 import { ordenarClassesMED } from '../utils/enrollmentProgression';
 import { sanitizeSearchInput, safeSearchMatch } from '../utils/securitySanitizer';
-import { Escola, Aluno, Turma, Disciplina, NotaTrimestralConsolidada, NotaEstudante, AvaliacaoCriada, ComissaoJuri, Funcionario, ConfiguracaoPassesEscola, RegraCalculoMAC } from '../types';
+import { Escola, Aluno, Turma, Disciplina, NotaTrimestralConsolidada, NotaEstudante, AvaliacaoCriada, ComissaoJuri, Funcionario, ConfiguracaoPassesEscola, ConfiguracaoPassesFuncionariosEscola, RegraCalculoMAC } from '../types';
 import {
   formatarTextoPorGenero,
   validarElegibilidadeCertificado,
@@ -126,6 +126,8 @@ import {
 } from '../utils/directorHelper';
 import { StudentClassListPdfDocument } from './StudentClassListPdfDocument';
 import { FeeReceiptsA4Grid, ReciboEmolumentoA4Item } from './FeeReceiptsA4Sheet';
+import { StaffPassCard } from './StaffPassCard';
+import { calcularValidadePasseFuncionario, ModoValidadePasseFuncionario } from '../utils/passValidity';
 
 export type DocumentType = 
   | 'boletim_oficial' 
@@ -573,6 +575,9 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
 
   const [larguraTermica, setLarguraTermica] = useState<'58mm' | '80mm'>('58mm');
   const [modoRecibo, setModoRecibo] = useState<'a4_8' | 'pos'>('a4_8');
+  const [recibosPorFolhaA4, setRecibosPorFolhaA4] = useState<number>(() =>
+    dbService.getRecibosEmolumentosPorFolhaA4(escola.id)
+  );
   const [buscaReciboA4, setBuscaReciboA4] = useState('');
   const [selectedRecibosA4Ids, setSelectedRecibosA4Ids] = useState<string[]>([]);
   const [modoEmissao, setModoEmissao] = useState<'individual' | 'turma' | 'classe'>('individual');
@@ -587,14 +592,33 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
   const [passConfig, setPassConfig] = useState<ConfiguracaoPassesEscola>(() =>
     dbService.obterConfiguracaoPasses(escola.id)
   );
+  const [staffPassConfig, setStaffPassConfig] = useState<ConfiguracaoPassesFuncionariosEscola>(() =>
+    dbService.obterConfiguracaoPassesFuncionarios(escola.id)
+  );
+  const [passTipoPublico, setPassTipoPublico] = useState<'estudantes' | 'funcionarios'>('estudantes');
+  const [staffValidadeAnos, setStaffValidadeAnos] = useState<1 | 2 | 3 | 4 | 5>(() =>
+    dbService.obterConfiguracaoPassesFuncionarios(escola.id).validadeAnos || 2
+  );
+  const [staffModoValidade, setStaffModoValidade] = useState<ModoValidadePasseFuncionario>(() =>
+    dbService.obterConfiguracaoPassesFuncionarios(escola.id).modoValidade || 'anos_letivos'
+  );
   const [passVisualizacao, setPassVisualizacao] = useState<'frente' | 'verso' | 'ambos'>('frente');
 
   useEffect(() => {
     setPassConfig(dbService.obterConfiguracaoPasses(escola.id));
-  }, [escola.id, escola.configuracaoPasses, escola.corPrimaria, escola.corSecundaria, escola.corFundoPasses]);
+    const stCfg = dbService.obterConfiguracaoPassesFuncionarios(escola.id);
+    setStaffPassConfig(stCfg);
+    if (stCfg.validadeAnos) setStaffValidadeAnos(stCfg.validadeAnos);
+    if (stCfg.modoValidade) setStaffModoValidade(stCfg.modoValidade);
+    setRecibosPorFolhaA4(dbService.getRecibosEmolumentosPorFolhaA4(escola.id));
+  }, [escola.id, escola.configuracaoPasses, escola.configuracaoPassesFuncionarios, escola.corPrimaria, escola.corSecundaria, escola.corFundoPasses]);
 
   useEffect(() => {
-    const syncPasses = () => setPassConfig(dbService.obterConfiguracaoPasses(escola.id));
+    const syncPasses = () => {
+      setPassConfig(dbService.obterConfiguracaoPasses(escola.id));
+      setStaffPassConfig(dbService.obterConfiguracaoPassesFuncionarios(escola.id));
+      setRecibosPorFolhaA4(dbService.getRecibosEmolumentosPorFolhaA4(escola.id));
+    };
     window.addEventListener('sge_dados_atualizados_remoto', syncPasses);
     return () => window.removeEventListener('sge_dados_atualizados_remoto', syncPasses);
   }, [escola.id]);
@@ -606,6 +630,15 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
     };
     setPassConfig(atualizado);
     dbService.salvarConfiguracaoPasses(escola.id, atualizado);
+  };
+
+  const atualizarStaffPassConfig = (parcial: Partial<ConfiguracaoPassesFuncionariosEscola>) => {
+    const atualizado: ConfiguracaoPassesFuncionariosEscola = {
+      ...staffPassConfig,
+      ...parcial
+    };
+    setStaffPassConfig(atualizado);
+    dbService.salvarConfiguracaoPassesFuncionarios(escola.id, atualizado);
   };
   // Tipo de Certificado para Classes Finais (Primário 6ª, Iº Ciclo 9ª, IIº Ciclo Geral 12ª, Técnico 12ª/13ª)
   const [tipoCertificadoSelecionado, setTipoCertificadoSelecionado] = useState<
@@ -1751,8 +1784,8 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
     if (selectedRecibosA4Ids.length > 0) {
       return todosRecibosA4Escola.filter(r => selectedRecibosA4Ids.includes(r.id));
     }
-    return recibosA4Filtrados.slice(0, 8);
-  }, [todosRecibosA4Escola, selectedRecibosA4Ids, recibosA4Filtrados]);
+    return recibosA4Filtrados.slice(0, recibosPorFolhaA4);
+  }, [todosRecibosA4Escola, selectedRecibosA4Ids, recibosA4Filtrados, recibosPorFolhaA4]);
 
   // Configurações personalizadas de dizeres, carimbos, insígnia e assinaturas salvas pelo Diretor
   const [configuracoesDoc, setConfiguracoesDoc] = useState(() => dbService.getConfiguracoesDocumentos(escola.id));
@@ -1933,6 +1966,13 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
       case 'declaracao_notas': return 'Declaração com Notas';
       case 'certificado_ciclo': return 'Certificado de Conclusão';
       case 'passes':
+        if (passTipoPublico === 'funcionarios') {
+          return staffPassConfig.disposicaoGrade === 'individual'
+            ? 'Passes Funcionários (Individual)'
+            : staffPassConfig.disposicaoGrade === '4_por_folha'
+            ? 'Passes Funcionários (4 por Folha)'
+            : 'Passes Funcionários (8 por Folha)';
+        }
         return passConfig.disposicaoGrade === 'individual'
           ? 'Passes Escolares (Individual)'
           : passConfig.disposicaoGrade === '4_por_folha'
@@ -1941,11 +1981,11 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
       case 'ficha_individual_aluno': return 'Ficha do Aluno';
       case 'ficha_individual_funcionario': return 'Ficha do Funcionário';
       case 'ficha_presencas': return 'Folha de Presenças';
-      case 'recibos': return modoRecibo === 'a4_8' ? 'Recibos de Emolumentos (8 por Folha A4)' : 'Recibo Térmico POS';
+      case 'recibos': return modoRecibo === 'a4_8' ? `Recibos de Emolumentos (${recibosPorFolhaA4} por Folha A4)` : 'Recibo Térmico POS';
       case 'termos_exame': return 'Termo de Exame';
       default: return 'Documento Oficial';
     }
-  }, [docType, modoRecibo, passConfig.disposicaoGrade]);
+  }, [docType, modoRecibo, recibosPorFolhaA4, passConfig.disposicaoGrade, staffPassConfig.disposicaoGrade, passTipoPublico]);
 
   const handleBaixarPDF = async () => {
     if (docType === 'certificado_ciclo' && (!alunoSelecionado || !isClasseFinalCertificado(classeAlunoDoc))) {
@@ -2732,19 +2772,76 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
             </div>
           )}
 
-          {/* Opções de Formato, Disposição e Cores dos Passes Escolares (Personalização Institucional) */}
+          {/* Opções de Formato, Disposição e Cores dos Passes Escolares & Funcionários */}
           {docType === 'passes' && (
             <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-300 text-xs font-bold">
+                <button
+                  type="button"
+                  onClick={() => setPassTipoPublico('estudantes')}
+                  className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                    passTipoPublico === 'estudantes' ? 'bg-blue-700 text-white' : 'text-slate-700'
+                  }`}
+                >
+                  Estudantes
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPassTipoPublico('funcionarios')}
+                  className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                    passTipoPublico === 'funcionarios' ? 'bg-blue-700 text-white' : 'text-slate-700'
+                  }`}
+                >
+                  Funcionários
+                </button>
+              </div>
+
+              {passTipoPublico === 'funcionarios' && (
+                <div className="flex items-center space-x-1.5">
+                  <span className="font-bold text-slate-700">Validade:</span>
+                  <select
+                    value={staffValidadeAnos}
+                    onChange={(e) => {
+                      const v = Number(e.target.value) as 1 | 2 | 3 | 4 | 5;
+                      setStaffValidadeAnos(v);
+                      if (staffModoValidade === 'manual') setStaffModoValidade('anos_letivos');
+                    }}
+                    className="p-1.5 border border-slate-300 rounded-lg bg-white font-bold text-xs text-slate-800 tabular-nums"
+                  >
+                    <option value={1}>1 Ano</option>
+                    <option value={2}>2 Anos</option>
+                    <option value={3}>3 Anos</option>
+                    <option value={4}>4 Anos</option>
+                    <option value={5}>5 Anos</option>
+                  </select>
+                  <select
+                    value={staffModoValidade}
+                    onChange={(e) => setStaffModoValidade(e.target.value as ModoValidadePasseFuncionario)}
+                    className="p-1.5 border border-slate-300 rounded-lg bg-white font-bold text-xs text-slate-800"
+                  >
+                    <option value="anos_letivos">Anos Letivos</option>
+                    <option value="anos_civis">Anos Civis</option>
+                  </select>
+                </div>
+              )}
+
               <div className="flex items-center space-x-1.5">
                 <span className="font-bold text-slate-700">Modelo:</span>
                 <select
-                  value={passConfig.formatoLayout || 'classico_horizontal'}
+                  value={(passTipoPublico === 'funcionarios' ? staffPassConfig.formatoLayout : passConfig.formatoLayout) || 'classico_horizontal'}
                   onChange={(e) => {
                     const fmt = e.target.value as ConfiguracaoPassesEscola['formatoLayout'];
-                    atualizarPassConfig({
-                      formatoLayout: fmt,
-                      orientacao: fmt === 'vertical_cracha' ? 'vertical' : 'horizontal'
-                    });
+                    if (passTipoPublico === 'funcionarios') {
+                      atualizarStaffPassConfig({
+                        formatoLayout: fmt,
+                        orientacao: fmt === 'vertical_cracha' ? 'vertical' : 'horizontal'
+                      });
+                    } else {
+                      atualizarPassConfig({
+                        formatoLayout: fmt,
+                        orientacao: fmt === 'vertical_cracha' ? 'vertical' : 'horizontal'
+                      });
+                    }
                   }}
                   className="p-1.5 border border-slate-300 rounded-lg bg-white font-bold text-xs text-slate-800"
                 >
@@ -2759,8 +2856,14 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
               <div className="flex items-center space-x-1.5">
                 <span className="font-bold text-slate-700">Folha:</span>
                 <select
-                  value={passConfig.disposicaoGrade || '8_por_folha'}
-                  onChange={(e) => atualizarPassConfig({ disposicaoGrade: e.target.value as any })}
+                  value={(passTipoPublico === 'funcionarios' ? staffPassConfig.disposicaoGrade : passConfig.disposicaoGrade) || '8_por_folha'}
+                  onChange={(e) => {
+                    if (passTipoPublico === 'funcionarios') {
+                      atualizarStaffPassConfig({ disposicaoGrade: e.target.value as any });
+                    } else {
+                      atualizarPassConfig({ disposicaoGrade: e.target.value as any });
+                    }
+                  }}
                   className="p-1.5 border border-slate-300 rounded-lg bg-white font-bold text-xs text-slate-800"
                 >
                   <option value="8_por_folha">8 Passes / Folha</option>
@@ -2791,12 +2894,20 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                   { id: 'ouro', label: 'Ouro', p: '#92400e', s: '#1e293b', f: '#fffbeb' },
                   { id: 'chumbo', label: 'Chumbo', p: '#1e293b', s: '#3b82f6', f: '#f8fafc' }
                 ].map(pal => {
-                  const ativo = passConfig.corPrimaria?.toLowerCase() === pal.p;
+                  const activeCfg = passTipoPublico === 'funcionarios' ? staffPassConfig : passConfig;
+                  const ativo = activeCfg.corPrimaria?.toLowerCase() === pal.p;
+                  const aplicarCor = (parcial: Partial<ConfiguracaoPassesEscola>) => {
+                    if (passTipoPublico === 'funcionarios') {
+                      atualizarStaffPassConfig(parcial as Partial<ConfiguracaoPassesFuncionariosEscola>);
+                    } else {
+                      atualizarPassConfig(parcial);
+                    }
+                  };
                   return (
                     <button
                       key={pal.id}
                       type="button"
-                      onClick={() => atualizarPassConfig({ corPrimaria: pal.p, corSecundaria: pal.s, corBorda: pal.p, corFundoFrente: pal.f })}
+                      onClick={() => aplicarCor({ corPrimaria: pal.p, corSecundaria: pal.s, corBorda: pal.p, corFundoFrente: pal.f })}
                       className={`px-2 py-0.5 rounded text-[10px] font-bold text-white transition-transform cursor-pointer ${
                         ativo ? 'ring-2 ring-offset-1 ring-slate-900 scale-105' : 'opacity-85 hover:opacity-100'
                       }`}
@@ -2808,15 +2919,23 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                 })}
                 <input
                   type="color"
-                  value={passConfig.corPrimaria || '#1e3a8a'}
-                  onChange={(e) => atualizarPassConfig({ corPrimaria: e.target.value, corBorda: e.target.value })}
+                  value={(passTipoPublico === 'funcionarios' ? staffPassConfig.corPrimaria : passConfig.corPrimaria) || '#1e3a8a'}
+                  onChange={(e) =>
+                    passTipoPublico === 'funcionarios'
+                      ? atualizarStaffPassConfig({ corPrimaria: e.target.value, corBorda: e.target.value })
+                      : atualizarPassConfig({ corPrimaria: e.target.value, corBorda: e.target.value })
+                  }
                   title="Cor Primária Personalizada da Escola"
                   className="w-6 h-6 rounded border border-slate-300 cursor-pointer bg-white"
                 />
                 <input
                   type="color"
-                  value={passConfig.corSecundaria || '#d97706'}
-                  onChange={(e) => atualizarPassConfig({ corSecundaria: e.target.value })}
+                  value={(passTipoPublico === 'funcionarios' ? staffPassConfig.corSecundaria : passConfig.corSecundaria) || '#d97706'}
+                  onChange={(e) =>
+                    passTipoPublico === 'funcionarios'
+                      ? atualizarStaffPassConfig({ corSecundaria: e.target.value })
+                      : atualizarPassConfig({ corSecundaria: e.target.value })
+                  }
                   title="Cor Secundária / Destaque"
                   className="w-6 h-6 rounded border border-slate-300 cursor-pointer bg-white"
                 />
@@ -3139,21 +3258,43 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
           )}
         </div>
 
-          {/* Seletor de Formato A4 (8/Folha) ou POS para Recibos */}
+          {/* Seletor de Formato A4 (2 a 6 por Folha) ou POS para Recibos */}
           {docType === 'recibos' && (
             <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-bold text-gray-800">Formato de Emissão de Recibos de Emolumentos</span>
-                <div className="flex gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => setModoRecibo('a4_8')}
-                    className={`px-3 py-1 font-bold rounded-lg border cursor-pointer ${
+                    className={`px-3 py-1 font-bold rounded-lg border cursor-pointer tabular-nums ${
                       modoRecibo === 'a4_8' ? 'bg-emerald-600 text-white border-emerald-700' : 'bg-white text-gray-700 border-gray-300'
                     }`}
                   >
-                    Folha A4 (8 por Folha)
+                    Folha A4 ({recibosPorFolhaA4} por Folha)
                   </button>
+                  {modoRecibo === 'a4_8' && (
+                    <div className="flex items-center space-x-1 bg-white border border-gray-300 rounded-lg px-2 py-0.5">
+                      <span className="text-[11px] font-bold text-gray-600">Qtd/A4:</span>
+                      {[2, 3, 4, 5, 6].map((n) => (
+                        <button
+                          key={`doc-rec-qtd-${n}`}
+                          type="button"
+                          onClick={() => {
+                            setRecibosPorFolhaA4(n);
+                            dbService.salvarRecibosEmolumentosPorFolhaA4(escola.id, n);
+                          }}
+                          className={`px-1.5 py-0.5 rounded text-[11px] font-black cursor-pointer tabular-nums ${
+                            recibosPorFolhaA4 === n
+                              ? 'bg-emerald-600 text-white'
+                              : 'text-gray-700 hover:bg-gray-100'
+                          }`}
+                        >
+                          {n}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   <button
                     type="button"
                     onClick={() => setModoRecibo('pos')}
@@ -3178,10 +3319,10 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                     />
                     <button
                       type="button"
-                      onClick={() => setSelectedRecibosA4Ids(recibosA4Filtrados.slice(0, 8).map(r => r.id))}
-                      className="px-2.5 py-1.5 bg-white border border-gray-300 hover:bg-emerald-50 rounded-lg font-bold text-[11px] cursor-pointer"
+                      onClick={() => setSelectedRecibosA4Ids(recibosA4Filtrados.slice(0, recibosPorFolhaA4).map(r => r.id))}
+                      className="px-2.5 py-1.5 bg-white border border-gray-300 hover:bg-emerald-50 rounded-lg font-bold text-[11px] cursor-pointer tabular-nums"
                     >
-                      Selecionar 8 Recibos
+                      Selecionar {recibosPorFolhaA4} Recibos
                     </button>
                     {selectedRecibosA4Ids.length > 0 && (
                       <button
@@ -5630,10 +5771,100 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
       )}
 
       {/* ========================================================================= */}
-      {/* 4. PASSES ESCOLARES PERSONALIZADOS POR ESCOLA                             */}
+      {/* 4. PASSES ESCOLARES E DE FUNCIONÁRIOS PERSONALIZADOS POR ESCOLA           */}
       {/* ========================================================================= */}
       {docType === 'passes' && (() => {
         const tituloDiretorPass = obterTituloDiretorGeral(escola, funcionariosEscola);
+        const hojeIso = new Date().toISOString().split('T')[0];
+
+        if (passTipoPublico === 'funcionarios') {
+          const funcsAtivos = [...funcionariosEscola]
+            .filter(f => f.role !== 'AdminGeral' && f.ativo !== false)
+            .sort((a, b) => (a.nomeCompleto || '').trim().localeCompare((b.nomeCompleto || '').trim(), 'pt', { sensitivity: 'base' }));
+          const disposicaoFunc = staffPassConfig.disposicaoGrade || '8_por_folha';
+          const porFolhaFunc = disposicaoFunc === 'individual' ? 1 : disposicaoFunc === '4_por_folha' ? 4 : 8;
+          const paginasFunc: Funcionario[][] = [];
+          for (let i = 0; i < funcsAtivos.length; i += porFolhaFunc) {
+            paginasFunc.push(funcsAtivos.slice(i, i + porFolhaFunc));
+          }
+          const validadeCalc = calcularValidadePasseFuncionario({
+            dataEmissaoISO: hojeIso,
+            anoLectivoActivo: selectedAnoLectivo || escola.anoLectivoActivo,
+            validadeAnos: staffValidadeAnos,
+            modoValidade: staffModoValidade
+          });
+
+          return (
+            <div
+              id="documento-para-impressao"
+              data-doc-root="true"
+              data-passes-grid="true"
+              className="documento-oficial-print space-y-4 max-w-5xl mx-auto"
+            >
+              <div className="p-3 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 rounded-lg text-xs text-blue-800 dark:text-blue-200 no-print flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <strong>Passes de Funcionários:</strong> Estilo <strong>{staffPassConfig.formatoLayout || 'classico_horizontal'}</strong> · Validade: <strong>{validadeCalc.rotuloResumo}</strong>.
+                </div>
+                <span className="font-bold text-blue-950 dark:text-blue-100 text-[11px] tabular-nums">
+                  {porFolhaFunc === 1 ? '1 passe por folha (Individual)' : `${porFolhaFunc} passes por folha ${formatoPaginaPdf === 'letter' ? 'Carta' : 'A4'}`}
+                </span>
+              </div>
+
+              {paginasFunc.length === 0 ? (
+                <div className="bg-white border-2 border-dashed border-gray-300 rounded-xl p-12 text-center text-gray-500 max-w-xl mx-auto my-8">
+                  <Users className="h-12 w-12 text-gray-400 mx-auto mb-3" />
+                  <h3 className="text-base font-bold text-gray-800">Nenhum Funcionário Ativo Encontrado</h3>
+                </div>
+              ) : (
+                paginasFunc.map((grupoPagina, pageIndex) => (
+                  <div
+                    key={`doc-staff-passes-page-${pageIndex}`}
+                    data-passes-page="true"
+                    className="passes-sheet-page pb-5 mb-4 print:pb-4 print:mb-0"
+                  >
+                    <div className="flex items-center justify-between text-[11px] text-gray-500 dark:text-gray-400 font-semibold mb-2 px-1 no-print tabular-nums">
+                      <span>Folha {pageIndex + 1} de {paginasFunc.length} ({porFolhaFunc} {porFolhaFunc === 1 ? 'passe' : 'passes'} por folha)</span>
+                      <span>Passes {pageIndex * porFolhaFunc + 1} a {pageIndex * porFolhaFunc + grupoPagina.length}</span>
+                    </div>
+                    <div
+                      className={
+                        porFolhaFunc === 1
+                          ? 'flex flex-col items-center gap-4'
+                          : porFolhaFunc === 4
+                          ? 'passes-sheet-grid grid grid-cols-1 md:grid-cols-2 gap-4 print:grid-cols-2 print:gap-3'
+                          : 'passes-sheet-grid grid grid-cols-1 md:grid-cols-2 gap-2.5 print:grid-cols-2 print:gap-2'
+                      }
+                    >
+                      {grupoPagina.map((func, idxInPage) => (
+                        <div key={func.id} className="print:break-inside-avoid">
+                          <StaffPassCard
+                            funcionario={func}
+                            escola={escola}
+                            passConfig={{
+                              ...staffPassConfig,
+                              assinaturaDiretorUrl: staffPassConfig.assinaturaDiretorUrl || escola.assinaturaDiretorUrl
+                            }}
+                            configSistema={configSistema}
+                            atribuicoes={atribuicoes || []}
+                            visualizacao={passVisualizacao}
+                            numeroSequencial={pageIndex * porFolhaFunc + idxInPage + 1}
+                            dataEmissao={hojeIso}
+                            dataValidade={validadeCalc.dataValidadeISO}
+                            rotuloPeriodoValidade={validadeCalc.rotuloTarja}
+                            anosValidade={staffModoValidade === 'manual' ? undefined : validadeCalc.anosValidade}
+                            nomeDiretorCompleto={nomeDiretorGeral}
+                            tituloDiretorOficial={tituloDiretorPass}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          );
+        }
+
         const alunosOrdenadosAlf = [...alunosDaTurma].sort((a, b) =>
           (a.nomeCompleto || '').trim().localeCompare((b.nomeCompleto || '').trim(), 'pt', { sensitivity: 'base' })
         );
@@ -5661,7 +5892,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
               <div>
                 <strong>Passes Escolares Personalizados:</strong> Estilo <strong>{passConfig.formatoLayout || 'classico_horizontal'}</strong>, cores institucionais da escola e impressão {formatoPaginaPdf === 'letter' ? 'Carta (Letter)' : 'A4'}.
               </div>
-              <span className="font-bold bg-blue-200 dark:bg-blue-900 text-blue-950 dark:text-blue-100 px-2 py-0.5 rounded text-[11px]">
+              <span className="font-bold text-blue-950 dark:text-blue-100 text-[11px] tabular-nums">
                 {porFolha === 1 ? '1 passe por folha (Individual)' : `${porFolha} passes por folha ${formatoPaginaPdf === 'letter' ? 'Carta' : 'A4'}`}
               </span>
             </div>
@@ -5681,7 +5912,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                   data-passes-page="true"
                   className="passes-sheet-page pb-5 mb-4 print:pb-4 print:mb-0"
                 >
-                  <div className="flex items-center justify-between text-[11px] text-gray-500 dark:text-gray-400 font-semibold mb-2 px-1 no-print">
+                  <div className="flex items-center justify-between text-[11px] text-gray-500 dark:text-gray-400 font-semibold mb-2 px-1 no-print tabular-nums">
                     <span>Folha {pageIndex + 1} de {paginasPassesDoc.length} ({porFolha} {porFolha === 1 ? 'passe' : 'passes'} por folha)</span>
                     <span>Passes {pageIndex * porFolha + 1} a {pageIndex * porFolha + grupoPagina.length}</span>
                   </div>
@@ -6485,7 +6716,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
       })()}
 
       {/* ========================================================================= */}
-      {/* 7. RECIBOS DE EMOLUMENTOS (8 POR FOLHA A4 OU TÉRMICO POS)                 */}
+      {/* 7. RECIBOS DE EMOLUMENTOS (2 A 6 POR FOLHA A4 OU TÉRMICO POS)             */}
       {/* ========================================================================= */}
       {docType === 'recibos' && (
         modoRecibo === 'a4_8' ? (
@@ -6495,6 +6726,8 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
               recibos={recibosA4ParaEmitir}
               nomeAtendentePadrao={currentUser?.nomeCompleto || nomeDiretorGeral}
               gridId="documento-para-impressao"
+              recibosPorFolha={recibosPorFolhaA4}
+              orientacao={orientacaoRecomendada}
             />
           </div>
         ) : (

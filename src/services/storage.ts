@@ -51,6 +51,8 @@ import {
   EstadoAno,
   ConfiguracaoPassesEscola,
   ElementoPasseConfig,
+  ConfiguracaoPassesFuncionariosEscola,
+  ElementoPasseFuncionarioConfig,
   HorarioAulaItem,
   DiaSemana,
   TempoLectivoDefinicao,
@@ -829,6 +831,51 @@ export const DEFAULT_CONFIGURACAO_PASSES: ConfiguracaoPassesEscola = {
     { id: 'el-qrcode', chave: 'qrCode', rotulo: 'Código QR de Validação Digital', ativo: true, ordem: 13, posicao: 'direita' },
     { id: 'el-barras', chave: 'codigoBarras', rotulo: 'Código de Barras Oficial', ativo: true, ordem: 14, posicao: 'rodape' },
     { id: 'el-assinatura', chave: 'assinaturaDiretor', rotulo: 'Chancela / Assinatura da Direção', ativo: true, ordem: 15, posicao: 'rodape' }
+  ]
+};
+
+export const DEFAULT_CONFIGURACAO_PASSES_FUNCIONARIOS: ConfiguracaoPassesFuncionariosEscola = {
+  corPrimaria: '#0f172a', // Grafite Executivo Institucional
+  corSecundaria: '#d97706', // Ouro Institucional
+  corTexto: '#ffffff',
+  corTextoSecundario: '#0f172a',
+  corFundoFrente: '#ffffff',
+  corBorda: '#0f172a',
+  estiloTarja: 'elegante_dourado',
+  formatoLayout: 'classico_horizontal',
+  tipoFundo: 'solido',
+  mostrarVerso: true,
+  regrasVerso: [
+    'Este cartão de identificação funcional é pessoal e intransmissível.',
+    'O porte visível é obrigatório durante o exercício das funções no recinto escolar.',
+    'Em caso de extravio, dano ou cessação de vínculo, devolver ou comunicar à Direcção.',
+    'A validade plurianual (1 a 5 anos) mantém-se enquanto vigorar o vínculo institucional.'
+  ],
+  disposicaoGrade: '8_por_folha',
+  orientacao: 'horizontal',
+  chancelaDigitalAtiva: true,
+  tamanhoFoto: 'padrao',
+  validadeAnos: 2,
+  modoValidade: 'anos_letivos',
+  elementos: [
+    { id: 'elf-insignia', chave: 'insignia', rotulo: 'Insígnia Oficial da República de Angola', ativo: true, ordem: 1, posicao: 'topo' },
+    { id: 'elf-logotipo', chave: 'logotipo', rotulo: 'Logótipo Oficial da Escola', ativo: true, ordem: 2, posicao: 'topo' },
+    { id: 'elf-foto', chave: 'foto', rotulo: 'Fotografia Tipo Passe do Funcionário', ativo: true, ordem: 3, posicao: 'esquerda' },
+    { id: 'elf-nome', chave: 'nome', rotulo: 'Nome Completo do Funcionário', ativo: true, ordem: 4, posicao: 'centro' },
+    { id: 'elf-cargo', chave: 'cargo', rotulo: 'Cargo / Função Oficial', ativo: true, ordem: 5, posicao: 'centro' },
+    { id: 'elf-categoria', chave: 'categoria', rotulo: 'Categoria (Docente / Administrativo / Direção)', ativo: true, ordem: 6, posicao: 'centro' },
+    { id: 'elf-depto', chave: 'departamentoDisciplinas', rotulo: 'Disciplinas / Área / Departamento', ativo: true, ordem: 7, posicao: 'centro' },
+    { id: 'elf-agente', chave: 'numeroAgente', rotulo: 'Nº de Agente / Mecanográfico', ativo: true, ordem: 8, posicao: 'centro' },
+    { id: 'elf-bi', chave: 'numeroBI', rotulo: 'Nº do Bilhete de Identidade (B.I.)', ativo: true, ordem: 9, posicao: 'centro' },
+    { id: 'elf-grau', chave: 'grauAcademico', rotulo: 'Grau Académico / Habilitações', ativo: false, ordem: 10, posicao: 'centro' },
+    { id: 'elf-contrato', chave: 'regimeContrato', rotulo: 'Vínculo / Tipo de Contrato', ativo: false, ordem: 11, posicao: 'centro' },
+    { id: 'elf-telefone', chave: 'telefone', rotulo: 'Telefone / Contacto de Serviço', ativo: true, ordem: 12, posicao: 'centro' },
+    { id: 'elf-email', chave: 'email', rotulo: 'Correio Electrónico Institucional', ativo: false, ordem: 13, posicao: 'centro' },
+    { id: 'elf-admissao', chave: 'dataAdmissao', rotulo: 'Data de Admissão', ativo: false, ordem: 14, posicao: 'centro' },
+    { id: 'elf-validade', chave: 'validade', rotulo: 'Emissão e Validade (1 a 5 Anos)', ativo: true, ordem: 15, posicao: 'rodape' },
+    { id: 'elf-qrcode', chave: 'qrCode', rotulo: 'Código QR de Validação Funcional', ativo: true, ordem: 16, posicao: 'direita' },
+    { id: 'elf-barras', chave: 'codigoBarras', rotulo: 'Código de Barras Funcional', ativo: true, ordem: 17, posicao: 'rodape' },
+    { id: 'elf-assinatura', chave: 'assinaturaDiretor', rotulo: 'Chancela / Assinatura da Direcção', ativo: true, ordem: 18, posicao: 'rodape' }
   ]
 };
 
@@ -5835,10 +5882,14 @@ export const dbService = {
     const esc = escolaId ? dbService.getEscolaPorId(escolaId) : dbService.getEscolaAtiva();
     const cfg = esc?.id ? dbService.getConfiguracaoFinanceira(esc.id) : undefined;
     const raw = Number(cfg?.recibosMatriculaPorFolhaA4 ?? esc?.recibosMatriculaPorFolhaA4 ?? 3);
-    return [1, 2, 3, 4, 6].includes(raw) ? raw : 3;
+    if ([2, 3, 4, 5, 6].includes(raw)) return raw;
+    if (raw === 1) return 2;
+    if (raw > 6) return 6;
+    return 3;
   },
   salvarRecibosMatriculaPorFolhaA4: (escolaId: string, qtd: number): number => {
-    const valid = [1, 2, 3, 4, 6].includes(Number(qtd)) ? Number(qtd) : 3;
+    const num = Number(qtd);
+    const valid = [2, 3, 4, 5, 6].includes(num) ? num : num < 2 ? 2 : num > 6 ? 6 : 3;
     const cfg = dbService.getConfiguracaoFinanceira(escolaId);
     dbService.salvarConfiguracaoFinanceira({ ...cfg, recibosMatriculaPorFolhaA4: valid });
     const esc = dbService.getEscolaPorId(escolaId);
@@ -5851,11 +5902,15 @@ export const dbService = {
   getRecibosEmolumentosPorFolhaA4: (escolaId?: string): number => {
     const esc = escolaId ? dbService.getEscolaPorId(escolaId) : dbService.getEscolaAtiva();
     const cfg = esc?.id ? dbService.getConfiguracaoFinanceira(esc.id) : undefined;
-    const raw = Number(cfg?.recibosEmolumentosPorFolhaA4 ?? esc?.recibosEmolumentosPorFolhaA4 ?? 8);
-    return [1, 2, 4, 6, 8].includes(raw) ? raw : 8;
+    const raw = Number(cfg?.recibosEmolumentosPorFolhaA4 ?? esc?.recibosEmolumentosPorFolhaA4 ?? 4);
+    if ([2, 3, 4, 5, 6].includes(raw)) return raw;
+    if (raw === 1) return 2;
+    if (raw > 6) return 6;
+    return 4;
   },
   salvarRecibosEmolumentosPorFolhaA4: (escolaId: string, qtd: number): number => {
-    const valid = [1, 2, 4, 6, 8].includes(Number(qtd)) ? Number(qtd) : 8;
+    const num = Number(qtd);
+    const valid = [2, 3, 4, 5, 6].includes(num) ? num : num < 2 ? 2 : num > 6 ? 6 : 4;
     const cfg = dbService.getConfiguracaoFinanceira(escolaId);
     dbService.salvarConfiguracaoFinanceira({ ...cfg, recibosEmolumentosPorFolhaA4: valid });
     const esc = dbService.getEscolaPorId(escolaId);
@@ -9394,9 +9449,81 @@ export const dbService = {
       escolaAlvo.corSecundaria = configComTs.corSecundaria;
       escolaAlvo.corFundoPasses = configComTs.corFundoFrente;
       escolaAlvo.layoutPassesPadrao = configComTs.disposicaoGrade === 'individual' ? 'individual' : '8_por_folha';
-      escolaAlvo.configuracaoPasses = configComTs;
+      escolaAlvo.configuracaoPasses = {
+        ...configComTs,
+        passesFuncionarios: configComTs.passesFuncionarios || escolaAlvo.configuracaoPasses?.passesFuncionarios
+      };
       dbService.salvarEscola(escolaAlvo);
     }
+  },
+
+  // ==========================================
+  // CONFIGURAÇÃO DOS PASSES DOS FUNCIONÁRIOS (1 A 5 ANOS & CAMPOS SELECIONÁVEIS)
+  // ==========================================
+  obterConfiguracaoPassesFuncionarios: (escolaId: string): ConfiguracaoPassesFuncionariosEscola => {
+    const configs = getLocal<Record<string, ConfiguracaoPassesEscola>>(STORAGE_KEYS.CONFIGURACOES_PASSES, {});
+    const escola = dbService.getEscolaPorId(escolaId) || (dbService.getEscolaAtiva()?.id === escolaId ? dbService.getEscolaAtiva() : undefined);
+    const configSalva = configs[escolaId]?.passesFuncionarios;
+    const configEscola = escola?.configuracaoPassesFuncionarios || escola?.configuracaoPasses?.passesFuncionarios;
+
+    const baseElementosMap = new Map<string, ElementoPasseFuncionarioConfig>(
+      DEFAULT_CONFIGURACAO_PASSES_FUNCIONARIOS.elementos.map(el => [el.chave, { ...el }])
+    );
+    const mergedSource = configSalva || configEscola;
+    if (mergedSource?.elementos && Array.isArray(mergedSource.elementos)) {
+      mergedSource.elementos.forEach(el => {
+        const prev = baseElementosMap.get(el.chave);
+        baseElementosMap.set(el.chave, prev ? { ...prev, ...el } : { ...el });
+      });
+    }
+
+    const studentFallback = configs[escolaId] || escola?.configuracaoPasses;
+
+    return {
+      ...DEFAULT_CONFIGURACAO_PASSES_FUNCIONARIOS,
+      ...(escola?.corPrimaria ? { corPrimaria: escola.corPrimaria, corBorda: escola.corPrimaria } : {}),
+      ...(escola?.corSecundaria ? { corSecundaria: escola.corSecundaria } : {}),
+      ...(escola?.corFundoPasses ? { corFundoFrente: escola.corFundoPasses } : {}),
+      ...(studentFallback?.assinaturaDiretorUrl ? { assinaturaDiretorUrl: studentFallback.assinaturaDiretorUrl } : {}),
+      ...(escola?.assinaturaDiretorUrl ? { assinaturaDiretorUrl: escola.assinaturaDiretorUrl } : {}),
+      ...(configEscola || {}),
+      ...(configSalva || {}),
+      elementos: Array.from(baseElementosMap.values()).sort((a, b) => a.ordem - b.ordem)
+    };
+  },
+
+  salvarConfiguracaoPassesFuncionarios: (escolaId: string, config: ConfiguracaoPassesFuncionariosEscola): void => {
+    const configComTs: ConfiguracaoPassesFuncionariosEscola = {
+      ...config,
+      atualizadoEm: new Date().toISOString()
+    };
+    const configs = getLocal<Record<string, ConfiguracaoPassesEscola>>(STORAGE_KEYS.CONFIGURACOES_PASSES, {});
+    const atualPasses = configs[escolaId] || dbService.obterConfiguracaoPasses(escolaId);
+    const novoPacotePasses: ConfiguracaoPassesEscola = {
+      ...atualPasses,
+      passesFuncionarios: configComTs,
+      atualizadoEm: new Date().toISOString()
+    };
+    configs[escolaId] = novoPacotePasses;
+    setLocal(STORAGE_KEYS.CONFIGURACOES_PASSES, configs);
+    firebaseSyncEngine.salvarConfiguracaoPasses(escolaId, novoPacotePasses);
+
+    const escolaAlvo = dbService.getEscolaPorId(escolaId) || dbService.getEscolaAtiva();
+    if (escolaAlvo && escolaAlvo.id === escolaId) {
+      escolaAlvo.configuracaoPassesFuncionarios = configComTs;
+      escolaAlvo.configuracaoPasses = {
+        ...(escolaAlvo.configuracaoPasses || atualPasses),
+        passesFuncionarios: configComTs
+      };
+      if (configComTs.assinaturaDiretorUrl) {
+        escolaAlvo.assinaturaDiretorUrl = configComTs.assinaturaDiretorUrl;
+      }
+      dbService.salvarEscola(escolaAlvo);
+    }
+    dbService.registarLog(
+      'Configuração de Passes',
+      `Modelo de Passe de Funcionário atualizado (validade padrão: ${configComTs.validadeAnos || 2} ano(s), modo: ${configComTs.modoValidade || 'anos_letivos'}).`
+    );
   },
 
   // ==========================================

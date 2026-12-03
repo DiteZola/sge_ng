@@ -99,6 +99,7 @@ export interface Escola {
   corSecundaria?: string; // ex: "#d97706"
   corFundoPasses?: string;
   configuracaoPasses?: ConfiguracaoPassesEscola;
+  configuracaoPassesFuncionarios?: ConfiguracaoPassesFuncionariosEscola;
   assinaturaDiretorUrl?: string; // Assinatura digitalizada para passes e visto de boletins
   // Configuração Oficial de Avaliação e Médias (Diretor / Admin Geral)
   nppAtivo?: boolean; // true = ativa (MT = MAC+NPP+NPT/3), false = desativada (MT = MAC+NPT/2)
@@ -1589,6 +1590,57 @@ export interface ConfiguracaoPassesEscola {
   chancelaDigitalAtiva: boolean;
   assinaturaDiretorUrl?: string; // Assinatura digitalizada do diretor
   tamanhoFoto?: 'padrao' | 'grande' | 'maximo'; // Tamanho ampliado da foto 3x4
+  passesFuncionarios?: ConfiguracaoPassesFuncionariosEscola;
+  atualizadoEm?: string;
+}
+
+export interface ElementoPasseFuncionarioConfig {
+  id: string;
+  chave:
+    | 'insignia'
+    | 'logotipo'
+    | 'foto'
+    | 'nome'
+    | 'cargo'
+    | 'categoria'
+    | 'departamentoDisciplinas'
+    | 'numeroAgente'
+    | 'numeroBI'
+    | 'grauAcademico'
+    | 'regimeContrato'
+    | 'telefone'
+    | 'email'
+    | 'dataAdmissao'
+    | 'validade'
+    | 'qrCode'
+    | 'codigoBarras'
+    | 'assinaturaDiretor';
+  rotulo: string;
+  ativo: boolean;
+  ordem: number;
+  posicao?: 'esquerda' | 'direita' | 'centro' | 'topo' | 'rodape';
+}
+
+export interface ConfiguracaoPassesFuncionariosEscola {
+  corPrimaria: string;
+  corSecundaria: string;
+  corTexto: string;
+  corTextoSecundario?: string;
+  corFundoFrente: string;
+  corBorda?: string;
+  estiloTarja: 'gradiente' | 'solido' | 'elegante_dourado' | 'minimalista';
+  formatoLayout?: 'classico_horizontal' | 'moderno_faixa' | 'vertical_cracha' | 'bicolor_institucional' | 'minimalista_med';
+  tipoFundo?: 'solido' | 'gradiente_suave' | 'marca_dagua';
+  mostrarVerso: boolean;
+  regrasVerso: string[];
+  elementos: ElementoPasseFuncionarioConfig[];
+  disposicaoGrade: '8_por_folha' | '4_por_folha' | 'individual';
+  orientacao: 'horizontal' | 'vertical';
+  chancelaDigitalAtiva: boolean;
+  assinaturaDiretorUrl?: string;
+  tamanhoFoto?: 'padrao' | 'grande' | 'maximo';
+  validadeAnos?: 1 | 2 | 3 | 4 | 5;
+  modoValidade?: 'anos_letivos' | 'anos_civis' | 'manual';
   atualizadoEm?: string;
 }
 

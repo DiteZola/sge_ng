@@ -50,18 +50,32 @@ import {
   Escola, 
   Aluno, 
   Turma, 
-  Funcionario, 
+  Funcionario,
+  AtribuicaoDocente,
   ConfiguracaoPassesEscola, 
-  ElementoPasseConfig 
+  ElementoPasseConfig,
+  ConfiguracaoPassesFuncionariosEscola,
+  ElementoPasseFuncionarioConfig
 } from '../types';
 import { InsigniaAngola } from '../constants/insignia';
 import { dbService, DEFAULT_CONFIGURACAO_PASSES } from '../services/storage';
 import { SchoolPassCard } from './SchoolPassCard';
+import {
+  StaffPassCard,
+  obterCategoriaFuncional,
+  obterRotuloRoleFuncionario
+} from './StaffPassCard';
+import {
+  calcularValidadePasseFuncionario,
+  ModoValidadePasseFuncionario
+} from '../utils/passValidity';
 
 interface StudentPassesViewProps {
   escola: Escola;
   alunos: Aluno[];
   turmas: Turma[];
+  funcionarios?: Funcionario[];
+  atribuicoes?: AtribuicaoDocente[];
   currentUser: Funcionario;
   onSalvarEscola?: (escola: Escola) => void;
 }
@@ -70,9 +84,13 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
   escola,
   alunos,
   turmas,
+  funcionarios,
+  atribuicoes,
   currentUser,
   onSalvarEscola
 }) => {
+  const [passMode, setPassMode] = useState<'estudantes' | 'funcionarios'>('estudantes');
+
   const [selectedTurmaId, setSelectedTurmaId] = useState<string>('TODAS');
   const [selectedTurnoFilter, setSelectedTurnoFilter] = useState<string>('TODOS');
   const [selectedClasseFilter, setSelectedClasseFilter] = useState<string>('TODAS');
@@ -80,6 +98,12 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
   const [selectedSalaFilter, setSelectedSalaFilter] = useState<string>('TODAS');
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [visualizacao, setVisualizacao] = useState<'frente' | 'verso' | 'ambos'>('ambos');
+
+  // Filtros e validade (1 a 5 anos) para Passes de Funcionários
+  const [staffCategoriaFilter, setStaffCategoriaFilter] = useState<string>('TODAS');
+  const [staffEstadoFilter, setStaffEstadoFilter] = useState<'ATIVOS' | 'TODOS'>('ATIVOS');
+  const [staffSearchTerm, setStaffSearchTerm] = useState<string>('');
+  const [staffVisualizacao, setStaffVisualizacao] = useState<'frente' | 'verso' | 'ambos'>('ambos');
 
   const dataFimAnoAtivo = useMemo(() => {
     const anos = dbService.getAnosLectivosConfigs(escola.id);
@@ -101,19 +125,38 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
 
   const [dataEmissao, setDataEmissao] = useState<string>(new Date().toISOString().split('T')[0]);
   
-  // Painel de Configurações do Passe
+  // Painel de Configurações do Passe (Estudantes & Funcionários)
   const [showConfigModal, setShowConfigModal] = useState(false);
+  const [showStaffConfigModal, setShowStaffConfigModal] = useState(false);
   const [passConfig, setPassConfig] = useState<ConfiguracaoPassesEscola>(() =>
     dbService.obterConfiguracaoPasses(escola.id)
   );
+  const [staffPassConfig, setStaffPassConfig] = useState<ConfiguracaoPassesFuncionariosEscola>(() =>
+    dbService.obterConfiguracaoPassesFuncionarios(escola.id)
+  );
+  const [staffValidadeAnos, setStaffValidadeAnos] = useState<1 | 2 | 3 | 4 | 5>(() =>
+    dbService.obterConfiguracaoPassesFuncionarios(escola.id).validadeAnos || 2
+  );
+  const [staffModoValidade, setStaffModoValidade] = useState<ModoValidadePasseFuncionario>(() =>
+    dbService.obterConfiguracaoPassesFuncionarios(escola.id).modoValidade || 'anos_letivos'
+  );
+  const [staffDataValidadeManual, setStaffDataValidadeManual] = useState<string>('');
   const [fotoPosicao, setFotoPosicao] = useState<'esquerda' | 'direita'>(() => {
     const cfg = dbService.obterConfiguracaoPasses(escola.id);
     const elFoto = cfg.elementos.find(e => e.chave === 'foto');
     return elFoto?.posicao === 'direita' ? 'direita' : 'esquerda';
   });
+  const [staffFotoPosicao, setStaffFotoPosicao] = useState<'esquerda' | 'direita'>(() => {
+    const cfg = dbService.obterConfiguracaoPassesFuncionarios(escola.id);
+    const elFoto = cfg.elementos.find(e => e.chave === 'foto');
+    return elFoto?.posicao === 'direita' ? 'direita' : 'esquerda';
+  });
   const [previewFaceModal, setPreviewFaceModal] = useState<'frente' | 'verso' | 'ambos'>('frente');
+  const [previewStaffFaceModal, setPreviewStaffFaceModal] = useState<'frente' | 'verso' | 'ambos'>('frente');
   const [novaRegraVerso, setNovaRegraVerso] = useState('');
+  const [novaStaffRegraVerso, setNovaStaffRegraVerso] = useState('');
   const [configSalvaSucesso, setConfigSalvaSucesso] = useState(false);
+  const [staffConfigSalvaSucesso, setStaffConfigSalvaSucesso] = useState(false);
   const [gerandoPdf, setGerandoPdf] = useState(false);
   const [configSistema, setConfigSistema] = useState(() => dbService.getConfiguracaoSistema());
 
@@ -128,10 +171,14 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
     const syncListener = () => {
       setConfigSistema(dbService.getConfiguracaoSistema());
       setPassConfig(dbService.obterConfiguracaoPasses(escola.id));
+      const staffCfg = dbService.obterConfiguracaoPassesFuncionarios(escola.id);
+      setStaffPassConfig(staffCfg);
+      if (staffCfg.validadeAnos) setStaffValidadeAnos(staffCfg.validadeAnos);
+      if (staffCfg.modoValidade) setStaffModoValidade(staffCfg.modoValidade);
     };
     window.addEventListener('sge_dados_atualizados_remoto', syncListener);
     return () => window.removeEventListener('sge_dados_atualizados_remoto', syncListener);
-  }, [escola.id, escola.configuracaoPasses]);
+  }, [escola.id, escola.configuracaoPasses, escola.configuracaoPassesFuncionarios]);
 
   const todasClasses = useMemo(() => {
     const fromCfg = dbService.getClassesConfigs(escola.id, escola.anoLectivoActivo).filter(c => c.ativa !== false).map(c => c.nome);
@@ -247,7 +294,14 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
   }, [alunos, selectedTurmaId, selectedTurnoFilter, selectedClasseFilter, selectedCursoFilter, selectedSalaFilter, searchTerm, turmasMap, podeVerDocAluno]);
 
   // Funcionários, Título e Nome Completo do Director Geral (como em todos os documentos oficiais)
-  const funcionariosEscola = useMemo(() => dbService.getFuncionarios(escola.id), [escola.id]);
+  const funcionariosEscola = useMemo(
+    () => (funcionarios && funcionarios.length > 0 ? funcionarios : dbService.getFuncionarios(escola.id)),
+    [funcionarios, escola.id]
+  );
+  const atribuicoesEscola = useMemo(
+    () => (atribuicoes && atribuicoes.length > 0 ? atribuicoes : dbService.getAtribuicoes(escola.id, escola.anoLectivoActivo)),
+    [atribuicoes, escola.id, escola.anoLectivoActivo]
+  );
   const nomeDiretorCompleto = useMemo(
     () => obterNomeDiretorGeral(escola, funcionariosEscola),
     [escola, funcionariosEscola]
@@ -255,6 +309,49 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
   const tituloDiretorOficial = useMemo(
     () => obterTituloDiretorGeral(escola, funcionariosEscola),
     [escola, funcionariosEscola]
+  );
+
+  // Filtragem de Funcionários (ordenados alfabeticamente, excluindo AdminGeral externo)
+  const funcionariosFiltrados = useMemo(() => {
+    const base = funcionariosEscola.filter(f => f.role !== 'AdminGeral');
+    const filtrados = base.filter(f => {
+      if (staffEstadoFilter === 'ATIVOS' && f.ativo === false) return false;
+      const cat = obterCategoriaFuncional(f);
+      if (staffCategoriaFilter !== 'TODAS' && cat !== staffCategoriaFilter) return false;
+      if (staffSearchTerm.trim()) {
+        const matchNome = safeSearchMatch(f.nomeCompleto, staffSearchTerm);
+        const matchAgente = safeSearchMatch(f.numeroAgente, staffSearchTerm);
+        const matchBi = safeSearchMatch(f.numeroDocumento || f.numeroBI, staffSearchTerm);
+        const matchCargo = safeSearchMatch(obterRotuloRoleFuncionario(f), staffSearchTerm);
+        const matchEsp = safeSearchMatch(f.especialidade || f.disciplinaEspecialidade || f.departamento, staffSearchTerm);
+        if (!matchNome && !matchAgente && !matchBi && !matchCargo && !matchEsp) return false;
+      }
+      return true;
+    });
+    return [...filtrados].sort((a, b) =>
+      (a.nomeCompleto || '').trim().localeCompare((b.nomeCompleto || '').trim(), 'pt', { sensitivity: 'base' })
+    );
+  }, [funcionariosEscola, staffEstadoFilter, staffCategoriaFilter, staffSearchTerm]);
+
+  const categoriasFuncionariosDisponiveis = useMemo(() => {
+    const set = new Set<string>();
+    funcionariosEscola
+      .filter(f => f.role !== 'AdminGeral')
+      .forEach(f => set.add(obterCategoriaFuncional(f)));
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt', { sensitivity: 'base' }));
+  }, [funcionariosEscola]);
+
+  const validadeStaffCalculada = useMemo(
+    () =>
+      calcularValidadePasseFuncionario({
+        dataEmissaoISO: dataEmissao,
+        anoLectivoActivo: escola.anoLectivoActivo,
+        dataFimAnoAtivo,
+        validadeAnos: staffValidadeAnos,
+        modoValidade: staffModoValidade,
+        dataValidadeManual: staffDataValidadeManual
+      }),
+    [dataEmissao, escola.anoLectivoActivo, dataFimAnoAtivo, staffValidadeAnos, staffModoValidade, staffDataValidadeManual]
   );
 
   // Numeração sequencial rigorosamente por ordem alfabética dentro de cada turma
@@ -285,6 +382,15 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
     }
     return paginas;
   }, [alunosFiltrados, passesPorPagina]);
+
+  const staffPassesPorPagina = staffPassConfig.disposicaoGrade === 'individual' ? 1 : staffPassConfig.disposicaoGrade === '4_por_folha' ? 4 : 8;
+  const paginasStaffPasses = useMemo(() => {
+    const paginas: Funcionario[][] = [];
+    for (let i = 0; i < funcionariosFiltrados.length; i += staffPassesPorPagina) {
+      paginas.push(funcionariosFiltrados.slice(i, i + staffPassesPorPagina));
+    }
+    return paginas;
+  }, [funcionariosFiltrados, staffPassesPorPagina]);
 
   const formatarDocumentoIdentificacao = (al: Aluno): { rotulo: string; numero: string } => {
     const tipo = al.tipoDocumento || 'BI';
@@ -340,7 +446,28 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
 
   const turmaExemplo = turmas.find(t => t.id === alunoExemplo.turmaId) || turmas[0];
 
-  // Alternar ativação de um elemento do passe
+  const funcionarioExemplo: Funcionario = funcionariosFiltrados[0] || funcionariosEscola.find(f => f.role !== 'AdminGeral') || {
+    id: 'func-preview',
+    escolaId: escola.id,
+    nomeCompleto: '[Nome Completo do Funcionário]',
+    genero: 'M',
+    numeroBI: '004829103LA041',
+    numeroAgente: 'AGT-00124',
+    cargo: 'Professor do IIº Ciclo',
+    ehProfessor: true,
+    ehAdministrativoQueLeciona: false,
+    habilitacoes: 'Licenciatura',
+    grauAcademico: 'Licenciatura',
+    especialidade: 'Matemática',
+    telefone: '923 000 000',
+    email: 'docente@escola.ao',
+    fotoUrl: '',
+    dataAdmissao: '2022-02-01',
+    ativo: true,
+    role: 'Professor'
+  };
+
+  // Alternar ativação de um elemento do passe (estudantes)
   const toggleElemento = (chave: ElementoPasseConfig['chave']) => {
     setPassConfig(prev => {
       const novosElementos = prev.elementos.map(el => {
@@ -353,7 +480,20 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
     });
   };
 
-  // Salvar e Validar Configuração dos Passes
+  // Alternar ativação de um elemento do passe (funcionários)
+  const toggleStaffElemento = (chave: ElementoPasseFuncionarioConfig['chave']) => {
+    setStaffPassConfig(prev => {
+      const novosElementos = prev.elementos.map(el => {
+        if (el.chave === chave) {
+          return { ...el, ativo: !el.ativo };
+        }
+        return el;
+      });
+      return { ...prev, elementos: novosElementos };
+    });
+  };
+
+  // Salvar e Validar Configuração dos Passes (Estudantes)
   const handleSalvarConfiguracao = () => {
     const configAtualizada: ConfiguracaoPassesEscola = {
       ...passConfig,
@@ -387,9 +527,61 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
     }, 1500);
   };
 
+  // Salvar e Validar Configuração dos Passes (Funcionários)
+  const handleSalvarStaffConfiguracao = () => {
+    const configAtualizada: ConfiguracaoPassesFuncionariosEscola = {
+      ...staffPassConfig,
+      validadeAnos: staffValidadeAnos,
+      modoValidade: staffModoValidade,
+      elementos: staffPassConfig.elementos.map(el => {
+        if (el.chave === 'foto') {
+          return { ...el, posicao: staffFotoPosicao };
+        }
+        return el;
+      })
+    };
+
+    dbService.salvarConfiguracaoPassesFuncionarios(escola.id, configAtualizada);
+    const escolaAtualizada: Escola = {
+      ...escola,
+      configuracaoPassesFuncionarios: configAtualizada,
+      assinaturaDiretorUrl: configAtualizada.assinaturaDiretorUrl || escola.assinaturaDiretorUrl
+    };
+    if (onSalvarEscola) {
+      onSalvarEscola(escolaAtualizada);
+    }
+
+    setStaffPassConfig(configAtualizada);
+    setStaffConfigSalvaSucesso(true);
+    setTimeout(() => {
+      setStaffConfigSalvaSucesso(false);
+      setShowStaffConfigModal(false);
+    }, 1500);
+  };
+
   // Exportar Lista de Passes para Excel (.xlsx)
   const handleExportarXLSX = () => {
     const wb = XLSX.utils.book_new();
+    if (passMode === 'funcionarios') {
+      const dados = funcionariosFiltrados.map((func, i) => ({
+        'Nº': i + 1,
+        'Nome Completo': func.nomeCompleto,
+        'Cargo / Função': obterRotuloRoleFuncionario(func),
+        'Categoria': obterCategoriaFuncional(func),
+        'Nº de Agente': func.numeroAgente || '—',
+        'Nº do B.I.': func.numeroDocumento || func.numeroBI || '—',
+        'Telefone': func.telefone || '—',
+        'Especialidade / Depto.': func.disciplinaEspecialidade || func.especialidade || func.departamento || '—',
+        'Validade (Anos)': `${validadeStaffCalculada.anosValidade} Ano(s)`,
+        'Emissão': validadeStaffCalculada.dataEmissaoFormatada,
+        'Validade Passe': validadeStaffCalculada.dataValidadeFormatada
+      }));
+      const ws = XLSX.utils.json_to_sheet(dados);
+      XLSX.utils.book_append_sheet(wb, ws, 'Passes_Funcionarios');
+      XLSX.writeFile(wb, `Passes_Funcionarios_${escola.sigla || 'MED'}.xlsx`);
+      return;
+    }
+
     const dados = alunosFiltrados.map((aluno, i) => {
       const turma = turmas.find(t => t.id === aluno.turmaId);
       return {
@@ -414,25 +606,30 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
     XLSX.writeFile(wb, `Passes_Escolares_${escola.sigla || 'MED'}.xlsx`);
   };
 
+  const passesAtivosPorPagina = passMode === 'funcionarios' ? staffPassesPorPagina : passesPorPagina;
+
   const handleBaixarHTML = () => {
     const el = document.getElementById('passes-print-grid');
     if (!el) {
       window.print();
       return;
     }
+    const prefixo = passMode === 'funcionarios' ? 'Passes_Funcionarios' : 'Passes_Escolares';
+    const titulo = passMode === 'funcionarios' ? 'Passes de Funcionários' : 'Passes Escolares Oficiais';
     downloadHtmlDocument(
-      `Passes_Escolares_${escola.sigla || 'MED'}_8porA4`,
-      `Passes Escolares Oficiais - ${escola.nomeOficial}`,
+      `${prefixo}_${escola.sigla || 'MED'}_${passesAtivosPorPagina}porA4`,
+      `${titulo} - ${escola.nomeOficial}`,
       el.outerHTML
     );
   };
 
   const handleBaixarPdf = async () => {
     setGerandoPdf(true);
+    const prefixo = passMode === 'funcionarios' ? 'Passes_Funcionarios' : 'Passes_Escolares';
     try {
       await downloadElementAsPdf(
         'passes-print-grid',
-        `Passes_Escolares_${escola.sigla || 'MED'}_8porA4.pdf`,
+        `${prefixo}_${escola.sigla || 'MED'}_${passesAtivosPorPagina}porA4.pdf`,
         {
           orientation: 'portrait',
           format: 'a4',
@@ -448,8 +645,9 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
 
   const handlePrint = () => {
     const el = document.getElementById('passes-print-grid');
+    const titulo = passMode === 'funcionarios' ? 'Passes de Funcionários' : 'Passes Escolares';
     if (el) {
-      imprimirElementoDiretamente(el, `Passes Escolares - ${escola.nomeOficial}`, {
+      imprimirElementoDiretamente(el, `${titulo} - ${escola.nomeOficial}`, {
         format: 'a4',
         orientation: 'portrait',
         margins: { top: 8, right: 8, bottom: 14, left: 8 }
@@ -467,39 +665,77 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Topo Oficial com Ações e Configuração */}
+      {/* Topo Oficial com Seletor Estudantes/Funcionários, Ações e Configuração */}
       <div className="bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs space-y-4 no-print">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
-            <div className="flex items-center space-x-2">
-              <span 
-                className="px-2.5 py-0.5 text-xs font-bold rounded-full text-white"
-                style={{ backgroundColor: passConfig.corPrimaria || '#1e3a8a' }}
+            <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-slate-400">
+              <span
+                className="font-bold uppercase tracking-wider"
+                style={{ color: (passMode === 'funcionarios' ? staffPassConfig.corPrimaria : passConfig.corPrimaria) || '#1e3a8a' }}
               >
-                Identificação Estudantil Oficial
+                {passMode === 'funcionarios' ? 'Identificação Funcional Oficial' : 'Identificação Estudantil Oficial'}
               </span>
-              <span className="text-xs text-gray-500 dark:text-slate-400">
-                Padrão A4: {passesPorPagina === 1 ? '1 Passe Individual' : `${passesPorPagina} Passes por Folha`} • {passConfig.orientacao === 'vertical' ? 'Vertical' : 'Horizontal'}
+              <span>·</span>
+              <span className="tabular-nums">
+                Padrão A4: {passesAtivosPorPagina === 1 ? '1 Passe Individual' : `${passesAtivosPorPagina} Passes por Folha`} ·{' '}
+                {(passMode === 'funcionarios' ? staffPassConfig.orientacao : passConfig.orientacao) === 'vertical' ? 'Vertical' : 'Horizontal'}
               </span>
+              {passMode === 'funcionarios' && (
+                <>
+                  <span>·</span>
+                  <span className="font-semibold text-blue-700 dark:text-blue-300 tabular-nums">
+                    Validade: {validadeStaffCalculada.rotuloResumo}
+                  </span>
+                </>
+              )}
             </div>
             <h1 className="text-xl sm:text-2xl font-black text-gray-900 dark:text-white mt-1 flex items-center space-x-2">
               <CreditCard className="h-6 w-6 text-blue-600 dark:text-blue-400" />
-              <span>Passes Escolares Oficiais & Configuração Visual</span>
+              <span>Passes Escolares & Funcionários</span>
             </h1>
             <p className="text-xs sm:text-sm text-gray-600 dark:text-slate-400 mt-0.5">
-              Personalize formato, cores autênticas da instituição, disposição em folha A4 e assinatura do director.
+              Personalize formato, cores institucionais, informações visíveis no cartão e validade (1 a 5 anos para funcionários).
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* Seletor de Modo: Estudantes vs Funcionários */}
+            <div className="flex bg-gray-100 dark:bg-slate-800 p-1 rounded-xl border border-gray-200 dark:border-slate-700 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => setPassMode('estudantes')}
+                className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${
+                  passMode === 'estudantes'
+                    ? 'bg-blue-700 text-white shadow-2xs'
+                    : 'text-gray-600 dark:text-slate-300 hover:text-gray-900'
+                }`}
+              >
+                Estudantes ({alunos.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setPassMode('funcionarios')}
+                className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${
+                  passMode === 'funcionarios'
+                    ? 'bg-blue-700 text-white shadow-2xs'
+                    : 'text-gray-600 dark:text-slate-300 hover:text-gray-900'
+                }`}
+              >
+                Funcionários ({funcionariosEscola.filter(f => f.role !== 'AdminGeral').length})
+              </button>
+            </div>
+
             {['DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'AdminGeral'].includes(currentUser.role) && (
               <button
                 type="button"
-                onClick={() => setShowConfigModal(true)}
+                onClick={() => (passMode === 'funcionarios' ? setShowStaffConfigModal(true) : setShowConfigModal(true))}
                 className="px-4 py-2 text-xs font-bold text-blue-900 dark:text-blue-200 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/70 border border-blue-300 dark:border-blue-800 rounded-xl transition-colors flex items-center space-x-1.5 cursor-pointer shadow-2xs"
               >
                 <Sliders className="h-4 w-4 text-blue-700 dark:text-blue-300" />
-                <span>Personalizar Formato & Cores</span>
+                <span>
+                  {passMode === 'funcionarios' ? 'Configurar Passe & Campos' : 'Personalizar Formato & Cores'}
+                </span>
               </button>
             )}
 
@@ -539,253 +775,479 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
               className="px-4 py-2 text-xs font-bold text-white bg-blue-700 hover:bg-blue-800 rounded-xl shadow-xs transition-colors flex items-center space-x-1.5 cursor-pointer"
             >
               <Printer className="h-4 w-4" />
-              <span>Imprimir ({passesPorPagina === 1 ? 'Individual' : `${passesPorPagina}/Folha A4`})</span>
+              <span>Imprimir ({passesAtivosPorPagina === 1 ? 'Individual' : `${passesAtivosPorPagina}/Folha A4`})</span>
             </button>
           </div>
         </div>
 
-        {/* Linha de Filtros Hierárquicos: Classe -> Curso -> Sala -> Turma -> Turno -> Pesquisa -> Visualização */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 text-xs border-t border-gray-100">
-          <div>
-            <label className="block font-bold text-gray-700 mb-1">1. Filtrar por Classe</label>
-            <select
-              value={selectedClasseFilter}
-              onChange={(e) => {
-                const novaC = e.target.value;
-                setSelectedClasseFilter(novaC);
-                setSelectedTurmaId('TODAS');
-                if (novaC !== 'TODAS' && !isSegundoCiclo(novaC)) {
-                  setSelectedCursoFilter('TODOS');
-                }
-              }}
-              className="w-full p-2 border border-gray-300 rounded-lg font-bold text-gray-900 bg-white"
-            >
-              <option value="TODAS">Todas as Classes</option>
-              {todasClasses.map(c => (
-                <option key={`pass-c-${c}`} value={c}>{c} {c !== 'Iniciação' ? 'Classe' : ''}</option>
-              ))}
-            </select>
-          </div>
+        {/* Filtros Condicionais: Estudantes vs Funcionários */}
+        {passMode === 'estudantes' ? (
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 text-xs border-t border-gray-100 dark:border-slate-800">
+              <div>
+                <label className="block font-bold text-gray-700 dark:text-slate-300 mb-1">1. Filtrar por Classe</label>
+                <select
+                  value={selectedClasseFilter}
+                  onChange={(e) => {
+                    const novaC = e.target.value;
+                    setSelectedClasseFilter(novaC);
+                    setSelectedTurmaId('TODAS');
+                    if (novaC !== 'TODAS' && !isSegundoCiclo(novaC)) {
+                      setSelectedCursoFilter('TODOS');
+                    }
+                  }}
+                  className="w-full p-2 border border-gray-300 dark:border-slate-700 rounded-lg font-bold text-gray-900 dark:text-slate-100 bg-white dark:bg-slate-800"
+                >
+                  <option value="TODAS">Todas as Classes</option>
+                  {todasClasses.map(c => (
+                    <option key={`pass-c-${c}`} value={c}>{c} {c !== 'Iniciação' ? 'Classe' : ''}</option>
+                  ))}
+                </select>
+              </div>
 
-          {(selectedClasseFilter === 'TODAS' || isSegundoCiclo(selectedClasseFilter)) && (
-            <div>
-              <label className="block font-bold text-gray-700 mb-1">2. Curso (IIº Ciclo)</label>
-              <select
-                value={selectedCursoFilter}
-                onChange={(e) => {
-                  setSelectedCursoFilter(e.target.value);
-                  setSelectedTurmaId('TODAS');
-                }}
-                className="w-full p-2 border border-gray-300 rounded-lg font-bold text-purple-900 bg-white"
-              >
-                <option value="TODOS">Todos os Cursos</option>
-                {todosCursos.map(cur => (
-                  <option key={`pass-cur-${cur}`} value={cur}>{cur}</option>
-                ))}
-              </select>
+              {(selectedClasseFilter === 'TODAS' || isSegundoCiclo(selectedClasseFilter)) && (
+                <div>
+                  <label className="block font-bold text-gray-700 dark:text-slate-300 mb-1">2. Curso (IIº Ciclo)</label>
+                  <select
+                    value={selectedCursoFilter}
+                    onChange={(e) => {
+                      setSelectedCursoFilter(e.target.value);
+                      setSelectedTurmaId('TODAS');
+                    }}
+                    className="w-full p-2 border border-gray-300 dark:border-slate-700 rounded-lg font-bold text-purple-900 dark:text-purple-200 bg-white dark:bg-slate-800"
+                  >
+                    <option value="TODOS">Todos os Cursos</option>
+                    {todosCursos.map(cur => (
+                      <option key={`pass-cur-${cur}`} value={cur}>{cur}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label className="block font-bold text-gray-700 dark:text-slate-300 mb-1">3. Sala de Aula</label>
+                <select
+                  value={selectedSalaFilter}
+                  onChange={(e) => {
+                    setSelectedSalaFilter(e.target.value);
+                    setSelectedTurmaId('TODAS');
+                  }}
+                  className="w-full p-2 border border-gray-300 dark:border-slate-700 rounded-lg font-bold text-gray-900 dark:text-slate-100 bg-white dark:bg-slate-800"
+                >
+                  <option value="TODAS">Todas as Salas</option>
+                  {todasSalas.map(s => (
+                    <option key={`pass-sala-${s}`} value={s}>{s}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-bold text-gray-700 dark:text-slate-300 mb-1">
+                  4. Filtrar por Turma {selectedClasseFilter !== 'TODAS' ? `(${selectedClasseFilter})` : ''}
+                </label>
+                <select
+                  value={selectedTurmaId}
+                  onChange={(e) => setSelectedTurmaId(e.target.value)}
+                  className="w-full p-2 border border-gray-300 dark:border-slate-700 rounded-lg font-bold text-gray-900 dark:text-slate-100 bg-white dark:bg-slate-800"
+                >
+                  <option value="TODAS">
+                    {selectedClasseFilter !== 'TODAS' ? `Todas as Turmas da ${selectedClasseFilter}` : 'Todas as Turmas'}
+                  </option>
+                  {turmasDoFiltro.map(t => (
+                    <option key={t.id} value={t.id}>
+                      {t.nome} · {t.sala || 'Sala'} {isSegundoCiclo(t.classe) && t.curso ? `· ${t.curso}` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-bold text-gray-700 dark:text-slate-300 mb-1">5. Turno</label>
+                <select
+                  value={selectedTurnoFilter}
+                  onChange={(e) => setSelectedTurnoFilter(e.target.value)}
+                  className="w-full p-2 border border-gray-300 dark:border-slate-700 rounded-lg font-bold text-gray-900 dark:text-slate-100 bg-white dark:bg-slate-800"
+                >
+                  <option value="TODOS">Todos os Turnos</option>
+                  {todosTurnos.map(tr => (
+                    <option key={`pass-trn-${tr}`} value={tr}>{tr}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-bold text-gray-700 dark:text-slate-300 mb-1">6. Face do Cartão</label>
+                <div className="flex bg-gray-100 dark:bg-slate-800 p-1 rounded-lg border border-gray-300 dark:border-slate-700 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setVisualizacao('frente')}
+                    className={`flex-1 py-1 rounded text-xs font-bold transition-all cursor-pointer ${
+                      visualizacao === 'frente' ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300 shadow-2xs' : 'text-gray-600 dark:text-slate-300'
+                    }`}
+                  >
+                    Frente
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVisualizacao('verso')}
+                    className={`flex-1 py-1 rounded text-xs font-bold transition-all cursor-pointer ${
+                      visualizacao === 'verso' ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300 shadow-2xs' : 'text-gray-600 dark:text-slate-300'
+                    }`}
+                  >
+                    Verso
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVisualizacao('ambos')}
+                    className={`flex-1 py-1 rounded text-xs font-bold transition-all cursor-pointer ${
+                      visualizacao === 'ambos' ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300 shadow-2xs' : 'text-gray-600 dark:text-slate-300'
+                    }`}
+                  >
+                    Ambos
+                  </button>
+                </div>
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block font-bold text-gray-700 dark:text-slate-300 mb-1">
+                  7. Pesquisa ({alunosFiltrados.length} passes)
+                </label>
+                <div className="relative">
+                  <input
+                    type="text"
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(sanitizeSearchInput(e.target.value, 80))}
+                    maxLength={80}
+                    placeholder="Nome, BI, Processo, Curso ou Sala..."
+                    className="w-full p-2 pl-8 border border-gray-300 dark:border-slate-700 rounded-lg font-semibold text-gray-900 dark:text-slate-100 bg-white dark:bg-slate-800 focus:ring-2 focus:ring-blue-600 focus:outline-none"
+                  />
+                  <Search className="h-4 w-4 text-gray-400 absolute left-2.5 top-2.5" />
+                </div>
+              </div>
             </div>
-          )}
 
-          <div>
-            <label className="block font-bold text-gray-700 mb-1">3. Sala de Aula</label>
-            <select
-              value={selectedSalaFilter}
-              onChange={(e) => {
-                setSelectedSalaFilter(e.target.value);
-                setSelectedTurmaId('TODAS');
-              }}
-              className="w-full p-2 border border-gray-300 rounded-lg font-bold text-gray-900 bg-white"
-            >
-              <option value="TODAS">Todas as Salas</option>
-              {todasSalas.map(s => (
-                <option key={`pass-sala-${s}`} value={s}>{s}</option>
-              ))}
-            </select>
-          </div>
+            <div className="flex flex-wrap items-center justify-between text-xs pt-2 border-t border-gray-100 dark:border-slate-800 gap-3">
+              <div className="flex flex-wrap items-center gap-4">
+                <div className="flex items-center space-x-1.5">
+                  <span className="font-bold text-gray-700 dark:text-slate-300">Data de Emissão:</span>
+                  <input
+                    type="date"
+                    value={dataEmissao}
+                    onChange={(e) => setDataEmissao(e.target.value)}
+                    className="p-1 border border-gray-300 dark:border-slate-700 rounded font-bold bg-white dark:bg-slate-800 text-gray-900 dark:text-slate-100 tabular-nums"
+                  />
+                </div>
+                <div className="flex items-center space-x-1.5">
+                  <span className="font-bold text-gray-700 dark:text-slate-300">Validade do Passe:</span>
+                  <input
+                    type="date"
+                    value={dataValidade}
+                    onChange={(e) => setDataValidade(e.target.value)}
+                    className="p-1 border border-gray-300 dark:border-slate-700 rounded font-bold bg-white dark:bg-slate-800 text-gray-900 dark:text-slate-100 tabular-nums"
+                  />
+                </div>
+              </div>
 
-          <div>
-            <label className="block font-bold text-gray-700 mb-1">
-              4. Filtrar por Turma {selectedClasseFilter !== 'TODAS' ? `(${selectedClasseFilter})` : ''}
-            </label>
-            <select
-              value={selectedTurmaId}
-              onChange={(e) => setSelectedTurmaId(e.target.value)}
-              className="w-full p-2 border border-gray-300 rounded-lg font-bold text-gray-900 bg-white"
-            >
-              <option value="TODAS">
-                {selectedClasseFilter !== 'TODAS' ? `Todas as Turmas da ${selectedClasseFilter}` : 'Todas as Turmas'}
-              </option>
-              {turmasDoFiltro.map(t => (
-                <option key={t.id} value={t.id}>
-                  {t.nome} • {t.sala || 'Sala'} {isSegundoCiclo(t.classe) && t.curso ? `• ${t.curso}` : ''}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block font-bold text-gray-700 mb-1">5. Turno</label>
-            <select
-              value={selectedTurnoFilter}
-              onChange={(e) => setSelectedTurnoFilter(e.target.value)}
-              className="w-full p-2 border border-gray-300 rounded-lg font-bold text-gray-900 bg-white"
-            >
-              <option value="TODOS">Todos os Turnos</option>
-              {todosTurnos.map(tr => (
-                <option key={`pass-trn-${tr}`} value={tr}>{tr}</option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block font-bold text-gray-700 mb-1">6. Face do Cartão</label>
-            <div className="flex bg-gray-100 p-1 rounded-lg border border-gray-300 gap-1">
-              <button
-                type="button"
-                onClick={() => setVisualizacao('frente')}
-                className={`flex-1 py-1 rounded text-xs font-bold transition-all ${
-                  visualizacao === 'frente' ? 'bg-white text-blue-700 shadow-2xs' : 'text-gray-600'
-                }`}
-              >
-                Frente
-              </button>
-              <button
-                type="button"
-                onClick={() => setVisualizacao('verso')}
-                className={`flex-1 py-1 rounded text-xs font-bold transition-all ${
-                  visualizacao === 'verso' ? 'bg-white text-blue-700 shadow-2xs' : 'text-gray-600'
-                }`}
-              >
-                Verso
-              </button>
-              <button
-                type="button"
-                onClick={() => setVisualizacao('ambos')}
-                className={`flex-1 py-1 rounded text-xs font-bold transition-all ${
-                  visualizacao === 'ambos' ? 'bg-white text-blue-700 shadow-2xs' : 'text-gray-600'
-                }`}
-              >
-                Ambos
-              </button>
+              <div className="flex items-center space-x-2 text-gray-600 dark:text-slate-400 font-bold tabular-nums">
+                <span>Passes listados: <strong>{alunosFiltrados.length}</strong></span>
+                <span>·</span>
+                <span className="text-emerald-700 dark:text-emerald-300 flex items-center space-x-1">
+                  <Scissors className="h-3 w-3" />
+                  <span>
+                    {passesPorPagina === 1 ? '1 passe individual por folha' : `Grade de ${passesPorPagina} passes por folha A4`}
+                  </span>
+                </span>
+              </div>
             </div>
-          </div>
+          </>
+        ) : (
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 text-xs border-t border-gray-100 dark:border-slate-800">
+              <div>
+                <label className="block font-bold text-gray-700 dark:text-slate-300 mb-1">1. Categoria Funcional</label>
+                <select
+                  value={staffCategoriaFilter}
+                  onChange={(e) => setStaffCategoriaFilter(e.target.value)}
+                  className="w-full p-2 border border-gray-300 dark:border-slate-700 rounded-lg font-bold text-gray-900 dark:text-slate-100 bg-white dark:bg-slate-800"
+                >
+                  <option value="TODAS">Todas as Categorias</option>
+                  {categoriasFuncionariosDisponiveis.map(cat => (
+                    <option key={`staff-cat-${cat}`} value={cat}>{cat}</option>
+                  ))}
+                </select>
+              </div>
 
-          <div className="sm:col-span-2">
-            <label className="block font-bold text-gray-700 mb-1">
-              7. Pesquisa ({alunosFiltrados.length} passes)
-            </label>
-            <div className="relative">
-              <input
-                type="text"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(sanitizeSearchInput(e.target.value, 80))}
-                maxLength={80}
-                placeholder="Nome, BI, Processo, Curso ou Sala..."
-                className="w-full p-2 pl-8 border border-gray-300 rounded-lg font-semibold text-gray-900 focus:ring-2 focus:ring-blue-600 focus:outline-none"
-              />
-              <Search className="h-4 w-4 text-gray-400 absolute left-2.5 top-2.5" />
-            </div>
-          </div>
-        </div>
+              <div>
+                <label className="block font-bold text-gray-700 dark:text-slate-300 mb-1">2. Situação Funcional</label>
+                <select
+                  value={staffEstadoFilter}
+                  onChange={(e) => setStaffEstadoFilter(e.target.value as 'ATIVOS' | 'TODOS')}
+                  className="w-full p-2 border border-gray-300 dark:border-slate-700 rounded-lg font-bold text-gray-900 dark:text-slate-100 bg-white dark:bg-slate-800"
+                >
+                  <option value="ATIVOS">Apenas Funcionários Ativos</option>
+                  <option value="TODOS">Todos os Funcionários</option>
+                </select>
+              </div>
 
-        {/* Parâmetros de Datas e Informações */}
-        <div className="flex flex-wrap items-center justify-between text-xs pt-2 border-t border-gray-100 dark:border-slate-800 gap-3">
-          <div className="flex flex-wrap items-center gap-4">
-            <div className="flex items-center space-x-1.5">
-              <span className="font-bold text-gray-700 dark:text-slate-300">Data de Emissão:</span>
-              <input
-                type="date"
-                value={dataEmissao}
-                onChange={(e) => setDataEmissao(e.target.value)}
-                className="p-1 border border-gray-300 dark:border-slate-700 rounded font-bold bg-white dark:bg-slate-800 text-gray-900 dark:text-slate-100"
-              />
-            </div>
-            <div className="flex items-center space-x-1.5">
-              <span className="font-bold text-gray-700 dark:text-slate-300">Validade do Passe:</span>
-              <input
-                type="date"
-                value={dataValidade}
-                onChange={(e) => setDataValidade(e.target.value)}
-                className="p-1 border border-gray-300 dark:border-slate-700 rounded font-bold bg-white dark:bg-slate-800 text-gray-900 dark:text-slate-100"
-              />
-            </div>
-          </div>
+              <div>
+                <label className="block font-bold text-gray-700 dark:text-slate-300 mb-1">3. Face do Cartão</label>
+                <div className="flex bg-gray-100 dark:bg-slate-800 p-1 rounded-lg border border-gray-300 dark:border-slate-700 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setStaffVisualizacao('frente')}
+                    className={`flex-1 py-1 rounded text-xs font-bold transition-all cursor-pointer ${
+                      staffVisualizacao === 'frente' ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300 shadow-2xs' : 'text-gray-600 dark:text-slate-300'
+                    }`}
+                  >
+                    Frente
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStaffVisualizacao('verso')}
+                    className={`flex-1 py-1 rounded text-xs font-bold transition-all cursor-pointer ${
+                      staffVisualizacao === 'verso' ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300 shadow-2xs' : 'text-gray-600 dark:text-slate-300'
+                    }`}
+                  >
+                    Verso
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStaffVisualizacao('ambos')}
+                    className={`flex-1 py-1 rounded text-xs font-bold transition-all cursor-pointer ${
+                      staffVisualizacao === 'ambos' ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300 shadow-2xs' : 'text-gray-600 dark:text-slate-300'
+                    }`}
+                  >
+                    Ambos
+                  </button>
+                </div>
+              </div>
 
-          <div className="flex items-center space-x-2 text-gray-600 dark:text-slate-400 font-bold">
-            <span>Passes listados: <strong>{alunosFiltrados.length}</strong></span>
-            <span>•</span>
-            <span className="text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 rounded border border-emerald-200 dark:border-emerald-800 flex items-center space-x-1">
-              <Scissors className="h-3 w-3" />
-              <span>
-                {passesPorPagina === 1 ? '1 passe individual por folha' : `Grade de ${passesPorPagina} passes por folha A4`}
-              </span>
-            </span>
-          </div>
-        </div>
+              <div>
+                <label className="block font-bold text-gray-700 dark:text-slate-300 mb-1">
+                  4. Pesquisa ({funcionariosFiltrados.length} passes)
+                </label>
+                <div className="relative">
+                  <input
+                    type="text"
+                    value={staffSearchTerm}
+                    onChange={(e) => setStaffSearchTerm(sanitizeSearchInput(e.target.value, 80))}
+                    maxLength={80}
+                    placeholder="Nome, Agente, B.I. ou Cargo..."
+                    className="w-full p-2 pl-8 border border-gray-300 dark:border-slate-700 rounded-lg font-semibold text-gray-900 dark:text-slate-100 bg-white dark:bg-slate-800 focus:ring-2 focus:ring-blue-600 focus:outline-none"
+                  />
+                  <Search className="h-4 w-4 text-gray-400 absolute left-2.5 top-2.5" />
+                </div>
+              </div>
+            </div>
+
+            {/* Configuração Rápida de Validade de 1 a 5 Anos / Anos Letivos */}
+            <div className="flex flex-wrap items-center justify-between text-xs pt-2 border-t border-gray-100 dark:border-slate-800 gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex items-center space-x-1.5">
+                  <span className="font-bold text-gray-700 dark:text-slate-300">Emissão:</span>
+                  <input
+                    type="date"
+                    value={dataEmissao}
+                    onChange={(e) => setDataEmissao(e.target.value)}
+                    className="p-1 border border-gray-300 dark:border-slate-700 rounded font-bold bg-white dark:bg-slate-800 text-gray-900 dark:text-slate-100 tabular-nums"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="font-bold text-gray-700 dark:text-slate-300 mr-1">Duração do Passe:</span>
+                  {([1, 2, 3, 4, 5] as const).map(ano => {
+                    const ativo = staffModoValidade !== 'manual' && staffValidadeAnos === ano;
+                    return (
+                      <button
+                        key={`val-ano-${ano}`}
+                        type="button"
+                        onClick={() => {
+                          setStaffValidadeAnos(ano);
+                          if (staffModoValidade === 'manual') setStaffModoValidade('anos_letivos');
+                        }}
+                        className={`px-2.5 py-1 rounded-lg font-bold border transition-colors cursor-pointer tabular-nums ${
+                          ativo
+                            ? 'bg-blue-700 text-white border-blue-800'
+                            : 'bg-white dark:bg-slate-800 text-gray-700 dark:text-slate-200 border-gray-300 dark:border-slate-700 hover:bg-blue-50 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        {ano} {ano === 1 ? 'Ano' : 'Anos'}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStaffModoValidade('manual');
+                      if (!staffDataValidadeManual) {
+                        setStaffDataValidadeManual(validadeStaffCalculada.dataValidadeISO);
+                      }
+                    }}
+                    className={`px-2.5 py-1 rounded-lg font-bold border transition-colors cursor-pointer ${
+                      staffModoValidade === 'manual'
+                        ? 'bg-blue-700 text-white border-blue-800'
+                        : 'bg-white dark:bg-slate-800 text-gray-700 dark:text-slate-200 border-gray-300 dark:border-slate-700 hover:bg-blue-50 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    Data Manual
+                  </button>
+                </div>
+
+                {staffModoValidade === 'manual' ? (
+                  <div className="flex items-center space-x-1.5">
+                    <span className="font-bold text-gray-700 dark:text-slate-300">Expira em:</span>
+                    <input
+                      type="date"
+                      value={staffDataValidadeManual || validadeStaffCalculada.dataValidadeISO}
+                      onChange={(e) => setStaffDataValidadeManual(e.target.value)}
+                      className="p-1 border border-gray-300 dark:border-slate-700 rounded font-bold bg-white dark:bg-slate-800 text-gray-900 dark:text-slate-100 tabular-nums"
+                    />
+                  </div>
+                ) : (
+                  <div className="flex items-center space-x-1.5">
+                    <span className="font-bold text-gray-700 dark:text-slate-300">Base:</span>
+                    <select
+                      value={staffModoValidade}
+                      onChange={(e) => setStaffModoValidade(e.target.value as ModoValidadePasseFuncionario)}
+                      className="p-1 border border-gray-300 dark:border-slate-700 rounded font-bold bg-white dark:bg-slate-800 text-gray-900 dark:text-slate-100"
+                    >
+                      <option value="anos_letivos">Anos Letivos ({staffValidadeAnos})</option>
+                      <option value="anos_civis">Anos Civis (+{staffValidadeAnos})</option>
+                    </select>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center space-x-2 text-gray-600 dark:text-slate-400 font-bold tabular-nums">
+                <span>Funcionários: <strong>{funcionariosFiltrados.length}</strong></span>
+                <span>·</span>
+                <span className="text-emerald-700 dark:text-emerald-300 flex items-center space-x-1">
+                  <Scissors className="h-3 w-3" />
+                  <span>Val.: {validadeStaffCalculada.dataValidadeFormatada}</span>
+                </span>
+              </div>
+            </div>
+          </>
+        )}
       </div>
 
       {/* ========================================================================= */}
-      {/* GRADE DE PASSES POR FOLHA A4                                              */}
+      {/* GRADE DE PASSES POR FOLHA A4 (ESTUDANTES OU FUNCIONÁRIOS)                 */}
       {/* ========================================================================= */}
       <div className="space-y-4">
-        {alunosFiltrados.length === 0 ? (
+        {passMode === 'estudantes' ? (
+          alunosFiltrados.length === 0 ? (
+            <div className="bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-800 rounded-2xl p-12 text-center text-gray-500 dark:text-slate-400">
+              Nenhum aluno encontrado para os critérios selecionados.
+            </div>
+          ) : (
+            <div id="passes-print-grid" data-passes-grid="true" className="space-y-6 print:space-y-0">
+              {paginasPasses.map((grupoPagina, pageIndex) => (
+                <div
+                  key={`passes-page-${pageIndex}`}
+                  data-passes-page="true"
+                  className="passes-sheet-page bg-white/80 dark:bg-slate-900/50 print:bg-white p-3 sm:p-4 rounded-2xl border border-gray-200 dark:border-slate-800 print:border-0 pb-5 mb-4 print:pb-4 print:mb-0"
+                >
+                  <div className="flex items-center justify-between text-[11px] text-gray-500 dark:text-slate-400 font-semibold mb-2 px-1 no-print tabular-nums">
+                    <span>
+                      Folha {pageIndex + 1} de {paginasPasses.length} (A4 · {passesPorPagina === 1 ? 'Passe Individual' : `${passesPorPagina} passes por página`})
+                    </span>
+                    <span>
+                      Passes {pageIndex * passesPorPagina + 1} a {pageIndex * passesPorPagina + grupoPagina.length}
+                    </span>
+                  </div>
+                  <div
+                    className={`passes-sheet-grid grid gap-3 print:gap-2.5 ${
+                      passesPorPagina === 1
+                        ? 'grid-cols-1 max-w-md mx-auto'
+                        : 'grid-cols-1 md:grid-cols-2 print:grid-cols-2'
+                    }`}
+                  >
+                    {grupoPagina.map((aluno, idxInPage) => {
+                      const turma = turmas.find(t => t.id === aluno.turmaId) || turmaExemplo;
+                      const numeroSequencial = mapaNumeroSequencial.get(aluno.id) ?? (pageIndex * passesPorPagina + idxInPage + 1);
+                      const alunoPasseSeguro: Aluno = {
+                        ...aluno,
+                        ...(podeVerDocAluno
+                          ? {}
+                          : { numeroDocumento: 'Restrito', numeroBI: 'Restrito' }),
+                        ...(podeVerContactoAluno
+                          ? {}
+                          : {
+                              encarregadoTelefone: '',
+                              telefoneEncarregado: '',
+                              telefone: ''
+                            })
+                      };
+                      return (
+                        <SchoolPassCard
+                          key={aluno.id}
+                          aluno={alunoPasseSeguro}
+                          turma={turma}
+                          escola={escola}
+                          passConfig={passConfig}
+                          configSistema={configSistema}
+                          visualizacao={visualizacao}
+                          numeroSequencial={numeroSequencial}
+                          dataEmissao={dataEmissao}
+                          dataValidade={dataValidade}
+                          nomeDiretorCompleto={nomeDiretorCompleto}
+                          tituloDiretorOficial={tituloDiretorOficial}
+                          fotoPosicao={fotoPosicao}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )
+        ) : funcionariosFiltrados.length === 0 ? (
           <div className="bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-800 rounded-2xl p-12 text-center text-gray-500 dark:text-slate-400">
-            Nenhum aluno encontrado para os critérios selecionados.
+            Nenhum funcionário encontrado para os critérios selecionados.
           </div>
         ) : (
           <div id="passes-print-grid" data-passes-grid="true" className="space-y-6 print:space-y-0">
-            {paginasPasses.map((grupoPagina, pageIndex) => (
+            {paginasStaffPasses.map((grupoPagina, pageIndex) => (
               <div
-                key={`passes-page-${pageIndex}`}
+                key={`staff-passes-page-${pageIndex}`}
                 data-passes-page="true"
                 className="passes-sheet-page bg-white/80 dark:bg-slate-900/50 print:bg-white p-3 sm:p-4 rounded-2xl border border-gray-200 dark:border-slate-800 print:border-0 pb-5 mb-4 print:pb-4 print:mb-0"
               >
-                <div className="flex items-center justify-between text-[11px] text-gray-500 dark:text-slate-400 font-semibold mb-2 px-1 no-print">
+                <div className="flex items-center justify-between text-[11px] text-gray-500 dark:text-slate-400 font-semibold mb-2 px-1 no-print tabular-nums">
                   <span>
-                    Folha {pageIndex + 1} de {paginasPasses.length} (A4 • {passesPorPagina === 1 ? 'Passe Individual' : `${passesPorPagina} passes por página`})
+                    Folha {pageIndex + 1} de {paginasStaffPasses.length} (A4 · {staffPassesPorPagina === 1 ? 'Passe Individual' : `${staffPassesPorPagina} passes por página`})
                   </span>
                   <span>
-                    Passes {pageIndex * passesPorPagina + 1} a {pageIndex * passesPorPagina + grupoPagina.length}
+                    Passes {pageIndex * staffPassesPorPagina + 1} a {pageIndex * staffPassesPorPagina + grupoPagina.length}
                   </span>
                 </div>
                 <div
                   className={`passes-sheet-grid grid gap-3 print:gap-2.5 ${
-                    passesPorPagina === 1
+                    staffPassesPorPagina === 1
                       ? 'grid-cols-1 max-w-md mx-auto'
                       : 'grid-cols-1 md:grid-cols-2 print:grid-cols-2'
                   }`}
                 >
-                  {grupoPagina.map((aluno, idxInPage) => {
-                    const turma = turmas.find(t => t.id === aluno.turmaId) || turmaExemplo;
-                    const numeroSequencial = mapaNumeroSequencial.get(aluno.id) ?? (pageIndex * passesPorPagina + idxInPage + 1);
-                    const alunoPasseSeguro: Aluno = {
-                      ...aluno,
-                      ...(podeVerDocAluno
-                        ? {}
-                        : { numeroDocumento: 'Restrito', numeroBI: 'Restrito' }),
-                      ...(podeVerContactoAluno
-                        ? {}
-                        : {
-                            encarregadoTelefone: '',
-                            telefoneEncarregado: '',
-                            telefone: ''
-                          })
-                    };
+                  {grupoPagina.map((func, idxInPage) => {
+                    const numeroSequencial = pageIndex * staffPassesPorPagina + idxInPage + 1;
                     return (
-                      <SchoolPassCard
-                        key={aluno.id}
-                        aluno={alunoPasseSeguro}
-                        turma={turma}
+                      <StaffPassCard
+                        key={func.id}
+                        funcionario={func}
                         escola={escola}
-                        passConfig={passConfig}
+                        passConfig={staffPassConfig}
                         configSistema={configSistema}
-                        visualizacao={visualizacao}
+                        atribuicoes={atribuicoesEscola}
+                        visualizacao={staffVisualizacao}
                         numeroSequencial={numeroSequencial}
                         dataEmissao={dataEmissao}
-                        dataValidade={dataValidade}
+                        dataValidade={validadeStaffCalculada.dataValidadeISO}
+                        rotuloPeriodoValidade={validadeStaffCalculada.rotuloTarja}
+                        anosValidade={staffModoValidade === 'manual' ? undefined : validadeStaffCalculada.anosValidade}
                         nomeDiretorCompleto={nomeDiretorCompleto}
                         tituloDiretorOficial={tituloDiretorOficial}
-                        fotoPosicao={fotoPosicao}
+                        fotoPosicao={staffFotoPosicao}
                       />
                     );
                   })}
@@ -1311,6 +1773,500 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
               >
                 <Check className="h-4 w-4" />
                 <span>Validar e Salvar Configuração Oficial</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL CONFIGURADOR DE PASSES DOS FUNCIONÁRIOS (CAMPOS, CORES & 1-5 ANOS)  */}
+      {/* ========================================================================= */}
+      {showStaffConfigModal && (
+        <div className="fixed inset-0 bg-gray-900/70 dark:bg-slate-950/80 backdrop-blur-xs z-50 flex items-center justify-center p-2 sm:p-4 overflow-y-auto no-print">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-5xl w-full p-5 sm:p-6 shadow-2xl space-y-5 my-6 border border-gray-200 dark:border-slate-800 max-h-[92vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-gray-200 dark:border-slate-800 pb-3">
+              <div>
+                <h3 className="text-base sm:text-lg font-black text-gray-900 dark:text-white flex items-center space-x-2">
+                  <Palette className="h-5 w-5 text-blue-600 dark:text-blue-400" />
+                  <span>Configuração do Passe de Funcionários (Formato, Campos & 1–5 Anos)</span>
+                </h3>
+                <p className="text-xs text-gray-500 dark:text-slate-400">
+                  Escolha o modelo visual, cores, validade de 1 a 5 anos (letivos ou civis) e quais informações aparecem no passe dos funcionários.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowStaffConfigModal(false)}
+                className="text-gray-400 hover:text-gray-600 dark:hover:text-slate-200 font-bold text-lg cursor-pointer px-2"
+              >
+                ✕
+              </button>
+            </div>
+
+            {staffConfigSalvaSucesso && (
+              <div className="p-3 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-800 rounded-xl text-xs font-bold text-emerald-800 dark:text-emerald-300 flex items-center space-x-2">
+                <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                <span>Configuração dos passes de funcionários gravada e sincronizada com sucesso!</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* Coluna 1: Formato, Validade 1-5 Anos, Cores e Campos */}
+              <div className="space-y-4 text-xs">
+                {/* 1. Formato, Disposição & Validade Plurianual */}
+                <div className="p-4 bg-gray-50 dark:bg-slate-800/60 border border-gray-200 dark:border-slate-700 rounded-xl space-y-3">
+                  <h4 className="font-black text-gray-900 dark:text-white flex items-center space-x-1.5">
+                    <Layers className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                    <span>Formato, Disposição A4 & Validade (1 a 5 Anos)</span>
+                  </h4>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-bold text-gray-700 dark:text-slate-300 mb-1">Modelo de Layout</label>
+                      <select
+                        value={staffPassConfig.formatoLayout || 'classico_horizontal'}
+                        onChange={(e) => {
+                          const fmt = e.target.value as ConfiguracaoPassesFuncionariosEscola['formatoLayout'];
+                          setStaffPassConfig(prev => ({
+                            ...prev,
+                            formatoLayout: fmt,
+                            orientacao: fmt === 'vertical_cracha' ? 'vertical' : prev.orientacao
+                          }));
+                        }}
+                        className="w-full p-2 border border-gray-300 dark:border-slate-700 rounded-lg font-bold bg-white dark:bg-slate-900 text-gray-900 dark:text-slate-100"
+                      >
+                        <option value="classico_horizontal">Clássico Oficial MED</option>
+                        <option value="moderno_faixa">Moderno com Faixa Lateral</option>
+                        <option value="bicolor_institucional">Bicolor Cabeçalho Sólido</option>
+                        <option value="vertical_cracha">Crachá Vertical</option>
+                        <option value="minimalista_med">Minimalista Limpo</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-gray-700 dark:text-slate-300 mb-1">Orientação do Cartão</label>
+                      <select
+                        value={staffPassConfig.orientacao}
+                        onChange={(e) => setStaffPassConfig(prev => ({ ...prev, orientacao: e.target.value as any }))}
+                        className="w-full p-2 border border-gray-300 dark:border-slate-700 rounded-lg font-bold bg-white dark:bg-slate-900 text-gray-900 dark:text-slate-100"
+                      >
+                        <option value="horizontal">Horizontal (Cartão Padrão)</option>
+                        <option value="vertical">Vertical (Crachá Alto)</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-gray-700 dark:text-slate-300 mb-1">Passes por Folha A4</label>
+                      <select
+                        value={staffPassConfig.disposicaoGrade}
+                        onChange={(e) => setStaffPassConfig(prev => ({ ...prev, disposicaoGrade: e.target.value as any }))}
+                        className="w-full p-2 border border-gray-300 dark:border-slate-700 rounded-lg font-bold bg-white dark:bg-slate-900 text-gray-900 dark:text-slate-100"
+                      >
+                        <option value="8_por_folha">8 Passes por Folha A4</option>
+                        <option value="4_por_folha">4 Passes por Folha A4</option>
+                        <option value="individual">Individual (1 por Folha)</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-gray-700 dark:text-slate-300 mb-1">Estilo da Tarja</label>
+                      <select
+                        value={staffPassConfig.estiloTarja}
+                        onChange={(e) => setStaffPassConfig(prev => ({ ...prev, estiloTarja: e.target.value as any }))}
+                        className="w-full p-2 border border-gray-300 dark:border-slate-700 rounded-lg font-bold bg-white dark:bg-slate-900 text-gray-900 dark:text-slate-100"
+                      >
+                        <option value="elegante_dourado">Elegante c/ Friso Secundário</option>
+                        <option value="gradiente">Gradiente Institucional</option>
+                        <option value="solido">Sólido Clássico</option>
+                        <option value="minimalista">Minimalista Suave</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-gray-700 dark:text-slate-300 mb-1">Fundo do Cartão</label>
+                      <select
+                        value={staffPassConfig.tipoFundo || 'solido'}
+                        onChange={(e) => setStaffPassConfig(prev => ({ ...prev, tipoFundo: e.target.value as any }))}
+                        className="w-full p-2 border border-gray-300 dark:border-slate-700 rounded-lg font-bold bg-white dark:bg-slate-900 text-gray-900 dark:text-slate-100"
+                      >
+                        <option value="solido">Fundo Liso Uniforme</option>
+                        <option value="gradiente_suave">Gradiente Suave da Escola</option>
+                        <option value="marca_dagua">Com Marca d'Água do Logótipo</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-gray-700 dark:text-slate-300 mb-1">Tamanho & Posição da Foto</label>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <select
+                          value={staffPassConfig.tamanhoFoto || 'padrao'}
+                          onChange={(e) => setStaffPassConfig(prev => ({ ...prev, tamanhoFoto: e.target.value as any }))}
+                          className="p-2 border border-gray-300 dark:border-slate-700 rounded-lg font-bold bg-white dark:bg-slate-900 text-gray-900 dark:text-slate-100"
+                        >
+                          <option value="padrao">Foto Padrão</option>
+                          <option value="grande">Foto Grande</option>
+                          <option value="maximo">Foto Máxima</option>
+                        </select>
+                        <select
+                          value={staffFotoPosicao}
+                          onChange={(e) => setStaffFotoPosicao(e.target.value as any)}
+                          className="p-2 border border-gray-300 dark:border-slate-700 rounded-lg font-bold bg-white dark:bg-slate-900 text-gray-900 dark:text-slate-100"
+                        >
+                          <option value="esquerda">À Esquerda</option>
+                          <option value="direita">À Direita</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-gray-700 dark:text-slate-300 mb-1">Validade Padrão (1 a 5 Anos)</label>
+                      <select
+                        value={staffValidadeAnos}
+                        onChange={(e) => setStaffValidadeAnos(Number(e.target.value) as 1 | 2 | 3 | 4 | 5)}
+                        className="w-full p-2 border border-gray-300 dark:border-slate-700 rounded-lg font-bold bg-white dark:bg-slate-900 text-gray-900 dark:text-slate-100 tabular-nums"
+                      >
+                        <option value={1}>1 Ano / Ano Letivo</option>
+                        <option value={2}>2 Anos / Anos Letivos</option>
+                        <option value={3}>3 Anos / Anos Letivos</option>
+                        <option value={4}>4 Anos / Anos Letivos</option>
+                        <option value={5}>5 Anos / Anos Letivos</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-gray-700 dark:text-slate-300 mb-1">Modo de Contagem</label>
+                      <select
+                        value={staffModoValidade}
+                        onChange={(e) => setStaffModoValidade(e.target.value as ModoValidadePasseFuncionario)}
+                        className="w-full p-2 border border-gray-300 dark:border-slate-700 rounded-lg font-bold bg-white dark:bg-slate-900 text-gray-900 dark:text-slate-100"
+                      >
+                        <option value="anos_letivos">Anos Letivos Oficiais</option>
+                        <option value="anos_civis">Anos Civis (Calendário)</option>
+                        <option value="manual">Data Definida Manualmente</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 2. Cores Autênticas da Escola */}
+                <div className="p-4 bg-gray-50 dark:bg-slate-800/60 border border-gray-200 dark:border-slate-700 rounded-xl space-y-3">
+                  <h4 className="font-black text-gray-900 dark:text-white flex items-center space-x-1.5">
+                    <Palette className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+                    <span>Cores & Assinatura Institucional</span>
+                  </h4>
+
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-700 dark:text-slate-300 mb-1.5">Paletas Institucionais:</label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        { nome: 'Grafite Executivo', prim: '#0f172a', sec: '#d97706', fundo: '#ffffff', txt: '#ffffff', txtCorpo: '#0f172a' },
+                        { nome: 'Azul Real', prim: '#1e3a8a', sec: '#d97706', fundo: '#ffffff', txt: '#ffffff', txtCorpo: '#111827' },
+                        { nome: 'Verde Esperança', prim: '#065f46', sec: '#f59e0b', fundo: '#ffffff', txt: '#ffffff', txtCorpo: '#064e3b' },
+                        { nome: 'Bordô Académico', prim: '#881337', sec: '#d97706', fundo: '#fffafb', txt: '#ffffff', txtCorpo: '#1f2937' },
+                        { nome: 'Dourado Imperial', prim: '#78350f', sec: '#f59e0b', fundo: '#fffdf7', txt: '#ffffff', txtCorpo: '#292524' }
+                      ].map(paleta => (
+                        <button
+                          key={paleta.nome}
+                          type="button"
+                          onClick={() => setStaffPassConfig(prev => ({
+                            ...prev,
+                            corPrimaria: paleta.prim,
+                            corSecundaria: paleta.sec,
+                            corFundoFrente: paleta.fundo,
+                            corTexto: paleta.txt,
+                            corTextoSecundario: paleta.txtCorpo,
+                            corBorda: paleta.prim
+                          }))}
+                          className="px-2 py-1 rounded-lg border border-gray-300 dark:border-slate-700 text-[11px] font-bold flex items-center space-x-1.5 hover:shadow-2xs transition-all cursor-pointer bg-white dark:bg-slate-900 text-gray-800 dark:text-slate-200"
+                        >
+                          <span className="h-3 w-3 rounded-full border border-black/10" style={{ backgroundColor: paleta.prim }} />
+                          <span className="h-2.5 w-2.5 rounded-full border border-black/10" style={{ backgroundColor: paleta.sec }} />
+                          <span>{paleta.nome}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-1">
+                    <div>
+                      <label className="block text-[10px] font-bold text-gray-700 dark:text-slate-300 mb-1">Cor Primária</label>
+                      <div className="flex items-center space-x-1.5">
+                        <input
+                          type="color"
+                          value={staffPassConfig.corPrimaria}
+                          onChange={(e) => setStaffPassConfig(prev => ({ ...prev, corPrimaria: e.target.value, corBorda: e.target.value }))}
+                          className="h-7 w-9 border border-gray-300 dark:border-slate-700 rounded cursor-pointer p-0.5 bg-white"
+                        />
+                        <input
+                          type="text"
+                          value={staffPassConfig.corPrimaria}
+                          onChange={(e) => setStaffPassConfig(prev => ({ ...prev, corPrimaria: e.target.value }))}
+                          className="w-full p-1 border border-gray-300 dark:border-slate-700 rounded font-mono text-[11px] bg-white dark:bg-slate-900 text-gray-900 dark:text-slate-100"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-bold text-gray-700 dark:text-slate-300 mb-1">Cor Secundária</label>
+                      <div className="flex items-center space-x-1.5">
+                        <input
+                          type="color"
+                          value={staffPassConfig.corSecundaria}
+                          onChange={(e) => setStaffPassConfig(prev => ({ ...prev, corSecundaria: e.target.value }))}
+                          className="h-7 w-9 border border-gray-300 dark:border-slate-700 rounded cursor-pointer p-0.5 bg-white"
+                        />
+                        <input
+                          type="text"
+                          value={staffPassConfig.corSecundaria}
+                          onChange={(e) => setStaffPassConfig(prev => ({ ...prev, corSecundaria: e.target.value }))}
+                          className="w-full p-1 border border-gray-300 dark:border-slate-700 rounded font-mono text-[11px] bg-white dark:bg-slate-900 text-gray-900 dark:text-slate-100"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-bold text-gray-700 dark:text-slate-300 mb-1">Fundo da Frente</label>
+                      <div className="flex items-center space-x-1.5">
+                        <input
+                          type="color"
+                          value={staffPassConfig.corFundoFrente || '#ffffff'}
+                          onChange={(e) => setStaffPassConfig(prev => ({ ...prev, corFundoFrente: e.target.value }))}
+                          className="h-7 w-9 border border-gray-300 dark:border-slate-700 rounded cursor-pointer p-0.5 bg-white"
+                        />
+                        <input
+                          type="text"
+                          value={staffPassConfig.corFundoFrente || '#ffffff'}
+                          onChange={(e) => setStaffPassConfig(prev => ({ ...prev, corFundoFrente: e.target.value }))}
+                          className="w-full p-1 border border-gray-300 dark:border-slate-700 rounded font-mono text-[11px] bg-white dark:bg-slate-900 text-gray-900 dark:text-slate-100"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Assinatura Digitalizada */}
+                  <div className="pt-2 border-t border-gray-200 dark:border-slate-700">
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-[11px] font-bold text-gray-800 dark:text-slate-200">
+                        Assinatura Digitalizada do Director Geral
+                      </label>
+                      <label className="flex items-center space-x-1.5 text-[11px] text-gray-700 dark:text-slate-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={staffPassConfig.chancelaDigitalAtiva !== false}
+                          onChange={(e) => setStaffPassConfig(prev => ({ ...prev, chancelaDigitalAtiva: e.target.checked }))}
+                          className="rounded text-blue-600"
+                        />
+                        <span>Chancela activa</span>
+                      </label>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <label className="cursor-pointer px-3 py-1.5 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 border border-blue-300 dark:border-blue-800 text-blue-800 dark:text-blue-200 rounded-lg text-xs font-bold flex items-center space-x-1.5 transition-colors">
+                        <Upload className="h-3.5 w-3.5" />
+                        <span>Carregar Assinatura</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            if (file) {
+                              const res = await processarFotoUpload(file, 360, 0.82);
+                              if (res.sucesso && res.dataUrl) {
+                                setStaffPassConfig(prev => ({ ...prev, assinaturaDiretorUrl: res.dataUrl }));
+                              }
+                            }
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                      {Boolean((staffPassConfig.assinaturaDiretorUrl || escola.assinaturaDiretorUrl)?.trim()) && (
+                        <div className="flex items-center space-x-2 bg-white px-2 py-1 rounded border border-gray-300">
+                          <img
+                            src={staffPassConfig.assinaturaDiretorUrl || escola.assinaturaDiretorUrl}
+                            alt="Assinatura Diretor"
+                            className="h-7 w-auto max-w-[80px] object-contain"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setStaffPassConfig(prev => ({ ...prev, assinaturaDiretorUrl: undefined }))}
+                            className="text-[10px] text-red-600 hover:underline font-bold cursor-pointer"
+                          >
+                            Remover
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 3. Seleção de Informações a Incluir no Passe do Funcionário */}
+                <div className="p-4 bg-gray-50 dark:bg-slate-800/60 border border-gray-200 dark:border-slate-700 rounded-xl space-y-2.5">
+                  <h4 className="font-black text-gray-900 dark:text-white flex items-center space-x-1.5">
+                    <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                    <span>Informações a Incluir no Passe do Funcionário</span>
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1 max-h-52 overflow-y-auto custom-scrollbar">
+                    {staffPassConfig.elementos.map(elem => (
+                      <label
+                        key={elem.id}
+                        className={`flex items-center space-x-2 p-2 rounded-lg border cursor-pointer transition-colors ${
+                          elem.ativo
+                            ? 'bg-blue-50/70 dark:bg-blue-950/60 border-blue-300 dark:border-blue-800 text-blue-950 dark:text-blue-200 font-bold'
+                            : 'bg-white dark:bg-slate-900 border-gray-200 dark:border-slate-700 text-gray-500 dark:text-slate-400'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={elem.ativo}
+                          onChange={() => toggleStaffElemento(elem.chave)}
+                          className="rounded text-blue-600 focus:ring-blue-500 h-4 w-4"
+                        />
+                        <span className="text-[11px] truncate">{elem.rotulo}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Coluna 2: Pré-visualização em Tempo Real + Normas do Verso */}
+              <div className="space-y-4">
+                <div className="border border-gray-200 dark:border-slate-700 rounded-xl p-4 bg-slate-100 dark:bg-slate-950 flex flex-col items-center justify-center space-y-3">
+                  <div className="w-full flex items-center justify-between gap-2">
+                    <div>
+                      <span className="text-[11px] font-black uppercase text-gray-700 dark:text-slate-200 tracking-wider">
+                        Pré-Visualização em Tempo Real
+                      </span>
+                      <p className="text-[10px] text-gray-500 dark:text-slate-400">
+                        {validadeStaffCalculada.rotuloResumo}
+                      </p>
+                    </div>
+                    <div className="flex bg-white dark:bg-slate-800 p-0.5 rounded-lg border border-gray-300 dark:border-slate-700 text-[10px] font-bold">
+                      {(['frente', 'verso', 'ambos'] as const).map(face => (
+                        <button
+                          key={face}
+                          type="button"
+                          onClick={() => setPreviewStaffFaceModal(face)}
+                          className={`px-2 py-1 rounded-md capitalize cursor-pointer ${
+                            previewStaffFaceModal === face
+                              ? 'bg-blue-600 text-white'
+                              : 'text-gray-600 dark:text-slate-300'
+                          }`}
+                        >
+                          {face}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className={staffPassConfig.orientacao === 'vertical' || staffPassConfig.formatoLayout === 'vertical_cracha' ? 'w-[260px]' : 'w-[340px]'}>
+                    <StaffPassCard
+                      funcionario={funcionarioExemplo}
+                      escola={escola}
+                      passConfig={staffPassConfig}
+                      configSistema={configSistema}
+                      atribuicoes={atribuicoesEscola}
+                      visualizacao={previewStaffFaceModal}
+                      numeroSequencial={1}
+                      dataEmissao={dataEmissao}
+                      dataValidade={validadeStaffCalculada.dataValidadeISO}
+                      rotuloPeriodoValidade={validadeStaffCalculada.rotuloTarja}
+                      anosValidade={staffModoValidade === 'manual' ? undefined : validadeStaffCalculada.anosValidade}
+                      nomeDiretorCompleto={nomeDiretorCompleto}
+                      tituloDiretorOficial={tituloDiretorOficial}
+                      fotoPosicao={staffFotoPosicao}
+                    />
+                  </div>
+                </div>
+
+                {/* Normas do Verso */}
+                <div className="p-4 bg-gray-50 dark:bg-slate-800/60 border border-gray-200 dark:border-slate-700 rounded-xl space-y-2.5 text-xs">
+                  <div className="flex items-center justify-between">
+                    <h4 className="font-black text-gray-900 dark:text-white">Normas do Verso do Cartão Funcional</h4>
+                    <label className="flex items-center space-x-1.5 text-[11px] font-bold text-gray-700 dark:text-slate-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={staffPassConfig.mostrarVerso !== false}
+                        onChange={(e) => setStaffPassConfig(prev => ({ ...prev, mostrarVerso: e.target.checked }))}
+                        className="rounded text-blue-600"
+                      />
+                      <span>Incluir Verso</span>
+                    </label>
+                  </div>
+
+                  <div className="space-y-1.5 max-h-32 overflow-y-auto">
+                    {(staffPassConfig.regrasVerso || []).map((regra, idx) => (
+                      <div key={idx} className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={regra}
+                          onChange={(e) => {
+                            const copia = [...(staffPassConfig.regrasVerso || [])];
+                            copia[idx] = e.target.value;
+                            setStaffPassConfig(prev => ({ ...prev, regrasVerso: copia }));
+                          }}
+                          className="flex-1 p-1.5 text-[11px] border border-gray-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-gray-900 dark:text-slate-100"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const copia = (staffPassConfig.regrasVerso || []).filter((_, i) => i !== idx);
+                            setStaffPassConfig(prev => ({ ...prev, regrasVerso: copia }));
+                          }}
+                          className="px-2 py-1 text-[10px] font-bold text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded cursor-pointer"
+                        >
+                          Remover
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 pt-1">
+                    <input
+                      type="text"
+                      value={novaStaffRegraVerso}
+                      onChange={(e) => setNovaStaffRegraVerso(e.target.value)}
+                      placeholder="Adicionar norma para o verso funcional..."
+                      className="flex-1 p-1.5 text-[11px] border border-gray-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 text-gray-900 dark:text-slate-100"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!novaStaffRegraVerso.trim()) return;
+                        setStaffPassConfig(prev => ({
+                          ...prev,
+                          regrasVerso: [...(prev.regrasVerso || []), novaStaffRegraVerso.trim()]
+                        }));
+                        setNovaStaffRegraVerso('');
+                      }}
+                      className="px-3 py-1.5 text-[11px] font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-lg cursor-pointer"
+                    >
+                      Adicionar
+                    </button>
+                  </div>
+                </div>
+
+                <div className="p-3 bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 rounded-xl text-xs text-blue-900 dark:text-blue-200">
+                  <strong>Validação Institucional:</strong> Ao salvar, todas as informações selecionadas, validade de 1 a 5 anos e layout passam a vigorar nos passes de funcionários desta escola.
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end space-x-3 pt-3 border-t border-gray-200 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setShowStaffConfigModal(false)}
+                className="px-4 py-2 border border-gray-300 dark:border-slate-700 rounded-xl text-gray-700 dark:text-slate-200 font-bold text-xs hover:bg-gray-50 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleSalvarStaffConfiguracao}
+                className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-xs transition-colors flex items-center space-x-1.5 cursor-pointer"
+              >
+                <Check className="h-4 w-4" />
+                <span>Validar e Salvar Passe de Funcionários</span>
               </button>
             </div>
           </div>
