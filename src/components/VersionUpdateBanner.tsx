@@ -12,6 +12,8 @@ export const VersionUpdateBanner: React.FC = () => {
   const [avisoOffline, setAvisoOffline] = useState<string | null>(null);
   const lembrarMaisTardeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const lastDeferredVersionRef = useRef<string | null>(null);
+
   useEffect(() => {
     const unsub = appUpdateService.subscrever((estado) => {
       setSwState(estado);
@@ -21,7 +23,13 @@ export const VersionUpdateBanner: React.FC = () => {
       } else if (!estado.updatingNow && typeof navigator !== 'undefined' && navigator.onLine) {
         setAvisoOffline(null);
       }
-      if (estado.updateAvailable && estado.latestVersion) {
+      if (
+        estado.updateAvailable &&
+        estado.latestVersion &&
+        estado.latestVersion !== lastDeferredVersionRef.current &&
+        !estado.latestVersion.startsWith('Nova versão')
+      ) {
+        lastDeferredVersionRef.current = null;
         setModoCompactoMaisTarde(false);
       }
     });
@@ -63,12 +71,14 @@ export const VersionUpdateBanner: React.FC = () => {
   };
 
   const handleFazerMaisTarde = () => {
+    lastDeferredVersionRef.current = swState.latestVersion || 'Nova versão';
     appUpdateService.dispensarBannerTemporariamente();
     setModoCompactoMaisTarde(true);
     if (lembrarMaisTardeTimerRef.current) {
       clearTimeout(lembrarMaisTardeTimerRef.current);
     }
     lembrarMaisTardeTimerRef.current = setTimeout(() => {
+      lastDeferredVersionRef.current = null;
       setModoCompactoMaisTarde(false);
     }, 10 * 60 * 1000);
   };

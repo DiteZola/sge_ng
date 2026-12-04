@@ -290,35 +290,58 @@ class FirebaseSyncEngine {
     }
 
     this.connectivityCheckPromise = (async () => {
-      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timer = controller ? setTimeout(() => controller.abort(), 3500) : null;
+      const urlsParaPing = new Set<string>();
+      const ts = Date.now();
       try {
-        const pingUrl = new URL(`./version.json?ping=${Date.now()}`, document.baseURI).href;
-        const resp = await fetch(pingUrl, {
-          method: 'GET',
-          cache: 'no-store',
-          signal: controller?.signal,
-          headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache' }
-        });
-        if (timer) clearTimeout(timer);
-        this.lastConnectivityCheckTs = Date.now();
-        return resp.ok || resp.status < 500;
-      } catch {
-        if (timer) clearTimeout(timer);
-        // Fallback: tentar leitura mínima do Firestore caso o fetch local falhe por proxy/baseURI
-        if (firestoreDb) {
-          try {
-            const probe = await withTimeout(getDoc(doc(firestoreDb, 'configuracao_sistema', 'global')), 3000);
-            if (probe !== FIRESTORE_TIMEOUT_TOKEN) {
-              this.lastConnectivityCheckTs = Date.now();
-              return true;
-            }
-          } catch {}
+        urlsParaPing.add(new URL(`./version.json?ping=${ts}`, document.baseURI).href);
+      } catch {}
+      try {
+        const p = window.location.pathname || '/';
+        const origin = window.location.origin;
+        const idxDocs = p.indexOf('/docs/');
+        if (idxDocs !== -1) {
+          urlsParaPing.add(`${origin}${p.slice(0, idxDocs + 6)}version.json?ping=${ts}`);
         }
-        return false;
-      } finally {
-        this.connectivityCheckPromise = null;
+        if (/\/documentos\/?$/i.test(p)) {
+          urlsParaPing.add(`${origin}${p.replace(/\/documentos\/?$/i, '/')}version.json?ping=${ts}`);
+        }
+        urlsParaPing.add(`${origin}/version.json?ping=${ts}`);
+      } catch {}
+
+      for (const pingUrl of Array.from(urlsParaPing)) {
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), 3500) : null;
+        try {
+          const resp = await fetch(pingUrl, {
+            method: 'GET',
+            cache: 'no-store',
+            signal: controller?.signal,
+            headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache' }
+          });
+          if (timer) clearTimeout(timer);
+          if (resp.ok) {
+            this.lastConnectivityCheckTs = Date.now();
+            this.connectivityCheckPromise = null;
+            return true;
+          }
+        } catch {
+          if (timer) clearTimeout(timer);
+        }
       }
+
+      if (firestoreDb) {
+        try {
+          const probe = await withTimeout(getDoc(doc(firestoreDb, 'configuracao_sistema', 'global')), 3500);
+          if (probe !== FIRESTORE_TIMEOUT_TOKEN) {
+            this.lastConnectivityCheckTs = Date.now();
+            this.connectivityCheckPromise = null;
+            return true;
+          }
+        } catch {}
+      }
+
+      this.connectivityCheckPromise = null;
+      return false;
     })();
 
     return this.connectivityCheckPromise;
@@ -355,10 +378,10 @@ class FirebaseSyncEngine {
       clearTimeout(this.pendingSyncTimer);
       this.pendingSyncTimer = null;
     }
-    const backoffDelays = [4000, 10000, 20000, 35000, 50000];
+    const backoffDelays = [2500, 6000, 12000, 24000, 40000];
     const delayMs = useBackoff
       ? backoffDelays[Math.min(this.retryAttemptCount, backoffDelays.length - 1)]
-      : 1200;
+      : 800;
     this.pendingSyncTimer = setTimeout(() => {
       this.pendingSyncTimer = null;
       if (this.canUseFirestore() && offlineStorage.obterTotalPendentes() > 0) {
@@ -485,16 +508,54 @@ class FirebaseSyncEngine {
       }
     }
 
-    if (payload.configuracaoPasses && typeof payload.configuracaoPasses === 'object') {
-      const sig = payload.configuracaoPasses.assinaturaDiretorUrl;
-      if (typeof sig === 'string' && sig.length > 120000 && (sig.startsWith('data:image') || sig.includes(';base64,'))) {
-        try {
-          const comp = await comprimirImagemBase64(sig, 360, 0.78);
-          if (comp && comp.length < sig.length) {
-            payload.configuracaoPasses = { ...payload.configuracaoPasses, assinaturaDiretorUrl: comp };
+    const comprimirImagensRecursivo = async (node: any, maxDim: number, qualidade: number, depth: number = 0): Promise<any> => {
+      if (!node || typeof node !== 'object' || depth > 4) return node;
+      if (Array.isArray(node)) {
+        for (let i = 0; i < node.length; i++) {
+          if (typeof node[i] === 'string' && node[i].startsWith('blob:')) {
+            try {
+              node[i] = (await offlineStorage.converterFonteParaBase64Portatil(node[i], maxDim, qualidade)) || '';
+            } catch {
+              node[i] = '';
+            }
+          } else if (typeof node[i] === 'string' && node[i].length > 120000 && (node[i].startsWith('data:image') || node[i].includes(';base64,'))) {
+            try {
+              const comp = await comprimirImagemBase64(node[i], maxDim, qualidade);
+              if (comp && comp.length < node[i].length) node[i] = comp;
+            } catch {}
+          } else if (node[i] && typeof node[i] === 'object') {
+            await comprimirImagensRecursivo(node[i], maxDim, qualidade, depth + 1);
           }
-        } catch {}
+        }
+        return node;
       }
+      for (const key of Object.keys(node)) {
+        const val = node[key];
+        if (typeof val === 'string') {
+          if (val.startsWith('blob:')) {
+            try {
+              node[key] = (await offlineStorage.converterFonteParaBase64Portatil(val, maxDim, qualidade)) || '';
+            } catch {
+              node[key] = '';
+            }
+          } else if (val.length > 120000 && (val.startsWith('data:image') || val.includes(';base64,'))) {
+            try {
+              const comp = await comprimirImagemBase64(val, maxDim, qualidade);
+              if (comp && comp.length < val.length) node[key] = comp;
+            } catch {}
+          }
+        } else if (val && typeof val === 'object') {
+          await comprimirImagensRecursivo(val, maxDim, qualidade, depth + 1);
+        }
+      }
+      return node;
+    };
+
+    if (payload.configuracaoPasses && typeof payload.configuracaoPasses === 'object') {
+      payload.configuracaoPasses = await comprimirImagensRecursivo({ ...payload.configuracaoPasses }, 360, 0.75);
+    }
+    if (payload.configuracaoPassesFuncionarios && typeof payload.configuracaoPassesFuncionarios === 'object') {
+      payload.configuracaoPassesFuncionarios = await comprimirImagensRecursivo({ ...payload.configuracaoPassesFuncionarios }, 360, 0.75);
     }
 
     if ((colecaoHint || '').toLowerCase() === 'biblioteca') {
@@ -508,20 +569,38 @@ class FirebaseSyncEngine {
       delete payload.pdfBase64;
     }
 
-    // Proteção final contra limite rígido de 1MB do Firestore
+    // Proteção final contra limite rígido de 1MB do Firestore (campo individual + tamanho total do documento)
     for (const [k, v] of Object.entries(payload)) {
-      if (typeof v === 'string' && v.length > 700000) {
-        if (imageKeys.includes(k)) {
+      if (typeof v === 'string' && v.length > 600000) {
+        if (imageKeys.includes(k) || v.startsWith('data:image')) {
           try {
             payload[k] = await comprimirImagemBase64(v, 300, 0.65);
           } catch {
             delete payload[k];
           }
         } else {
-          payload[k] = v.slice(0, 700000);
+          payload[k] = v.slice(0, 600000);
         }
       }
     }
+
+    try {
+      const approxLen = JSON.stringify(payload).length;
+      if (approxLen > 860000) {
+        await comprimirImagensRecursivo(payload, 240, 0.55);
+      }
+      if (JSON.stringify(payload).length > 920000) {
+        for (const k of imageKeys) {
+          if (typeof payload[k] === 'string' && payload[k].length > 220000) {
+            try {
+              payload[k] = await comprimirImagemBase64(payload[k], 180, 0.45);
+            } catch {
+              delete payload[k];
+            }
+          }
+        }
+      }
+    } catch {}
 
     if (deveLimparSessaoApoio) {
       payload.sessaoApoioTecnicoAtiva = deleteField();
@@ -567,6 +646,7 @@ class FirebaseSyncEngine {
     this.notificarStatus();
 
     const payload = await this.prepararPayloadComLimiteDeTamanho(dadosComId, colecao);
+    payload.sincronizadoEm = new Date().toISOString();
 
     if (this.canUseFirestore() && firestoreDb) {
       try {
@@ -644,16 +724,20 @@ class FirebaseSyncEngine {
     }
 
     const payloads = await Promise.all(
-      itensComTimestamp.map(async (item) => ({
-        id: item.id,
-        dadosOriginais: item.dados,
-        payload: await this.prepararPayloadComLimiteDeTamanho(item.dados, colecao)
-      }))
+      itensComTimestamp.map(async (item) => {
+        const payload = await this.prepararPayloadComLimiteDeTamanho(item.dados, colecao);
+        payload.sincronizadoEm = agora;
+        return {
+          id: item.id,
+          dadosOriginais: item.dados,
+          payload
+        };
+      })
     );
 
     const opsPorItem = 1 + (extraColecoes?.length || 0);
-    const MAX_OPS_PER_BATCH = 200;
-    const MAX_BYTES_PER_BATCH = 1_500_000;
+    const MAX_OPS_PER_BATCH = 40;
+    const MAX_BYTES_PER_BATCH = 750_000;
 
     // Agrupar dinamicamente por limite seguro de operações e bytes
     const batches: Array<typeof payloads> = [];
@@ -700,7 +784,7 @@ class FirebaseSyncEngine {
             }
           }
         }
-        const commitRes = await withTimeout(batch.commit(), 12000);
+        const commitRes = await withTimeout(batch.commit(), 14000);
         if (commitRes === FIRESTORE_TIMEOUT_TOKEN) {
           throw new Error('Timeout ao confirmar lote no Firestore');
         }
@@ -709,17 +793,19 @@ class FirebaseSyncEngine {
         }
       } catch (err) {
         this.registrarErroPermissao(err);
-        console.warn(`[SGE Firebase Sync] Batch falhou em '${colecao}' (${slice.length} itens), tentando por documento:`, err);
-        const individualResults = await withTimeout(
-          Promise.allSettled(
-            slice.map(async (entry) => {
+        console.warn(`[SGE Firebase Sync] Batch falhou em '${colecao}' (${slice.length} itens), tentando em sub-lotes seguros:`, err);
+        const INDIV_CONCURRENCY = 4;
+        for (let idx = 0; idx < slice.length; idx += INDIV_CONCURRENCY) {
+          const sub = slice.slice(idx, idx + INDIV_CONCURRENCY);
+          const indivResults = await Promise.allSettled(
+            sub.map(async (entry) => {
               const tasks = [setDoc(doc(firestoreDb!, colecao, entry.id), entry.payload, { merge: true })];
               if (extraColecoes) {
                 for (const ec of extraColecoes) {
                   tasks.push(setDoc(doc(firestoreDb!, ec, entry.id), entry.payload, { merge: true }));
                 }
               }
-              const res = await withTimeout(Promise.allSettled(tasks), 8000);
+              const res = await withTimeout(Promise.allSettled(tasks), 10000);
               if (res !== FIRESTORE_TIMEOUT_TOKEN && res[0].status === 'fulfilled') {
                 syncedIds.push(entry.id);
                 return true;
@@ -728,29 +814,11 @@ class FirebaseSyncEngine {
                 ? new Error('Timeout individual')
                 : (res[0].status === 'rejected' ? res[0].reason : new Error('Falha de escrita'));
             })
-          ),
-          14000
-        );
-
-        if (individualResults === FIRESTORE_TIMEOUT_TOKEN) {
-          allOk = false;
-          slice.forEach((entry) => {
-            if (!syncedIds.includes(entry.id)) {
-              failedQueueEntries.push({
-                entidade: colecao,
-                acao: 'ATUALIZAR',
-                descricao: `Lote ${colecao} (${entry.id})`,
-                dados: entry.dadosOriginais,
-                docId: entry.id,
-                extraColecoes
-              });
-            }
-          });
-        } else {
-          individualResults.forEach((r, idx) => {
+          );
+          indivResults.forEach((r, sIdx) => {
             if (r.status === 'rejected') {
               allOk = false;
-              const entry = slice[idx];
+              const entry = sub[sIdx];
               failedQueueEntries.push({
                 entidade: colecao,
                 acao: 'ATUALIZAR',
@@ -996,6 +1064,7 @@ class FirebaseSyncEngine {
             }
           }
 
+          const invalidPendIds: string[] = [];
           const syncedPendIds: string[] = [];
           const syncedDocKeys: Array<{ entidade: string; docId: string; timestampLimite?: string }> = [];
           const retryUpdates: Array<{ id: string; tentativas: number; ultimoErro?: string }> = [];
@@ -1009,7 +1078,7 @@ class FirebaseSyncEngine {
             const col = (p.entidade || '').toLowerCase();
             const docId = p.docId || p.dados?.id;
             if (!col || !docId || docId.includes('/')) {
-              syncedPendIds.push(p.id);
+              invalidPendIds.push(p.id);
               continue;
             }
             if (
@@ -1032,8 +1101,13 @@ class FirebaseSyncEngine {
             }
           }
 
+          if (invalidPendIds.length > 0) {
+            offlineStorage.removerPendenciasEmLote(invalidPendIds);
+            syncedPendIds.push(...invalidPendIds);
+          }
+
           const totalTrabalho = pendentes.length;
-          let processadosRonda = 0;
+          let processadosRonda = invalidPendIds.length;
 
           const conectividadeOk = await this.verificarConectividadeReal(false).catch(() => false);
           const deveDescartarErro = (msg: string, acao: string, tentativas: number): boolean => {
@@ -1051,20 +1125,20 @@ class FirebaseSyncEngine {
             if ((lower.includes('permission-denied') || lower.includes('unauthenticated')) && tentativas >= 3) {
               return true;
             }
-            if (conectividadeOk && !lower.includes('timeout') && !lower.includes('unavailable') && tentativas >= 4) {
+            if (conectividadeOk && !lower.includes('timeout') && !lower.includes('unavailable') && !lower.includes('pdf-chunks') && tentativas >= 5) {
               return true;
             }
-            if (conectividadeOk && tentativas >= 6) {
+            if (conectividadeOk && tentativas >= 8) {
               return true;
             }
             return false;
           };
 
-          // 1) Processar grupos padrão em lotes enxutos (25 docs/lote) removendo da fila imediatamente após cada commit
+          // 1) Processar grupos padrão em lotes enxutos (16 docs/lote <= 650KB) removendo da fila imediatamente após cada commit
           const groupEntries = Array.from(padraoUpsertGroups.values());
           for (const grp of groupEntries) {
             if (!this.canUseFirestore() || !firestoreDb) break;
-            const BATCH_CHUNK = 25;
+            const BATCH_CHUNK = 16;
             for (let idx = 0; idx < grp.itens.length; idx += BATCH_CHUNK) {
               if (!this.canUseFirestore() || !firestoreDb) break;
               const slice = grp.itens.slice(idx, idx + BATCH_CHUNK);
@@ -1095,7 +1169,7 @@ class FirebaseSyncEngine {
                     }
                   }
                 }
-                const batchRes = await withTimeout(batch.commit(), 10000);
+                const batchRes = await withTimeout(batch.commit(), 14000);
                 if (batchRes === FIRESTORE_TIMEOUT_TOKEN) {
                   throw new Error('Timeout no lote da fila offline');
                 }
@@ -1111,45 +1185,49 @@ class FirebaseSyncEngine {
                 this.registrarIdsSincronizados(grp.col, syncedIdsCol);
               } catch (batchErr: any) {
                 this.registrarErroPermissao(batchErr);
-                // Fallback individual apenas para o chunk que falhou
-                await Promise.allSettled(
-                  prepared.map(async (entry) => {
-                    const tasks = [setDoc(doc(firestoreDb!, grp.col, entry.docId), entry.payload, { merge: true })];
-                    if (grp.extraColecoes) {
-                      for (const ec of grp.extraColecoes) {
-                        tasks.push(setDoc(doc(firestoreDb!, ec, entry.docId), entry.payload, { merge: true }));
+                // Fallback em sub-lotes de 4 para não saturar as ligações Long Polling do navegador
+                const SUB_CONC = 4;
+                for (let subIdx = 0; subIdx < prepared.length; subIdx += SUB_CONC) {
+                  const subPrepared = prepared.slice(subIdx, subIdx + SUB_CONC);
+                  await Promise.allSettled(
+                    subPrepared.map(async (entry) => {
+                      const tasks = [setDoc(doc(firestoreDb!, grp.col, entry.docId), entry.payload, { merge: true })];
+                      if (grp.extraColecoes) {
+                        for (const ec of grp.extraColecoes) {
+                          tasks.push(setDoc(doc(firestoreDb!, ec, entry.docId), entry.payload, { merge: true }));
+                        }
                       }
-                    }
-                    const r = await withTimeout(Promise.allSettled(tasks), 9000);
-                    if (r !== FIRESTORE_TIMEOUT_TOKEN && r[0].status === 'fulfilled') {
-                      syncedPendIds.push(entry.pend.id);
-                      chunkSyncedIds.push(entry.pend.id);
-                      chunkDocKeys.push({ entidade: grp.col, docId: entry.docId, timestampLimite: entry.pend.timestamp });
-                      syncedDocKeys.push({ entidade: grp.col, docId: entry.docId, timestampLimite: entry.pend.timestamp });
-                      this.registrarIdsSincronizados(grp.col, [entry.docId]);
-                      totalSyncedCount++;
-                      return true;
-                    }
-                    const reasonMsg =
-                      r === FIRESTORE_TIMEOUT_TOKEN
-                        ? 'timeout'
-                        : String((r[0].status === 'rejected' && (r[0].reason?.code || r[0].reason?.message)) || 'erro');
-                    if (r !== FIRESTORE_TIMEOUT_TOKEN && r[0].status === 'rejected') {
-                      this.registrarErroPermissao(r[0].reason);
-                    }
-                    const novasTentativas = (entry.pend.tentativas || 0) + 1;
-                    if (deveDescartarErro(reasonMsg, entry.pend.acao || 'ATUALIZAR', novasTentativas)) {
-                      syncedPendIds.push(entry.pend.id);
-                      chunkSyncedIds.push(entry.pend.id);
-                      chunkDocKeys.push({ entidade: grp.col, docId: entry.docId, timestampLimite: entry.pend.timestamp });
-                    } else {
-                      chunkRetries.push({ id: entry.pend.id, tentativas: novasTentativas, ultimoErro: reasonMsg });
-                      retryUpdates.push({ id: entry.pend.id, tentativas: novasTentativas, ultimoErro: reasonMsg });
-                      roundFailedCount++;
-                    }
-                    return false;
-                  })
-                );
+                      const r = await withTimeout(Promise.allSettled(tasks), 11000);
+                      if (r !== FIRESTORE_TIMEOUT_TOKEN && r[0].status === 'fulfilled') {
+                        syncedPendIds.push(entry.pend.id);
+                        chunkSyncedIds.push(entry.pend.id);
+                        chunkDocKeys.push({ entidade: grp.col, docId: entry.docId, timestampLimite: entry.pend.timestamp });
+                        syncedDocKeys.push({ entidade: grp.col, docId: entry.docId, timestampLimite: entry.pend.timestamp });
+                        this.registrarIdsSincronizados(grp.col, [entry.docId]);
+                        totalSyncedCount++;
+                        return true;
+                      }
+                      const reasonMsg =
+                        r === FIRESTORE_TIMEOUT_TOKEN
+                          ? 'timeout'
+                          : String((r[0].status === 'rejected' && (r[0].reason?.code || r[0].reason?.message)) || 'erro');
+                      if (r !== FIRESTORE_TIMEOUT_TOKEN && r[0].status === 'rejected') {
+                        this.registrarErroPermissao(r[0].reason);
+                      }
+                      const novasTentativas = (entry.pend.tentativas || 0) + 1;
+                      if (deveDescartarErro(reasonMsg, entry.pend.acao || 'ATUALIZAR', novasTentativas)) {
+                        syncedPendIds.push(entry.pend.id);
+                        chunkSyncedIds.push(entry.pend.id);
+                        chunkDocKeys.push({ entidade: grp.col, docId: entry.docId, timestampLimite: entry.pend.timestamp });
+                      } else {
+                        chunkRetries.push({ id: entry.pend.id, tentativas: novasTentativas, ultimoErro: reasonMsg });
+                        retryUpdates.push({ id: entry.pend.id, tentativas: novasTentativas, ultimoErro: reasonMsg });
+                        roundFailedCount++;
+                      }
+                      return false;
+                    })
+                  );
+                }
               }
 
               // Drain imediato do lote confirmado para reduzir fila em tempo real e evitar repetição
@@ -1177,158 +1255,189 @@ class FirebaseSyncEngine {
           }
 
           // 2) Processar itens especiais (eliminações, biblioteca com chunks, escola cascata, config global)
-          const CONCURRENCY = 6;
-          for (let i = 0; i < especiais.length; i += CONCURRENCY) {
-            if (!this.canUseFirestore() || !firestoreDb) break;
-            const fatia = especiais.slice(i, i + CONCURRENCY);
-            const fatiaSyncedIds: string[] = [];
-            const fatiaDocKeys: Array<{ entidade: string; docId: string; timestampLimite?: string }> = [];
-            const fatiaRetries: Array<{ id: string; tentativas: number; ultimoErro?: string }> = [];
+          // Ficheiros PDF da biblioteca são processados 1 de cada vez (3 chunks em paralelo cada) para não saturar HTTP/1.1 Long Polling
+          const especiaisBiblioteca = especiais.filter(
+            (p) => (p.entidade || '').toLowerCase() === 'biblioteca' && p.acao !== 'ELIMINAR' && p.acao !== 'ELIMINAR_ESCOLA_CASCATA'
+          );
+          const especiaisGerais = especiais.filter(
+            (p) => !((p.entidade || '').toLowerCase() === 'biblioteca' && p.acao !== 'ELIMINAR' && p.acao !== 'ELIMINAR_ESCOLA_CASCATA')
+          );
 
-            const registrarFalhaEspecial = (pItem: typeof pendentes[number], reason: any) => {
-              const msg = String(reason?.code || reason?.message || reason || 'erro');
-              const tent = (pItem.tentativas || 0) + 1;
-              if (deveDescartarErro(msg, pItem.acao || 'ATUALIZAR', tent)) {
-                syncedPendIds.push(pItem.id);
-                fatiaSyncedIds.push(pItem.id);
-                const colE = (pItem.entidade || '').toLowerCase();
-                const dIdE = pItem.docId || pItem.dados?.id;
-                if (colE && dIdE) {
-                  fatiaDocKeys.push({ entidade: colE, docId: dIdE, timestampLimite: pItem.timestamp });
+          const executarLoteEspeciais = async (lista: typeof pendentes, conc: number) => {
+            for (let i = 0; i < lista.length; i += conc) {
+              if (!this.canUseFirestore() || !firestoreDb) break;
+              const fatia = lista.slice(i, i + conc);
+              const fatiaSyncedIds: string[] = [];
+              const fatiaDocKeys: Array<{ entidade: string; docId: string; timestampLimite?: string }> = [];
+              const fatiaRetries: Array<{ id: string; tentativas: number; ultimoErro?: string }> = [];
+
+              const registrarFalhaEspecial = (pItem: typeof pendentes[number], reason: any) => {
+                const msg = String(reason?.code || reason?.message || reason || 'erro');
+                const tent = (pItem.tentativas || 0) + 1;
+                if (deveDescartarErro(msg, pItem.acao || 'ATUALIZAR', tent)) {
+                  syncedPendIds.push(pItem.id);
+                  fatiaSyncedIds.push(pItem.id);
+                  const colE = (pItem.entidade || '').toLowerCase();
+                  const dIdE = pItem.docId || pItem.dados?.id;
+                  if (colE && dIdE) {
+                    fatiaDocKeys.push({ entidade: colE, docId: dIdE, timestampLimite: pItem.timestamp });
+                  }
+                } else {
+                  fatiaRetries.push({ id: pItem.id, tentativas: tent, ultimoErro: msg });
+                  retryUpdates.push({ id: pItem.id, tentativas: tent, ultimoErro: msg });
+                  roundFailedCount++;
                 }
-              } else {
-                fatiaRetries.push({ id: pItem.id, tentativas: tent, ultimoErro: msg });
-                retryUpdates.push({ id: pItem.id, tentativas: tent, ultimoErro: msg });
-                roundFailedCount++;
-              }
-            };
+              };
 
-            await Promise.allSettled(
-              fatia.map(async (p) => {
-                try {
-                  const col = (p.entidade || '').toLowerCase();
-                  const docId = p.docId || p.dados?.id || p.id;
-                  if (p.acao === 'ELIMINAR_ESCOLA_CASCATA') {
-                    const okEsc = await this.eliminarEscola(docId, p.dados?.idsRelacionados);
-                    if (okEsc) {
-                      syncedPendIds.push(p.id);
-                      fatiaSyncedIds.push(p.id);
-                      fatiaDocKeys.push({ entidade: col, docId, timestampLimite: p.timestamp });
-                      totalSyncedCount++;
-                    } else {
-                      registrarFalhaEspecial(p, 'eliminar-escola-falhou');
-                    }
-                  } else if (p.acao === 'ELIMINAR') {
-                    const delTasks = [deleteDoc(doc(firestoreDb!, col, docId))];
-                    if (p.extraColecoes) {
-                      for (const ec of p.extraColecoes) {
-                        delTasks.push(deleteDoc(doc(firestoreDb!, ec, docId)));
-                      }
-                    }
-                    if (col === 'biblioteca') {
-                      await offlineStorage.removerPdfBiblioteca(docId);
-                      try {
-                        const qChunks = query(collection(firestoreDb!, 'biblioteca_arquivos'), where('docId', '==', docId));
-                        const snapChunks = await withTimeout(getDocs(qChunks), 6000);
-                        if (snapChunks !== FIRESTORE_TIMEOUT_TOKEN && !snapChunks.empty) {
-                          snapChunks.docs.forEach(d => delTasks.push(deleteDoc(d.ref)));
-                        }
-                      } catch {}
-                    }
-                    const delRes = await withTimeout(Promise.allSettled(delTasks), 9000);
-                    if (delRes !== FIRESTORE_TIMEOUT_TOKEN && delRes[0].status === 'fulfilled') {
-                      syncedPendIds.push(p.id);
-                      fatiaSyncedIds.push(p.id);
-                      fatiaDocKeys.push({ entidade: col, docId, timestampLimite: p.timestamp });
-                      syncedDocKeys.push({ entidade: col, docId, timestampLimite: p.timestamp });
-                      this.registrarIdsSincronizados(col, [], [docId]);
-                      totalSyncedCount++;
-                    } else {
-                      const errR = delRes === FIRESTORE_TIMEOUT_TOKEN ? 'timeout' : (delRes[0].status === 'rejected' ? delRes[0].reason : 'erro');
-                      if (delRes !== FIRESTORE_TIMEOUT_TOKEN && delRes[0].status === 'rejected') {
-                        this.registrarErroPermissao(delRes[0].reason);
-                      }
-                      registrarFalhaEspecial(p, errR);
-                    }
-                  } else if (p.dados) {
-                    if (col === 'configuracao_sistema' && docId === 'global') {
-                      const okCfg = await this.gravarConfiguracaoNoFirestore(p.dados);
-                      if (okCfg) {
+              await Promise.allSettled(
+                fatia.map(async (p) => {
+                  try {
+                    const col = (p.entidade || '').toLowerCase();
+                    const docId = p.docId || p.dados?.id || p.id;
+                    if (p.acao === 'ELIMINAR_ESCOLA_CASCATA') {
+                      const okEsc = await this.eliminarEscola(docId, p.dados?.idsRelacionados);
+                      if (okEsc) {
                         syncedPendIds.push(p.id);
                         fatiaSyncedIds.push(p.id);
                         fatiaDocKeys.push({ entidade: col, docId, timestampLimite: p.timestamp });
                         totalSyncedCount++;
                       } else {
-                        registrarFalhaEspecial(p, 'config-falhou');
+                        registrarFalhaEspecial(p, 'eliminar-escola-falhou');
                       }
-                      return;
-                    }
-                    const dadosAjustados = { ...p.dados, id: p.dados.id || docId, sincronizadoEm: new Date().toISOString() };
-                    if (col === 'biblioteca' && dadosAjustados.tipoRecurso !== 'Link') {
-                      const b64Local = await offlineStorage.obterPdfBibliotecaBase64(docId);
-                      if (b64Local) {
-                        const totalChunks = await this.enviarChunksPdfParaFirestore(docId, b64Local, dadosAjustados.escolaId);
-                        if (totalChunks <= 0) {
-                          registrarFalhaEspecial(p, 'pdf-chunks-falhou');
-                          return;
+                    } else if (p.acao === 'ELIMINAR') {
+                      const delTasks = [deleteDoc(doc(firestoreDb!, col, docId))];
+                      if (p.extraColecoes) {
+                        for (const ec of p.extraColecoes) {
+                          delTasks.push(deleteDoc(doc(firestoreDb!, ec, docId)));
                         }
-                        dadosAjustados.arquivoChunksCount = totalChunks;
-                        dadosAjustados.arquivoArmazenamentoId = docId;
                       }
-                    }
-                    const payload = await this.prepararPayloadComLimiteDeTamanho(dadosAjustados, col);
-                    const setTasks = [setDoc(doc(firestoreDb!, col, docId), payload, { merge: true })];
-                    if (p.extraColecoes) {
-                      for (const ec of p.extraColecoes) {
-                        setTasks.push(setDoc(doc(firestoreDb!, ec, docId), payload, { merge: true }));
+                      if (col === 'biblioteca') {
+                        await offlineStorage.removerPdfBiblioteca(docId);
+                        try {
+                          const qChunks = query(collection(firestoreDb!, 'biblioteca_arquivos'), where('docId', '==', docId));
+                          const snapChunks = await withTimeout(getDocs(qChunks), 6000);
+                          if (snapChunks !== FIRESTORE_TIMEOUT_TOKEN && !snapChunks.empty) {
+                            snapChunks.docs.forEach(d => delTasks.push(deleteDoc(d.ref)));
+                          }
+                        } catch {}
                       }
-                    }
-                    const res = await withTimeout(Promise.allSettled(setTasks), 9000);
-                    if (res !== FIRESTORE_TIMEOUT_TOKEN && res[0].status === 'fulfilled') {
+                      const delRes = await withTimeout(Promise.allSettled(delTasks), 9000);
+                      if (delRes !== FIRESTORE_TIMEOUT_TOKEN && delRes[0].status === 'fulfilled') {
+                        syncedPendIds.push(p.id);
+                        fatiaSyncedIds.push(p.id);
+                        fatiaDocKeys.push({ entidade: col, docId, timestampLimite: p.timestamp });
+                        syncedDocKeys.push({ entidade: col, docId, timestampLimite: p.timestamp });
+                        this.registrarIdsSincronizados(col, [], [docId]);
+                        totalSyncedCount++;
+                      } else {
+                        const errR = delRes === FIRESTORE_TIMEOUT_TOKEN ? 'timeout' : (delRes[0].status === 'rejected' ? delRes[0].reason : 'erro');
+                        if (delRes !== FIRESTORE_TIMEOUT_TOKEN && delRes[0].status === 'rejected') {
+                          this.registrarErroPermissao(delRes[0].reason);
+                        }
+                        registrarFalhaEspecial(p, errR);
+                      }
+                    } else if (p.dados) {
+                      if (col === 'configuracao_sistema' && docId === 'global') {
+                        const okCfg = await this.gravarConfiguracaoNoFirestore(p.dados);
+                        if (okCfg) {
+                          syncedPendIds.push(p.id);
+                          fatiaSyncedIds.push(p.id);
+                          fatiaDocKeys.push({ entidade: col, docId, timestampLimite: p.timestamp });
+                          totalSyncedCount++;
+                        } else {
+                          registrarFalhaEspecial(p, 'config-falhou');
+                        }
+                        return;
+                      }
+                      const dadosAjustados = { ...p.dados, id: p.dados.id || docId, sincronizadoEm: new Date().toISOString() };
+                      if (col === 'biblioteca' && dadosAjustados.tipoRecurso !== 'Link') {
+                        let b64Local = await offlineStorage.obterPdfBibliotecaBase64(docId);
+                        if (!b64Local) {
+                          const rawInline = dadosAjustados.arquivoUrl || dadosAjustados.url || '';
+                          if (typeof rawInline === 'string' && rawInline.startsWith('data:')) {
+                            b64Local = rawInline;
+                          }
+                        }
+                        if (b64Local) {
+                          const totalChunks = await this.enviarChunksPdfParaFirestore(
+                            docId,
+                            b64Local,
+                            dadosAjustados.escolaId,
+                            dadosAjustados.titulo || docId
+                          );
+                          if (totalChunks <= 0) {
+                            registrarFalhaEspecial(p, 'pdf-chunks-falhou');
+                            return;
+                          }
+                          dadosAjustados.arquivoChunksCount = totalChunks;
+                          dadosAjustados.arquivoArmazenamentoId = docId;
+                        }
+                      }
+                      const payload = await this.prepararPayloadComLimiteDeTamanho(dadosAjustados, col);
+                      payload.sincronizadoEm = new Date().toISOString();
+                      const setTasks = [setDoc(doc(firestoreDb!, col, docId), payload, { merge: true })];
+                      if (p.extraColecoes) {
+                        for (const ec of p.extraColecoes) {
+                          setTasks.push(setDoc(doc(firestoreDb!, ec, docId), payload, { merge: true }));
+                        }
+                      }
+                      const res = await withTimeout(Promise.allSettled(setTasks), 12000);
+                      if (res !== FIRESTORE_TIMEOUT_TOKEN && res[0].status === 'fulfilled') {
+                        if (col === 'biblioteca') {
+                          try { localStorage.removeItem(`sge_pdf_chunks_done_${docId}`); } catch {}
+                        }
+                        syncedPendIds.push(p.id);
+                        fatiaSyncedIds.push(p.id);
+                        fatiaDocKeys.push({ entidade: col, docId, timestampLimite: p.timestamp });
+                        syncedDocKeys.push({ entidade: col, docId, timestampLimite: p.timestamp });
+                        this.registrarIdsSincronizados(col, [docId]);
+                        totalSyncedCount++;
+                      } else {
+                        const errR = res === FIRESTORE_TIMEOUT_TOKEN ? 'timeout' : (res[0].status === 'rejected' ? res[0].reason : 'erro');
+                        if (res !== FIRESTORE_TIMEOUT_TOKEN && res[0].status === 'rejected') {
+                          this.registrarErroPermissao(res[0].reason);
+                        }
+                        registrarFalhaEspecial(p, errR);
+                      }
+                    } else {
                       syncedPendIds.push(p.id);
                       fatiaSyncedIds.push(p.id);
-                      fatiaDocKeys.push({ entidade: col, docId, timestampLimite: p.timestamp });
-                      syncedDocKeys.push({ entidade: col, docId, timestampLimite: p.timestamp });
-                      this.registrarIdsSincronizados(col, [docId]);
-                      totalSyncedCount++;
-                    } else {
-                      const errR = res === FIRESTORE_TIMEOUT_TOKEN ? 'timeout' : (res[0].status === 'rejected' ? res[0].reason : 'erro');
-                      if (res !== FIRESTORE_TIMEOUT_TOKEN && res[0].status === 'rejected') {
-                        this.registrarErroPermissao(res[0].reason);
-                      }
-                      registrarFalhaEspecial(p, errR);
                     }
-                  } else {
-                    syncedPendIds.push(p.id);
-                    fatiaSyncedIds.push(p.id);
+                  } catch (err) {
+                    registrarFalhaEspecial(p, err);
+                    console.warn(`[SGE Firebase Sync] Falha ao processar pendência ${p.id}:`, err);
                   }
-                } catch (err) {
-                  registrarFalhaEspecial(p, err);
-                  console.warn(`[SGE Firebase Sync] Falha ao processar pendência ${p.id}:`, err);
-                }
-              })
-            );
-
-            if (fatiaSyncedIds.length > 0 || fatiaDocKeys.length > 0) {
-              offlineStorage.removerPendenciasEmLote(fatiaSyncedIds, fatiaDocKeys);
-            }
-            if (fatiaRetries.length > 0) {
-              offlineStorage.atualizarTentativasPendencias(fatiaRetries);
-            }
-
-            processadosRonda += fatia.length;
-            const faltamAgora = offlineStorage.obterTotalPendentes();
-            if (!estavaEmSyncExterna) {
-              const pct = Math.min(95, 10 + Math.round((processadosRonda / Math.max(1, totalTrabalho)) * 85));
-              this.atualizarProgresso(
-                pct,
-                faltamAgora > 0
-                  ? `Sincronizados ${Math.min(processadosRonda, totalTrabalho)}/${totalTrabalho} • Restam ${faltamAgora}...`
-                  : `Sincronizados ${totalTrabalho} de ${totalTrabalho} registos...`
+                })
               );
-            } else {
-              this.notificarStatus();
+
+              if (fatiaSyncedIds.length > 0 || fatiaDocKeys.length > 0) {
+                offlineStorage.removerPendenciasEmLote(fatiaSyncedIds, fatiaDocKeys);
+              }
+              if (fatiaRetries.length > 0) {
+                offlineStorage.atualizarTentativasPendencias(fatiaRetries);
+              }
+
+              processadosRonda += fatia.length;
+              const faltamAgora = offlineStorage.obterTotalPendentes();
+              if (!estavaEmSyncExterna) {
+                const pct = Math.min(95, 10 + Math.round((processadosRonda / Math.max(1, totalTrabalho)) * 85));
+                this.atualizarProgresso(
+                  pct,
+                  faltamAgora > 0
+                    ? `Sincronizados ${Math.min(processadosRonda, totalTrabalho)}/${totalTrabalho} • Restam ${faltamAgora}...`
+                    : `Sincronizados ${totalTrabalho} de ${totalTrabalho} registos...`
+                );
+              } else {
+                this.notificarStatus();
+              }
             }
+          };
+
+          if (especiaisGerais.length > 0) {
+            await executarLoteEspeciais(especiaisGerais, 4);
+          }
+          if (especiaisBiblioteca.length > 0) {
+            await executarLoteEspeciais(especiaisBiblioteca, 1);
           }
 
           hadFailures = roundFailedCount > 0;
@@ -4071,34 +4180,95 @@ class FirebaseSyncEngine {
     return this.eliminarLoteDireto("horarios", ids, undefined, `Remoção de horário`);
   }
 
-  private async enviarChunksPdfParaFirestore(docId: string, base64: string, escolaId?: string): Promise<number> {
+  private async enviarChunksPdfParaFirestore(
+    docId: string,
+    base64: string,
+    escolaId?: string,
+    label?: string
+  ): Promise<number> {
     if (!docId || !base64 || !this.canUseFirestore() || !firestoreDb) return 0;
+    const progressKey = `sge_pdf_chunks_done_${docId}`;
     try {
       const totalChunks = Math.max(1, Math.ceil(base64.length / PDF_CHUNK_SIZE));
       const nowIso = new Date().toISOString();
-      const CONCURRENCY = 4;
-      for (let i = 0; i < totalChunks; i += CONCURRENCY) {
-        const tasks: Promise<void>[] = [];
-        for (let j = i; j < Math.min(totalChunks, i + CONCURRENCY); j++) {
-          const slice = base64.slice(j * PDF_CHUNK_SIZE, (j + 1) * PDF_CHUNK_SIZE);
-          const chunkId = `${docId}_chunk_${j}`;
-          tasks.push(
+
+      // Recuperar fragmentos já enviados em tentativas anteriores para retomar de onde parou sem reiniciar do 0
+      const doneSet = new Set<number>();
+      try {
+        const rawDone = typeof localStorage !== 'undefined' ? localStorage.getItem(progressKey) : null;
+        if (rawDone) {
+          const parsed = JSON.parse(rawDone);
+          if (parsed?.totalChunks === totalChunks && Array.isArray(parsed.done)) {
+            parsed.done.forEach((n: number) => {
+              if (Number.isInteger(n) && n >= 0 && n < totalChunks) doneSet.add(n);
+            });
+          }
+        }
+      } catch {}
+
+      const persistProgress = () => {
+        try {
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem(progressKey, JSON.stringify({ totalChunks, done: Array.from(doneSet) }));
+          }
+        } catch {}
+      };
+
+      const enviarChunkComRetry = async (chunkIdx: number): Promise<boolean> => {
+        if (doneSet.has(chunkIdx)) return true;
+        const slice = base64.slice(chunkIdx * PDF_CHUNK_SIZE, (chunkIdx + 1) * PDF_CHUNK_SIZE);
+        const chunkId = `${docId}_chunk_${chunkIdx}`;
+
+        for (let attempt = 0; attempt < 3; attempt++) {
+          if (!this.canUseFirestore() || !firestoreDb) return false;
+          const res = await withTimeout(
             setDoc(doc(firestoreDb, 'biblioteca_arquivos', chunkId), {
               id: chunkId,
               docId,
               escolaId: escolaId || '',
-              chunkIndex: j,
+              chunkIndex: chunkIdx,
               totalChunks,
               data: slice,
               atualizadoEm: nowIso
-            })
+            }),
+            18000
           );
+          if (res !== FIRESTORE_TIMEOUT_TOKEN) {
+            doneSet.add(chunkIdx);
+            return true;
+          }
+          await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
         }
-        const batchRes = await withTimeout(Promise.allSettled(tasks), 12000);
-        if (batchRes === FIRESTORE_TIMEOUT_TOKEN || batchRes.some(r => r.status === 'rejected')) {
+        return false;
+      };
+
+      const CONCURRENCY = 3;
+      const pendingIndices = Array.from({ length: totalChunks }, (_, idx) => idx).filter((idx) => !doneSet.has(idx));
+
+      for (let i = 0; i < pendingIndices.length; i += CONCURRENCY) {
+        if (!this.canUseFirestore() || !firestoreDb) {
+          persistProgress();
+          return 0;
+        }
+        const batchIndices = pendingIndices.slice(i, i + CONCURRENCY);
+        const results = await Promise.allSettled(batchIndices.map((idx) => enviarChunkComRetry(idx)));
+        persistProgress();
+
+        const pct = Math.min(95, 15 + Math.round((doneSet.size / Math.max(1, totalChunks)) * 80));
+        this.atualizarProgresso(
+          pct,
+          `A sincronizar ficheiro "${label || docId}" (${doneSet.size}/${totalChunks} partes)...`
+        );
+
+        if (results.some((r) => r.status === 'rejected' || r.value === false)) {
           return 0;
         }
       }
+
+      if (doneSet.size < totalChunks) return 0;
+      try {
+        if (typeof localStorage !== 'undefined') localStorage.removeItem(progressKey);
+      } catch {}
       return totalChunks;
     } catch {
       return 0;
@@ -4113,27 +4283,49 @@ class FirebaseSyncEngine {
       ...docItem,
       arquivoArmazenamentoId: isLink ? docItem.arquivoArmazenamentoId : docId,
       url: isLink ? docItem.url : '__idb_pdf__',
-      arquivoUrl: isLink ? docItem.arquivoUrl : '__idb_pdf__'
+      arquivoUrl: isLink ? docItem.arquivoUrl : '__idb_pdf__',
+      atualizadoEm: docItem.atualizadoEm || new Date().toISOString()
     };
+
+    // Enfileira de imediato ANTES de qualquer upload para garantir persistência e retoma automática mesmo se fechar o separador
+    offlineStorage.adicionarPendencia(
+      'biblioteca',
+      'ATUALIZAR',
+      `Documento biblioteca ${docItem.titulo || docId}`,
+      metaPayload,
+      docId
+    );
+    this.notificarStatus();
 
     if (!isLink) {
       const b64Local = await offlineStorage.obterPdfBibliotecaBase64(docId);
       if (b64Local) {
         metaPayload.arquivoChunksCount = Math.max(1, Math.ceil(b64Local.length / PDF_CHUNK_SIZE));
         if (this.canUseFirestore() && firestoreDb) {
-          const uploaded = await this.enviarChunksPdfParaFirestore(docId, b64Local, docItem.escolaId);
-          if (uploaded <= 0) {
-            offlineStorage.adicionarPendencia(
-              'biblioteca',
-              'ATUALIZAR',
-              `Manual PDF ${docItem.titulo || docId}`,
-              metaPayload,
-              docId
-            );
-            this.agendarProcessamentoPendencias(true);
-            return false;
+          const estavaEmSync = this.emSincronizacao;
+          if (!estavaEmSync) {
+            this.emSincronizacao = true;
+            this.atualizarProgresso(12, `A enviar "${docItem.titulo || docId}" para a nuvem...`);
           }
-          metaPayload.arquivoChunksCount = uploaded;
+          try {
+            const uploaded = await this.enviarChunksPdfParaFirestore(docId, b64Local, docItem.escolaId, docItem.titulo);
+            if (uploaded <= 0) {
+              this.queueMutationSeq++;
+              this.agendarProcessamentoPendencias(true);
+              return false;
+            }
+            metaPayload.arquivoChunksCount = uploaded;
+          } finally {
+            if (!estavaEmSync) {
+              this.emSincronizacao = false;
+              this.atualizarProgresso(0, '');
+              this.notificarStatus();
+            }
+          }
+        } else {
+          this.queueMutationSeq++;
+          this.agendarProcessamentoPendencias(true);
+          return false;
         }
       }
     }

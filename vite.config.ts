@@ -24,7 +24,7 @@ function sgeBuildVersionPlugin(version: string, buildTime: string): Plugin {
       return;
     }
 
-    // Permitir acesso transparente via /docs, /docs/, /documentos e /docs/documentos
+    // Permitir acesso transparente via /docs, /docs/, /documentos e /docs/documentos (com ou sem barra final)
     if (
       urlPath === '/docs' ||
       urlPath === '/docs/' ||
@@ -59,10 +59,13 @@ function sgeBuildVersionPlugin(version: string, buildTime: string): Plugin {
         source: payload
       });
     },
-    transformIndexHtml(html: string) {
-      const metaTags = `<meta name="sge-build-version" content="${version}" />\n    <meta name="sge-build-time" content="${buildTime}" />`;
-      if (html.includes('name="sge-build-version"')) return html;
-      return html.replace('</head>', `    ${metaTags}\n  </head>`);
+    transformIndexHtml: {
+      order: 'pre',
+      handler(html: string) {
+        const metaTags = `<meta name="sge-build-version" content="${version}" />\n    <meta name="sge-build-time" content="${buildTime}" />`;
+        if (html.includes('name="sge-build-version"')) return html;
+        return html.replace('</head>', `    ${metaTags}\n  </head>`);
+      }
     }
   };
 }
@@ -80,6 +83,7 @@ export default defineConfig(() => {
       sgeBuildVersionPlugin(APP_BUILD_VERSION, BUILD_TIMESTAMP),
       VitePWA({
         registerType: 'prompt',
+        injectRegister: false,
         manifest: false,
         includeAssets: [],
         workbox: {
@@ -101,17 +105,39 @@ export default defineConfig(() => {
             '**/version.json'
           ],
           navigateFallback: 'index.html',
-          navigateFallbackDenylist: [/robots\.txt$/i, /sitemap\.xml$/i, /version\.json$/i, /\.json$/i, /sw\.js$/i],
+          navigateFallbackDenylist: [
+            /robots\.txt$/i,
+            /sitemap\.xml$/i,
+            /version\.json$/i,
+            /\.json$/i,
+            /sw\.js$/i,
+            /sw-notifications\.js$/i,
+            /workbox-.*\.js$/i,
+            /[?&]sge_check=/i,
+            /[?&]_sge_v=/i
+          ],
           cleanupOutdatedCaches: true,
           skipWaiting: false,
-          clientsClaim: false,
+          clientsClaim: true,
           runtimeCaching: [
             {
               urlPattern: /\/version\.json(\?.*)?$/i,
               handler: 'NetworkOnly',
             },
             {
-              urlPattern: /.*\.(js|css|woff2?)(\?.*)?$/i,
+              urlPattern: /index\.html\?.*sge_check=/i,
+              handler: 'NetworkOnly',
+            },
+            {
+              urlPattern: /[?&]_sge_v=/i,
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'sge-html-refresh-cache',
+                networkTimeoutSeconds: 4,
+              },
+            },
+            {
+              urlPattern: /\/assets\/.*\.(js|css|woff2?)(\?.*)?$/i,
               handler: 'StaleWhileRevalidate',
               options: {
                 cacheName: 'sge-modules-runtime-cache',

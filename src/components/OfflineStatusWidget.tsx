@@ -349,7 +349,7 @@ export const OfflineStatusWidget: React.FC = () => {
                   <span className="text-[11px] font-bold text-amber-900 dark:text-amber-300 block mb-1.5 uppercase tracking-wider">
                     Fila de Pendências Locais:
                   </span>
-                  <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1 text-xs">
+                  <div className="max-h-40 overflow-y-auto space-y-1.5 pr-1 text-xs">
                     {pendencias.map((item) => {
                       const acao = (item.acao || 'ATUALIZAR').toUpperCase();
                       const badgeCls =
@@ -369,11 +369,29 @@ export const OfflineStatusWidget: React.FC = () => {
                                 {item.entidade}
                                 {item.descricao ? ` · ${item.descricao}` : ''}
                               </span>
+                              {(item.tentativas || 0) > 0 && (
+                                <span className="text-[10px] text-amber-700 dark:text-amber-300 block truncate">
+                                  Tentativa {item.tentativas}{item.ultimoErro ? ` (${item.ultimoErro})` : ''}
+                                </span>
+                              )}
                             </div>
                           </div>
-                          <span className="text-[10px] text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
-                            {new Date(item.timestamp).toLocaleTimeString('pt-AO')}
-                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="text-[10px] text-slate-500 dark:text-slate-400 whitespace-nowrap tabular-nums">
+                              {new Date(item.timestamp).toLocaleTimeString('pt-AO')}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                offlineStorage.removerPendencia(item.id);
+                                carregarDados();
+                              }}
+                              title="Remover item preso da fila de sincronização"
+                              className="p-1 text-slate-400 hover:text-red-600 dark:hover:text-red-400 rounded hover:bg-red-50 dark:hover:bg-red-950/50 cursor-pointer"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
                         </div>
                       );
                     })}

@@ -7,19 +7,23 @@
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
     <script>
-      // Suporte imediato à raiz (/), /docs/ e /documentos sem quebrar carregamento relativo de assets
+      // Suporte imediato à raiz (/), raiz do GitHub (/repo/), /docs/ e /documentos sem quebrar carregamento relativo de assets
       (function() {
         try {
           var p = window.location.pathname || '/';
+          var s = window.location.search || '';
+          var h = window.location.hash || '';
           if (/\/docs$/i.test(p)) {
-            window.location.replace(p + '/' + window.location.search + window.location.hash);
+            window.location.replace(p + '/' + s + h);
             return;
           }
           if (/\/documentos\/?$/i.test(p)) {
-            sessionStorage.setItem('sge_entry_route', 'documentos');
-            if (/\/documentos\/+$/i.test(p)) {
-              var cleanPath = p.replace(/\/+$/, '');
-              window.location.replace(cleanPath + window.location.search + window.location.hash);
+            try { sessionStorage.setItem('sge_entry_route', 'documentos'); } catch (e) {}
+            var baseRoot = p.replace(/\/documentos\/?$/i, '/');
+            if (window.history && typeof window.history.replaceState === 'function') {
+              window.history.replaceState(null, '', baseRoot + s + h);
+            } else if (/\/documentos\/+$/i.test(p)) {
+              window.location.replace(baseRoot + s + h);
               return;
             }
           }
@@ -172,20 +176,34 @@
                     if ('caches' in window) {
                       tasks.push(
                         caches.keys().then(function(keys) {
-                          return Promise.all(keys.map(function(k) { return caches.delete(k).catch(function(){}); }));
+                          return Promise.all(keys.map(function(k) {
+                            if (k.indexOf('google-fonts') !== -1 || k.indexOf('gstatic-fonts') !== -1) return Promise.resolve();
+                            return caches.delete(k).catch(function(){});
+                          }));
                         }).catch(function(){})
                       );
                     }
                     if ('serviceWorker' in navigator) {
                       tasks.push(
                         navigator.serviceWorker.getRegistrations().then(function(regs) {
-                          return Promise.all(regs.map(function(r) { return r.update().catch(function(){}); }));
+                          return Promise.all(regs.map(function(r) {
+                            if (r.waiting) { try { r.waiting.postMessage({ type: 'SKIP_WAITING' }); } catch(e) {} }
+                            return r.unregister().catch(function(){});
+                          }));
                         }).catch(function(){})
                       );
                     }
                     clearAll = Promise.all(tasks);
                   }
-                  clearAll.finally(function() { window.location.reload(); });
+                  clearAll.finally(function() {
+                    try {
+                      var u = new URL(window.location.href);
+                      u.searchParams.set('_sge_v', String(Date.now()));
+                      window.location.replace(u.toString());
+                    } catch (e) {
+                      window.location.reload();
+                    }
+                  });
                   return;
                 } catch (e) {}
                 window.location.reload();

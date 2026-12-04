@@ -4,9 +4,10 @@
     <meta charset="utf-8">
     <title>SGE-NG - A carregar...</title>
     <script>
-      // Redirecionamento SPA seguro para raiz (/), /docs/ e /documentos
+      // Redirecionamento SPA seguro para raiz (/), raiz do GitHub (/repo/), /docs/ e /documentos
       (function () {
         var l = window.location;
+        var host = (l.hostname || '').toLowerCase();
         var path = l.pathname || '/';
         var base = path;
         try {
@@ -20,8 +21,11 @@
           base = path.slice(0, path.indexOf('/docs/') + 6);
         } else if (/\/docs$/i.test(path)) {
           base = path + '/';
+        } else if (host.endsWith('.github.io')) {
+          var segs = path.split('/').filter(Boolean);
+          base = segs.length > 0 ? '/' + segs[0] + '/' : '/';
         } else {
-          base = path.replace(/\/[^/]*$/, '/');
+          base = '/';
         }
         l.replace(l.protocol + '//' + l.hostname + (l.port ? ':' + l.port : '') + (base || '/') + l.search + l.hash);
       })();

@@ -42,6 +42,9 @@ function isViteDevRequest(url) {
     p.includes('.hot-update.') ||
     p.startsWith('/api/') ||
     p.endsWith('/version.json') ||
+    p.endsWith('/sw.js') ||
+    url.searchParams.has('sge_check') ||
+    url.searchParams.has('_sge_v') ||
     url.searchParams.has('v') ||
     url.searchParams.has('t')
   );
