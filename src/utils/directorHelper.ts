@@ -147,23 +147,38 @@ export const inferirGeneroPorNomeOuParentesco = (
 export const obterNomeDiretorGeral = (escola?: Escola | null, funcionariosLista?: Funcionario[]): string => {
   if (!escola) return 'Director Geral';
 
-  // 1. Verificar escola.diretorGeralNome
+  const funcs = funcionariosLista || dbService.getFuncionarios(escola.id) || [];
+
+  // 1. Verificar por escola.diretorGeralId entre funcionários ativos
+  if (escola.diretorGeralId) {
+    const dirPorId = funcs.find(f =>
+      f.id === escola.diretorGeralId &&
+      f.ativo !== false &&
+      f.statusConta !== 'Suspensa' &&
+      f.nomeCompleto &&
+      !isPlaceholderInvalido(f.nomeCompleto)
+    );
+    if (dirPorId) return dirPorId.nomeCompleto.trim();
+  }
+
+  // 2. Verificar escola.diretorGeralNome
   if (escola.diretorGeralNome && !isPlaceholderInvalido(escola.diretorGeralNome)) {
     return escola.diretorGeralNome.trim();
   }
 
-  // 2. Verificar (escola as any).diretorNome
+  // 3. Verificar (escola as any).diretorNome
   if ((escola as any).diretorNome && !isPlaceholderInvalido((escola as any).diretorNome)) {
     return (escola as any).diretorNome.trim();
   }
 
-  // 3. Buscar nos funcionários registados nesta escola
-  const funcs = funcionariosLista || dbService.getFuncionarios(escola.id) || [];
-  const diretorFunc = funcs.find(f => 
+  // 4. Buscar nos funcionários ativos registados nesta escola
+  const diretorFunc = funcs.find(f =>
+    f.ativo !== false &&
+    f.statusConta !== 'Suspensa' &&
     (f.escolaId === escola.id || escola.id === 'todas') &&
-    (f.role === 'DiretorGeral' || 
+    (f.role === 'DiretorGeral' ||
      (f.cargo && (
-       f.cargo.toLowerCase().includes('diretor geral') || 
+       f.cargo.toLowerCase().includes('diretor geral') ||
        f.cargo.toLowerCase().includes('director geral') ||
        f.cargo.toLowerCase().includes('diretor da escola') ||
        f.cargo.toLowerCase().includes('director da escola')
@@ -174,11 +189,11 @@ export const obterNomeDiretorGeral = (escola?: Escola | null, funcionariosLista?
     return diretorFunc.nomeCompleto.trim();
   }
 
-  // 4. Se o utilizador autenticado atual pertence a esta escola e é Diretor Geral
+  // 5. Se o utilizador autenticado atual pertence a esta escola e é Diretor Geral
   try {
     const user = dbService.getCurrentUser();
-    if (user && (user.escolaId === escola.id || user.role === 'AdminGeral') && 
-        (user.role === 'DiretorGeral' || user.cargo?.toLowerCase().includes('diretor')) && 
+    if (user && (user.escolaId === escola.id || user.role === 'AdminGeral') &&
+        (user.role === 'DiretorGeral' || user.cargo?.toLowerCase().includes('diretor')) &&
         user.nomeCompleto && !isPlaceholderInvalido(user.nomeCompleto)) {
       return user.nomeCompleto.trim();
     }
@@ -186,7 +201,7 @@ export const obterNomeDiretorGeral = (escola?: Escola | null, funcionariosLista?
     // Ignorar se storage não disponível
   }
 
-  return (escola.diretorGeralNome && !isPlaceholderInvalido(escola.diretorGeralNome) && escola.diretorGeralNome.trim()) || 'Director Geral da Instituição';
+  return (escola.diretorGeralNome && !isPlaceholderInvalido(escola.diretorGeralNome) && escola.diretorGeralNome.trim()) || 'Director Geral';
 };
 
 export const obterGeneroDiretorGeral = (escola?: Escola | null, funcionariosLista?: Funcionario[]): 'M' | 'F' => {

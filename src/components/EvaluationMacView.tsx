@@ -100,6 +100,7 @@ import {
   obterNomeCoordenadorTurma, 
   obterTituloCoordenadorTurma 
 } from '../utils/directorHelper';
+import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
 
 interface EvaluationMacViewProps {
   escola: Escola;
@@ -233,7 +234,12 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
     return '1';
   });
   const [buscaAlunoTabela, setBuscaAlunoTabela] = useState<string>('');
-  const [pautaOrientacaoPdf, setPautaOrientacaoPdf] = useState<'landscape' | 'portrait'>('landscape');
+  const [pautaOrientacaoPdf, setPautaOrientacaoPdf] = useState<'landscape' | 'portrait'>(() =>
+    resolverOrientacaoPdfDocumento(
+      dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'pauta_trimestral'),
+      'landscape'
+    )
+  );
 
   const cursosDisponiveisClasse = useMemo(() => {
     if (!isSegundoCiclo(selectedClasse)) return [];
@@ -525,9 +531,11 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
   // Se a Prova do Professor (NPP) está ativa nas configurações da escola (ativa por padrão salvo desativação explícita)
   const provaProfessorAtiva = escola.nppAtivo !== false;
 
-  // Alunos desta turma com suporte a pesquisa rápida e segura
+  // Alunos desta turma ordenados alfabeticamente com suporte a pesquisa rápida e segura
   const alunosDaTurma = useMemo(() => {
-    const daTurma = alunos.filter(a => a.turmaId === selectedTurmaId);
+    const daTurma = [...alunos]
+      .filter(a => a.turmaId === selectedTurmaId)
+      .sort((a, b) => (a.nomeCompleto || '').trim().localeCompare((b.nomeCompleto || '').trim(), 'pt', { sensitivity: 'base' }));
     if (!buscaAlunoTabela.trim()) return daTurma;
     return daTurma.filter(a => 
       safeSearchMatch(a.nomeCompleto, buscaAlunoTabela) ||

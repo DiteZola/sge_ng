@@ -7,6 +7,7 @@ import { downloadElementAsPdf, imprimirElementoDiretamente } from '../utils/pdfG
 import { formatarDataHoraAngolana } from '../utils/dateFormat';
 import { dbService } from '../services/storage';
 import { safeSearchMatch } from '../utils/securitySanitizer';
+import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
 
 export interface ReciboEmolumentoA4Item {
   id: string;
@@ -273,7 +274,12 @@ export const FeeReceiptsA4Modal: React.FC<FeeReceiptsA4ModalProps> = ({
   const [recibosPorFolha, setRecibosPorFolha] = useState<number>(() =>
     dbService.getRecibosEmolumentosPorFolhaA4(escola.id)
   );
-  const [orientacao, setOrientacao] = useState<'portrait' | 'landscape'>('portrait');
+  const [orientacao, setOrientacao] = useState<'portrait' | 'landscape'>(() =>
+    resolverOrientacaoPdfDocumento(
+      dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'recibo_pagamento'),
+      'portrait'
+    )
+  );
   const [selectedIds, setSelectedIds] = useState<string[]>(() => {
     const inicialQtd = dbService.getRecibosEmolumentosPorFolhaA4(escola.id);
     if (initialSelectedIds && initialSelectedIds.length > 0) {
@@ -284,10 +290,18 @@ export const FeeReceiptsA4Modal: React.FC<FeeReceiptsA4ModalProps> = ({
   const [gerandoPdf, setGerandoPdf] = useState(false);
 
   useEffect(() => {
-    if (isOpen && initialSelectedIds && initialSelectedIds.length > 0) {
-      setSelectedIds(initialSelectedIds);
+    if (isOpen) {
+      setOrientacao(
+        resolverOrientacaoPdfDocumento(
+          dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'recibo_pagamento'),
+          'portrait'
+        )
+      );
+      if (initialSelectedIds && initialSelectedIds.length > 0) {
+        setSelectedIds(initialSelectedIds);
+      }
     }
-  }, [isOpen, initialSelectedIds]);
+  }, [isOpen, initialSelectedIds, escola.id]);
 
   if (!isOpen) return null;
 

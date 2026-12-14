@@ -86,6 +86,25 @@ export interface Escola {
   moduloFinanceiroAtivo?: boolean;
   emissaoPassesAtiva?: boolean;
   permitirConsultaPautaOnline?: boolean;
+  moduloHorariosAtivo?: boolean;
+  moduloAssiduidadeAtivo?: boolean;
+  moduloAvaliacoesAtivo?: boolean;
+  moduloBibliotecaAtivo?: boolean;
+  moduloComunicacaoAtivo?: boolean;
+  moduloPatrimonioAtivo?: boolean;
+  moduloSalariosAtivo?: boolean;
+  moduloRelatoriosEstatisticasAtivo?: boolean;
+  moduloComissaoJuriAtivo?: boolean;
+  moduloDocumentosOficiaisAtivo?: boolean;
+  moduloPlanoAtividadesAtivo?: boolean;
+  moduloMapaFeriasAtivo?: boolean;
+  moduloEstoqueLimpezaAtivo?: boolean;
+  // Senha de Autorização de Despesas (Diretor Geral / Subdiretor Adm / Interino)
+  senhaDespesasHash?: string;
+  senhaDespesasAtualizadaEm?: string;
+  senhaDespesasDefinidaPorId?: string;
+  senhaDespesasDefinidaPorNome?: string;
+  senhaDespesasDefinidaPorCargo?: string;
   // Configurações do Portal do Encarregado (Diretor Geral)
   permitirBoletimNoPortalEncarregado?: boolean;
   trimestreBoletimPortal?: '1' | '2' | '3' | 'todos';
@@ -125,6 +144,16 @@ export interface Escola {
     fim: string;
     rotulo?: string;
   }>;
+  // Configuração de classes dependentes cujas notas integram os certificados das classes finais (ex: 6ª -> 2ª, 4ª, 6ª)
+  certificadoClassesConfig?: Record<string, CertificadoClasseConfig>;
+  atualizadoEm?: string;
+}
+
+export interface CertificadoClasseConfig {
+  classeFinal: string; // ex: '6ª', '9ª', '12ª', '13ª'
+  classesIncluidas: string[]; // ex: ['2ª', '4ª', '6ª']
+  tituloNivel?: string; // ex: 'ENSINO PRIMÁRIO'
+  artigoLegal?: string;
   atualizadoEm?: string;
 }
 
@@ -307,6 +336,10 @@ export interface Aluno {
   estadoArquivo?: 'Ativo' | 'Finalista' | 'Transferido' | 'Arquivado';
   dataConclusaoOuSaida?: string;
   ocorrencias?: OcorrenciaHistoricoAluno[];
+  matriculadoPorNome?: string;
+  matriculadoPorCargo?: string;
+  dataUltimaMatriculaConfirmacao?: string;
+  tipoUltimoAtoMatricula?: 'Matricula' | 'Confirmacao';
   atualizadoEm?: string;
 }
 
@@ -1319,6 +1352,13 @@ export interface ConfiguracaoSistema {
   fusoHorario?: string;
   uiDesignMode?: 'classico' | 'moderno_hub';
   hubCorDestaque?: string;
+  // Interruptores Globais de Módulos (Administrador Geral)
+  moduloSalariosGlobalAtivo?: boolean;
+  moduloFinanceiroGlobalAtivo?: boolean;
+  moduloPassesGlobalAtivo?: boolean;
+  moduloBibliotecaGlobalAtivo?: boolean;
+  portalEncarregadosGlobalAtivo?: boolean;
+  moduloRelatoriosEstatisticasGlobalAtivo?: boolean;
 }
 
 // ==========================================
@@ -1462,6 +1502,7 @@ export interface CoordenacaoEscolar {
   escolaId: string;
   anoLectivo: string;
   nivelEnsino: NivelCoordenacaoEnsino;
+  niveisEnsino?: NivelCoordenacaoEnsino[]; // Permite atuação simultânea em vários níveis de ensino
   tipoCoordenacao: TipoCoordenacaoEscolar | string;
   funcionarioId: string;
   funcionarioNome: string;
@@ -1795,7 +1836,7 @@ export interface ConfiguracaoCamposDocumento {
 export interface ConfiguracaoDocumentoCustomizado {
   id: string;
   escolaId: string;
-  tipoDocumento: string; // 'boletim_oficial' | 'pauta_trimestral' | 'certificado' | 'declaracao_notas' | 'declaracao_matricula' | 'termo_exame' | 'ficha_individual_aluno' | 'ficha_individual_funcionario' | 'ficha_presencas' | 'cartao_estudante' | 'guia_transferencia' | 'recibo_pagamento'
+  tipoDocumento: string; // 'boletim_oficial' | 'pauta_trimestral' | 'certificado' | 'declaracao_notas' | 'declaracao_matricula' | 'termo_exame' | 'ficha_individual_aluno' | 'ficha_individual_funcionario' | 'ficha_presencas' | 'cartao_estudante' | 'guia_transferencia' | 'recibo_pagamento' | 'lista_nominal' | 'ficha_matricula_confirmacao' | 'mapa_faltas' | 'ata_juri' | 'relatorio_pedagogico' | 'relatorio_acontecimentos' | 'plano_atividades' | 'mapa_fiscalizacao_provas' | 'mapa_financeiro' | 'folha_salarios' | 'ficha_avaliacao_desempenho' | 'despacho_ata_direcao'
   tituloOficial: string;
   subtitulo: string;
   textoCabecalho: string;
@@ -2061,6 +2102,7 @@ export interface TipoCoordenacaoPersonalizada {
   id: string;
   escolaId: string;
   nivelEnsino: NivelCoordenacaoEnsino;
+  niveisEnsino?: NivelCoordenacaoEnsino[]; // Permite aplicar este tipo de coordenação a múltiplos níveis
   tipo: string;
   descricao: string;
   requerClasse?: boolean;

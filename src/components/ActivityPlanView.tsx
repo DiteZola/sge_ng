@@ -53,6 +53,7 @@ import {
   obterTituloSubdiretorAdministrativo,
   obterTituloSubdiretorPedagogico
 } from '../utils/directorHelper';
+import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
 
 export interface ActivityPlanViewProps {
   escola: Escola;
@@ -735,10 +736,15 @@ export const ActivityPlanView: React.FC<ActivityPlanViewProps> = ({
     if (!el) return;
     setExportandoPdf(true);
     try {
+      const oriPlano = resolverOrientacaoPdfDocumento(
+        dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'plano_atividades'),
+        'portrait'
+      );
       const periodoLabel = relPeriodo === 'Anual' ? 'Anual' : `${relPeriodo}_Trimestre`;
       await downloadElementAsPdf(
         el,
-        `Relatorio_Plano_Atividades_${relTipo}_${relPerfil}_${periodoLabel}_${relAno}.pdf`
+        `Relatorio_Plano_Atividades_${relTipo}_${relPerfil}_${periodoLabel}_${relAno}.pdf`,
+        { orientation: oriPlano, format: 'a4' }
       );
       notificar('Relatório exportado em PDF oficial A4 com sucesso.');
     } catch {
@@ -751,7 +757,14 @@ export const ActivityPlanView: React.FC<ActivityPlanViewProps> = ({
   const handleImprimirRelatorio = () => {
     const el = document.getElementById('plano-relatorio-a4');
     if (!el) return;
-    imprimirElementoDiretamente(el, `Relatório de Cumprimento — ${escola.nomeOficial}`);
+    const oriPlano = resolverOrientacaoPdfDocumento(
+      dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'plano_atividades'),
+      'portrait'
+    );
+    imprimirElementoDiretamente(el, `Relatório de Cumprimento — ${escola.nomeOficial}`, {
+      orientation: oriPlano,
+      format: 'a4'
+    });
   };
 
   const handleExportarPlanoExcel = () => {
@@ -798,10 +811,15 @@ export const ActivityPlanView: React.FC<ActivityPlanViewProps> = ({
     }
     setExportandoPdf(true);
     try {
+      const oriPlano = resolverOrientacaoPdfDocumento(
+        dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'plano_atividades'),
+        'portrait'
+      );
       const anoLabel = filtroAno === 'TODOS' ? (escola.anoLectivoActivo || 'Geral') : filtroAno;
       await downloadElementAsPdf(
         el,
-        `Plano_Atividades_${escola.sigla || 'MED'}_${anoLabel}.pdf`
+        `Plano_Atividades_${escola.sigla || 'MED'}_${anoLabel}.pdf`,
+        { orientation: oriPlano, format: 'a4' }
       );
       notificar('Ficheiro PDF do Plano de Atividades descarregado com sucesso.');
     } catch {
@@ -1724,7 +1742,7 @@ export const ActivityPlanView: React.FC<ActivityPlanViewProps> = ({
                       })}
                       size={74}
                     />
-                    <span className="text-[8px] font-mono text-gray-600 mt-1">Autenticidade SGE-NG</span>
+                    <span className="text-[8px] font-mono text-gray-600 mt-1">Autenticidade Escolar</span>
                   </div>
 
                   <div className="space-y-1">

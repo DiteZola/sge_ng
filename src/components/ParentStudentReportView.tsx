@@ -18,6 +18,7 @@ import { downloadHtmlDocument } from '../utils/curriculoAngola';
 import { downloadElementAsPdf } from '../utils/pdfGenerator';
 import { isSegundoCiclo, normalizarClasse } from '../services/academicHierarchyService';
 import { formatarDataHoraAngolana } from '../utils/dateFormat';
+import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
 
 interface ParentStudentReportViewProps {
   aluno: Aluno;
@@ -165,10 +166,14 @@ export const ParentStudentReportView: React.FC<ParentStudentReportViewProps> = (
   const handleBaixarRelatorioPDF = async () => {
     const el = document.getElementById('ficha-educando-encarregado');
     if (el) {
+      const oriBol = resolverOrientacaoPdfDocumento(
+        dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'boletim_oficial'),
+        'portrait'
+      );
       await downloadElementAsPdf(
         el,
         `Ficha_Educando_${(aluno.codigoMatricula || aluno.nomeCompleto).replace(/[\/\s]+/g, '_')}`,
-        { orientation: 'portrait', format: 'a4' }
+        { orientation: oriBol, format: 'a4' }
       );
     }
   };

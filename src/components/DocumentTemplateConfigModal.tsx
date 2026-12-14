@@ -33,11 +33,19 @@ import { formatarDataAngolana } from '../utils/dateFormat';
 import { InsigniaAngola } from '../constants/insignia';
 import {
   DOCUMENT_PLACEHOLDER_CHIPS,
+  PDF_DOCUMENT_DEFINITIONS,
   interpolarTextoDocumento,
   mesclarCamposDocumento,
   obterSecoesCamposPorDocumento,
+  formatarNomeEstudanteNatural,
   DocumentTemplateContext
 } from '../utils/documentTemplateResolver';
+import {
+  obterNomeDiretorGeral,
+  obterNomeSubdiretorPedagogico,
+  obterNomeChefeSecretaria,
+  obterGeneroDiretorGeral
+} from '../utils/directorHelper';
 
 interface DocumentTemplateConfigModalProps {
   escola: Escola;
@@ -47,20 +55,39 @@ interface DocumentTemplateConfigModalProps {
   onSaved?: () => void;
 }
 
-const DOCUMENT_OPTIONS = [
-  { id: 'pauta_trimestral', label: 'Pauta Trimestral Oficial', icon: FileSpreadsheet, orientacao: 'paisagem' },
-  { id: 'boletim_oficial', label: 'Boletim de Notas Trimestrais', icon: FileText, orientacao: 'retrato' },
-  { id: 'certificado', label: 'Certificado de Habilitações Literárias', icon: Award, orientacao: 'retrato' },
-  { id: 'declaracao_notas', label: 'Declaração com Notas', icon: FileCheck2, orientacao: 'retrato' },
-  { id: 'declaracao_matricula', label: 'Declaração de Matrícula Efectiva', icon: FileText, orientacao: 'retrato' },
-  { id: 'ficha_individual_aluno', label: 'Ficha Individual do Aluno', icon: UserCheck, orientacao: 'retrato' },
-  { id: 'ficha_individual_funcionario', label: 'Ficha Individual do Funcionário', icon: Briefcase, orientacao: 'retrato' },
-  { id: 'ficha_presencas', label: 'Ficha de Presenças', icon: ClipboardCheck, orientacao: 'paisagem' },
-  { id: 'cartao_estudante', label: 'Cartão / Passe de Estudante', icon: CreditCard, orientacao: 'retrato' },
-  { id: 'termo_exame', label: 'Termo de Exame e Deliberação do Júri', icon: Layers, orientacao: 'paisagem' },
-  { id: 'guia_transferencia', label: 'Guia de Transferência Escolar', icon: FileText, orientacao: 'retrato' },
-  { id: 'recibo_pagamento', label: 'Recibo de Pagamento de Propinas', icon: Receipt, orientacao: 'retrato' }
-];
+const ICON_BY_DOC_ID: Record<string, any> = {
+  pauta_trimestral: FileSpreadsheet,
+  boletim_oficial: FileText,
+  certificado: Award,
+  declaracao_notas: FileCheck2,
+  declaracao_matricula: FileText,
+  ficha_matricula_confirmacao: UserCheck,
+  ficha_individual_aluno: UserCheck,
+  lista_nominal: FileSpreadsheet,
+  cartao_estudante: CreditCard,
+  termo_exame: Layers,
+  guia_transferencia: FileText,
+  recibo_pagamento: Receipt,
+  ficha_individual_funcionario: Briefcase,
+  ficha_presencas: ClipboardCheck,
+  mapa_faltas: ClipboardCheck,
+  ata_juri: Layers,
+  relatorio_pedagogico: FileText,
+  relatorio_acontecimentos: FileText,
+  plano_atividades: Layers,
+  mapa_fiscalizacao_provas: ShieldCheck,
+  mapa_financeiro: FileSpreadsheet,
+  folha_salarios: Receipt,
+  ficha_avaliacao_desempenho: ClipboardCheck,
+  despacho_ata_direcao: FileText
+};
+
+const DOCUMENT_OPTIONS = PDF_DOCUMENT_DEFINITIONS.map(def => ({
+  id: def.id,
+  label: def.titulo,
+  icon: ICON_BY_DOC_ID[def.id] || FileText,
+  orientacao: def.orientacaoPadrao
+}));
 
 export const DocumentTemplateConfigModal: React.FC<DocumentTemplateConfigModalProps> = ({
   escola,
@@ -803,56 +830,71 @@ export const DocumentTemplateConfigModal: React.FC<DocumentTemplateConfigModalPr
                   )}
 
                   {docSelecionado === 'certificado' && (
-                    <div className="border-2 border-amber-900/40 p-4 bg-amber-50/20 rounded text-[10px] space-y-2 mb-3 text-justify font-serif">
+                    <div className="border-[2px] border-black p-4 bg-white text-[10px] space-y-2 mb-3 text-justify font-serif">
                       <p className="leading-relaxed">
-                        A Direcção da <strong className="font-sans">{escola.nomeOficial}</strong> certifica que:
+                        <strong>{obterNomeDiretorGeral(escola)}</strong>, Director do {escola.nomeOficial}, criado sob o Decreto Executivo, certifica que{' '}
+                        <strong className="text-red-600">
+                          {formatarNomeEstudanteNatural(alunoAmostra?.nomeCompleto) || 'Manuel Gonçalves Júnior'}
+                        </strong>
+                        {camposDoc.mostrarFiliacao && `, filho(a) de ${alunoAmostra?.nomePai || 'Pai'} e de ${alunoAmostra?.nomeMae || 'Mãe'}`}
+                        {camposDoc.mostrarDataNascimento && `, nascido(a) aos ${alunoAmostra?.dataNascimento || '06/03/2004'}`}
+                        {camposDoc.mostrarNaturalidadeProvincia && `, natural de ${alunoAmostra?.naturalidade || 'Mbanza Kongo'}`}
+                        {camposDoc.mostrarBI && `, portador(a) do B.I. nº ${alunoAmostra?.numeroBI || '023119241ZE059'}`}
+                        , concluiu no ano lectivo de {escola.anoLectivoActivo || '[Ano]'} o <strong>ENSINO / CICLO</strong>
+                        {camposDoc.mostrarMediaGeral ? <> com a média final de <strong>(08) Oito / 12 valores</strong></> : ''}.
                       </p>
-                      <div className="text-center py-1.5">
-                        <span className="text-sm font-black font-sans uppercase tracking-wider text-blue-950 border-b-2 border-black pb-0.5">
-                          {alunoAmostra?.nomeCompleto || '[NOME COMPLETO DO ESTUDANTE]'}
-                        </span>
-                      </div>
-                      <p className="leading-relaxed text-[9px]">
-                        {camposDoc.mostrarFiliacao && `Filho(a) de ${alunoAmostra?.nomePai || '[Pai]'} e de ${alunoAmostra?.nomeMae || '[Mãe]'}, `}
-                        {camposDoc.mostrarDataNascimento && `nascido(a) em ${alunoAmostra?.dataNascimento || '[Data]'}, `}
-                        {camposDoc.mostrarNaturalidadeProvincia && `natural de ${alunoAmostra?.naturalidade || '[Naturalidade]'}, `}
-                        {camposDoc.mostrarBI && `portador(a) do B.I. n.º ${alunoAmostra?.numeroBI || '[B.I.]'}, `}
-                        concluiu no ano lectivo de {escola.anoLectivoActivo || '[Ano]'} a <strong>{turmaAmostra?.classe || alunoAmostra?.classeId || '[Classe]'}</strong>
-                        {camposDoc.mostrarCurso && (turmaAmostra?.curso || alunoAmostra?.curso) ? ` (${turmaAmostra?.curso || alunoAmostra?.curso})` : ''}.
-                      </p>
-                      {(camposDoc.mostrarMediaGeral || camposDoc.mostrarEscalaExtenso) && (
-                        <div className="text-center font-bold font-sans text-xs text-blue-900 bg-white border border-amber-300 py-1 rounded">
-                          {camposDoc.mostrarMediaGeral ? 'Média Final: 15.4 Valores ' : ''}
-                          {camposDoc.mostrarEscalaExtenso ? '(Quinze Valores — Bom)' : ''}
-                        </div>
-                      )}
+                      <table className="w-full border-collapse border border-black text-[8.5px]">
+                        <thead>
+                          <tr className="bg-amber-900/15 font-bold text-center border-b border-black">
+                            <th className="p-1 border-r border-black text-left">Disciplinas</th>
+                            <th className="p-1 border-r border-black">Classe A</th>
+                            <th className="p-1 border-r border-black">Classe B</th>
+                            <th className="p-1 border-r border-black">Classe Final</th>
+                            <th className="p-1 border-r border-black">Média Final</th>
+                            <th className="p-1">Média por Extenso</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr className="border-b border-black">
+                            <td className="p-1 border-r border-black">Língua Portuguesa</td>
+                            <td className="p-1 border-r border-black text-center">06</td>
+                            <td className="p-1 border-r border-black text-center">09</td>
+                            <td className="p-1 border-r border-black text-center">08</td>
+                            <td className="p-1 border-r border-black text-center font-bold">08</td>
+                            <td className="p-1 text-center font-bold">Oito</td>
+                          </tr>
+                        </tbody>
+                      </table>
                       {camposDoc.mostrarLivroFolhaRegisto && (
-                        <p className="text-[8.5px] italic text-gray-600">
-                          Registo do Livro n.º 01/2026, Folha n.º 14, Assento n.º 0042.
+                        <p className="text-[8.5px] text-gray-800">
+                          Para efeitos legais, é passado o presente <strong>Certificado</strong>, que consta no livro de registo nº <strong>02</strong> folha <strong>63</strong>.
                         </p>
                       )}
                     </div>
                   )}
 
                   {docSelecionado === 'declaracao_notas' && (
-                    <div className="border border-black p-3 bg-white rounded text-[9.5px] space-y-2 mb-3">
+                    <div className="border border-black p-3 bg-white rounded text-[9.5px] space-y-2 mb-3 text-justify">
                       <p className="leading-relaxed">
-                        Declara-se que <strong>{alunoAmostra?.nomeCompleto || '[Nome do Estudante]'}</strong>
-                        {camposDoc.mostrarNumeroProcessoMatricula && `, Proc. n.º ${alunoAmostra?.numeroProcesso || '—'}`}
+                        <strong>{obterNomeDiretorGeral(escola)}</strong>, Director da {escola.nomeOficial}, declara que{' '}
+                        <strong className="text-red-600">
+                          {formatarNomeEstudanteNatural(alunoAmostra?.nomeCompleto) || 'Tomás Baptista Manuel Cardoso'}
+                        </strong>
+                        {camposDoc.mostrarNumeroProcessoMatricula && `, Processo nº ${alunoAmostra?.numeroProcesso || '—'}`}
                         {camposDoc.mostrarFiliacao && `, filho(a) de ${alunoAmostra?.nomePai || '—'} e de ${alunoAmostra?.nomeMae || '—'}`}
-                        {camposDoc.mostrarBI && `, B.I. n.º ${alunoAmostra?.numeroBI || '—'}`}
+                        {camposDoc.mostrarBI && `, B.I. nº ${alunoAmostra?.numeroBI || '—'}`}
                         {camposDoc.mostrarTurmaSalaTurno && `, da turma ${turmaAmostra?.nome || '—'} (${turmaAmostra?.turno || 'Manhã'})`}
-                        {camposDoc.mostrarCurso && (turmaAmostra?.curso || alunoAmostra?.curso) ? `, curso ${turmaAmostra?.curso || alunoAmostra?.curso}` : ''}, obteve o aproveitamento curricular abaixo:
+                        , obteve as seguintes classificações:
                       </p>
-                      <div className="grid grid-cols-3 gap-2 border border-gray-300 p-2 bg-gray-50 text-center font-mono text-[9px]">
-                        <div>[Disciplina 1]: <strong>15 val.</strong></div>
-                        <div>[Disciplina 2]: <strong>14 val.</strong></div>
+                      <div className="grid grid-cols-3 gap-2 border border-black p-2 bg-gray-50 text-center text-[9px]">
+                        <div>Língua Portuguesa: 08 (Oito)</div>
+                        <div>Matemática: 07 (Sete)</div>
                         {camposDoc.mostrarMediaGeral && (
-                          <div>Média Geral: <strong className="text-blue-900">14.5 val.</strong></div>
+                          <div>Média Global: 08 (Oito)</div>
                         )}
                       </div>
                       {camposDoc.mostrarLivroFolhaRegisto && (
-                        <div className="text-[8px] text-gray-600 italic">Livro n.º 01 • Folha n.º 14 • Registo n.º 0042</div>
+                        <div className="text-[8px] text-gray-600">Livro nº 01 • Folha nº 14 • Registo nº 0042</div>
                       )}
                     </div>
                   )}
@@ -1024,6 +1066,65 @@ export const DocumentTemplateConfigModal: React.FC<DocumentTemplateConfigModalPr
                     </div>
                   )}
 
+                  {![
+                    'boletim_oficial',
+                    'pauta_trimestral',
+                    'certificado',
+                    'declaracao_notas',
+                    'declaracao_matricula',
+                    'ficha_individual_aluno',
+                    'ficha_individual_funcionario',
+                    'ficha_presencas',
+                    'cartao_estudante',
+                    'termo_exame',
+                    'recibo_pagamento',
+                    'guia_transferencia'
+                  ].includes(docSelecionado) && (
+                    <div className="border border-black p-3 bg-white rounded text-[9px] space-y-2 mb-3 font-sans">
+                      <div className="flex justify-between font-bold border-b border-gray-300 pb-1">
+                        <span>{configAtual.tituloOficial}</span>
+                        <span>Ano: {escola.anoLectivoActivo || '2026'}</span>
+                      </div>
+                      {docSelecionado === 'ficha_matricula_confirmacao' ? (
+                        <div className="space-y-2">
+                          <div className="grid grid-cols-2 gap-1.5 text-[8.5px]">
+                            <div><strong>Estudante:</strong> {alunoAmostra?.nomeCompleto || '[Nome do Estudante]'}</div>
+                            <div><strong>Classe / Turma:</strong> {turmaAmostra?.classe || '—'} • {turmaAmostra?.nome || '—'}</div>
+                            {camposDoc.mostrarEncarregado && <div><strong>Encarregado:</strong> {alunoAmostra?.encarregadoNome || '—'}</div>}
+                            {camposDoc.mostrarNumeroProcessoMatricula && <div><strong>Nº Processo:</strong> {alunoAmostra?.numeroProcesso || '—'}</div>}
+                          </div>
+                          <div className="grid grid-cols-2 gap-4 pt-2 border-t border-gray-200 text-center text-[8px]">
+                            <div>
+                              <div className="h-4 border-b border-black mb-0.5" />
+                              <span className="font-bold">O(A) Encarregado(a) de Educação</span>
+                            </div>
+                            <div>
+                              <div className="h-4 border-b border-black mb-0.5" />
+                              <span className="font-bold">Pessoal da Direcção / Secretaria</span>
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <table className="w-full border-collapse border border-gray-400 text-[8px]">
+                          <thead>
+                            <tr className="bg-gray-100 font-bold">
+                              <th className="p-1 border border-gray-400 text-left">Referência / Descrição</th>
+                              <th className="p-1 border border-gray-400 text-center">Indicador</th>
+                              <th className="p-1 border border-gray-400 text-center">Estado / Valor</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            <tr>
+                              <td className="p-1 border border-gray-300">Registo Institucional ({DOCUMENT_OPTIONS.find(d => d.id === docSelecionado)?.label})</td>
+                              <td className="p-1 border border-gray-300 text-center">Activo</td>
+                              <td className="p-1 border border-gray-300 text-center font-bold">Conforme</td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      )}
+                    </div>
+                  )}
+
                   {/* Texto de Fechamento */}
                   {configAtual.textoFechamento && (
                     <div className="text-[10px] leading-relaxed text-justify italic text-gray-800">
@@ -1055,12 +1156,12 @@ export const DocumentTemplateConfigModal: React.FC<DocumentTemplateConfigModalPr
                       {configAtual.disposicao.exibirAssinaturaDiretor && (
                         <div className="flex-1 max-w-[210px] space-y-1">
                           <p className="font-sans font-bold text-[9px] uppercase text-gray-900">
-                            {escola.diretorGeralGenero === 'F' ? 'A Directora Geral' : 'O Director Geral'}
+                            {obterGeneroDiretorGeral(escola) === 'F' ? 'A Directora Geral' : 'O Director Geral'}
                           </p>
                           <div className="h-5" />
                           <div className="border-b border-black w-full" />
                           <p className="text-[9px] font-sans font-bold text-gray-800 uppercase">
-                            {escola.diretorGeralNome || 'Direcção Geral da Escola'}
+                            {obterNomeDiretorGeral(escola)}
                           </p>
                         </div>
                       )}
@@ -1082,7 +1183,7 @@ export const DocumentTemplateConfigModal: React.FC<DocumentTemplateConfigModalPr
                           <div className="h-5" />
                           <div className="border-b border-black w-full" />
                           <span className="text-[9px] font-sans font-semibold text-gray-800">
-                            {escola.chefeSecretariaNome || 'Chefia da Secretaria'}
+                            {obterNomeChefeSecretaria(escola)}
                           </span>
                         </div>
                       )}
@@ -1093,7 +1194,7 @@ export const DocumentTemplateConfigModal: React.FC<DocumentTemplateConfigModalPr
                           <div className="h-5" />
                           <div className="border-b border-black w-full" />
                           <span className="text-[9px] font-sans font-semibold text-gray-800">
-                            {escola.subdiretorPedagogicoNome || 'Subdirecção Pedagógica'}
+                            {obterNomeSubdiretorPedagogico(escola)}
                           </span>
                         </div>
                       )}
@@ -1101,12 +1202,12 @@ export const DocumentTemplateConfigModal: React.FC<DocumentTemplateConfigModalPr
                       {configAtual.disposicao.exibirAssinaturaDiretor && (
                         <div className="flex-1 space-y-1">
                           <p className="font-sans font-bold text-[9px] uppercase text-gray-900">
-                            {escola.diretorGeralGenero === 'F' ? 'A Directora Geral' : 'O Director Geral'}
+                            {obterGeneroDiretorGeral(escola) === 'F' ? 'A Directora Geral' : 'O Director Geral'}
                           </p>
                           <div className="h-5" />
                           <div className="border-b border-black w-full" />
                           <span className="text-[9px] font-sans font-semibold text-gray-800">
-                            {escola.diretorGeralNome || 'Direcção Geral da Escola'}
+                            {obterNomeDiretorGeral(escola)}
                           </span>
                         </div>
                       )}

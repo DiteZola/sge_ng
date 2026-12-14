@@ -22,6 +22,7 @@ import {
   obterNomeSubdiretorPedagogico,
   obterNomeDiretorGeral
 } from '../utils/directorHelper';
+import { resolverOrientacaoPdfDocumento, limparMencoesSoftwareTexto } from '../utils/documentTemplateResolver';
 
 interface StudentClassListPdfDocumentProps {
   escola: Escola;
@@ -88,11 +89,19 @@ export const StudentClassListPdfDocument: React.FC<StudentClassListPdfDocumentPr
   onFilterChange,
   onClose,
   pdfFormat = 'a4',
-  pdfOrientation = 'portrait',
+  pdfOrientation,
   pdfMargins
 }) => {
   const [gerandoPdf, setGerandoPdf] = useState(false);
   const [configSistema, setConfigSistema] = useState(() => dbService.getConfiguracaoSistema());
+  const configDocListaNominal = useMemo(
+    () => dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'lista_nominal'),
+    [escola.id, configSistema]
+  );
+  const orientacaoEfetiva = useMemo(
+    () => pdfOrientation || resolverOrientacaoPdfDocumento(configDocListaNominal, 'portrait'),
+    [pdfOrientation, configDocListaNominal]
+  );
 
   const temModoInterativo = Array.isArray(turmasDisponiveis) && Array.isArray(todosAlunos);
 
@@ -250,11 +259,12 @@ export const StudentClassListPdfDocument: React.FC<StudentClassListPdfDocumentPr
     });
   }, [temModoInterativo, todosAlunos, alunos, turmasBase, turmasDisponiveis, anoBase, filtroTurmaId, filtroClasse, filtroCurso]);
 
-  // Ordenar alunos por número de chamada ou nome
+  // Ordenar alunos sempre por ordem alfabética rigorosa
   const alunosOrdenados = useMemo(() => {
     return [...alunosExibidos].sort((a, b) => {
-      if (a.numeroOrdem && b.numeroOrdem) return a.numeroOrdem - b.numeroOrdem;
-      return a.nomeCompleto.localeCompare(b.nomeCompleto);
+      const cmp = (a.nomeCompleto || '').trim().localeCompare((b.nomeCompleto || '').trim(), 'pt', { sensitivity: 'base' });
+      if (cmp !== 0) return cmp;
+      return (a.codigoMatricula || a.numeroProcesso || '').localeCompare(b.codigoMatricula || b.numeroProcesso || '', 'pt');
     });
   }, [alunosExibidos]);
 
@@ -323,7 +333,7 @@ export const StudentClassListPdfDocument: React.FC<StudentClassListPdfDocumentPr
       const anoLimpo = (anoBase || 'MED').replace(/[\/\\]/g, '-');
       const nomeLimpo = `lista_nominal_${classeLimpa}_${turmaLimpa}_${anoLimpo}.pdf`;
       await downloadElementAsPdf('documento-lista-nominal-alunos', nomeLimpo, {
-        orientation: pdfOrientation,
+        orientation: orientacaoEfetiva,
         format: pdfFormat,
         margins: pdfMargins,
         marginMm: 8
@@ -341,7 +351,7 @@ export const StudentClassListPdfDocument: React.FC<StudentClassListPdfDocumentPr
     if (el) {
       imprimirElementoDiretamente(el, `Lista Nominal - ${classeCabecalho} ${turmaCabecalho}`, {
         format: pdfFormat,
-        orientation: pdfOrientation,
+        orientation: orientacaoEfetiva,
         margins: pdfMargins,
         marginMm: 8
       });
@@ -486,7 +496,7 @@ export const StudentClassListPdfDocument: React.FC<StudentClassListPdfDocumentPr
             {escola.nomeOficial}
           </h4>
           <div className="inline-block px-3 py-1 bg-gray-100 border border-gray-400 rounded text-xs font-black uppercase tracking-wider mt-1">
-            Lista Nominal dos Alunos Matriculados
+            {limparMencoesSoftwareTexto(configDocListaNominal?.tituloOficial) || 'Lista Nominal dos Alunos Matriculados'}
           </div>
         </div>
 

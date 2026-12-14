@@ -19,6 +19,7 @@ import { downloadElementAsPdf, imprimirElementoDiretamente } from '../utils/pdfG
 import { InsigniaAngola } from '../constants/insignia';
 import { obterNomeDiretorGeral, obterTituloDiretorSimples } from '../utils/directorHelper';
 import { hojeAngolano } from '../utils/dateFormat';
+import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
 
 interface PatrimonyViewProps {
   escola: Escola;
@@ -40,7 +41,12 @@ export const PatrimonyView: React.FC<PatrimonyViewProps> = ({ escola, currentUse
   const [movObs, setMovObs] = useState<string>('');
   const [patrimonioToast, setPatrimonioToast] = useState<string | null>(null);
   const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
-  const [orientacaoPdf, setOrientacaoPdf] = useState<'landscape' | 'portrait'>('landscape');
+  const [orientacaoPdf, setOrientacaoPdf] = useState<'landscape' | 'portrait'>(() =>
+    resolverOrientacaoPdfDocumento(
+      dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'mapa_financeiro'),
+      'landscape'
+    )
+  );
 
   // Form State
   const [codigoTombo, setCodigoTombo] = useState('');

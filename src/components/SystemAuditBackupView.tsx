@@ -54,6 +54,7 @@ import {
 import { locationService } from '../services/locationService';
 import { InsigniaAngola } from '../constants/insignia';
 import { DocumentTemplateConfigModal } from './DocumentTemplateConfigModal';
+import { PDF_DOCUMENT_DEFINITIONS } from '../utils/documentTemplateResolver';
 import { avaliarExpressaoNota } from '../services/macEngine';
 import { comprimirImagemBase64 } from '../utils/imageOptimizer';
 import {
@@ -106,11 +107,18 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
   const isAdminGeral = currentUser.role === 'AdminGeral';
   const isDiretorGeral = currentUser.role === 'DiretorGeral' || isAdminGeral;
   const podeGerirSistemaEBackup = isAdminGeral || currentUser.role === 'DiretorGeral' || currentUser.role === 'TecnicoTI';
+  const podeGerirSenhaDespesas = dbService.usuarioPodeGerirSenhaDespesas(currentUser, escola.id);
   const podeGerirUsuariosSecretaria = ['ChefeSecretaria', 'SecretarioEscolar'].includes(currentUser.role);
 
   const [activeTab, setActiveTab] = useState<'backup_restauracao' | 'configuracoes_gerais' | 'interruptores_configuracao' | 'configuracoes_globais' | 'logotipo_escola' | 'auditoria' | 'excel' | 'usuarios_perfis' | 'dizeres_documentos' | 'formulas_notas' | 'geografia_territorio'>(
     !podeGerirSistemaEBackup
-      ? (initialTab === 'usuarios_perfis' && podeGerirUsuariosSecretaria ? 'usuarios_perfis' : initialTab === 'formulas_notas' && currentUser.role === 'SubdiretorPedagogico' ? 'formulas_notas' : 'auditoria')
+      ? (initialTab === 'configuracoes_gerais' && podeGerirSenhaDespesas
+          ? 'configuracoes_gerais'
+          : initialTab === 'usuarios_perfis' && podeGerirUsuariosSecretaria
+          ? 'usuarios_perfis'
+          : initialTab === 'formulas_notas' && currentUser.role === 'SubdiretorPedagogico'
+          ? 'formulas_notas'
+          : 'auditoria')
       : (initialTab || 'backup_restauracao')
   );
   const [modalConfigDocOpen, setModalConfigDocOpen] = useState(false);
@@ -118,18 +126,23 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
   const [perfMetrics, setPerfMetrics] = useState<LoadingPerformanceMetrics>(() => measureLoadingPerformance());
   const [antiSpamStats, setAntiSpamStats] = useState(() => antiSpamService.obterEstatisticasAntiSpam());
   const [seoCheckStatus, setSeoCheckStatus] = useState<{ robotsOk: boolean | null; sitemapOk: boolean | null }>({ robotsOk: null, sitemapOk: null });
+  const [senhaDespAtualInput, setSenhaDespAtualInput] = useState('');
+  const [senhaDespNovaInput, setSenhaDespNovaInput] = useState('');
+  const [senhaDespConfirmInput, setSenhaDespConfirmInput] = useState('');
+  const [salvandoSenhaDesp, setSalvandoSenhaDesp] = useState(false);
 
   useEffect(() => {
     if (initialTab) {
       if (!podeGerirSistemaEBackup) {
-        if (initialTab === 'usuarios_perfis' && podeGerirUsuariosSecretaria) setActiveTab('usuarios_perfis');
+        if (initialTab === 'configuracoes_gerais' && podeGerirSenhaDespesas) setActiveTab('configuracoes_gerais');
+        else if (initialTab === 'usuarios_perfis' && podeGerirUsuariosSecretaria) setActiveTab('usuarios_perfis');
         else if (initialTab === 'formulas_notas' && currentUser.role === 'SubdiretorPedagogico') setActiveTab('formulas_notas');
         else setActiveTab('auditoria');
       } else {
         setActiveTab(initialTab);
       }
     }
-  }, [initialTab, podeGerirSistemaEBackup, podeGerirUsuariosSecretaria, currentUser.role]);
+  }, [initialTab, podeGerirSistemaEBackup, podeGerirSenhaDespesas, podeGerirUsuariosSecretaria, currentUser.role]);
   const [filtroAcao, setFiltroAcao] = useState('TODAS');
   const [filtroEscolaAudit, setFiltroEscolaAudit] = useState<string>(() => (isAdminGeral ? 'TODAS' : escola.id));
   const [buscaAudit, setBuscaAudit] = useState('');
@@ -205,7 +218,109 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
   const [escolaData, setEscolaData] = useState<Escola>(escola);
   const [logotipoPreview, setLogotipoPreview] = useState<string>(escola.logotipoUrl || escola.logotipo || '');
 
+  useEffect(() => {
+    setEscolaData(escola);
+    const logoAtual = escola.logotipoUrl || escola.logotipo || '';
+    if (logoAtual && logoAtual !== '__idb_media__') {
+      setLogotipoPreview(logoAtual);
+    } else {
+      const escLocal = dbService.getEscolaPorId(escola.id);
+      const logoResolvido = escLocal?.logotipoUrl || escLocal?.logotipo || '';
+      if (logoResolvido && logoResolvido !== '__idb_media__') {
+        setLogotipoPreview(logoResolvido);
+      }
+    }
+  }, [escola]);
+
+  useEffect(() => {
+    const syncMidiasERemoto = () => {
+      const cfgAtual = dbService.getConfiguracaoSistema();
+      setConfigSistema(cfgAtual);
+      if (cfgAtual.insigniaNacionalUrl && cfgAtual.insigniaNacionalUrl !== '__idb_media__') {
+        setInsigniaPreview(cfgAtual.insigniaNacionalUrl);
+      } else {
+        setInsigniaPreview('');
+      }
+
+      const escAtual = dbService.getEscolaPorId(escola.id) || dbService.getEscolaAtiva();
+      if (escAtual && escAtual.id === escola.id) {
+        setEscolaData(escAtual);
+        const logoAtual = escAtual.logotipoUrl || escAtual.logotipo || '';
+        setLogotipoPreview(logoAtual && logoAtual !== '__idb_media__' ? logoAtual : '');
+      }
+    };
+
+    syncMidiasERemoto();
+    window.addEventListener('sge_configuracao_sistema_atualizada', syncMidiasERemoto);
+    window.addEventListener('sge_dados_atualizados_remoto', syncMidiasERemoto);
+    return () => {
+      window.removeEventListener('sge_configuracao_sistema_atualizada', syncMidiasERemoto);
+      window.removeEventListener('sge_dados_atualizados_remoto', syncMidiasERemoto);
+    };
+  }, [escola.id]);
+
   const [erroFeedback, setErroFeedback] = useState<string | null>(null);
+  const [certConfigClasseAlvo, setCertConfigClasseAlvo] = useState<'6ª' | '9ª' | '12ª' | '13ª'>('6ª');
+
+  const disciplinasEscolaParaCertConfig = useMemo(
+    () => dbService.getDisciplinas(escola.id),
+    [escola.id, activeTab]
+  );
+
+  const classesIncluidasCertAtual = useMemo(
+    () => dbService.getCertificadoClassesConfig(escolaData, certConfigClasseAlvo),
+    [escolaData, certConfigClasseAlvo]
+  );
+
+  const disciplinasPreviewCertConfig = useMemo(() => {
+    const mapa = new Map<string, string>();
+    const norm = (s: string) =>
+      String(s || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim()
+        .toLowerCase();
+    const normCls = (c: string) =>
+      norm(c).replace(/\s*classe/g, '').trim();
+
+    const alvosNorm = new Set(classesIncluidasCertAtual.map(normCls));
+    disciplinasEscolaParaCertConfig.forEach(d => {
+      const clsDisc = d.classes && d.classes.length > 0 ? d.classes : d.classe ? [d.classe] : [];
+      const pertence = clsDisc.some(c => alvosNorm.has(normCls(c)));
+      if (!pertence) return;
+      const chave = norm(d.nome);
+      if (chave && !mapa.has(chave)) {
+        mapa.set(chave, d.nome.trim());
+      }
+    });
+    return Array.from(mapa.values());
+  }, [classesIncluidasCertAtual, disciplinasEscolaParaCertConfig]);
+
+  const salvarClassesCertificadoFinal = (classeFinal: '6ª' | '9ª' | '12ª' | '13ª', classesIncluidas: string[]) => {
+    const todasClassesOrdem = ['Iniciação', '1ª', '2ª', '3ª', '4ª', '5ª', '6ª', '7ª', '8ª', '9ª', '10ª', '11ª', '12ª', '13ª'];
+    const ordenadas = Array.from(new Set(classesIncluidas)).sort((a, b) => {
+      const ia = todasClassesOrdem.indexOf(a);
+      const ib = todasClassesOrdem.indexOf(b);
+      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+    });
+    const finalLista = ordenadas.length > 0 ? ordenadas : [classeFinal];
+    const atualConfig = escolaData.certificadoClassesConfig || {};
+    const escolaAtualizada: Escola = {
+      ...escolaData,
+      certificadoClassesConfig: {
+        ...atualConfig,
+        [classeFinal]: {
+          classeFinal,
+          classesIncluidas: finalLista,
+          atualizadoEm: new Date().toISOString()
+        }
+      }
+    };
+    dbService.salvarEscola(escolaAtualizada);
+    setEscolaData(escolaAtualizada);
+    if (onAtualizarEscola) onAtualizarEscola(escolaAtualizada);
+    notificar(`Certificado da ${classeFinal} Classe configurado para incluir: ${finalLista.join(', ')}.`);
+  };
 
   const notificar = (msg: string) => {
     setFeedback(msg);
@@ -1119,37 +1234,39 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
       {/* Sub-Aba Navigation */}
       <div className="flex flex-wrap gap-1.5 border-b border-gray-200 bg-gray-50/80 p-1.5 rounded-xl">
         {podeGerirSistemaEBackup && (
-          <>
-            <button
-              onClick={() => setActiveTab('backup_restauracao')}
-              className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
-                activeTab === 'backup_restauracao' ? 'bg-white text-blue-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
-              }`}
-            >
-              <Database className="h-4 w-4" />
-              <span>Backup & Restauração</span>
-            </button>
+          <button
+            onClick={() => setActiveTab('backup_restauracao')}
+            className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
+              activeTab === 'backup_restauracao' ? 'bg-white text-blue-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+            }`}
+          >
+            <Database className="h-4 w-4" />
+            <span>Backup & Restauração</span>
+          </button>
+        )}
 
-            <button
-              onClick={() => setActiveTab('configuracoes_gerais')}
-              className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
-                activeTab === 'configuracoes_gerais' ? 'bg-white text-blue-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
-              }`}
-            >
-              <Sliders className="h-4 w-4" />
-              <span>Configurações Gerais</span>
-            </button>
+        {(podeGerirSistemaEBackup || podeGerirSenhaDespesas) && (
+          <button
+            onClick={() => setActiveTab('configuracoes_gerais')}
+            className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
+              activeTab === 'configuracoes_gerais' ? 'bg-white text-blue-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+            }`}
+          >
+            <Sliders className="h-4 w-4" />
+            <span>Configurações Gerais</span>
+          </button>
+        )}
 
-            <button
-              onClick={() => setActiveTab('interruptores_configuracao')}
-              className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
-                activeTab === 'interruptores_configuracao' ? 'bg-white text-blue-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
-              }`}
-            >
-              <Lock className="h-4 w-4" />
-              <span>Interruptores & Chaves do Sistema</span>
-            </button>
-          </>
+        {podeGerirSistemaEBackup && (
+          <button
+            onClick={() => setActiveTab('interruptores_configuracao')}
+            className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
+              activeTab === 'interruptores_configuracao' ? 'bg-white text-blue-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+            }`}
+          >
+            <Lock className="h-4 w-4" />
+            <span>Ativar / Desativar Módulos</span>
+          </button>
         )}
 
         {isAdminGeral && (
@@ -1593,6 +1710,161 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
                   </div>
                 )}
               </form>
+            </div>
+
+            {/* 1.5 Senha de Autorização de Despesas dos Fundos da Escola */}
+            {podeGerirSenhaDespesas && (
+              <div className="bg-white rounded-2xl border-2 border-amber-300 shadow-xs p-6 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-amber-100 pb-3">
+                  <div className="flex items-start gap-2.5">
+                    <div className="p-2 rounded-xl bg-amber-100 text-amber-700 shrink-0">
+                      <Key className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm sm:text-base font-black text-gray-900">
+                        Senha de Autorização de Despesas ({escolaData.nomeOficial})
+                      </h3>
+                      <p className="text-xs text-gray-600">
+                        Exigida sempre que for registar ou anular uma despesa dos fundos escolares ou debitar pagamentos de salários. Apenas Diretor Geral, Subdiretor Administrativo ou Interino autorizado pode definir esta senha.
+                      </p>
+                    </div>
+                  </div>
+                  <span className={`px-3 py-1 rounded-full text-[11px] font-black shrink-0 self-start sm:self-center ${
+                    escolaData.senhaDespesasHash ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'
+                  }`}>
+                    {escolaData.senhaDespesasHash ? 'Senha Ativa' : 'Não Definida'}
+                  </span>
+                </div>
+
+                {escolaData.senhaDespesasHash && escolaData.senhaDespesasDefinidaPorNome && (
+                  <p className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
+                    Última definição por <strong>{escolaData.senhaDespesasDefinidaPorNome}</strong> ({escolaData.senhaDespesasDefinidaPorCargo || 'Direção'})
+                    {escolaData.senhaDespesasAtualizadaEm ? ` em ${new Date(escolaData.senhaDespesasAtualizadaEm).toLocaleString('pt-AO')}` : ''}.
+                  </p>
+                )}
+
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (salvandoSenhaDesp) return;
+                    if (senhaDespNovaInput.trim().length < 4) {
+                      notificarErro('A senha de autorização de despesas deve ter pelo menos 4 caracteres.');
+                      return;
+                    }
+                    if (senhaDespNovaInput.trim() !== senhaDespConfirmInput.trim()) {
+                      notificarErro('A confirmação da nova senha não coincide.');
+                      return;
+                    }
+                    if (escolaData.senhaDespesasHash && !isDiretorGeral) {
+                      const okAtual = await dbService.verificarSenhaDespesasEscola(escolaData.id, senhaDespAtualInput);
+                      if (!okAtual) {
+                        notificarErro('A senha de despesas atual informada está incorreta.');
+                        return;
+                      }
+                    }
+                    setSalvandoSenhaDesp(true);
+                    try {
+                      const escAtualizada = await dbService.definirSenhaDespesasEscola(escolaData.id, senhaDespNovaInput, currentUser);
+                      if (escAtualizada) {
+                        setEscolaData(escAtualizada);
+                        if (onAtualizarEscola) onAtualizarEscola(escAtualizada);
+                        setSenhaDespAtualInput('');
+                        setSenhaDespNovaInput('');
+                        setSenhaDespConfirmInput('');
+                        notificar('Senha de autorização de despesas gravada com sucesso! Passará a ser exigida nas saídas de caixa.');
+                      } else {
+                        notificarErro('Não foi possível gravar a senha de despesas.');
+                      }
+                    } finally {
+                      setSalvandoSenhaDesp(false);
+                    }
+                  }}
+                  className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end text-xs"
+                >
+                  {escolaData.senhaDespesasHash && !isDiretorGeral && (
+                    <div>
+                      <label className="block font-bold text-gray-700 mb-1">Senha Atual de Despesas</label>
+                      <input
+                        type="password"
+                        required
+                        value={senhaDespAtualInput}
+                        onChange={(e) => setSenhaDespAtualInput(e.target.value)}
+                        placeholder="••••••"
+                        className="w-full p-2.5 border border-gray-300 rounded-xl bg-white"
+                      />
+                    </div>
+                  )}
+                  <div>
+                    <label className="block font-bold text-gray-700 mb-1">
+                      {escolaData.senhaDespesasHash ? 'Nova Senha de Despesas' : 'Criar Senha de Despesas'} (mín. 4 caracteres)
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      minLength={4}
+                      value={senhaDespNovaInput}
+                      onChange={(e) => setSenhaDespNovaInput(e.target.value)}
+                      placeholder="Introduza a senha secreta"
+                      className="w-full p-2.5 border border-gray-300 rounded-xl bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-gray-700 mb-1">Confirmar Nova Senha</label>
+                    <input
+                      type="password"
+                      required
+                      minLength={4}
+                      value={senhaDespConfirmInput}
+                      onChange={(e) => setSenhaDespConfirmInput(e.target.value)}
+                      placeholder="Repita a senha secreta"
+                      className="w-full p-2.5 border border-gray-300 rounded-xl bg-white"
+                    />
+                  </div>
+                  <div className={escolaData.senhaDespesasHash && !isDiretorGeral ? 'sm:col-span-3 flex justify-end' : ''}>
+                    <button
+                      type="submit"
+                      disabled={salvandoSenhaDesp}
+                      className="w-full sm:w-auto px-5 py-2.5 bg-amber-600 hover:bg-amber-700 disabled:bg-amber-400 text-white rounded-xl font-black text-xs flex items-center justify-center gap-2 shadow-sm cursor-pointer transition-colors"
+                    >
+                      <Lock className="h-4 w-4" />
+                      <span>{salvandoSenhaDesp ? 'A Guardar...' : (escolaData.senhaDespesasHash ? 'Atualizar Senha de Despesas' : 'Definir Senha de Despesas')}</span>
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
+
+            {/* 1.6 Estado da Versão do Aplicativo & Verificação de Atualizações */}
+            <div className="bg-white rounded-2xl border border-gray-200 shadow-xs p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <h4 className="text-xs sm:text-sm font-black text-gray-900 flex items-center gap-2">
+                  <RefreshCw className={`h-4 w-4 text-blue-600 ${checkingAppUpdate ? 'animate-spin' : ''}`} />
+                  <span>Versão do Aplicativo &amp; Atualizações</span>
+                </h4>
+                <p className="text-[11px] text-gray-600">
+                  Versão instalada: <strong className="font-mono">{updateState.currentVersion}</strong>
+                  {updateState.updateAvailable && updateState.latestVersion ? ` · Disponível: ${updateState.latestVersion}` : ' · Sistema pronto para trabalhar offline'}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={checkingAppUpdate}
+                  onClick={handleVerificarAtualizacaoSistema}
+                  className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold cursor-pointer transition-colors"
+                >
+                  {checkingAppUpdate ? 'A Verificar...' : 'Verificar Atualização'}
+                </button>
+                {updateState.updateAvailable && (
+                  <button
+                    type="button"
+                    onClick={() => appUpdateService.aplicarAtualizacaoESincronizar()}
+                    className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-xs font-black cursor-pointer shadow-xs"
+                  >
+                    Atualizar Agora
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* 2. Políticas Legais & Gestão de Consentimento */}
@@ -2664,6 +2936,47 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
                   </button>
                 </div>
               </div>
+
+              {/* Ativar / Desativar Módulos Globais da Plataforma */}
+              <div className="pt-4 border-t border-gray-100 space-y-3">
+                <h4 className="text-xs font-black uppercase tracking-wider text-blue-900">
+                  Ativar / Desativar Funcionalidades Globais na Rede
+                </h4>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {([
+                    { key: 'moduloFinanceiroGlobalAtivo', label: 'Finanças & Cobranças', desc: 'Propinas, emolumentos, despesas e relatórios financeiros.' },
+                    { key: 'moduloSalariosGlobalAtivo', label: 'Folha Salarial', desc: 'Processamento e pagamento de salários dos funcionários.' },
+                    { key: 'moduloPassesGlobalAtivo', label: 'Passes Escolares', desc: 'Emissão de passes de alunos e funcionários com QR.' },
+                    { key: 'moduloBibliotecaGlobalAtivo', label: 'Biblioteca Digital', desc: 'Acervo de manuais PDF e recursos didáticos.' },
+                    { key: 'moduloRelatoriosEstatisticasGlobalAtivo', label: 'Relatórios & Estatísticas', desc: 'Painéis comparativos, gráficos e mapas MED.' },
+                    { key: 'portalEncarregadosGlobalAtivo', label: 'Portal do Encarregado', desc: 'Consulta de notas e boletins pelos encarregados.' }
+                  ] as const).map((item) => {
+                    const ativo = configSistema[item.key] !== false;
+                    return (
+                      <div key={item.key} className="p-3.5 rounded-xl border border-gray-200 bg-gray-50/70 flex items-start justify-between gap-3">
+                        <div className="space-y-0.5">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-black text-gray-900">{item.label}</span>
+                            <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${ativo ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-200 text-gray-700'}`}>
+                              {ativo ? 'Ativo' : 'Desativado'}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-gray-600">{item.desc}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleAdminConfig(item.key)}
+                          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                            ativo ? 'bg-blue-600' : 'bg-gray-300'
+                          }`}
+                        >
+                          <span className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition ${ativo ? 'translate-x-5' : 'translate-x-0'}`} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           )}
 
@@ -2966,6 +3279,201 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
                       }`}
                     />
                   </button>
+                </div>
+
+                {/* 10. Ativar / Desativar Funcionalidades e Módulos da Escola */}
+                <div className="md:col-span-2 pt-3 border-t border-gray-100 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-black uppercase tracking-wider text-emerald-900">
+                      Ativar / Desativar Funcionalidades desta Escola
+                    </h4>
+                    <span className="text-[11px] text-gray-500">Aplicado nos menus de todos os perfis</span>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {([
+                      { key: 'moduloSalariosAtivo', label: 'Salários dos Funcionários', desc: 'Processamento mensal, recibos e relatórios salariais.' },
+                      { key: 'moduloHorariosAtivo', label: 'Horários Escolares', desc: 'Grelha de tempos letivos por turma e docente.' },
+                      { key: 'moduloAssiduidadeAtivo', label: 'Chamada & Presenças', desc: 'Marcação de faltas de alunos e ponto do pessoal.' },
+                      { key: 'moduloAvaliacoesAtivo', label: 'Notas & Provas (MAC)', desc: 'Avaliações contínuas, trimestrais e fiscalização.' },
+                      { key: 'moduloDocumentosOficiaisAtivo', label: 'Documentos Oficiais', desc: 'Pautas, boletins, declarações, certificados e termos.' },
+                      { key: 'moduloComissaoJuriAtivo', label: 'Comissão de Júri', desc: 'Sessões de deliberação, atas e critérios de júri.' },
+                      { key: 'moduloBibliotecaAtivo', label: 'Biblioteca Escolar', desc: 'Manuais, livros digitais e materiais de estudo.' },
+                      { key: 'moduloComunicacaoAtivo', label: 'Comunicação Interna', desc: 'Avisos, comunicados e mensagens entre setores.' },
+                      { key: 'moduloPatrimonioAtivo', label: 'Património Escolar', desc: 'Inventário de bens, salas e estado de conservação.' },
+                      { key: 'moduloPlanoAtividadesAtivo', label: 'Plano de Atividades', desc: 'Agenda de reuniões, supervisão e eventos.' },
+                      { key: 'moduloMapaFeriasAtivo', label: 'Mapa de Férias', desc: 'Escala anual de férias de docentes e funcionários.' },
+                      { key: 'moduloEstoqueLimpezaAtivo', label: 'Material de Limpeza', desc: 'Controlo de consumíveis e material de higiene.' },
+                      { key: 'moduloRelatoriosEstatisticasAtivo', label: 'Relatórios & Estatísticas', desc: 'Mapas analíticos, taxas e comparativos.' },
+                      { key: 'permitirBoletimNoPortalEncarregado', label: 'Boletim no Portal', desc: 'Permite aos encarregados consultar boletins online.' }
+                    ] as const).map((mod) => {
+                      const ativo = escolaData[mod.key] !== false;
+                      return (
+                        <div key={mod.key} className="p-3.5 rounded-xl border border-gray-200 bg-gray-50/70 flex items-start justify-between gap-3">
+                          <div className="space-y-0.5">
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-black text-gray-900">{mod.label}</span>
+                              <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${ativo ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-200 text-gray-700'}`}>
+                                {ativo ? 'Ativo' : 'Desativado'}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-gray-600">{mod.desc}</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleEscolaConfig(mod.key)}
+                            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                              ativo ? 'bg-emerald-600' : 'bg-gray-300'
+                            }`}
+                          >
+                            <span className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition ${ativo ? 'translate-x-5' : 'translate-x-0'}`} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 10. Configuração de Classes Dependentes nos Certificados de Classes Finais */}
+                <div className="md:col-span-2 p-5 rounded-2xl border-2 border-indigo-200 bg-indigo-50/40 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-indigo-200/70 pb-3">
+                    <div>
+                      <div className="flex items-center space-x-2">
+                        <GraduationCap className="w-5 h-5 text-indigo-700" />
+                        <span className="text-sm font-black text-indigo-950">
+                          Classes e Notas que Entram nos Certificados das Classes Finais
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-indigo-800 mt-0.5">
+                        Escolha quais classes anteriores integram a grelha de classificações de cada certificado final (ex.: na 6ª Classe incluir 2ª, 4ª e 6ª Classe). As disciplinas de todas as classes selecionadas são unificadas automaticamente sem repetição.
+                      </p>
+                    </div>
+                    <div className="inline-flex items-center gap-1 p-1 bg-white border border-indigo-200 rounded-xl shrink-0">
+                      {(['6ª', '9ª', '12ª', '13ª'] as const).map(clsFinal => (
+                        <button
+                          key={`cert-tab-${clsFinal}`}
+                          type="button"
+                          onClick={() => setCertConfigClasseAlvo(clsFinal)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer ${
+                            certConfigClasseAlvo === clsFinal
+                              ? 'bg-indigo-700 text-white shadow-xs'
+                              : 'text-indigo-900 hover:bg-indigo-50'
+                          }`}
+                        >
+                          Certificado {clsFinal}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-gray-800">
+                      Classes selecionadas para o Certificado da <strong className="text-indigo-800">{certConfigClasseAlvo} Classe</strong>:{' '}
+                      <span className="text-indigo-700">{classesIncluidasCertAtual.join(' • ')}</span>
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {certConfigClasseAlvo === '6ª' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => salvarClassesCertificadoFinal('6ª', ['2ª', '4ª', '6ª'])}
+                            className="px-2.5 py-1 bg-white border border-indigo-300 hover:bg-indigo-100 text-indigo-900 rounded-lg text-[11px] font-bold cursor-pointer"
+                          >
+                            Modelo Ciclos (2ª, 4ª, 6ª)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => salvarClassesCertificadoFinal('6ª', ['1ª', '2ª', '3ª', '4ª', '5ª', '6ª'])}
+                            className="px-2.5 py-1 bg-white border border-indigo-300 hover:bg-indigo-100 text-indigo-900 rounded-lg text-[11px] font-bold cursor-pointer"
+                          >
+                            1ª à 6ª Classe
+                          </button>
+                        </>
+                      )}
+                      {certConfigClasseAlvo === '9ª' && (
+                        <button
+                          type="button"
+                          onClick={() => salvarClassesCertificadoFinal('9ª', ['7ª', '8ª', '9ª'])}
+                          className="px-2.5 py-1 bg-white border border-indigo-300 hover:bg-indigo-100 text-indigo-900 rounded-lg text-[11px] font-bold cursor-pointer"
+                        >
+                          Modelo Iº Ciclo (7ª, 8ª, 9ª)
+                        </button>
+                      )}
+                      {certConfigClasseAlvo === '12ª' && (
+                        <button
+                          type="button"
+                          onClick={() => salvarClassesCertificadoFinal('12ª', ['10ª', '11ª', '12ª'])}
+                          className="px-2.5 py-1 bg-white border border-indigo-300 hover:bg-indigo-100 text-indigo-900 rounded-lg text-[11px] font-bold cursor-pointer"
+                        >
+                          Modelo IIº Ciclo (10ª, 11ª, 12ª)
+                        </button>
+                      )}
+                      {certConfigClasseAlvo === '13ª' && (
+                        <button
+                          type="button"
+                          onClick={() => salvarClassesCertificadoFinal('13ª', ['10ª', '11ª', '12ª', '13ª'])}
+                          className="px-2.5 py-1 bg-white border border-indigo-300 hover:bg-indigo-100 text-indigo-900 rounded-lg text-[11px] font-bold cursor-pointer"
+                        >
+                          Modelo Técnico (10ª à 13ª)
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 sm:grid-cols-7 gap-2">
+                    {(['1ª', '2ª', '3ª', '4ª', '5ª', '6ª', '7ª', '8ª', '9ª', '10ª', '11ª', '12ª', '13ª'] as const).map(cls => {
+                      const ativa = classesIncluidasCertAtual.includes(cls);
+                      return (
+                        <label
+                          key={`cert-cls-${cls}`}
+                          className={`flex items-center justify-center space-x-1.5 px-2.5 py-2 rounded-xl border text-xs font-bold cursor-pointer transition-all ${
+                            ativa
+                              ? 'bg-indigo-700 text-white border-indigo-700 shadow-xs'
+                              : 'bg-white text-gray-700 border-gray-200 hover:bg-indigo-50'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={ativa}
+                            onChange={() => {
+                              const ja = classesIncluidasCertAtual.includes(cls);
+                              if (ja && classesIncluidasCertAtual.length === 1) return;
+                              const proximas = ja
+                                ? classesIncluidasCertAtual.filter(x => x !== cls)
+                                : [...classesIncluidasCertAtual, cls];
+                              salvarClassesCertificadoFinal(certConfigClasseAlvo, proximas);
+                            }}
+                            className="sr-only"
+                          />
+                          <span>{cls} Classe</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+
+                  <div className="bg-white rounded-xl border border-indigo-200 p-3 space-y-1.5">
+                    <div className="text-[11px] font-black text-indigo-950 flex items-center justify-between">
+                      <span>Disciplinas Unificadas (Sem Repetição) para {certConfigClasseAlvo} Classe</span>
+                      <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px]">
+                        {disciplinasPreviewCertConfig.length} disciplina(s)
+                      </span>
+                    </div>
+                    {disciplinasPreviewCertConfig.length === 0 ? (
+                      <p className="text-[11px] text-gray-500 italic">
+                        Nenhuma disciplina cadastrada para as classes selecionadas — serão carregadas as do currículo oficial angolano ao gerar o certificado.
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {disciplinasPreviewCertConfig.map(nomeDisc => (
+                          <span
+                            key={`prev-disc-${nomeDisc}`}
+                            className="px-2 py-0.5 bg-slate-100 border border-slate-200 rounded-md text-[11px] font-semibold text-gray-800"
+                          >
+                            {nomeDisc}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>
@@ -4145,91 +4653,11 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
 
           {/* Grid de Modelos Oficiais de Documentos com Pré-visualização */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {[
-              {
-                id: 'pauta_trimestral',
-                titulo: 'Pauta Trimestral Oficial',
-                categoria: 'Avaliação & Rendimento',
-                orientacao: 'A4 Paisagem (Horizontal)',
-                descricao: 'Pauta consolidada com disciplinas estritas da classe, médias trimestrais, MAC, NPP, NPT e validação estatística.',
-                assinaturas: 'Diretor Geral, Subdiretor Pedagógico e Coordenador',
-                badge: 'MED Angola'
-              },
-              {
-                id: 'boletim_oficial',
-                titulo: 'Boletim de Notas Trimestrais',
-                categoria: 'Comunicação com Encarregados',
-                orientacao: 'A4 Retrato (Vertical)',
-                descricao: 'Boletim individual com aproveitamento por disciplina, assiduidade, comportamento e observações pedagógicas.',
-                assinaturas: 'Diretor Geral, Professor Titular e Encarregado',
-                badge: 'Oficial'
-              },
-              {
-                id: 'certificado',
-                titulo: 'Certificado de Habilitações Literárias',
-                categoria: 'Certificação de Nível',
-                orientacao: 'A4 Retrato com Marca D\'Água',
-                descricao: 'Documento solene para 6ª, 9ª, 12ª e 13ª classes com averbamento ministerial e notas por extenso.',
-                assinaturas: 'Diretor Geral e Chefe da Secretaria',
-                badge: 'Soberania MED'
-              },
-              {
-                id: 'declaracao_notas',
-                titulo: 'Declaração com Notas',
-                categoria: 'Certidão Provisória',
-                orientacao: 'A4 Retrato (Vertical)',
-                descricao: 'Declaração provisória de aproveitamento para fins de matrícula ou transferência interprovincial.',
-                assinaturas: 'Diretor Geral e Secretário Pedagógico',
-                badge: 'Com Notas'
-              },
-              {
-                id: 'declaracao_matricula',
-                titulo: 'Declaração de Matrícula Efectiva',
-                categoria: 'Comprovativo de Frequência',
-                orientacao: 'A4 Retrato (Vertical)',
-                descricao: 'Atestado de frequência regular do educando para apresentação em serviços consulares ou laborais.',
-                assinaturas: 'Diretor Geral e Secretaria Escolar',
-                badge: 'Sem Efeito de Notas'
-              },
-              {
-                id: 'cartao_estudante',
-                titulo: 'Cartão / Passe de Estudante',
-                categoria: 'Identificação Escolar',
-                orientacao: 'Formato ID Card (Frente e Verso)',
-                descricao: 'Passe estudantil com fotografia, código QR de segurança forense, número de processo e validade anual.',
-                assinaturas: 'Assinatura Digitalizada do Diretor',
-                badge: 'QR Code Dinâmico'
-              },
-              {
-                id: 'termo_exame',
-                titulo: 'Termo de Exame e Deliberação do Júri',
-                categoria: 'Exames Finais de Nível',
-                orientacao: 'A4 Paisagem (Horizontal)',
-                descricao: 'Ata oficial de prova de exame com notas de frequência, exame escrito, deliberação final e assinaturas da comissão.',
-                assinaturas: 'Presidente do Júri, Secretário e Vigilantes',
-                badge: 'Júri Homologado'
-              },
-              {
-                id: 'guia_transferencia',
-                titulo: 'Guia de Transferência Escolar',
-                categoria: 'Mobilidade Discente',
-                orientacao: 'A4 Retrato (Vertical)',
-                descricao: 'Guia oficial de desvinculação e transferência entre instituições com parecer da Direção Geral.',
-                assinaturas: 'Diretor Geral e Diretor da Escola de Destino',
-                badge: 'Tramitação MED'
-              },
-              {
-                id: 'recibo_pagamento',
-                titulo: 'Recibo de Pagamento de Propinas',
-                categoria: 'Tesouraria & Finanças',
-                orientacao: 'A4 Meia Folha / Retrato',
-                descricao: 'Comprovativo de arrecadação financeira de propinas, taxas ou certificados com número sequencial e NIF.',
-                assinaturas: 'Operador de Cobrança / Delegado Financeiro',
-                badge: 'Auditoria Fiscal'
-              }
-            ].map(doc => {
+            {PDF_DOCUMENT_DEFINITIONS.map(doc => {
               const configsAtuais = dbService.getConfiguracoesDocumentos(escola.id);
               const customizado = configsAtuais[doc.id];
+              const orientacaoEfetiva = customizado?.disposicao?.orientacao || doc.orientacaoPadrao;
+              const orientacaoLabel = orientacaoEfetiva === 'paisagem' ? 'A4 Paisagem (Horizontal)' : 'A4 Retrato (Vertical)';
 
               return (
                 <div 
@@ -4242,7 +4670,7 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
                         {doc.categoria}
                       </span>
                       <span className="text-[10px] text-gray-500 font-semibold">
-                        {doc.orientacao}
+                        {orientacaoLabel}
                       </span>
                     </div>
 

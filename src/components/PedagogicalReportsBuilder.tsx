@@ -63,6 +63,7 @@ import {
   obterTituloDiretorSimples,
   obterTituloSubdiretorPedagogico
 } from '../utils/directorHelper';
+import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
 
 export interface PedagogicalReportsBuilderProps {
   mode: 'COORDENACAO_FINAL_ANO' | 'DOCENTE_TRIMESTRAL_ANUAL';
@@ -180,7 +181,12 @@ export const PedagogicalReportsBuilder: React.FC<PedagogicalReportsBuilderProps>
   const [feedback, setFeedback] = useState<{ tipo: 'sucesso' | 'erro'; texto: string } | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [visualizacaoFoco, setVisualizacaoFoco] = useState<'dividido' | 'preview'>('dividido');
-  const [orientacaoPdf, setOrientacaoPdf] = useState<'portrait' | 'landscape'>('portrait');
+  const [orientacaoPdf, setOrientacaoPdf] = useState<'portrait' | 'landscape'>(() =>
+    resolverOrientacaoPdfDocumento(
+      dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'relatorio_pedagogico'),
+      'portrait'
+    )
+  );
 
   const notificar = (texto: string, tipo: 'sucesso' | 'erro' = 'sucesso') => {
     setFeedback({ tipo, texto });
@@ -939,7 +945,7 @@ export const PedagogicalReportsBuilder: React.FC<PedagogicalReportsBuilderProps>
         `O presente relatório apresenta o balanço pedagógico de ${profNome} relativo ao ${periodoTxt}, abrangendo ${s.turmasAlvo.length} turma(s) atribuída(s) na(s) disciplina(s) de ${discsTxt}. Do total de ${s.totalMatriculados} estudantes matriculados (${s.matriculadosM}M / ${s.matriculadosF}F), foram avaliados ${s.avaliadosTotal} alunos, obtendo-se ${s.totalAprovados} aprovações (${s.taxaAprovacaoGeral}% de aproveitamento) e média geral arredondada de ${s.mediaGeralArredondada} valores.`
       );
       setAtividadesRealizadas(
-        `• Leccionação integral dos conteúdos programáticos previstos para o ${periodoEfetivo === 'Anual' ? 'ano lectivo' : `${periodoEfetivo}º trimestre`}.\n• Aplicação e correcção das avaliações contínuas (MAC), provas do professor e provas trimestrais, com lançamento atempado no sistema.\n• Controlo regular de presenças em sala de aula (assiduidade média de ${s.taxaAssiduidadeGeral}%) e registo de ocorrências relevantes.`
+        `• Leccionação integral dos conteúdos programáticos previstos para o ${periodoEfetivo === 'Anual' ? 'ano lectivo' : `${periodoEfetivo}º trimestre`}.\n• Aplicação e correcção das avaliações contínuas (MAC), provas do professor e provas trimestrais, com lançamento atempado nos registos escolares.\n• Controlo regular de presenças em sala de aula (assiduidade média de ${s.taxaAssiduidadeGeral}%) e registo de ocorrências relevantes.`
       );
       setDificuldadesConstrangimentos(
         s.reprovadosRecurso > 0
@@ -2172,7 +2178,7 @@ export const PedagogicalReportsBuilder: React.FC<PedagogicalReportsBuilderProps>
                   className="pt-3 border-t border-slate-300 flex items-center justify-between gap-3 text-[10px] text-slate-700 font-mono"
                 >
                   <div>
-                    <p>Emitido eletronicamente pelo SGE-NG em {formatarDataHoraAngolana(new Date())}</p>
+                    <p>Emitido oficialmente em {formatarDataHoraAngolana(new Date())}</p>
                     <p className="font-bold text-black">{escola.nomeOficial || escola.nome}</p>
                   </div>
                   <OfficialQrCode

@@ -108,11 +108,11 @@ export default defineConfig(() => {
           navigateFallbackDenylist: [
             /robots\.txt$/i,
             /sitemap\.xml$/i,
-            /version\.json$/i,
-            /\.json$/i,
-            /sw\.js$/i,
-            /sw-notifications\.js$/i,
-            /workbox-.*\.js$/i,
+            /version\.json/i,
+            /\.json(\?.*)?$/i,
+            /sw\.js(\?.*)?$/i,
+            /sw-notifications\.js(\?.*)?$/i,
+            /workbox-.*\.js(\?.*)?$/i,
             /[?&]sge_check=/i,
             /[?&]_sge_v=/i
           ],

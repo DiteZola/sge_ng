@@ -80,7 +80,7 @@ export const VersionUpdateBanner: React.FC = () => {
     lembrarMaisTardeTimerRef.current = setTimeout(() => {
       lastDeferredVersionRef.current = null;
       setModoCompactoMaisTarde(false);
-    }, 10 * 60 * 1000);
+    }, 5 * 60 * 1000);
   };
 
   const temNovaVersao =

@@ -56,6 +56,7 @@ import {
   obterTituloDiretorSimples,
   obterNomeDiretorGeral
 } from '../utils/directorHelper';
+import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
 
 interface ReportsViewProps {
   escola: Escola;
@@ -272,7 +273,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const [activeReportTab, setActiveReportTab] = useState<
     'acontecimentos' | 'coordenacao_anual' | 'docente_periodo'
   >('acontecimentos');
-  const [orientacaoPdf, setOrientacaoPdf] = useState<'portrait' | 'landscape'>('portrait');
+  const [orientacaoPdf, setOrientacaoPdf] = useState<'portrait' | 'landscape'>(() =>
+    resolverOrientacaoPdfDocumento(
+      dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'relatorio_acontecimentos'),
+      'portrait'
+    )
+  );
 
   // Filtro de escola para Admin Geral ('TODAS' por padrão para visão global)
   const [escolaFiltroAdmin, setEscolaFiltroAdmin] = useState<string>(() =>
@@ -602,7 +608,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 data: reu.data,
                 hora: reu.hora,
                 local: reu.local || 'Sala da Direção',
-                organizadorNome: esc?.diretorGeralNome || 'Direção Executiva',
+                organizadorNome: obterNomeDiretorGeral(esc, todosFuncionarios),
                 organizadorRole: 'DiretorGeral',
                 participantes: (reu.membrosPresentes || []).join(', '),
                 numeroParticipantes: (reu.membrosPresentes || []).length,
@@ -649,7 +655,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 titulo: `${desp.numeroDespacho} — ${desp.assunto}`,
                 data: desp.dataEmissao,
                 local: 'Gabinete da Direção Geral',
-                organizadorNome: desp.assinadoPor || esc?.diretorGeralNome || 'Diretor Geral',
+                organizadorNome: desp.assinadoPor || obterNomeDiretorGeral(esc, todosFuncionarios),
                 organizadorRole: desp.cargoSignatario || 'DiretorGeral',
                 publicoAlvo:
                   desp.publicoAlvo === 'Geral' ? 'Toda a Comunidade' : (desp.publicoAlvo as any),

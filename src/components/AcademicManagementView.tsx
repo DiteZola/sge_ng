@@ -413,7 +413,7 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
   );
   const [filtroNivelCoordenacao, setFiltroNivelCoordenacao] = useState<'TODOS' | NivelCoordenacaoEnsino>('TODOS');
   const [showNovaCoordenacaoModal, setShowNovaCoordenacaoModal] = useState(false);
-  const [coordNivel, setCoordNivel] = useState<NivelCoordenacaoEnsino>('Primario');
+  const [coordNiveis, setCoordNiveis] = useState<NivelCoordenacaoEnsino[]>(['Primario']);
   const [coordTipo, setCoordTipo] = useState<string>(TIPOS_COORDENACAO_POR_NIVEL.Primario[0].tipo);
   const [coordFuncionarioId, setCoordFuncionarioId] = useState('');
   const [coordClasse, setCoordClasse] = useState('1ª');
@@ -426,7 +426,7 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
 
   // Modal Criar Novo Tipo de Coordenação Personalizado pela Direção
   const [showCriarTipoCoordenacaoModal, setShowCriarTipoCoordenacaoModal] = useState(false);
-  const [novoTipoCoordNivel, setNovoTipoCoordNivel] = useState<NivelCoordenacaoEnsino>('Primario');
+  const [novoTipoCoordNiveis, setNovoTipoCoordNiveis] = useState<NivelCoordenacaoEnsino[]>(['Primario']);
   const [novoTipoCoordNome, setNovoTipoCoordNome] = useState('');
   const [novoTipoCoordDesc, setNovoTipoCoordDesc] = useState('');
   const [novoTipoCoordReqClasse, setNovoTipoCoordReqClasse] = useState(false);
@@ -446,23 +446,29 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
     };
     tiposCoordenacaoCustom.forEach(tc => {
       if (tc.ativo === false) return;
-      const niv = tc.nivelEnsino || 'Primario';
-      const existe = combinados[niv].some(
-        x => x.tipo.trim().toLowerCase() === tc.tipo.trim().toLowerCase()
-      );
-      if (!existe) {
-        combinados[niv].push({
-          tipo: tc.tipo.trim(),
-          descricao: tc.descricao?.trim() || 'Coordenação institucional personalizada pela Direção da Escola.',
-          requerClasse: Boolean(tc.requerClasse),
-          requerTurma: Boolean(tc.requerTurma),
-          requerDisciplina: Boolean(tc.requerDisciplina),
-          requerCurso: niv === 'IICiclo' ? Boolean(tc.requerCurso) : false,
-          requerTurno: Boolean(tc.requerTurno),
-          requerAreaDisciplinar: Boolean(tc.requerAreaDisciplinar),
-          customId: tc.id
-        });
-      }
+      const niveisAlvo: NivelCoordenacaoEnsino[] =
+        tc.niveisEnsino && tc.niveisEnsino.length > 0
+          ? tc.niveisEnsino
+          : [tc.nivelEnsino || 'Primario'];
+      niveisAlvo.forEach(niv => {
+        if (!combinados[niv]) return;
+        const existe = combinados[niv].some(
+          x => x.tipo.trim().toLowerCase() === tc.tipo.trim().toLowerCase()
+        );
+        if (!existe) {
+          combinados[niv].push({
+            tipo: tc.tipo.trim(),
+            descricao: tc.descricao?.trim() || 'Coordenação institucional personalizada pela Direção da Escola.',
+            requerClasse: Boolean(tc.requerClasse),
+            requerTurma: Boolean(tc.requerTurma),
+            requerDisciplina: Boolean(tc.requerDisciplina),
+            requerCurso: niv === 'IICiclo' ? Boolean(tc.requerCurso) : false,
+            requerTurno: Boolean(tc.requerTurno),
+            requerAreaDisciplinar: Boolean(tc.requerAreaDisciplinar),
+            customId: tc.id
+          });
+        }
+      });
     });
     return combinados;
   }, [tiposCoordenacaoCustom]);
@@ -1406,36 +1412,39 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
       });
     }
 
-    // F. Coordenador Pedagógico
+    // F. Coordenador Pedagógico (pode atuar em múltiplos níveis em simultâneo)
     if (atribCoordPedagogico) {
       const niveisPed: NivelCoordenacaoEnsino[] =
         classesEfetivas.length > 0
           ? Array.from(new Set(classesEfetivas.map(nivelPorClasse)))
           : ['Primario'];
-      niveisPed.forEach((niv, i) => {
-        registrarCoordenacaoSeNaoExistir({
-          id: `coord-ped-${Date.now()}-${i}`,
-          escolaId: escola.id,
-          anoLectivo: anoAtivo,
-          nivelEnsino: niv,
-          tipoCoordenacao: 'Coordenador Pedagógico',
-          funcionarioId: funcObj.id,
-          funcionarioNome: funcObj.nomeCompleto,
-          ativo: true,
-          criadoPorNome: currentUser?.nomeCompleto || 'Direção',
-          criadoEm: new Date().toISOString()
-        });
+      registrarCoordenacaoSeNaoExistir({
+        id: `coord-ped-${Date.now()}`,
+        escolaId: escola.id,
+        anoLectivo: anoAtivo,
+        nivelEnsino: niveisPed[0],
+        niveisEnsino: niveisPed,
+        tipoCoordenacao: 'Coordenador Pedagógico',
+        funcionarioId: funcObj.id,
+        funcionarioNome: funcObj.nomeCompleto,
+        ativo: true,
+        criadoPorNome: currentUser?.nomeCompleto || 'Direção',
+        criadoEm: new Date().toISOString()
       });
     }
 
     // G. Coordenação Personalizada / Outra
     if (atribCoordCustomTipo) {
-      const nivCustom = classesEfetivas.length > 0 ? nivelPorClasse(classesEfetivas[0]) : 'Primario';
+      const niveisCustom: NivelCoordenacaoEnsino[] =
+        classesEfetivas.length > 0
+          ? Array.from(new Set(classesEfetivas.map(nivelPorClasse)))
+          : ['Primario'];
       registrarCoordenacaoSeNaoExistir({
         id: `coord-custom-${Date.now()}`,
         escolaId: escola.id,
         anoLectivo: anoAtivo,
-        nivelEnsino: nivCustom,
+        nivelEnsino: niveisCustom[0],
+        niveisEnsino: niveisCustom,
         tipoCoordenacao: atribCoordCustomTipo,
         funcionarioId: funcObj.id,
         funcionarioNome: funcObj.nomeCompleto,
@@ -1458,12 +1467,41 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
     });
   };
 
-  // 3B. GESTÃO DE COORDENAÇÕES POR NÍVEL DE ENSINO
+  // 3B. GESTÃO DE COORDENAÇÕES POR NÍVEL DE ENSINO (COM SUPORTE MULTI-NÍVEL)
+  const formatarNiveisLabel = (niveis: NivelCoordenacaoEnsino[]) =>
+    niveis
+      .map(n => (n === 'Primario' ? 'Ensino Primário' : n === 'ICiclo' ? 'Iº Ciclo' : 'IIº Ciclo'))
+      .join(' + ');
+
+  const obterDefinicoesCombinadasParaNiveis = (niveis: NivelCoordenacaoEnsino[]) => {
+    const mapa = new Map<string, DefinicaoTipoCoordenacao & { customId?: string }>();
+    niveis.forEach(niv => {
+      (tiposCoordenacaoPorNivelCombinados[niv] || []).forEach(def => {
+        const chave = def.tipo.trim().toLowerCase();
+        const atual = mapa.get(chave);
+        if (!atual) {
+          mapa.set(chave, { ...def });
+        } else {
+          mapa.set(chave, {
+            ...atual,
+            requerTurno: Boolean(atual.requerTurno || def.requerTurno),
+            requerClasse: Boolean(atual.requerClasse || def.requerClasse),
+            requerTurma: Boolean(atual.requerTurma || def.requerTurma),
+            requerDisciplina: Boolean(atual.requerDisciplina || def.requerDisciplina),
+            requerCurso: Boolean(atual.requerCurso || def.requerCurso),
+            requerAreaDisciplinar: Boolean(atual.requerAreaDisciplinar || def.requerAreaDisciplinar)
+          });
+        }
+      });
+    });
+    return Array.from(mapa.values());
+  };
+
   const abrirModalNovaCoordenacao = (nivelPre?: NivelCoordenacaoEnsino) => {
     const nivel = nivelPre || (filtroNivelCoordenacao !== 'TODOS' ? filtroNivelCoordenacao : 'Primario');
     const defs = tiposCoordenacaoPorNivelCombinados[nivel];
     const classesNivel = getClassesPorNivelCoordenacao(nivel);
-    setCoordNivel(nivel);
+    setCoordNiveis([nivel]);
     setCoordTipo(defs[0]?.tipo || TIPOS_COORDENACAO_POR_NIVEL[nivel][0].tipo);
     setCoordClasse(classesNivel[0] || '');
     setCoordCurso(nivel === 'IICiclo' ? (cursosDisponiveisEscola[0] || '') : '');
@@ -1478,7 +1516,7 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
 
   const abrirModalCriarTipoCoordenacao = () => {
     const nivInicial: NivelCoordenacaoEnsino = filtroNivelCoordenacao !== 'TODOS' ? filtroNivelCoordenacao : 'Primario';
-    setNovoTipoCoordNivel(nivInicial);
+    setNovoTipoCoordNiveis([nivInicial]);
     setNovoTipoCoordNome('');
     setNovoTipoCoordDesc('');
     setNovoTipoCoordReqClasse(false);
@@ -1497,27 +1535,32 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
       setFeedbackMsg({ tipo: 'erro', texto: 'Indique o nome oficial da nova coordenação.' });
       return;
     }
+    const niveisValidos = novoTipoCoordNiveis.length > 0 ? novoTipoCoordNiveis : (['Primario'] as NivelCoordenacaoEnsino[]);
 
-    const jaExiste = tiposCoordenacaoPorNivelCombinados[novoTipoCoordNivel].some(
-      t => t.tipo.trim().toLowerCase() === nomeLimpo.toLowerCase()
+    const jaExiste = niveisValidos.every(niv =>
+      tiposCoordenacaoPorNivelCombinados[niv].some(
+        t => t.tipo.trim().toLowerCase() === nomeLimpo.toLowerCase()
+      )
     );
     if (jaExiste) {
-      setFeedbackMsg({ tipo: 'erro', texto: `Já existe uma coordenação "${nomeLimpo}" neste nível de ensino.` });
+      setFeedbackMsg({ tipo: 'erro', texto: `Já existe uma coordenação "${nomeLimpo}" em todos os níveis selecionados.` });
       return;
     }
 
+    const nivelPrincipal = niveisValidos[0];
     const novoTipo: TipoCoordenacaoPersonalizada = {
       id: `tcoord-${escola.id}-${Date.now()}`,
       escolaId: escola.id,
-      nivelEnsino: novoTipoCoordNivel,
+      nivelEnsino: nivelPrincipal,
+      niveisEnsino: niveisValidos,
       tipo: nomeLimpo,
       descricao:
         novoTipoCoordDesc.trim() ||
-        `Coordenação personalizada criada pela Direção para o nível ${novoTipoCoordNivel === 'Primario' ? 'Ensino Primário' : novoTipoCoordNivel === 'ICiclo' ? 'Iº Ciclo' : 'IIº Ciclo'}.`,
+        `Coordenação personalizada criada pela Direção para ${formatarNiveisLabel(niveisValidos)}.`,
       requerClasse: novoTipoCoordReqClasse,
       requerTurma: novoTipoCoordReqTurma,
       requerDisciplina: novoTipoCoordReqDisciplina,
-      requerCurso: novoTipoCoordNivel === 'IICiclo' ? novoTipoCoordReqCurso : false,
+      requerCurso: niveisValidos.includes('IICiclo') ? novoTipoCoordReqCurso : false,
       requerTurno: novoTipoCoordReqTurno,
       requerAreaDisciplinar: novoTipoCoordReqArea,
       criadoPorId: currentUser?.id,
@@ -1529,14 +1572,14 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
     dbService.salvarTipoCoordenacaoPersonalizada(novoTipo);
     dbService.registarLog(
       'Criação de Tipo de Coordenação',
-      `Nova coordenação criada pela Direção (${currentUser?.nomeCompleto || 'Direção'}): "${novoTipo.tipo}" (${novoTipo.nivelEnsino}).`,
+      `Nova coordenação criada pela Direção (${currentUser?.nomeCompleto || 'Direção'}): "${novoTipo.tipo}" (${formatarNiveisLabel(niveisValidos)}).`,
       escola.id
     );
     setTiposCoordenacaoCustom(dbService.getTiposCoordenacaoPersonalizados(escola.id));
     setShowCriarTipoCoordenacaoModal(false);
     setFeedbackMsg({
       tipo: 'sucesso',
-      texto: `Nova coordenação "${novoTipo.tipo}" registada! Já está disponível para atribuição.`
+      texto: `Nova coordenação "${novoTipo.tipo}" registada para ${formatarNiveisLabel(niveisValidos)}!`
     });
   };
 
@@ -1560,7 +1603,13 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
       return;
     }
 
-    const defSelecionada = tiposCoordenacaoPorNivelCombinados[coordNivel].find(d => d.tipo === coordTipo);
+    const niveisSelecionados: NivelCoordenacaoEnsino[] =
+      coordNiveis.length > 0 ? coordNiveis : ['Primario'];
+    const nivelPrincipal = niveisSelecionados[0];
+    const incluiIICiclo = niveisSelecionados.includes('IICiclo');
+
+    const defsCombinadas = obterDefinicoesCombinadasParaNiveis(niveisSelecionados);
+    const defSelecionada = defsCombinadas.find(d => d.tipo === coordTipo) || defsCombinadas[0];
     const turmaObj = coordTurmaId ? turmasDoAnoActivo.find(t => t.id === coordTurmaId) : undefined;
     const discObj = coordDisciplinaId ? disciplinas.find(d => d.id === coordDisciplinaId) : undefined;
 
@@ -1572,7 +1621,7 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
       setFeedbackMsg({ tipo: 'erro', texto: 'Selecione a disciplina para esta coordenação.' });
       return;
     }
-    if (defSelecionada?.requerCurso && coordNivel === 'IICiclo' && !coordCurso) {
+    if (defSelecionada?.requerCurso && incluiIICiclo && !coordCurso) {
       setFeedbackMsg({ tipo: 'erro', texto: 'Selecione o curso do IIº Ciclo para esta coordenação.' });
       return;
     }
@@ -1581,7 +1630,8 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
       id: `coord-${escola.id}-${Date.now()}`,
       escolaId: escola.id,
       anoLectivo: escola.anoLectivoActivo || '',
-      nivelEnsino: coordNivel,
+      nivelEnsino: nivelPrincipal,
+      niveisEnsino: niveisSelecionados,
       tipoCoordenacao: coordTipo,
       funcionarioId: funcObj.id,
       funcionarioNome: funcObj.nomeCompleto,
@@ -1594,7 +1644,7 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
       turmaNome: defSelecionada?.requerTurma ? turmaObj?.nome : undefined,
       disciplinaId: defSelecionada?.requerDisciplina ? discObj?.id : undefined,
       disciplinaNome: defSelecionada?.requerDisciplina ? discObj?.nome : undefined,
-      curso: coordNivel === 'IICiclo' && defSelecionada?.requerCurso ? coordCurso : undefined,
+      curso: incluiIICiclo && defSelecionada?.requerCurso ? coordCurso : undefined,
       turno: defSelecionada?.requerTurno ? coordTurno : (turmaObj?.turno || undefined),
       areaDisciplinar: defSelecionada?.requerAreaDisciplinar ? coordAreaDisciplinar : undefined,
       observacoes: coordObservacoes.trim() || undefined,
@@ -1608,7 +1658,7 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
     setShowNovaCoordenacaoModal(false);
     setFeedbackMsg({
       tipo: 'sucesso',
-      texto: `${novaCoord.tipoCoordenacao} (${coordNivel === 'Primario' ? 'Ensino Primário' : coordNivel === 'ICiclo' ? 'Iº Ciclo' : 'IIº Ciclo'}) atribuída a ${funcObj.nomeCompleto}.`
+      texto: `${novaCoord.tipoCoordenacao} (${formatarNiveisLabel(niveisSelecionados)}) atribuída a ${funcObj.nomeCompleto}.`
     });
   };
 
@@ -3418,7 +3468,9 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
               { id: 'ICiclo' as NivelCoordenacaoEnsino, titulo: 'Iº Ciclo (7ª à 9ª Classe)', cor: 'blue', sub: 'Pedagógico, Classe, Turma, Disciplina, Turno' },
               { id: 'IICiclo' as NivelCoordenacaoEnsino, titulo: 'IIº Ciclo (10ª à 13ª Classe)', cor: 'purple', sub: 'Pedagógico, Curso/Área, Classe, Turma, Disciplina, Turno, Estágio/PAP' }
             ]).map(nivelCard => {
-              const totalNivel = coordenacoesList.filter(c => c.nivelEnsino === nivelCard.id).length;
+              const totalNivel = coordenacoesList.filter(
+                c => (c.niveisEnsino && c.niveisEnsino.length > 0 ? c.niveisEnsino.includes(nivelCard.id) : c.nivelEnsino === nivelCard.id)
+              ).length;
               return (
                 <div key={nivelCard.id} className="bg-white rounded-2xl border border-gray-200 p-4 shadow-2xs flex flex-col justify-between space-y-3">
                   <div>
@@ -3479,9 +3531,11 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
             </div>
 
             {(() => {
-              const coordsFiltradas = coordenacoesList.filter(
-                c => filtroNivelCoordenacao === 'TODOS' || c.nivelEnsino === filtroNivelCoordenacao
-              );
+              const coordsFiltradas = coordenacoesList.filter(c => {
+                if (filtroNivelCoordenacao === 'TODOS') return true;
+                const niveis = c.niveisEnsino && c.niveisEnsino.length > 0 ? c.niveisEnsino : [c.nivelEnsino];
+                return niveis.includes(filtroNivelCoordenacao);
+              });
 
               if (coordsFiltradas.length === 0) {
                 return (
@@ -3498,7 +3552,7 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
                   <table className="w-full text-left text-xs">
                     <thead className="bg-gray-50 border-b border-gray-200 text-gray-600 uppercase text-[10px] font-bold">
                       <tr>
-                        <th className="p-3">Nível de Ensino</th>
+                        <th className="p-3">Nível(eis) de Ensino</th>
                         <th className="p-3">Tipo de Coordenação</th>
                         <th className="p-3">Âmbito / Vínculo Académico</th>
                         <th className="p-3">Responsável Designado</th>
@@ -3510,30 +3564,43 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
                         const func = funcionarios.find(f => f.id === (coord.funcionarioId || coord.professorId));
                         const turmaLink = coord.turmaId ? turmas.find(t => t.id === coord.turmaId) : undefined;
                         const discLink = coord.disciplinaId ? disciplinas.find(d => d.id === coord.disciplinaId) : undefined;
-                        const nivelLabel =
-                          coord.nivelEnsino === 'Primario' ? 'Ensino Primário' :
-                          coord.nivelEnsino === 'ICiclo' ? 'Iº Ciclo' : 'IIº Ciclo';
+                        const niveisCoord: NivelCoordenacaoEnsino[] =
+                          coord.niveisEnsino && coord.niveisEnsino.length > 0
+                            ? coord.niveisEnsino
+                            : [coord.nivelEnsino];
                         return (
                           <tr key={coord.id} className="hover:bg-gray-50">
                             <td className="p-3">
-                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                coord.nivelEnsino === 'Primario' ? 'bg-emerald-100 text-emerald-800' :
-                                coord.nivelEnsino === 'ICiclo' ? 'bg-blue-100 text-blue-800' :
-                                'bg-purple-100 text-purple-800'
-                              }`}>
-                                {nivelLabel}
-                              </span>
+                              <div className="flex flex-wrap gap-1">
+                                {niveisCoord.map(niv => {
+                                  const nivelLabel =
+                                    niv === 'Primario' ? 'Ensino Primário' :
+                                    niv === 'ICiclo' ? 'Iº Ciclo' : 'IIº Ciclo';
+                                  return (
+                                    <span
+                                      key={`${coord.id}-${niv}`}
+                                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                        niv === 'Primario' ? 'bg-emerald-100 text-emerald-800' :
+                                        niv === 'ICiclo' ? 'bg-blue-100 text-blue-800' :
+                                        'bg-purple-100 text-purple-800'
+                                      }`}
+                                    >
+                                      {nivelLabel}
+                                    </span>
+                                  );
+                                })}
+                              </div>
                             </td>
                             <td className="p-3 font-bold text-gray-900">{coord.tipoCoordenacao}</td>
                             <td className="p-3 text-gray-700 space-y-0.5">
                               {coord.classe && <div>Classe: <strong>{coord.classe}</strong></div>}
                               {(turmaLink || coord.turmaNome) && <div>Turma: <strong>{turmaLink?.nome || coord.turmaNome}</strong></div>}
                               {(discLink || coord.disciplinaNome) && <div>Disciplina: <strong>{discLink?.nome || coord.disciplinaNome}</strong></div>}
-                              {coord.nivelEnsino === 'IICiclo' && coord.curso && <div>Curso: <strong className="text-purple-800">{coord.curso}</strong></div>}
+                              {niveisCoord.includes('IICiclo') && coord.curso && <div>Curso: <strong className="text-purple-800">{coord.curso}</strong></div>}
                               {coord.turno && <div>Turno: <strong>{coord.turno}</strong></div>}
                               {coord.areaDisciplinar && <div>Área Disciplinar: <strong>{coord.areaDisciplinar}</strong></div>}
                               {!coord.classe && !coord.turmaNome && !coord.disciplinaNome && !coord.curso && !coord.turno && !coord.areaDisciplinar && (
-                                <span className="text-gray-400 italic">Supervisão Geral do Nível</span>
+                                <span className="text-gray-400 italic">Supervisão Geral do(s) Nível(eis)</span>
                               )}
                             </td>
                             <td className="p-3">
@@ -3591,17 +3658,14 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                 {tiposCoordenacaoCustom.map(tc => {
-                  const nivLabel =
-                    tc.nivelEnsino === 'Primario'
-                      ? 'Ensino Primário'
-                      : tc.nivelEnsino === 'ICiclo'
-                        ? 'Iº Ciclo'
-                        : 'IIº Ciclo';
+                  const niveisTC: NivelCoordenacaoEnsino[] =
+                    tc.niveisEnsino && tc.niveisEnsino.length > 0 ? tc.niveisEnsino : [tc.nivelEnsino];
+                  const nivLabel = formatarNiveisLabel(niveisTC);
                   const vinculos: string[] = [];
                   if (tc.requerClasse) vinculos.push('Classe');
                   if (tc.requerTurma) vinculos.push('Turma');
                   if (tc.requerDisciplina) vinculos.push('Disciplina');
-                  if (tc.nivelEnsino === 'IICiclo' && tc.requerCurso) vinculos.push('Curso');
+                  if (niveisTC.includes('IICiclo') && tc.requerCurso) vinculos.push('Curso');
                   if (tc.requerTurno) vinculos.push('Turno');
                   if (tc.requerAreaDisciplinar) vinculos.push('Área Disciplinar');
 
@@ -3628,10 +3692,10 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            setCoordNivel(tc.nivelEnsino);
+                            setCoordNiveis(niveisTC);
                             setCoordTipo(tc.tipo);
-                            setCoordClasse(getClassesPorNivelCoordenacao(tc.nivelEnsino)[0] || '');
-                            setCoordCurso(tc.nivelEnsino === 'IICiclo' ? (cursosDisponiveisEscola[0] || '') : '');
+                            setCoordClasse(getClassesPorNivelCoordenacao(niveisTC[0])[0] || '');
+                            setCoordCurso(niveisTC.includes('IICiclo') ? (cursosDisponiveisEscola[0] || '') : '');
                             setCoordTurmaId('');
                             setCoordDisciplinaId('');
                             setCoordTurno(turnosDisponiveisEscola[0] || 'Manhã');
@@ -6311,23 +6375,55 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
         </div>
       )}
 
-      {/* MODAL ATRIBUIR COORDENAÇÃO POR NÍVEL DE ENSINO */}
+      {/* MODAL ATRIBUIR COORDENAÇÃO POR NÍVEL DE ENSINO (COM SUPORTE MULTI-NÍVEL) */}
       {showNovaCoordenacaoModal && (() => {
-        const defsDoNivel = tiposCoordenacaoPorNivelCombinados[coordNivel];
+        const niveisAtivos: NivelCoordenacaoEnsino[] = coordNiveis.length > 0 ? coordNiveis : ['Primario'];
+        const incluiIICiclo = niveisAtivos.includes('IICiclo');
+        const defsDoNivel = obterDefinicoesCombinadasParaNiveis(niveisAtivos);
         const defAtual = defsDoNivel.find(d => d.tipo === coordTipo) || defsDoNivel[0];
-        const classesDoNivel = getClassesPorNivelCoordenacao(coordNivel);
-        const turmasDoNivel = turmasDoAnoActivo.filter(t => {
-          if (coordNivel === 'Primario') return isEnsinoPrimario(t.classe);
-          if (coordNivel === 'ICiclo') return isPrimeiroCiclo(t.classe);
-          return isSegundoCiclo(t.classe);
-        });
+        const classesDoNivel = Array.from(
+          new Set(niveisAtivos.flatMap(n => getClassesPorNivelCoordenacao(n)))
+        );
+        const turmasDoNivel = turmasDoAnoActivo.filter(t =>
+          niveisAtivos.some(n =>
+            n === 'Primario'
+              ? isEnsinoPrimario(t.classe)
+              : n === 'ICiclo'
+                ? isPrimeiroCiclo(t.classe)
+                : isSegundoCiclo(t.classe)
+          )
+        );
         const discsDoNivel = disciplinas.filter(d => {
           const cls = d.classes && d.classes.length > 0 ? d.classes : (d.classe ? [d.classe] : []);
           if (cls.length === 0) return true;
-          if (coordNivel === 'Primario') return cls.some(c => isEnsinoPrimario(c));
-          if (coordNivel === 'ICiclo') return cls.some(c => isPrimeiroCiclo(c));
-          return cls.some(c => isSegundoCiclo(c));
+          return niveisAtivos.some(n =>
+            n === 'Primario'
+              ? cls.some(c => isEnsinoPrimario(c))
+              : n === 'ICiclo'
+                ? cls.some(c => isPrimeiroCiclo(c))
+                : cls.some(c => isSegundoCiclo(c))
+          );
         });
+
+        const toggleCoordNivel = (niv: NivelCoordenacaoEnsino) => {
+          const ja = niveisAtivos.includes(niv);
+          if (ja && niveisAtivos.length === 1) return; // manter pelo menos 1 nível selecionado
+          const novos = ja ? niveisAtivos.filter(x => x !== niv) : [...niveisAtivos, niv];
+          setCoordNiveis(novos);
+          const novasDefs = obterDefinicoesCombinadasParaNiveis(novos);
+          if (!novasDefs.some(d => d.tipo === coordTipo)) {
+            setCoordTipo(novasDefs[0]?.tipo || TIPOS_COORDENACAO_POR_NIVEL[novos[0]][0].tipo);
+          }
+          const novasClasses = Array.from(new Set(novos.flatMap(n => getClassesPorNivelCoordenacao(n))));
+          if (!novasClasses.includes(coordClasse)) {
+            setCoordClasse(novasClasses[0] || '');
+          }
+          if (!novos.includes('IICiclo')) {
+            setCoordCurso('');
+          } else if (!coordCurso && cursosDisponiveisEscola[0]) {
+            setCoordCurso(cursosDisponiveisEscola[0]);
+          }
+        };
 
         return (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs overflow-y-auto">
@@ -6341,42 +6437,53 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
               </div>
 
               <form onSubmit={handleCriarCoordenacao} className="space-y-3 text-xs">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block font-bold text-gray-700 mb-1">1. Nível de Ensino *</label>
-                    <select
-                      value={coordNivel}
-                      onChange={(e) => {
-                        const niv = e.target.value as NivelCoordenacaoEnsino;
-                        const novasDefs = tiposCoordenacaoPorNivelCombinados[niv];
-                        const novasClasses = getClassesPorNivelCoordenacao(niv);
-                        setCoordNivel(niv);
-                        setCoordTipo(novasDefs[0]?.tipo || TIPOS_COORDENACAO_POR_NIVEL[niv][0].tipo);
-                        setCoordClasse(novasClasses[0] || '');
-                        setCoordTurmaId('');
-                        setCoordDisciplinaId('');
-                        setCoordCurso(niv === 'IICiclo' ? (cursosDisponiveisEscola[0] || '') : '');
-                      }}
-                      className="w-full p-2.5 border border-gray-300 rounded-lg bg-white font-bold"
-                    >
-                      <option value="Primario">Ensino Primário (Iniciação à 6ª)</option>
-                      <option value="ICiclo">Iº Ciclo (7ª à 9ª Classe)</option>
-                      <option value="IICiclo">IIº Ciclo / Técnico (10ª à 13ª)</option>
-                    </select>
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1.5">
+                    1. Nível(eis) de Ensino de Actuação * <span className="font-normal text-gray-500">(pode selecionar mais de um)</span>
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {([
+                      { id: 'Primario' as NivelCoordenacaoEnsino, label: 'Ensino Primário', sub: 'Inic. à 6ª' },
+                      { id: 'ICiclo' as NivelCoordenacaoEnsino, label: 'Iº Ciclo', sub: '7ª à 9ª' },
+                      { id: 'IICiclo' as NivelCoordenacaoEnsino, label: 'IIº Ciclo / Téc.', sub: '10ª à 13ª' }
+                    ]).map(n => {
+                      const marcado = niveisAtivos.includes(n.id);
+                      return (
+                        <label
+                          key={n.id}
+                          className={`flex items-start space-x-2 p-2.5 rounded-xl border cursor-pointer transition-all ${
+                            marcado
+                              ? 'border-blue-600 bg-blue-50/70 text-blue-950 shadow-2xs'
+                              : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={marcado}
+                            onChange={() => toggleCoordNivel(n.id)}
+                            className="mt-0.5 rounded text-blue-600"
+                          />
+                          <div>
+                            <div className="font-bold text-[11px] leading-tight">{n.label}</div>
+                            <div className="text-[10px] text-gray-500">{n.sub}</div>
+                          </div>
+                        </label>
+                      );
+                    })}
                   </div>
+                </div>
 
-                  <div>
-                    <label className="block font-bold text-gray-700 mb-1">2. Tipo de Coordenação *</label>
-                    <select
-                      value={coordTipo}
-                      onChange={(e) => setCoordTipo(e.target.value)}
-                      className="w-full p-2.5 border border-gray-300 rounded-lg bg-white font-bold"
-                    >
-                      {defsDoNivel.map(d => (
-                        <option key={d.tipo} value={d.tipo}>{d.tipo}</option>
-                      ))}
-                    </select>
-                  </div>
+                <div>
+                  <label className="block font-bold text-gray-700 mb-1">2. Tipo de Coordenação *</label>
+                  <select
+                    value={coordTipo}
+                    onChange={(e) => setCoordTipo(e.target.value)}
+                    className="w-full p-2.5 border border-gray-300 rounded-lg bg-white font-bold"
+                  >
+                    {defsDoNivel.map(d => (
+                      <option key={d.tipo} value={d.tipo}>{d.tipo}</option>
+                    ))}
+                  </select>
                 </div>
 
                 {defAtual && (
@@ -6412,7 +6519,7 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
                       <option value="">Selecione a Turma...</option>
                       {turmasDoNivel.map(t => (
                         <option key={`ct-${t.id}`} value={t.id}>
-                          {t.classe} • {t.nome} ({t.turno}){coordNivel === 'IICiclo' && t.curso ? ` — ${t.curso}` : ''}
+                          {t.classe} • {t.nome} ({t.turno}){isSegundoCiclo(t.classe) && t.curso ? ` — ${t.curso}` : ''}
                         </option>
                       ))}
                     </select>
@@ -6436,7 +6543,7 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
                   </div>
                 )}
 
-                {coordNivel === 'IICiclo' && defAtual?.requerCurso && (
+                {incluiIICiclo && defAtual?.requerCurso && (
                   <div>
                     <label className="block font-bold text-purple-900 mb-1">Curso / Área de Formação (IIº Ciclo) *</label>
                     <select
@@ -6470,7 +6577,7 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
 
                 {defAtual?.requerAreaDisciplinar && (
                   <div>
-                    <label className="block font-bold text-gray-700 mb-1">Área Disciplinar (Ensino Primário) *</label>
+                    <label className="block font-bold text-gray-700 mb-1">Área Disciplinar *</label>
                     <select
                       value={coordAreaDisciplinar}
                       onChange={(e) => setCoordAreaDisciplinar(e.target.value)}
@@ -6536,7 +6643,7 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
               <div>
                 <h3 className="text-base font-bold text-gray-900">Criar Nova Coordenação Personalizada</h3>
                 <p className="text-[11px] text-gray-500">
-                  Adicione um novo cargo de coordenação que ainda não existe na estrutura padrão da escola.
+                  Adicione um novo cargo de coordenação e defina em qual ou quais níveis de ensino pode atuar.
                 </p>
               </div>
               <button
@@ -6550,22 +6657,48 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
 
             <form onSubmit={handleCriarTipoCoordenacaoPersonalizada} className="space-y-3 text-xs">
               <div>
-                <label className="block font-bold text-gray-700 mb-1">Nível de Ensino *</label>
-                <select
-                  value={novoTipoCoordNivel}
-                  onChange={(e) => {
-                    const niv = e.target.value as NivelCoordenacaoEnsino;
-                    setNovoTipoCoordNivel(niv);
-                    if (niv !== 'IICiclo') {
-                      setNovoTipoCoordReqCurso(false);
-                    }
-                  }}
-                  className="w-full p-2.5 border border-gray-300 rounded-lg bg-white font-bold"
-                >
-                  <option value="Primario">Ensino Primário (Iniciação à 6ª Classe)</option>
-                  <option value="ICiclo">Iº Ciclo (7ª à 9ª Classe)</option>
-                  <option value="IICiclo">IIº Ciclo / Técnico (10ª à 13ª Classe)</option>
-                </select>
+                <label className="block font-bold text-gray-700 mb-1.5">
+                  Nível(eis) de Ensino Abrangidos * <span className="font-normal text-gray-500">(selecione 1 ou mais)</span>
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {([
+                    { id: 'Primario' as NivelCoordenacaoEnsino, label: 'Ensino Primário', sub: 'Inic. à 6ª' },
+                    { id: 'ICiclo' as NivelCoordenacaoEnsino, label: 'Iº Ciclo', sub: '7ª à 9ª' },
+                    { id: 'IICiclo' as NivelCoordenacaoEnsino, label: 'IIº Ciclo / Téc.', sub: '10ª à 13ª' }
+                  ]).map(n => {
+                    const marcado = novoTipoCoordNiveis.includes(n.id);
+                    return (
+                      <label
+                        key={`ntc-${n.id}`}
+                        className={`flex items-start space-x-2 p-2.5 rounded-xl border cursor-pointer transition-all ${
+                          marcado
+                            ? 'border-amber-500 bg-amber-50/70 text-amber-950'
+                            : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={marcado}
+                          onChange={() => {
+                            if (marcado && novoTipoCoordNiveis.length === 1) return;
+                            const novos = marcado
+                              ? novoTipoCoordNiveis.filter(x => x !== n.id)
+                              : [...novoTipoCoordNiveis, n.id];
+                            setNovoTipoCoordNiveis(novos);
+                            if (!novos.includes('IICiclo')) {
+                              setNovoTipoCoordReqCurso(false);
+                            }
+                          }}
+                          className="mt-0.5 rounded text-amber-600"
+                        />
+                        <div>
+                          <div className="font-bold text-[11px] leading-tight">{n.label}</div>
+                          <div className="text-[10px] text-gray-500">{n.sub}</div>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
               </div>
 
               <div>
@@ -6636,7 +6769,7 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
                     />
                     <span className="font-semibold text-gray-700">Área Disciplinar</span>
                   </label>
-                  {novoTipoCoordNivel === 'IICiclo' && (
+                  {novoTipoCoordNiveis.includes('IICiclo') && (
                     <label className="flex items-center space-x-2 cursor-pointer">
                       <input
                         type="checkbox"

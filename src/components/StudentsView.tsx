@@ -37,7 +37,10 @@ import {
   UserPlus,
   Archive,
   ArchiveRestore,
-  Eye
+  Eye,
+  LayoutGrid,
+  List,
+  X
 } from 'lucide-react';
 import { StudentRankingSection } from './StudentRankingSection';
 import { StudentProfile360View } from './StudentProfile360View';
@@ -85,6 +88,7 @@ import {
   ReciboMatriculaSlot,
   converterAlunoParaSlot
 } from './EnrollmentReceiptSheetModal';
+import { StudentEnrollmentFormPdfModal } from './StudentEnrollmentFormPdfModal';
 import {
   avaliarProgressaoAluno,
   AvaliacaoProgressaoAluno,
@@ -341,10 +345,31 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   }, [turmasOriginais, isProfessor, atribuicoesDoProfessor, horariosTodos, currentUser?.id]);
 
   const alunos = useMemo(() => {
-    if (!isProfessor) return alunosOriginais;
-    const ids = new Set(turmas.map(t => t.id));
-    return alunosOriginais.filter(a => ids.has(a.turmaId));
+    const base = !isProfessor
+      ? alunosOriginais
+      : alunosOriginais.filter(a => {
+          const ids = new Set(turmas.map(t => t.id));
+          return ids.has(a.turmaId);
+        });
+    return [...base].sort((a, b) =>
+      (a.nomeCompleto || '').trim().localeCompare((b.nomeCompleto || '').trim(), 'pt', { sensitivity: 'base' })
+    );
   }, [alunosOriginais, isProfessor, turmas]);
+
+  const podeEliminarAluno = [
+    'AdminGeral',
+    'DiretorGeral',
+    'SubdiretorPedagogico',
+    'SubdiretorAdministrativo',
+    'SubdirectorAdministrativo',
+    'ChefeSecretaria',
+    'Secretario',
+    'Secretaria',
+    'SecretarioEscolar'
+  ].includes(currentUser?.role || '');
+
+  const [alunoParaEliminar, setAlunoParaEliminar] = useState<Aluno | null>(null);
+  const [feedbackAlunoGeral, setFeedbackAlunoGeral] = useState<string | null>(null);
 
   const anosLectivosConfigs = useMemo(() => dbService.getAnosLectivosConfigs(escola.id), [escola.id]);
   const anosLectivosDisponiveis = useMemo(() => {
@@ -369,6 +394,8 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   );
   const [showListaNominalModal, setShowListaNominalModal] = useState(false);
   const [perfilAluno360, setPerfilAluno360] = useState<Aluno | null>(null);
+  const [alunoDetalhesModal, setAlunoDetalhesModal] = useState<Aluno | null>(null);
+  const [modoListaAlunos, setModoListaAlunos] = useState<'miniaturas' | 'detalhado'>('miniaturas');
   const [consultasLista, setConsultasLista] = useState<ConsultaAdmissao[]>(() =>
     dbService.getConsultasAdmissao(escola.id, escola.anoLectivoActivo)
   );
@@ -659,6 +686,11 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   const [showReceiptSheetModal, setShowReceiptSheetModal] = useState(false);
   const [receiptSheetInitialSlots, setReceiptSheetInitialSlots] = useState<Partial<ReciboMatriculaSlot>[] | undefined>(undefined);
   const [emitirReciboAoSalvarMatricula, setEmitirReciboAoSalvarMatricula] = useState(false);
+  const [fichaMatriculaModalData, setFichaMatriculaModalData] = useState<{
+    aluno: Aluno;
+    tipoAto: 'Matricula' | 'Confirmacao';
+    classeAnterior?: string;
+  } | null>(null);
   const recibosMatriculaPorFolha = useMemo(
     () => dbService.getRecibosMatriculaPorFolhaA4(escola.id),
     [escola.id, showReceiptSheetModal]
@@ -1155,7 +1187,9 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     }
 
     return true;
-  });
+  }).sort((a, b) =>
+    (a.nomeCompleto || '').trim().localeCompare((b.nomeCompleto || '').trim(), 'pt', { sensitivity: 'base' })
+  );
 
   // Carregar histórico ao abrir modal com ocorrências, faltas e dívidas por ano letivo
   const handleOpenHistoricoModal = (aluno: Aluno) => {
@@ -1578,7 +1612,18 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
       restricaoEducacaoFisica,
       contactoEmergenciaNome: contactoEmergenciaNome.trim(),
       contactoEmergenciaTelefone: contactoEmergenciaTelefone.trim(),
-      historicoAnterior: editingAluno?.historicoAnterior || []
+      historicoAnterior: editingAluno?.historicoAnterior || [],
+      matriculadoPorNome:
+        (currentUser || dbService.getCurrentUser())?.nomeCompleto ||
+        editingAluno?.matriculadoPorNome ||
+        obterNomeDiretorGeral(escola),
+      matriculadoPorCargo:
+        (currentUser || dbService.getCurrentUser())?.cargo ||
+        (currentUser || dbService.getCurrentUser())?.role ||
+        editingAluno?.matriculadoPorCargo ||
+        'Direcção / Secretaria',
+      dataUltimaMatriculaConfirmacao: new Date().toISOString(),
+      tipoUltimoAtoMatricula: editingAluno ? editingAluno.tipoUltimoAtoMatricula || 'Matricula' : 'Matricula'
     };
 
     onSalvarAluno(novoAluno);
@@ -1813,7 +1858,18 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
       anoLectivo: anoAlvo,
       anoMatricula: anoAlvo,
       propinaStatus: 'Regularizada',
-      historicoAnterior: historicoAtualizado
+      historicoAnterior: historicoAtualizado,
+      matriculadoPorNome:
+        (currentUser || dbService.getCurrentUser())?.nomeCompleto ||
+        al.matriculadoPorNome ||
+        obterNomeDiretorGeral(escola),
+      matriculadoPorCargo:
+        (currentUser || dbService.getCurrentUser())?.cargo ||
+        (currentUser || dbService.getCurrentUser())?.role ||
+        al.matriculadoPorCargo ||
+        'Direcção / Secretaria',
+      dataUltimaMatriculaConfirmacao: new Date().toISOString(),
+      tipoUltimoAtoMatricula: 'Confirmacao'
     };
 
     onSalvarAluno(alunoAtualizado);
@@ -1924,7 +1980,15 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
         anoLectivo: anoDestinoEfetivo,
         anoMatricula: anoDestinoEfetivo,
         propinaStatus: 'Regularizada',
-        historicoAnterior: historicoAtualizado
+        historicoAnterior: historicoAtualizado,
+        matriculadoPorNome: atendenteNome || al.matriculadoPorNome || obterNomeDiretorGeral(escola),
+        matriculadoPorCargo:
+          (currentUser || dbService.getCurrentUser())?.cargo ||
+          (currentUser || dbService.getCurrentUser())?.role ||
+          al.matriculadoPorCargo ||
+          'Direcção / Secretaria',
+        dataUltimaMatriculaConfirmacao: new Date().toISOString(),
+        tipoUltimoAtoMatricula: 'Confirmacao'
       };
 
       onSalvarAluno(alunoAtualizado);
@@ -3372,6 +3436,16 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
         )}
       </div>
 
+      {feedbackAlunoGeral && (
+        <div className="bg-emerald-50 border border-emerald-300 text-emerald-900 px-4 py-3 rounded-xl flex items-center justify-between text-xs font-bold shadow-xs">
+          <div className="flex items-center space-x-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{feedbackAlunoGeral}</span>
+          </div>
+          <button type="button" onClick={() => setFeedbackAlunoGeral(null)} className="text-emerald-700 hover:text-emerald-950 font-black cursor-pointer">✕</button>
+        </div>
+      )}
+
       {perfilAluno360 ? (
         <StudentProfile360View
           escola={escola}
@@ -3387,6 +3461,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
             setPerfilAluno360(alAtualizado);
           }}
           onEditar={(al) => handleOpenEdit(al)}
+          onExcluir={podeEliminarAluno ? (al) => setAlunoParaEliminar(al) : undefined}
           onAbrirHistorico={(al) => handleOpenHistoricoModal(al)}
           onIrParaFinanceiro={onIrParaFinanceiro}
           onIrParaNotas={onIrParaNotas}
@@ -3741,6 +3816,17 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                             >
                               {jaArq ? 'Restaurar' : 'Marcar Finalista'}
                             </button>
+                            {podeEliminarAluno && (
+                              <button
+                                type="button"
+                                onClick={() => setAlunoParaEliminar(al)}
+                                className="px-2 py-1 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-lg text-[11px] font-bold inline-flex items-center space-x-1 cursor-pointer"
+                                title="Eliminar registo deste estudante"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                <span>Eliminar</span>
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -4702,9 +4788,33 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
               Ano Lectivo • Classe • Turma • Sala {selectedClasseFilter !== 'TODAS' && isSegundoCiclo(selectedClasseFilter) ? '• Curso (2º Ciclo)' : ''}
             </span>
           </div>
-          <span className="text-[11px] text-gray-500">
-            Mostrando <strong>{filteredAlunos.length}</strong> de {alunos.length} estudantes
-          </span>
+          <div className="flex items-center gap-3">
+            <span className="text-[11px] text-gray-500">
+              Mostrando <strong className="tabular-nums">{filteredAlunos.length}</strong> de <span className="tabular-nums">{alunos.length}</span> estudantes · Toque numa fotografia para abrir ações
+            </span>
+            <div className="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setModoListaAlunos('miniaturas')}
+                className={`px-2 py-1 rounded text-[10px] font-bold flex items-center gap-1 cursor-pointer ${
+                  modoListaAlunos === 'miniaturas' ? 'bg-blue-700 text-white' : 'text-gray-600'
+                }`}
+              >
+                <LayoutGrid className="w-3 h-3" />
+                <span>Miniaturas</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setModoListaAlunos('detalhado')}
+                className={`px-2 py-1 rounded text-[10px] font-bold flex items-center gap-1 cursor-pointer ${
+                  modoListaAlunos === 'detalhado' ? 'bg-blue-700 text-white' : 'text-gray-600'
+                }`}
+              >
+                <List className="w-3 h-3" />
+                <span>Cartões</span>
+              </button>
+            </div>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
@@ -4837,6 +4947,62 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
       </div>
 
       {/* Students Directory Grid */}
+      {modoListaAlunos === 'miniaturas' ? (
+        <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10 gap-2 sm:gap-2.5">
+          {filteredAlunos.map((aluno) => {
+            const turma = turmas.find(t => t.id === aluno.turmaId);
+            const initials = (aluno.nomeCompleto || 'AL')
+              .split(' ')
+              .filter(Boolean)
+              .map(n => n[0])
+              .slice(0, 2)
+              .join('')
+              .toUpperCase();
+            const isAtivo = aluno.estado === 'Ativo';
+            const dotColor = isAtivo
+              ? 'bg-emerald-500'
+              : aluno.estado === 'Desistente'
+                ? 'bg-red-500'
+                : 'bg-amber-500';
+
+            return (
+              <button
+                key={aluno.id}
+                type="button"
+                onClick={() => setAlunoDetalhesModal(aluno)}
+                title={`${aluno.nomeCompleto} — ${aluno.classeId || turma?.classe || ''} · ${turma?.nome || ''}`}
+                className={`group rounded-xl border bg-white hover:border-blue-500 hover:shadow-md p-1.5 transition-all text-left flex flex-col cursor-pointer active:scale-[0.97] ${
+                  isAtivo ? 'border-slate-200' : 'border-amber-300 bg-amber-50/30'
+                }`}
+              >
+                <div className="relative w-full aspect-square rounded-lg overflow-hidden bg-slate-100 border border-slate-200/80 mb-1.5">
+                  {aluno.fotoUrl && aluno.fotoUrl.trim() !== '' ? (
+                    <img
+                      src={aluno.fotoUrl}
+                      alt={aluno.nomeCompleto}
+                      className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-200"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-blue-50 to-slate-100 text-blue-800 font-black text-base">
+                      {initials}
+                    </div>
+                  )}
+                  <span
+                    className={`absolute top-1 right-1 w-2.5 h-2.5 rounded-full ring-2 ring-white ${dotColor}`}
+                    title={aluno.estado}
+                  />
+                </div>
+                <p className="text-[11px] font-bold text-slate-900 leading-tight line-clamp-2 text-center w-full">
+                  {aluno.nomeCompleto}
+                </p>
+                <p className="text-[10px] font-semibold text-blue-700 truncate text-center w-full mt-0.5">
+                  {aluno.classeId || turma?.classe || '—'} · {turma?.nome || 'S/T'}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      ) : (
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {filteredAlunos.map((aluno) => {
           const turma = turmas.find(t => t.id === aluno.turmaId);
@@ -5056,6 +5222,20 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                     </button>
                     <button
                       type="button"
+                      onClick={() =>
+                        setFichaMatriculaModalData({
+                          aluno,
+                          tipoAto: aluno.tipoUltimoAtoMatricula || 'Matricula'
+                        })
+                      }
+                      className="px-2 py-1 text-xs font-bold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg inline-flex items-center space-x-1 cursor-pointer"
+                      title="Baixar Ficha Oficial de Matrícula ou Confirmação em PDF com assinaturas"
+                    >
+                      <Download className="h-3 w-3 text-teal-600" />
+                      <span>Ficha PDF</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => handleOpenHistoricoModal(aluno)}
                       className="px-2.5 py-1 text-xs font-semibold text-green-700 hover:bg-green-50 rounded inline-flex items-center space-x-1 cursor-pointer"
                     >
@@ -5069,6 +5249,17 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                     >
                       Editar
                     </button>
+                    {podeEliminarAluno && (
+                      <button
+                        type="button"
+                        onClick={() => setAlunoParaEliminar(aluno)}
+                        className="px-2 py-1 text-xs font-bold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg inline-flex items-center space-x-1 cursor-pointer"
+                        title="Eliminar registo do aluno feito por engano"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        <span>Eliminar</span>
+                      </button>
+                    )}
                   </>
                 )}
               </div>
@@ -5076,6 +5267,243 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
           );
         })}
       </div>
+      )}
+
+      {/* Modal de Detalhes & Ações ao clicar numa miniatura do Estudante */}
+      {alunoDetalhesModal && (() => {
+        const al = alunos.find(x => x.id === alunoDetalhesModal.id) || alunoDetalhesModal;
+        const turmaAl = turmas.find(t => t.id === al.turmaId);
+        const ehFinalAl = turmasFinais.includes(al.classeId);
+        const elegivelAl = validarElegibilidadeCertificado(al);
+        const generoAl = formatarTextoPorGenero(al.genero);
+
+        return (
+          <div
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 z-50"
+            onClick={() => setAlunoDetalhesModal(null)}
+          >
+            <div
+              className="bg-white rounded-2xl max-w-lg w-full border border-slate-200 shadow-2xl overflow-hidden max-h-[90vh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="p-4 sm:p-5 bg-slate-50 border-b border-slate-200 flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3.5 min-w-0">
+                  {al.fotoUrl && al.fotoUrl.trim() !== '' ? (
+                    <img
+                      src={al.fotoUrl}
+                      alt={al.nomeCompleto}
+                      className="w-16 h-16 rounded-xl object-cover object-top border-2 border-blue-600 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-16 h-16 rounded-xl bg-blue-100 border-2 border-blue-600 flex items-center justify-center font-black text-blue-800 text-lg shrink-0">
+                      {al.nomeCompleto ? al.nomeCompleto.split(' ').map(n => n[0]).slice(0, 2).join('') : 'AL'}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <h3 className="text-sm sm:text-base font-black text-slate-900 leading-snug">
+                      {al.nomeCompleto}
+                    </h3>
+                    <p className="text-xs font-mono text-slate-600 mt-0.5">
+                      {al.codigoMatricula} · {generoAl.artigoDefinido} Estudante
+                    </p>
+                    <p className="text-xs font-bold text-blue-700 mt-0.5">
+                      {al.classeId || turmaAl?.classe || '—'} · Turma {turmaAl?.nome || '—'} · {getSalaDaTurma(turmaAl)}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAlunoDetalhesModal(null)}
+                  className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-200 cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-4 sm:p-5 space-y-4 text-xs">
+                <div className="grid grid-cols-2 gap-2.5 bg-slate-50 p-3 rounded-xl border border-slate-200">
+                  <div>
+                    <span className="text-[10px] font-bold text-slate-500 uppercase block">Ano Letivo</span>
+                    <span className="font-bold text-slate-900">{al.anoLectivo || al.anoMatricula || turmaAl?.anoLectivo || escola.anoLectivoActivo || '—'}</span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-bold text-slate-500 uppercase block">Estado</span>
+                    {isProfessor ? (
+                      <span className="font-bold text-slate-900">{al.estado}</span>
+                    ) : (
+                      <select
+                        value={al.estado}
+                        onChange={(e) => handleToggleEstado(al, e.target.value as EstadoAluno)}
+                        className="mt-0.5 text-xs font-bold px-2 py-0.5 rounded border border-slate-300 bg-white cursor-pointer"
+                      >
+                        <option value="Ativo">Ativo</option>
+                        <option value="Desistente">Desistente</option>
+                        <option value="Transferido">Transferido</option>
+                      </select>
+                    )}
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-bold text-slate-500 uppercase block">Documento</span>
+                    <span className="font-mono text-slate-800">{podeVerDocIdentAluno ? `${al.tipoDocumento} nº ${al.numeroDocumento}` : '*** Protegido ***'}</span>
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-bold text-slate-500 uppercase block">Encarregado</span>
+                    <span className="font-semibold text-slate-800 block truncate">{al.nomeEncarregado || '—'}</span>
+                    <span className="text-[10px] text-slate-500">{podeVerContactoAluno ? al.telefoneEncarregado : '***'}</span>
+                  </div>
+                  {isSegundoCiclo(al.classeId || turmaAl?.classe) && (
+                    <div className="col-span-2">
+                      <span className="text-[10px] font-bold text-slate-500 uppercase block">Curso (2º Ciclo)</span>
+                      <span className="font-bold text-purple-800">{al.curso || turmaAl?.curso || '—'}</span>
+                    </div>
+                  )}
+                </div>
+
+                {ehFinalAl && (
+                  <div className={`p-2.5 rounded-xl border text-[11px] ${elegivelAl.elegivel ? 'bg-green-50 border-green-300 text-green-800' : 'bg-amber-50 border-amber-300 text-amber-900'}`}>
+                    <div className="flex items-center justify-between font-bold">
+                      <span>Certificado ({al.classeId} Classe):</span>
+                      <span>{elegivelAl.elegivel ? 'Desbloqueado' : 'Bloqueado'}</span>
+                    </div>
+                    <p className="mt-0.5 text-[10px]">{elegivelAl.mensagem}</p>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAlunoDetalhesModal(null);
+                      setPerfilAluno360(al);
+                    }}
+                    className="px-3 py-2 font-bold text-blue-800 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>Ficha 360°</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAlunoDetalhesModal(null);
+                      setShowDossieOcorrenciaForm(false);
+                      setAlunoDossieModal(al);
+                    }}
+                    className="px-3 py-2 font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>Dossiê</span>
+                  </button>
+                  {isProfessor ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAlunoDetalhesModal(null);
+                        setShowDossieOcorrenciaForm(true);
+                        setAlunoDossieModal(al);
+                      }}
+                      className="px-3 py-2 font-bold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5" />
+                      <span>Ocorrência</span>
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAlunoDetalhesModal(null);
+                          const anoAlvo = escola.anoLectivoActivo || (selectedAnoLectivoFilter !== 'TODOS' ? selectedAnoLectivoFilter : '') || anosLectivosDisponiveis[0] || '';
+                          setConfirmAnoLectivo(anoAlvo);
+                          setConfirmSearchTerm('');
+                          setConfirmFiltroClasseAnterior('TODAS');
+                          setConfirmFiltroAnoAnterior('TODOS');
+                          handleSelectAlunoConfirmacao(al.id, anoAlvo);
+                          setShowConfirmacaoModal(true);
+                        }}
+                        className="px-3 py-2 font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <FileCheck2 className="w-3.5 h-3.5" />
+                        <span>Confirmar</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAlunoDetalhesModal(null);
+                          setReceiptSheetInitialSlots([
+                            converterAlunoParaSlot(
+                              al,
+                              turmas,
+                              escola,
+                              0,
+                              'Matricula',
+                              undefined,
+                              currentUser?.nomeCompleto || dbService.getCurrentUser()?.nomeCompleto
+                            )
+                          ]);
+                          setShowReceiptSheetModal(true);
+                        }}
+                        className="px-3 py-2 font-bold text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Receipt className="w-3.5 h-3.5" />
+                        <span>Recibo</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAlunoDetalhesModal(null);
+                          setFichaMatriculaModalData({
+                            aluno: al,
+                            tipoAto: al.tipoUltimoAtoMatricula || 'Matricula'
+                          });
+                        }}
+                        className="px-3 py-2 font-bold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Ficha PDF</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAlunoDetalhesModal(null);
+                          handleOpenHistoricoModal(al);
+                        }}
+                        className="px-3 py-2 font-bold text-green-800 bg-green-50 hover:bg-green-100 border border-green-200 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <BookOpen className="w-3.5 h-3.5" />
+                        <span>Histórico</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAlunoDetalhesModal(null);
+                          handleOpenEdit(al);
+                        }}
+                        className="px-3 py-2 font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Edit2 className="w-3.5 h-3.5" />
+                        <span>Editar</span>
+                      </button>
+                      {podeEliminarAluno && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAlunoDetalhesModal(null);
+                            setAlunoParaEliminar(al);
+                          }}
+                          className="px-3 py-2 font-bold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Eliminar</span>
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
         </>
       )}
 
@@ -5709,6 +6137,21 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
               </div>
 
               <div className="flex flex-wrap justify-end gap-2 pt-4 border-t border-gray-200">
+                {editingAluno && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFichaMatriculaModalData({
+                        aluno: editingAluno,
+                        tipoAto: editingAluno.tipoUltimoAtoMatricula || 'Matricula'
+                      })
+                    }
+                    className="px-3.5 py-2 text-xs font-bold text-teal-900 bg-teal-50 border border-teal-300 rounded-lg hover:bg-teal-100 inline-flex items-center space-x-1.5 cursor-pointer mr-auto"
+                  >
+                    <Download className="h-3.5 w-3.5 text-teal-700" />
+                    <span>Baixar Ficha (PDF)</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -6396,18 +6839,43 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-200">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowConfirmacaoModal(false);
-                    setReceiptSheetInitialSlots(undefined);
-                    setShowReceiptSheetModal(true);
-                  }}
-                  className="px-3.5 py-2 text-xs font-bold text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg inline-flex items-center space-x-1.5 cursor-pointer"
-                >
-                  <Receipt className="h-3.5 w-3.5" />
-                  <span>Emitir {recibosMatriculaPorFolha} Recibo(s) numa Folha A4</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowConfirmacaoModal(false);
+                      setReceiptSheetInitialSlots(undefined);
+                      setShowReceiptSheetModal(true);
+                    }}
+                    className="px-3.5 py-2 text-xs font-bold text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg inline-flex items-center space-x-1.5 cursor-pointer"
+                  >
+                    <Receipt className="h-3.5 w-3.5" />
+                    <span>Emitir {recibosMatriculaPorFolha} Recibo(s) numa Folha A4</span>
+                  </button>
+                  {confirmAlunoId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const alSel = alunos.find(a => a.id === confirmAlunoId);
+                        if (alSel) {
+                          setFichaMatriculaModalData({
+                            aluno: {
+                              ...alSel,
+                              classeId: confirmClasse || alSel.classeId,
+                              anoLectivo: confirmAnoLectivo || alSel.anoLectivo
+                            },
+                            tipoAto: 'Confirmacao',
+                            classeAnterior: alSel.classeId
+                          });
+                        }
+                      }}
+                      className="px-3.5 py-2 text-xs font-bold text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg inline-flex items-center space-x-1.5 cursor-pointer"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>Baixar Ficha Confirmação (PDF)</span>
+                    </button>
+                  )}
+                </div>
 
                 <div className="flex items-center space-x-2">
                   <button
@@ -6445,6 +6913,17 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
         turmas={turmas}
         currentUser={currentUser}
         initialSlots={receiptSheetInitialSlots}
+      />
+
+      <StudentEnrollmentFormPdfModal
+        isOpen={Boolean(fichaMatriculaModalData)}
+        onClose={() => setFichaMatriculaModalData(null)}
+        escola={escola}
+        aluno={fichaMatriculaModalData?.aluno || null}
+        turmas={turmas}
+        currentUser={currentUser}
+        tipoAto={fichaMatriculaModalData?.tipoAto}
+        classeAnterior={fichaMatriculaModalData?.classeAnterior}
       />
 
       {/* Modal Histórico Escolar Completo: Notas Finais de Cada Disciplina em Cada Classe */}
@@ -8260,6 +8739,66 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
               initialTurmaId={selectedTurmaFilter}
               onClose={() => setShowListaNominalModal(false)}
             />
+          </div>
+        </div>
+      )}
+
+      {/* MODAL DE CONFIRMAÇÃO PARA ELIMINAR REGISTO DE ALUNO FEITO POR ENGANO */}
+      {alunoParaEliminar && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border-2 border-red-300 space-y-4">
+            <div className="flex items-center space-x-2 text-red-700 border-b border-red-100 pb-3">
+              <AlertTriangle className="w-5 h-5 shrink-0" />
+              <h3 className="text-base font-black text-gray-900">Eliminar Registo de Estudante</h3>
+            </div>
+            <div className="space-y-2 text-xs text-gray-700 leading-relaxed">
+              <p>
+                Tem a certeza que pretende eliminar permanentemente o registo do estudante abaixo? Esta acção destina-se à remoção de matrículas efectuadas por engano.
+              </p>
+              <div className="p-3 bg-red-50/70 border border-red-200 rounded-xl space-y-1">
+                <div className="font-black text-gray-900 text-sm">{alunoParaEliminar.nomeCompleto}</div>
+                <div className="text-[11px] text-gray-700">
+                  Matrícula/Processo: <strong className="font-mono">{alunoParaEliminar.codigoMatricula || alunoParaEliminar.numeroProcesso || '—'}</strong>
+                </div>
+                <div className="text-[11px] text-gray-700">
+                  Classe / Turma:{' '}
+                  <strong>
+                    {alunoParaEliminar.classeId || turmas.find(t => t.id === alunoParaEliminar.turmaId)?.classe || '—'}
+                    {turmas.find(t => t.id === alunoParaEliminar.turmaId)?.nome
+                      ? ` • ${turmas.find(t => t.id === alunoParaEliminar.turmaId)?.nome}`
+                      : ''}
+                  </strong>
+                </div>
+              </div>
+              <p className="text-[11px] text-red-700 font-semibold">
+                O registo será removido localmente e sincronizado com a base de dados institucional.
+              </p>
+            </div>
+            <div className="pt-3 border-t border-gray-100 flex justify-end space-x-2">
+              <button
+                type="button"
+                onClick={() => setAlunoParaEliminar(null)}
+                className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const alvo = alunoParaEliminar;
+                  setAlunoParaEliminar(null);
+                  if (perfilAluno360?.id === alvo.id) {
+                    setPerfilAluno360(null);
+                  }
+                  onExcluirAluno(alvo.id);
+                  setFeedbackAlunoGeral(`Registo do estudante "${alvo.nomeCompleto}" eliminado definitivamente.`);
+                }}
+                className="px-5 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-black flex items-center space-x-1.5 cursor-pointer shadow-sm"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Sim, Eliminar Registo</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

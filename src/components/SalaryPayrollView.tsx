@@ -12,8 +12,24 @@ import {
   Trash2,
   Users,
   Wallet,
-  X
+  X,
+  Lock,
+  ShieldCheck,
+  TrendingUp,
+  KeyRound
 } from 'lucide-react';
+import {
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend
+} from 'recharts';
 import * as XLSX from 'xlsx';
 import { DespesaEscolar, Escola, Funcionario, MetodoPagamentoEscolar, RegistoSalario } from '../types';
 import { dbService } from '../services/storage';
@@ -22,6 +38,7 @@ import { downloadElementAsPdf, imprimirElementoDiretamente } from '../utils/pdfG
 import { InsigniaAngola } from '../constants/insignia';
 import { OfficialQrCode, gerarPayloadQrDocumento } from '../utils/qrCodeUtils';
 import { obterNomeDiretorGeral, obterTituloDiretorSimples } from '../utils/directorHelper';
+import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
 
 interface SalaryPayrollViewProps {
   escola: Escola;
@@ -57,6 +74,16 @@ export const SalaryPayrollView: React.FC<SalaryPayrollViewProps> = ({
   const [editObs, setEditObs] = useState('');
 
   const [reciboSalario, setReciboSalario] = useState<RegistoSalario | null>(null);
+  const [perspetivaGrafico, setPerspetivaGrafico] = useState<'mensal' | 'anual'>('mensal');
+  const [mostrarGraficosGestao, setMostrarGraficosGestao] = useState<boolean>(true);
+  const [isExportingFolhaPdf, setIsExportingFolhaPdf] = useState(false);
+
+  // Autorização por Senha de Despesas antes de debitar salários
+  const [alvosPagamentoSenha, setAlvosPagamentoSenha] = useState<RegistoSalario[] | null>(null);
+  const [senhaDespInput, setSenhaDespInput] = useState('');
+  const [novaSenhaInline, setNovaSenhaInline] = useState('');
+  const [confSenhaInline, setConfSenhaInline] = useState('');
+  const [erroSenhaPag, setErroSenhaPag] = useState<string | null>(null);
 
   const recarregar = () => {
     setRegistos(dbService.getRegistosSalarios(escola.id, escola.anoLectivoActivo));
@@ -156,47 +183,112 @@ export const SalaryPayrollView: React.FC<SalaryPayrollViewProps> = ({
     notificar(`Vencimento de ${editModal.funcionarioNome} atualizado (${liquido.toLocaleString('pt-AO')} Kz líquido).`);
   };
 
+  const executarPagamentoAutorizado = (itens: RegistoSalario[]) => {
+    let pagos = 0;
+    const despesasAtuais = dbService.getDespesasEscolares(escola.id, escola.anoLectivoActivo);
+
+    itens.forEach(r => {
+      if (r.liquidoKz <= 0 || r.statusPagamento === 'Pago') return;
+      const numeroRecibo = r.numeroRecibo || `SAL-${r.mesReferencia.replace(/[^0-9]/g, '')}-${String(Math.floor(100 + Math.random() * 899))}`;
+      const atualizado: RegistoSalario = {
+        ...r,
+        statusPagamento: 'Pago',
+        dataPagamento: new Date().toISOString().split('T')[0],
+        metodoPagamento: r.metodoPagamento || 'Transferência Bancária',
+        numeroRecibo,
+        registadoPorNome: currentUser.nomeCompleto,
+        atualizadoEm: new Date().toISOString()
+      };
+      dbService.salvarRegistoSalario(atualizado);
+
+      const jaLancado = despesasAtuais.some(d => d.observacao?.includes(r.id));
+      if (!jaLancado) {
+        const novaDesp: DespesaEscolar = {
+          id: `desp-sal-${r.id}`,
+          escolaId: escola.id,
+          anoLectivo: escola.anoLectivoActivo,
+          descricao: `Pagamento de Salário (${r.mesReferencia}) — ${r.funcionarioNome}`,
+          categoria: 'Salários & Subsídios',
+          valorKz: r.liquidoKz,
+          dataHora: new Date().toISOString(),
+          beneficiario: r.funcionarioNome,
+          metodoPagamento: atualizado.metodoPagamento || 'Transferência Bancária',
+          numeroComprovativo: numeroRecibo,
+          registadoPorNome: currentUser.nomeCompleto,
+          observacao: `Ref. Folha Salarial [${r.id}]`
+        };
+        dbService.salvarDespesaEscolar(novaDesp);
+      }
+      pagos++;
+    });
+
+    recarregar();
+    if (pagos === 1) {
+      const unico = itens[0];
+      notificar(`Pagamento de ${unico.liquidoKz.toLocaleString('pt-AO')} Kz autorizado e confirmado para ${unico.funcionarioNome}.`);
+    } else if (pagos > 1) {
+      notificar(`${pagos} pagamentos salariais autorizados e debitados dos fundos da escola.`);
+    }
+  };
+
   const handleMarcarPago = (r: RegistoSalario) => {
     if (r.liquidoKz <= 0) {
       notificar('Defina primeiro o salário líquido (> 0 Kz) antes de marcar como pago.');
       handleAbrirEdicao(r);
       return;
     }
-    const numeroRecibo = r.numeroRecibo || `SAL-${r.mesReferencia.replace(/[^0-9]/g, '')}-${String(Math.floor(100 + Math.random() * 899))}`;
-    const atualizado: RegistoSalario = {
-      ...r,
-      statusPagamento: 'Pago',
-      dataPagamento: new Date().toISOString().split('T')[0],
-      metodoPagamento: r.metodoPagamento || 'Transferência Bancária',
-      numeroRecibo,
-      registadoPorNome: currentUser.nomeCompleto,
-      atualizadoEm: new Date().toISOString()
-    };
-    dbService.salvarRegistoSalario(atualizado);
+    setSenhaDespInput('');
+    setNovaSenhaInline('');
+    setConfSenhaInline('');
+    setErroSenhaPag(null);
+    setAlvosPagamentoSenha([r]);
+  };
 
-    // Sincronizar automaticamente com Despesas Escolares (sem duplicar)
-    const despesasAtuais = dbService.getDespesasEscolares(escola.id, escola.anoLectivoActivo);
-    const jaLançado = despesasAtuais.some(d => d.observacao?.includes(r.id));
-    if (!jaLançado) {
-      const novaDesp: DespesaEscolar = {
-        id: `desp-sal-${r.id}`,
-        escolaId: escola.id,
-        anoLectivo: escola.anoLectivoActivo,
-        descricao: `Pagamento de Salário (${r.mesReferencia}) — ${r.funcionarioNome}`,
-        categoria: 'Salários & Subsídios',
-        valorKz: r.liquidoKz,
-        dataHora: new Date().toISOString(),
-        beneficiario: r.funcionarioNome,
-        metodoPagamento: atualizado.metodoPagamento || 'Transferência Bancária',
-        numeroComprovativo: numeroRecibo,
-        registadoPorNome: currentUser.nomeCompleto,
-        observacao: `Ref. Folha Salarial [${r.id}]`
-      };
-      dbService.salvarDespesaEscolar(novaDesp);
+  const handlePagarPendentesLote = () => {
+    const pendentes = listaFiltrada.filter(r => r.statusPagamento === 'Pendente' && r.liquidoKz > 0);
+    if (pendentes.length === 0) {
+      notificar('Não existem salários pendentes com valor líquido maior que zero nesta vista.');
+      return;
+    }
+    setSenhaDespInput('');
+    setNovaSenhaInline('');
+    setConfSenhaInline('');
+    setErroSenhaPag(null);
+    setAlvosPagamentoSenha(pendentes);
+  };
+
+  const handleConfirmarPagamentoComSenha = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!alvosPagamentoSenha || alvosPagamentoSenha.length === 0) return;
+    setErroSenhaPag(null);
+
+    const temSenha = dbService.escolaTemSenhaDespesas(escola.id);
+    const podeGerir = dbService.usuarioPodeGerirSenhaDespesas(currentUser, escola.id);
+
+    if (!temSenha) {
+      if (!podeGerir) {
+        setErroSenhaPag('A senha de despesas ainda não foi criada pelo Diretor, Subdiretor Administrativo ou Interino em Configurações.');
+        return;
+      }
+      if (novaSenhaInline.trim().length < 4) {
+        setErroSenhaPag('Defina uma senha com pelo menos 4 caracteres.');
+        return;
+      }
+      if (novaSenhaInline !== confSenhaInline) {
+        setErroSenhaPag('A confirmação da senha não coincide.');
+        return;
+      }
+      await dbService.definirSenhaDespesasEscola(escola.id, novaSenhaInline.trim(), currentUser);
+    } else {
+      const senhaValida = await dbService.verificarSenhaDespesasEscola(escola.id, senhaDespInput);
+      if (!senhaValida) {
+        setErroSenhaPag('Senha de autorização de despesas incorreta. Apenas Diretor, Subdiretor Administrativo ou Interino autorizado podem liberar pagamentos.');
+        return;
+      }
     }
 
-    recarregar();
-    notificar(`Pagamento de ${r.liquidoKz.toLocaleString('pt-AO')} Kz confirmado para ${r.funcionarioNome} (${numeroRecibo}).`);
+    executarPagamentoAutorizado(alvosPagamentoSenha);
+    setAlvosPagamentoSenha(null);
   };
 
   const handleEliminar = (id: string) => {
@@ -207,18 +299,22 @@ export const SalaryPayrollView: React.FC<SalaryPayrollViewProps> = ({
 
   const listaFiltrada = useMemo(() => {
     const termo = busca.toLowerCase().trim();
-    return registos.filter(r => {
-      if (abaAtiva === 'gestao' && mesReferencia && r.mesReferencia !== mesReferencia) return false;
-      if (filtroStatus !== 'TODOS' && r.statusPagamento !== filtroStatus) return false;
-      if (termo) {
-        const bate =
-          r.funcionarioNome.toLowerCase().includes(termo) ||
-          (r.cargo || '').toLowerCase().includes(termo) ||
-          (r.numeroRecibo || '').toLowerCase().includes(termo);
-        if (!bate) return false;
-      }
-      return true;
-    });
+    return registos
+      .filter(r => {
+        if (abaAtiva === 'gestao' && mesReferencia && r.mesReferencia !== mesReferencia) return false;
+        if (filtroStatus !== 'TODOS' && r.statusPagamento !== filtroStatus) return false;
+        if (termo) {
+          const bate =
+            r.funcionarioNome.toLowerCase().includes(termo) ||
+            (r.cargo || '').toLowerCase().includes(termo) ||
+            (r.numeroRecibo || '').toLowerCase().includes(termo);
+          if (!bate) return false;
+        }
+        return true;
+      })
+      .sort((a, b) =>
+        (a.funcionarioNome || '').trim().localeCompare((b.funcionarioNome || '').trim(), 'pt', { sensitivity: 'base' })
+      );
   }, [registos, abaAtiva, mesReferencia, filtroStatus, busca]);
 
   const totais = useMemo(() => {
@@ -228,12 +324,47 @@ export const SalaryPayrollView: React.FC<SalaryPayrollViewProps> = ({
     const totalLiquido = base.reduce((acc, r) => acc + (r.liquidoKz || 0), 0);
     const totalPago = base.filter(r => r.statusPagamento === 'Pago').reduce((acc, r) => acc + (r.liquidoKz || 0), 0);
     const totalPendente = base.filter(r => r.statusPagamento === 'Pendente').reduce((acc, r) => acc + (r.liquidoKz || 0), 0);
+    const pendentesPagaveis = base.filter(r => r.statusPagamento === 'Pendente' && r.liquidoKz > 0).length;
     return {
       totalLiquido,
       totalPago,
       totalPendente,
+      pendentesPagaveis,
       qtd: base.length
     };
+  }, [registos, listaFiltrada, abaAtiva, mesReferencia]);
+
+  const dadosEvolucaoSalarial = useMemo(() => {
+    const fonte = perspetivaGrafico === 'anual' ? dbService.getRegistosSalarios(escola.id) : registos;
+    const map = new Map<string, { periodo: string; Base: number; Subsidios: number; Descontos: number; Liquido: number }>();
+    fonte.forEach(r => {
+      const key = perspetivaGrafico === 'anual'
+        ? (r.anoLectivo || r.mesReferencia.slice(0, 4) || String(new Date().getFullYear()))
+        : (r.mesReferencia || 'Sem Mês');
+      const cur = map.get(key) || { periodo: key, Base: 0, Subsidios: 0, Descontos: 0, Liquido: 0 };
+      cur.Base += Number(r.salarioBaseKz || 0);
+      cur.Subsidios += Number(r.subsidiosKz || 0);
+      cur.Descontos += Number(r.descontosKz || 0);
+      cur.Liquido += Number(r.liquidoKz || 0);
+      map.set(key, cur);
+    });
+    return Array.from(map.values()).sort((a, b) => a.periodo.localeCompare(b.periodo));
+  }, [escola.id, registos, perspetivaGrafico]);
+
+  const dadosPorCargo = useMemo(() => {
+    const fonte = abaAtiva === 'gestao'
+      ? registos.filter(r => !mesReferencia || r.mesReferencia === mesReferencia)
+      : listaFiltrada;
+    const map = new Map<string, { cargo: string; Liquido: number; Pago: number; Pendente: number }>();
+    fonte.forEach(r => {
+      const label = (r.cargo || r.role || 'Outro').trim();
+      const cur = map.get(label) || { cargo: label, Liquido: 0, Pago: 0, Pendente: 0 };
+      cur.Liquido += Number(r.liquidoKz || 0);
+      if (r.statusPagamento === 'Pago') cur.Pago += Number(r.liquidoKz || 0);
+      else cur.Pendente += Number(r.liquidoKz || 0);
+      map.set(label, cur);
+    });
+    return Array.from(map.values()).sort((a, b) => b.Liquido - a.Liquido).slice(0, 8);
   }, [registos, listaFiltrada, abaAtiva, mesReferencia]);
 
   const handleExportarExcel = () => {
@@ -380,6 +511,16 @@ export const SalaryPayrollView: React.FC<SalaryPayrollViewProps> = ({
               <span>Gerar Folha do Mês</span>
             </button>
           )}
+          {totais.pendentesPagaveis > 0 && (
+            <button
+              type="button"
+              onClick={handlePagarPendentesLote}
+              className="px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span>Pagar Pendentes ({totais.pendentesPagaveis})</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleExportarExcel}
@@ -390,17 +531,164 @@ export const SalaryPayrollView: React.FC<SalaryPayrollViewProps> = ({
           </button>
           <button
             type="button"
+            disabled={isExportingFolhaPdf}
+            onClick={async () => {
+              const oriFolha = resolverOrientacaoPdfDocumento(
+                dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'folha_salarios'),
+                'landscape'
+              );
+              setIsExportingFolhaPdf(true);
+              try {
+                await downloadElementAsPdf('folha-salarial-imprimivel', `Folha_Salarial_${escola.sigla || 'SGE'}_${mesReferencia}`, {
+                  orientation: oriFolha,
+                  format: 'a4'
+                });
+              } finally {
+                setIsExportingFolhaPdf(false);
+              }
+            }}
+            className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+          >
+            <Download className="w-4 h-4" />
+            <span>{isExportingFolhaPdf ? 'A gerar PDF...' : 'Baixar Folha PDF'}</span>
+          </button>
+          <button
+            type="button"
             onClick={() => {
               const el = document.getElementById('folha-salarial-imprimivel');
-              if (el) imprimirElementoDiretamente(el, `Folha_Salarial_${mesReferencia}`, { orientation: 'landscape', format: 'a4' });
+              const oriFolha = resolverOrientacaoPdfDocumento(
+                dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'folha_salarios'),
+                'landscape'
+              );
+              if (el) imprimirElementoDiretamente(el, `Folha_Salarial_${mesReferencia}`, { orientation: oriFolha, format: 'a4' });
             }}
             className="px-3.5 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
           >
             <Printer className="w-4 h-4" />
-            <span>Imprimir Folha A4</span>
+            <span>Imprimir A4</span>
           </button>
         </div>
       </div>
+
+      {/* Gráficos Salariais (Curva Ondulada & Distribuição por Cargo) */}
+      {(abaAtiva === 'relatorio' || mostrarGraficosGestao) && (
+        <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <TrendingUp className="w-4 h-4 text-indigo-600" />
+              <div>
+                <h3 className="text-sm font-black text-slate-900 dark:text-white">
+                  Análise & Curva Salarial ({perspetivaGrafico === 'mensal' ? 'Evolução Mensal' : 'Perspetiva Anual'})
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Comparativo ondulado entre salário base, subsídios, descontos e valor líquido por cargo
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="flex items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700">
+                <button
+                  type="button"
+                  onClick={() => setPerspetivaGrafico('mensal')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                    perspetivaGrafico === 'mensal' ? 'bg-indigo-700 text-white' : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  Mensal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPerspetivaGrafico('anual')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                    perspetivaGrafico === 'anual' ? 'bg-indigo-700 text-white' : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  Anual
+                </button>
+              </div>
+              {abaAtiva === 'gestao' && (
+                <button
+                  type="button"
+                  onClick={() => setMostrarGraficosGestao(false)}
+                  className="text-[11px] font-bold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  Ocultar
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <div className="lg:col-span-7 h-56 border border-slate-100 dark:border-slate-800 rounded-xl p-3">
+              {dadosEvolucaoSalarial.length === 0 ? (
+                <div className="h-full flex items-center justify-center text-xs text-slate-400">
+                  Gere a folha salarial para visualizar a evolução ondulada de vencimentos.
+                </div>
+              ) : (
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={dadosEvolucaoSalarial}>
+                    <defs>
+                      <linearGradient id="salWaveLiq" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#4f46e5" stopOpacity={0.35} />
+                        <stop offset="95%" stopColor="#4f46e5" stopOpacity={0.02} />
+                      </linearGradient>
+                      <linearGradient id="salWaveSub" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#10b981" stopOpacity={0.28} />
+                        <stop offset="95%" stopColor="#10b981" stopOpacity={0.02} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                    <XAxis dataKey="periodo" stroke="#94a3b8" fontSize={11} />
+                    <YAxis stroke="#94a3b8" fontSize={11} tickFormatter={(v) => `${Math.round(v / 1000)}k`} />
+                    <Tooltip
+                      formatter={(v: any, n: any) => [`${Number(v).toLocaleString('pt-AO')} Kz`, n]}
+                      contentStyle={{ backgroundColor: '#0f172a', color: '#fff', borderRadius: '10px', border: '1px solid #334155', fontSize: '11px' }}
+                    />
+                    <Legend wrapperStyle={{ fontSize: '11px' }} />
+                    <Area type="monotone" dataKey="Liquido" name="Líquido Total" stroke="#4f46e5" strokeWidth={2.5} fill="url(#salWaveLiq)" />
+                    <Area type="monotone" dataKey="Subsidios" name="Subsídios" stroke="#10b981" strokeWidth={2} fill="url(#salWaveSub)" />
+                  </AreaChart>
+                </ResponsiveContainer>
+              )}
+            </div>
+
+            <div className="lg:col-span-5 h-56 border border-slate-100 dark:border-slate-800 rounded-xl p-3">
+              {dadosPorCargo.length === 0 ? (
+                <div className="h-full flex items-center justify-center text-xs text-slate-400">
+                  Sem dados por cargo para exibir.
+                </div>
+              ) : (
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={dadosPorCargo}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                    <XAxis dataKey="cargo" stroke="#94a3b8" fontSize={10} />
+                    <YAxis stroke="#94a3b8" fontSize={10} tickFormatter={(v) => `${Math.round(v / 1000)}k`} />
+                    <Tooltip
+                      formatter={(v: any, n: any) => [`${Number(v).toLocaleString('pt-AO')} Kz`, n]}
+                      contentStyle={{ backgroundColor: '#0f172a', color: '#fff', borderRadius: '10px', border: '1px solid #334155', fontSize: '11px' }}
+                    />
+                    <Legend wrapperStyle={{ fontSize: '11px' }} />
+                    <Bar dataKey="Pago" name="Pago" stackId="s" fill="#10b981" radius={[0, 0, 0, 0]} />
+                    <Bar dataKey="Pendente" name="Pendente" stackId="s" fill="#f59e0b" radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+      {abaAtiva === 'gestao' && !mostrarGraficosGestao && (
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={() => setMostrarGraficosGestao(true)}
+            className="text-xs font-bold text-indigo-700 dark:text-indigo-400 hover:underline cursor-pointer flex items-center gap-1"
+          >
+            <TrendingUp className="w-3.5 h-3.5" />
+            <span>Mostrar Gráficos Salariais</span>
+          </button>
+        </div>
+      )}
 
       {/* Tabela */}
       <div id="folha-salarial-imprimivel" className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-4">
@@ -661,7 +949,14 @@ export const SalaryPayrollView: React.FC<SalaryPayrollViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => downloadElementAsPdf('recibo-salario-modal', `Recibo_Salario_${reciboSalario.funcionarioNome}`)}
+                onClick={() => {
+                  const cfg = dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'folha_salarios');
+                  const oriRec = cfg?.disposicao?.orientacao ? resolverOrientacaoPdfDocumento(cfg, 'portrait') : 'portrait';
+                  downloadElementAsPdf('recibo-salario-modal', `Recibo_Salario_${reciboSalario.funcionarioNome}`, {
+                    orientation: oriRec,
+                    format: 'a4'
+                  });
+                }}
                 className="px-4 py-2 bg-emerald-600 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
@@ -671,7 +966,9 @@ export const SalaryPayrollView: React.FC<SalaryPayrollViewProps> = ({
                 type="button"
                 onClick={() => {
                   const el = document.getElementById('recibo-salario-modal');
-                  if (el) imprimirElementoDiretamente(el, `Recibo_Salario_${reciboSalario.funcionarioNome}`, { orientation: 'portrait', format: 'a4' });
+                  const cfg = dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'folha_salarios');
+                  const oriRec = cfg?.disposicao?.orientacao ? resolverOrientacaoPdfDocumento(cfg, 'portrait') : 'portrait';
+                  if (el) imprimirElementoDiretamente(el, `Recibo_Salario_${reciboSalario.funcionarioNome}`, { orientation: oriRec, format: 'a4' });
                 }}
                 className="px-4 py-2 bg-blue-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer"
               >
@@ -679,6 +976,108 @@ export const SalaryPayrollView: React.FC<SalaryPayrollViewProps> = ({
                 <span>Imprimir</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Senha de Autorização para Débito Salarial */}
+      {alvosPagamentoSenha && alvosPagamentoSenha.length > 0 && (
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 border border-amber-300 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+              <div className="flex items-center gap-2 text-amber-700">
+                <ShieldCheck className="w-5 h-5" />
+                <div>
+                  <h3 className="text-sm font-black text-slate-900 dark:text-white">Autorizar Pagamento Salarial</h3>
+                  <p className="text-[11px] text-slate-500">
+                    {alvosPagamentoSenha.length === 1
+                      ? `${alvosPagamentoSenha[0].funcionarioNome} · ${alvosPagamentoSenha[0].liquidoKz.toLocaleString('pt-AO')} Kz`
+                      : `${alvosPagamentoSenha.length} colaboradores · Total ${alvosPagamentoSenha.reduce((s, i) => s + i.liquidoKz, 0).toLocaleString('pt-AO')} Kz`}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAlvosPagamentoSenha(null)}
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmarPagamentoComSenha} className="space-y-3 text-xs">
+              {erroSenhaPag && (
+                <div className="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg font-bold">
+                  {erroSenhaPag}
+                </div>
+              )}
+
+              {dbService.escolaTemSenhaDespesas(escola.id) ? (
+                <div className="space-y-1.5">
+                  <label className="flex items-center gap-1.5 font-bold text-slate-700 dark:text-slate-200">
+                    <Lock className="w-3.5 h-3.5 text-amber-600" />
+                    <span>Senha de Despesas dos Fundos *</span>
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    value={senhaDespInput}
+                    onChange={(e) => setSenhaDespInput(e.target.value)}
+                    placeholder="Introduza a senha (Diretor / Sub. Adm / Interino)"
+                    className="w-full p-2.5 border border-amber-300 rounded-xl bg-amber-50/40 dark:bg-slate-800 font-bold"
+                  />
+                </div>
+              ) : dbService.usuarioPodeGerirSenhaDespesas(currentUser, escola.id) ? (
+                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl space-y-2">
+                  <div className="flex items-center gap-1.5 font-bold text-amber-900">
+                    <KeyRound className="w-4 h-4 text-amber-700" />
+                    <span>Criar Senha de Despesas (1.ª Vez)</span>
+                  </div>
+                  <p className="text-[11px] text-amber-800">
+                    Defina uma senha de autorização para movimentação de fundos (salários e despesas):
+                  </p>
+                  <input
+                    type="password"
+                    required
+                    minLength={4}
+                    value={novaSenhaInline}
+                    onChange={(e) => setNovaSenhaInline(e.target.value)}
+                    placeholder="Nova senha (mín. 4 caracteres)"
+                    className="w-full p-2 border border-amber-300 rounded-lg bg-white font-bold"
+                  />
+                  <input
+                    type="password"
+                    required
+                    minLength={4}
+                    value={confSenhaInline}
+                    onChange={(e) => setConfSenhaInline(e.target.value)}
+                    placeholder="Confirmar senha"
+                    className="w-full p-2 border border-amber-300 rounded-lg bg-white font-bold"
+                  />
+                </div>
+              ) : (
+                <p className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 font-bold">
+                  A senha de autorização de despesas ainda não foi definida pelo Diretor Geral, Subdiretor Administrativo ou Interino em Configurações.
+                </p>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setAlvosPagamentoSenha(null)}
+                  className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer flex items-center gap-1.5"
+                >
+                  <Banknote className="w-4 h-4" />
+                  <span>Confirmar Pagamento</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

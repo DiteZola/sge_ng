@@ -41,6 +41,11 @@ import {
   ResponsiveContainer,
   BarChart,
   Bar,
+  AreaChart,
+  Area,
+  ComposedChart,
+  Line,
+  CartesianGrid,
   XAxis,
   YAxis,
   Tooltip,
@@ -630,12 +635,19 @@ export const SubdiretorPedagogicoDashboard: React.FC<SharedRoleDashboardProps> =
           ) : (
             <div className="h-56 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={dadosDesempenhoDisciplinas.slice(0, 8)}>
+                <AreaChart data={dadosDesempenhoDisciplinas.slice(0, 8)}>
+                  <defs>
+                    <linearGradient id="rolePedDiscWave" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#4f46e5" stopOpacity={0.35} />
+                      <stop offset="95%" stopColor="#4f46e5" stopOpacity={0.02} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                   <XAxis dataKey="disciplina" stroke="#94a3b8" fontSize={10} />
                   <YAxis stroke="#94a3b8" fontSize={10} domain={[0, 20]} />
                   <Tooltip contentStyle={{ backgroundColor: '#0f172a', color: '#fff', borderRadius: '8px', fontSize: '11px', border: '1px solid #334155' }} />
-                  <Bar dataKey="media" name="Média" fill="#4f46e5" radius={[4, 4, 0, 0]} />
-                </BarChart>
+                  <Area type="monotone" dataKey="media" name="Média" stroke="#4f46e5" strokeWidth={2.5} fill="url(#rolePedDiscWave)" />
+                </AreaChart>
               </ResponsiveContainer>
             </div>
           )}
@@ -944,14 +956,25 @@ export const SubdiretorAdministrativoDashboard: React.FC<SharedRoleDashboardProp
         ) : (
           <div className="h-56 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={evolucaoFinanceiraMensal}>
+              <AreaChart data={evolucaoFinanceiraMensal}>
+                <defs>
+                  <linearGradient id="roleAdmRecWave" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#2563eb" stopOpacity={0.35} />
+                    <stop offset="95%" stopColor="#2563eb" stopOpacity={0.02} />
+                  </linearGradient>
+                  <linearGradient id="roleAdmDespWave" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#e11d48" stopOpacity={0.3} />
+                    <stop offset="95%" stopColor="#e11d48" stopOpacity={0.02} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                 <XAxis dataKey="mes" stroke="#94a3b8" fontSize={11} />
                 <YAxis stroke="#94a3b8" fontSize={10} tickFormatter={v => `${Math.round(v / 1000)}k`} />
-                <Tooltip formatter={(v: any) => [`${Number(v).toLocaleString('pt-AO')} Kz`, '']} contentStyle={{ backgroundColor: '#0f172a', color: '#fff', borderRadius: '8px', fontSize: '11px', border: '1px solid #334155' }} />
+                <Tooltip formatter={(v: any, n: any) => [`${Number(v).toLocaleString('pt-AO')} Kz`, n]} contentStyle={{ backgroundColor: '#0f172a', color: '#fff', borderRadius: '8px', fontSize: '11px', border: '1px solid #334155' }} />
                 <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '6px' }} />
-                <Bar dataKey="Receitas" fill="#2563eb" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="Despesas" fill="#e11d48" radius={[4, 4, 0, 0]} />
-              </BarChart>
+                <Area type="monotone" dataKey="Receitas" name="Receitas" stroke="#2563eb" strokeWidth={2.5} fill="url(#roleAdmRecWave)" />
+                <Area type="monotone" dataKey="Despesas" name="Despesas" stroke="#e11d48" strokeWidth={2.5} fill="url(#roleAdmDespWave)" />
+              </AreaChart>
             </ResponsiveContainer>
           </div>
         )}
@@ -1434,15 +1457,22 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
           ) : (
             <div className="h-56 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={dadosReaisTurmas}>
+                <ComposedChart data={dadosReaisTurmas}>
+                  <defs>
+                    <linearGradient id="profAssidWave" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#6366f1" stopOpacity={0.32} />
+                      <stop offset="95%" stopColor="#6366f1" stopOpacity={0.02} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                   <XAxis dataKey="turma" stroke="#94a3b8" fontSize={11} />
                   <YAxis yAxisId="left" domain={[0, 20]} stroke="#10b981" fontSize={10} />
                   <YAxis yAxisId="right" orientation="right" domain={[0, 100]} stroke="#818cf8" fontSize={10} unit="%" />
                   <Tooltip contentStyle={{ backgroundColor: '#0f172a', color: '#fff', borderRadius: '8px', fontSize: '11px', border: '1px solid #334155' }} />
                   <Legend wrapperStyle={{ fontSize: '11px' }} />
-                  <Bar yAxisId="left" dataKey="MediaNotas" name="Média Real" fill="#10b981" radius={[4, 4, 0, 0]} />
-                  <Bar yAxisId="right" dataKey="Assiduidade" name="Assiduidade (%)" fill="#6366f1" radius={[4, 4, 0, 0]} />
-                </BarChart>
+                  <Area yAxisId="right" type="monotone" dataKey="Assiduidade" name="Assiduidade (%)" stroke="#6366f1" strokeWidth={2.5} fill="url(#profAssidWave)" />
+                  <Line yAxisId="left" type="monotone" dataKey="MediaNotas" name="Média Real" stroke="#10b981" strokeWidth={2.5} dot={{ r: 4 }} />
+                </ComposedChart>
               </ResponsiveContainer>
             </div>
           )}
@@ -1665,14 +1695,25 @@ export const SecretariaDashboard: React.FC<SharedRoleDashboardProps> = ({
           ) : (
             <div className="h-52 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={resumoPorClasse}>
+                <AreaChart data={resumoPorClasse}>
+                  <defs>
+                    <linearGradient id="secMatWave" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#4f46e5" stopOpacity={0.34} />
+                      <stop offset="95%" stopColor="#4f46e5" stopOpacity={0.02} />
+                    </linearGradient>
+                    <linearGradient id="secAtvWave" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#10b981" stopOpacity={0.3} />
+                      <stop offset="95%" stopColor="#10b981" stopOpacity={0.02} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                   <XAxis dataKey="classe" stroke="#94a3b8" fontSize={11} />
                   <YAxis stroke="#94a3b8" fontSize={10} allowDecimals={false} />
                   <Tooltip contentStyle={{ backgroundColor: '#0f172a', color: '#fff', borderRadius: '8px', fontSize: '11px', border: '1px solid #334155' }} />
                   <Legend wrapperStyle={{ fontSize: '11px' }} />
-                  <Bar dataKey="total" name="Matriculados" fill="#4f46e5" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="ativos" name="Ativos" fill="#10b981" radius={[4, 4, 0, 0]} />
-                </BarChart>
+                  <Area type="monotone" dataKey="total" name="Matriculados" stroke="#4f46e5" strokeWidth={2.5} fill="url(#secMatWave)" />
+                  <Area type="monotone" dataKey="ativos" name="Ativos" stroke="#10b981" strokeWidth={2} fill="url(#secAtvWave)" />
+                </AreaChart>
               </ResponsiveContainer>
             </div>
           )}
@@ -1812,14 +1853,26 @@ export const CoordenadorTurnoDashboard: React.FC<SharedRoleDashboardProps> = ({
           ) : (
             <div className="h-56 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={dadosAssiduidade}>
+                <AreaChart data={dadosAssiduidade}>
+                  <defs>
+                    <linearGradient id="coordPresWave" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#0d9488" stopOpacity={0.35} />
+                      <stop offset="95%" stopColor="#0d9488" stopOpacity={0.02} />
+                    </linearGradient>
+                    <linearGradient id="coordInjWave" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#ef4444" stopOpacity={0.28} />
+                      <stop offset="95%" stopColor="#ef4444" stopOpacity={0.02} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                   <XAxis dataKey="turma" stroke="#94a3b8" fontSize={10} />
                   <YAxis stroke="#94a3b8" fontSize={10} unit="%" domain={[0, 100]} />
                   <Tooltip contentStyle={{ backgroundColor: '#0f172a', color: '#fff', borderRadius: '8px', fontSize: '11px', border: '1px solid #334155' }} />
-                  <Bar dataKey="Presenças" fill="#0d9488" stackId="a" />
-                  <Bar dataKey="Justificadas" fill="#f59e0b" stackId="a" />
-                  <Bar dataKey="Injustificadas" fill="#ef4444" stackId="a" radius={[4, 4, 0, 0]} />
-                </BarChart>
+                  <Legend wrapperStyle={{ fontSize: '11px' }} />
+                  <Area type="monotone" dataKey="Presenças" name="Presenças (%)" stroke="#0d9488" strokeWidth={2.5} fill="url(#coordPresWave)" />
+                  <Area type="monotone" dataKey="Justificadas" name="Justificadas (%)" stroke="#f59e0b" strokeWidth={2} fillOpacity={0} />
+                  <Area type="monotone" dataKey="Injustificadas" name="Injustificadas (%)" stroke="#ef4444" strokeWidth={2} fill="url(#coordInjWave)" />
+                </AreaChart>
               </ResponsiveContainer>
             </div>
           )}
@@ -2174,14 +2227,25 @@ export const TesoureiroDashboard: React.FC<SharedRoleDashboardProps> = ({
         ) : (
           <div className="h-52 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={evolucaoFinanceira}>
+              <AreaChart data={evolucaoFinanceira}>
+                <defs>
+                  <linearGradient id="tesRecWave" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#10b981" stopOpacity={0.35} />
+                    <stop offset="95%" stopColor="#10b981" stopOpacity={0.02} />
+                  </linearGradient>
+                  <linearGradient id="tesDespWave" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#e11d48" stopOpacity={0.3} />
+                    <stop offset="95%" stopColor="#e11d48" stopOpacity={0.02} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                 <XAxis dataKey="mes" stroke="#94a3b8" fontSize={11} />
                 <YAxis stroke="#94a3b8" fontSize={10} tickFormatter={v => `${Math.round(v / 1000)}k`} />
-                <Tooltip formatter={(v: any) => [`${Number(v).toLocaleString('pt-AO')} Kz`, '']} contentStyle={{ backgroundColor: '#0f172a', color: '#fff', borderRadius: '8px', fontSize: '11px', border: '1px solid #334155' }} />
+                <Tooltip formatter={(v: any, n: any) => [`${Number(v).toLocaleString('pt-AO')} Kz`, n]} contentStyle={{ backgroundColor: '#0f172a', color: '#fff', borderRadius: '8px', fontSize: '11px', border: '1px solid #334155' }} />
                 <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '6px' }} />
-                <Bar dataKey="Receitas" fill="#10b981" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="Despesas" fill="#e11d48" radius={[4, 4, 0, 0]} />
-              </BarChart>
+                <Area type="monotone" dataKey="Receitas" name="Receitas" stroke="#10b981" strokeWidth={2.5} fill="url(#tesRecWave)" />
+                <Area type="monotone" dataKey="Despesas" name="Despesas" stroke="#e11d48" strokeWidth={2.5} fill="url(#tesDespWave)" />
+              </AreaChart>
             </ResponsiveContainer>
           </div>
         )}

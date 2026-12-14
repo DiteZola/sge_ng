@@ -25,13 +25,22 @@ import {
   Edit2,
   HeartHandshake,
   Lock,
-  Unlock
+  Unlock,
+  BarChart3,
+  Users,
+  Wallet,
+  GraduationCap,
+  Sliders,
+  History
 } from 'lucide-react';
 import { Escola, Funcionario, Genero, Aluno, Turma, SolicitacaoApoioTecnico } from '../types';
 import { dbService } from '../services/storage';
 import { securityEngine } from '../services/securityEngine';
 import { LocationPicker } from './LocationPicker';
 import { locationService } from '../services/locationService';
+import { isEnsinoPrimario, isPrimeiroCiclo, isSegundoCiclo } from '../services/academicHierarchyService';
+import { normalizarMovimentosReceita } from '../utils/financialAnalytics';
+import { formatarDataHoraAngolana } from '../utils/dateFormat';
 
 interface AdminGlobalSchoolsViewProps {
   escolas: Escola[];
@@ -85,6 +94,8 @@ export const AdminGlobalSchoolsView: React.FC<AdminGlobalSchoolsViewProps> = ({
   const [modalSenhaOpen, setModalSenhaOpen] = useState(false);
   const [modalEditarEscolaOpen, setModalEditarEscolaOpen] = useState(false);
   const [modalEliminarDiretorOpen, setModalEliminarDiretorOpen] = useState(false);
+  const [modalDetalhesEscola, setModalDetalhesEscola] = useState<Escola | null>(null);
+  const [abaDetalhes360, setAbaDetalhes360] = useState<'resumo' | 'pessoas' | 'financas' | 'modulos' | 'auditoria'>('resumo');
 
   // Estados dos Formulários
   const [escolaSelecionada, setEscolaSelecionada] = useState<Escola | null>(null);
@@ -782,6 +793,19 @@ export const AdminGlobalSchoolsView: React.FC<AdminGlobalSchoolsViewProps> = ({
                           <span>Suspender</span>
                         </button>
                       )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAbaDetalhes360('resumo');
+                          setModalDetalhesEscola(esc);
+                        }}
+                        className="inline-flex items-center space-x-1.5 px-3 py-1.5 text-xs font-bold text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg transition-colors cursor-pointer"
+                        title="Ver detalhes completos 360° da escola (alunos, finanças, equipa, módulos e auditoria)"
+                      >
+                        <Eye className="h-3.5 w-3.5 text-indigo-700" />
+                        <span>Detalhes 360°</span>
+                      </button>
 
                       <button
                         type="button"
@@ -1930,6 +1954,348 @@ export const AdminGlobalSchoolsView: React.FC<AdminGlobalSchoolsViewProps> = ({
           </div>
         </div>
       )}
+      {/* MODAL 4: DETALHES 360° DA ESCOLA (VISÃO INTEGRAL ADMIN GERAL) */}
+      {modalDetalhesEscola && (() => {
+        const esc = escolas.find(e => e.id === modalDetalhesEscola.id) || modalDetalhesEscola;
+        const suspensa = dbService.isEscolaSuspensa(esc);
+        const alunosEsc = alunos.filter(a => a.escolaId === esc.id);
+        const turmasEsc = turmas.filter(t => t.escolaId === esc.id);
+        const equipeEsc = funcionarios
+          .filter(f => f.escolaId === esc.id && f.role !== 'AdminGeral')
+          .sort((a, b) => (a.nomeCompleto || '').localeCompare(b.nomeCompleto || '', 'pt', { sensitivity: 'base' }));
+        const dirEsc = dbService.encontrarDiretorDaEscola(esc, funcionarios);
+
+        const ativos = alunosEsc.filter(a => a.estado === 'Ativo').length;
+        const desistentes = alunosEsc.filter(a => a.estado === 'Desistente').length;
+        const transferidos = alunosEsc.filter(a => a.estado === 'Transferido').length;
+        const masculinos = alunosEsc.filter(a => a.genero === 'M').length;
+        const femininos = alunosEsc.filter(a => a.genero === 'F').length;
+
+        const primarioCount = alunosEsc.filter(a => isEnsinoPrimario(a.classeId)).length;
+        const ciclo1Count = alunosEsc.filter(a => isPrimeiroCiclo(a.classeId)).length;
+        const ciclo2Count = alunosEsc.filter(a => isSegundoCiclo(a.classeId)).length;
+
+        const transEsc = dbService.getTransacoesFinanceiras(esc.id);
+        const recEsc = dbService.getRecibos(esc.id).filter(r => r.escolaId === esc.id);
+        const despEsc = dbService.getDespesasEscolares(esc.id);
+        const salEsc = dbService.getRegistosSalarios(esc.id);
+        const receitasTotais = normalizarMovimentosReceita(transEsc, recEsc).reduce((s, r) => s + r.valorKz, 0);
+        const despesasTotais = despEsc.reduce((s, d) => s + Number(d.valorKz || 0), 0);
+        const salariosPagosExtra = salEsc
+          .filter(s => s.statusPagamento === 'Pago' && !despEsc.some(d => d.observacao?.includes(s.id)))
+          .reduce((s, r) => s + Number(r.liquidoKz || 0), 0);
+        const saldoLiquido = receitasTotais - (despesasTotais + salariosPagosExtra);
+
+        const logsEsc = dbService
+          .getAuditoria(esc.id)
+          .filter(l => l.escolaId === esc.id)
+          .slice(0, 15);
+
+        const modulosChaves: Array<{ id: string; label: string }> = [
+          { id: 'alunos', label: 'Alunos' },
+          { id: 'turmas', label: 'Turmas' },
+          { id: 'professores', label: 'Equipa' },
+          { id: 'presencas', label: 'Presenças' },
+          { id: 'pautas', label: 'Notas & Pautas' },
+          { id: 'boletins', label: 'Boletins' },
+          { id: 'declaracoes', label: 'Declarações' },
+          { id: 'certificados', label: 'Certificados' },
+          { id: 'passes_escolares', label: 'Passes' },
+          { id: 'estatisticas', label: 'Estatísticas' },
+          { id: 'financas', label: 'Finanças' },
+          { id: 'salarios', label: 'Salários' },
+          { id: 'comunicacao', label: 'Comunicação' }
+        ];
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-xs">
+            <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-4xl w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200 dark:border-slate-700 p-6 space-y-5">
+              {/* Cabeçalho 360° */}
+              <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
+                <div className="flex items-start gap-3.5">
+                  <div className="h-14 w-14 rounded-xl bg-indigo-50 border border-indigo-200 flex items-center justify-center shrink-0 overflow-hidden">
+                    {esc.logotipo ? (
+                      <img src={esc.logotipo} alt={esc.nomeOficial} className="h-full w-full object-cover" />
+                    ) : (
+                      <Building2 className="h-7 w-7 text-indigo-700" />
+                    )}
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h3 className="text-lg font-black text-slate-900 dark:text-white">{esc.nomeOficial}</h3>
+                      {esc.sigla && (
+                        <span className="px-2 py-0.5 text-[11px] font-black rounded bg-indigo-100 text-indigo-800">{esc.sigla}</span>
+                      )}
+                      {suspensa ? (
+                        <span className="px-2.5 py-0.5 text-[11px] font-black rounded-full bg-rose-100 text-rose-700 border border-rose-300">
+                          SUSPENSA TOTALMENTE
+                        </span>
+                      ) : (
+                        <span className="px-2.5 py-0.5 text-[11px] font-black rounded-full bg-emerald-100 text-emerald-700 border border-emerald-300">
+                          ATIVA
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                      {esc.municipio}, {esc.provincia} · NIF: <strong>{esc.nif || 'N/A'}</strong> · Ano Letivo: <strong>{esc.anoLectivoActivo || 'Planeamento'}</strong> · {esc.trimestreActivo || '1'}º Trimestre
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Diretor(a): <strong>{dirEsc?.nomeCompleto || esc.diretorGeralNome || 'Não atribuído'}</strong>
+                      {esc.contactos ? ` · Tel: ${esc.contactos}` : ''}
+                      {esc.email ? ` · ${esc.email}` : ''}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {suspensa ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onReativarEscola(esc.id);
+                        setModalDetalhesEscola({ ...esc, ativo: true, estadoEscola: 'Ativa' });
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      <PlayCircle className="w-3.5 h-3.5" />
+                      <span>Reativar</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setModalDetalhesEscola(null);
+                        abrirModalSuspender(esc);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      <PauseCircle className="w-3.5 h-3.5" />
+                      <span>Suspender</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setModalDetalhesEscola(null)}
+                    className="p-1.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+              </div>
+
+              {suspensa && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-300 text-xs text-rose-900 flex items-start gap-2">
+                  <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <div>
+                    <strong>Acesso Bloqueado Integralmente:</strong>{' '}
+                    {esc.motivoSuspensao || 'Suspensão administrativa determinada pelo Administrador Geral.'} Todos os utilizadores e funcionalidades desta escola encontram-se congelados.
+                  </div>
+                </div>
+              )}
+
+              {/* Sub-navegação 360° */}
+              <div className="flex flex-wrap gap-1.5 bg-slate-100 dark:bg-slate-800 p-1.5 rounded-xl">
+                {[
+                  { id: 'resumo', label: 'Resumo Geral', icon: BarChart3 },
+                  { id: 'pessoas', label: `Alunos & Equipa (${alunosEsc.length + equipeEsc.length})`, icon: Users },
+                  { id: 'financas', label: 'Finanças & Salários', icon: Wallet },
+                  { id: 'modulos', label: 'Módulos Ativos', icon: Sliders },
+                  { id: 'auditoria', label: `Auditoria (${logsEsc.length})`, icon: History }
+                ].map(t => {
+                  const Icon = t.icon;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setAbaDetalhes360(t.id as any)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                        abaDetalhes360 === t.id
+                          ? 'bg-indigo-700 text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      <span>{t.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {abaDetalhes360 === 'resumo' && (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="p-3.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800">
+                      <span className="text-[10px] font-bold uppercase text-blue-700 dark:text-blue-300">Estudantes</span>
+                      <p className="text-2xl font-black text-blue-950 dark:text-white tabular-nums mt-0.5">{alunosEsc.length}</p>
+                      <p className="text-[10px] text-blue-700 dark:text-blue-300">{ativos} ativos · {masculinos}M / {femininos}F</p>
+                    </div>
+                    <div className="p-3.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800">
+                      <span className="text-[10px] font-bold uppercase text-indigo-700 dark:text-indigo-300">Turmas & Equipa</span>
+                      <p className="text-2xl font-black text-indigo-950 dark:text-white tabular-nums mt-0.5">{turmasEsc.length}</p>
+                      <p className="text-[10px] text-indigo-700 dark:text-indigo-300">{equipeEsc.length} colaboradores</p>
+                    </div>
+                    <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800">
+                      <span className="text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-300">Receitas Acumuladas</span>
+                      <p className="text-lg font-black text-emerald-950 dark:text-white tabular-nums mt-1">{receitasTotais.toLocaleString('pt-AO')} Kz</p>
+                      <p className="text-[10px] text-emerald-700 dark:text-emerald-300">{transEsc.length} transações</p>
+                    </div>
+                    <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800">
+                      <span className="text-[10px] font-bold uppercase text-amber-800 dark:text-amber-300">Saldo Líquido</span>
+                      <p className={`text-lg font-black tabular-nums mt-1 ${saldoLiquido >= 0 ? 'text-slate-900 dark:text-white' : 'text-rose-700'}`}>
+                        {saldoLiquido.toLocaleString('pt-AO')} Kz
+                      </p>
+                      <p className="text-[10px] text-amber-800 dark:text-amber-300">Saídas: {(despesasTotais + salariosPagosExtra).toLocaleString('pt-AO')} Kz</p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                    <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+                      <h4 className="font-black text-slate-900 dark:text-white flex items-center gap-1.5">
+                        <GraduationCap className="w-4 h-4 text-indigo-600" />
+                        <span>Distribuição Académica por Nível</span>
+                      </h4>
+                      <div className="space-y-1.5">
+                        <div className="flex justify-between"><span>Ensino Primário</span><strong className="tabular-nums">{primarioCount} alunos</strong></div>
+                        <div className="flex justify-between"><span>Iº Ciclo Secundário</span><strong className="tabular-nums">{ciclo1Count} alunos</strong></div>
+                        <div className="flex justify-between"><span>IIº Ciclo Secundário</span><strong className="tabular-nums">{ciclo2Count} alunos</strong></div>
+                        <div className="flex justify-between pt-1 border-t border-slate-100 dark:border-slate-800 text-rose-700">
+                          <span>Desistentes / Transferidos</span>
+                          <strong className="tabular-nums">{desistentes} / {transferidos}</strong>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+                      <h4 className="font-black text-slate-900 dark:text-white flex items-center gap-1.5">
+                        <Building2 className="w-4 h-4 text-blue-600" />
+                        <span>Dados Institucionais & Decreto</span>
+                      </h4>
+                      <div className="space-y-1 text-slate-600 dark:text-slate-300">
+                        <div>Decreto Criação: <strong className="text-slate-900 dark:text-white">{esc.decretoCriacao || '—'}</strong></div>
+                        <div>Governo Provincial: <strong className="text-slate-900 dark:text-white">{esc.governoProvincial || '—'}</strong></div>
+                        <div>Gabinete Educação: <strong className="text-slate-900 dark:text-white">{esc.gabineteEducacao || '—'}</strong></div>
+                        <div>Endereço: <strong className="text-slate-900 dark:text-white">{esc.endereco || `${esc.municipio}, ${esc.provincia}`}</strong></div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {abaDetalhes360 === 'pessoas' && (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+                  <div className="border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2.5 max-h-80 overflow-y-auto">
+                    <h4 className="font-black text-slate-900 dark:text-white">Equipa Diretiva, Docentes & Pessoal ({equipeEsc.length})</h4>
+                    {equipeEsc.length === 0 ? (
+                      <p className="text-slate-500">Nenhum colaborador registado.</p>
+                    ) : (
+                      equipeEsc.map(f => (
+                        <div key={f.id} className="flex items-center justify-between py-1.5 border-b border-slate-100 dark:border-slate-800 last:border-0">
+                          <div>
+                            <div className="font-bold text-slate-900 dark:text-white">{f.nomeCompleto}</div>
+                            <div className="text-[10px] text-slate-500">{f.cargo || f.role} · {f.email}</div>
+                          </div>
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${f.ativo === false || f.statusConta === 'Suspensa' ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}`}>
+                            {f.ativo === false || f.statusConta === 'Suspensa' ? 'Suspenso' : 'Ativo'}
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  <div className="border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2.5 max-h-80 overflow-y-auto">
+                    <h4 className="font-black text-slate-900 dark:text-white">Turmas & Lotação ({turmasEsc.length})</h4>
+                    {turmasEsc.length === 0 ? (
+                      <p className="text-slate-500">Nenhuma turma configurada.</p>
+                    ) : (
+                      turmasEsc.map(t => {
+                        const qtdAlunos = alunosEsc.filter(a => a.turmaId === t.id).length;
+                        return (
+                          <div key={t.id} className="flex items-center justify-between py-1.5 border-b border-slate-100 dark:border-slate-800 last:border-0">
+                            <div>
+                              <div className="font-bold text-slate-900 dark:text-white">{t.nome} · {t.classe}</div>
+                              <div className="text-[10px] text-slate-500">Turno {t.turno} · Sala {t.sala || '—'}</div>
+                            </div>
+                            <span className="font-black text-indigo-700 dark:text-indigo-300 tabular-nums">{qtdAlunos} aluno(s)</span>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {abaDetalhes360 === 'financas' && (
+                <div className="space-y-4 text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200">
+                      <span className="text-[10px] font-bold uppercase text-emerald-700">Receitas Confirmadas</span>
+                      <p className="text-xl font-black text-emerald-900 tabular-nums mt-1">{receitasTotais.toLocaleString('pt-AO')} Kz</p>
+                      <p className="text-[10px] text-emerald-700">{transEsc.length} pagamentos + {recEsc.length} recibos</p>
+                    </div>
+                    <div className="p-4 rounded-xl bg-rose-50 border border-rose-200">
+                      <span className="text-[10px] font-bold uppercase text-rose-700">Despesas + Salários</span>
+                      <p className="text-xl font-black text-rose-900 tabular-nums mt-1">{(despesasTotais + salariosPagosExtra).toLocaleString('pt-AO')} Kz</p>
+                      <p className="text-[10px] text-rose-700">{despEsc.length} despesas · {salEsc.length} folhas salariais</p>
+                    </div>
+                    <div className="p-4 rounded-xl bg-blue-50 border border-blue-200">
+                      <span className="text-[10px] font-bold uppercase text-blue-700">Senha de Despesas</span>
+                      <p className="text-sm font-black text-blue-900 mt-1">
+                        {dbService.escolaTemSenhaDespesas(esc.id) ? 'Configurada & Protegida' : 'Ainda não configurada'}
+                      </p>
+                      <p className="text-[10px] text-blue-700">Controlo de saída de fundos</p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {abaDetalhes360 === 'modulos' && (
+                <div className="space-y-3 text-xs">
+                  <p className="text-slate-500">Estado dos módulos na instituição (pode ser ajustado em Configurações).</p>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+                    {modulosChaves.map(m => {
+                      const ativo = dbService.isModuloAtivoNaEscola(m.id, esc);
+                      return (
+                        <div
+                          key={m.id}
+                          className={`p-2.5 rounded-xl border flex items-center justify-between ${
+                            ativo
+                              ? 'bg-emerald-50/60 border-emerald-200 text-emerald-900'
+                              : 'bg-slate-100 border-slate-300 text-slate-500'
+                          }`}
+                        >
+                          <span className="font-bold">{m.label}</span>
+                          <span className="text-[10px] font-black">{ativo ? 'ATIVO' : 'OFF'}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {abaDetalhes360 === 'auditoria' && (
+                <div className="space-y-2 max-h-80 overflow-y-auto text-xs">
+                  {logsEsc.length === 0 ? (
+                    <p className="text-slate-500 py-6 text-center">Nenhum registo de auditoria para esta escola.</p>
+                  ) : (
+                    logsEsc.map(log => (
+                      <div key={log.id} className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3">
+                        <div>
+                          <div className="font-bold text-slate-900 dark:text-white">{log.acao}</div>
+                          <div className="text-[11px] text-slate-600 dark:text-slate-300">{log.detalhes}</div>
+                          <div className="text-[10px] text-slate-400 mt-0.5">{log.usuarioNome} ({log.usuarioRole})</div>
+                        </div>
+                        <span className="text-[10px] font-mono text-slate-500 shrink-0">
+                          {formatarDataHoraAngolana(log.timestamp)}
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

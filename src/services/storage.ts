@@ -93,7 +93,8 @@ import {
   ComissaoTrabalhoEscola,
   ReuniaoComissaoTrabalho,
   VisitaSupervisaoApoio,
-  FichaAvaliacaoDesempenhoAngola
+  FichaAvaliacaoDesempenhoAngola,
+  NivelCoordenacaoEnsino
 } from '../types';
 import { isClasseFinal } from './macEngine';
 import {
@@ -521,6 +522,39 @@ function setLocal<T>(key: string, value: T): void {
           setCachedLocalEntry(key, slimSer, slimBib, false);
           persistedToLocalStorage = true;
         } catch {}
+      } else if (Array.isArray(value) && key === STORAGE_KEYS.ESCOLAS) {
+        const slimEscolas = value.map((item: any) => {
+          if (!item || !item.id) return item;
+          const copia = { ...item };
+          (['logotipo', 'logotipoUrl', 'assinaturaDiretorUrl'] as const).forEach((campo) => {
+            const val = copia[campo];
+            if (typeof val === 'string' && val.length > 2048 && val !== '__idb_media__') {
+              offlineStorage.definirMidiaEmCache('escola', item.id, val, campo);
+              offlineStorage.salvarMidia('escola', item.id, val, item.atualizadoEm, campo);
+              copia[campo] = '__idb_media__';
+            }
+          });
+          return copia;
+        });
+        try {
+          const slimSer = JSON.stringify(slimEscolas);
+          localStorage.setItem(key, slimSer);
+          setCachedLocalEntry(key, slimSer, slimEscolas, false);
+          persistedToLocalStorage = true;
+        } catch {}
+      } else if (key === STORAGE_KEYS.CONFIGURACAO_SISTEMA && value && typeof value === 'object') {
+        const cfg: any = value;
+        if (typeof cfg.insigniaNacionalUrl === 'string' && cfg.insigniaNacionalUrl.length > 2048 && cfg.insigniaNacionalUrl !== '__idb_media__') {
+          offlineStorage.definirMidiaEmCache('config', 'sistema', cfg.insigniaNacionalUrl, 'insigniaNacionalUrl');
+          offlineStorage.salvarMidia('config', 'sistema', cfg.insigniaNacionalUrl, cfg.atualizadoEm, 'insigniaNacionalUrl');
+          try {
+            const slimCfg = { ...cfg, insigniaNacionalUrl: '__idb_media__' };
+            const slimSer = JSON.stringify(slimCfg);
+            localStorage.setItem(key, slimSer);
+            setCachedLocalEntry(key, slimSer, slimCfg, false);
+            persistedToLocalStorage = true;
+          } catch {}
+        }
       } else if (key === STORAGE_KEYS.CURRENT_USER && value && typeof value === 'object') {
         const u: any = value;
         if (u.id && typeof u.fotoUrl === 'string' && u.fotoUrl.length > 2048 && u.fotoUrl !== '__idb_media__') {
@@ -581,6 +615,88 @@ function hidratarFotoDeLista<T extends { id?: string; fotoUrl?: string }>(
     return item;
   });
   return alterou ? resultado : items;
+}
+
+function hidratarMidiasEscolaItem(esc: Escola): Escola {
+  if (!esc || !esc.id) return esc;
+  let alterou = false;
+  let logo = esc.logotipo;
+  let logoUrl = esc.logotipoUrl;
+  let assinatura = esc.assinaturaDiretorUrl;
+
+  if (!logo || logo === '__idb_media__') {
+    const cached = offlineStorage.obterMidiaEmCache('escola', esc.id, 'logotipo') || offlineStorage.obterMidiaEmCache('escola', esc.id, 'logotipoUrl');
+    if (cached && cached !== '__idb_media__') {
+      logo = cached;
+      alterou = true;
+    } else if (logo === '__idb_media__') {
+      logo = '';
+      alterou = true;
+    }
+  }
+  if (!logoUrl || logoUrl === '__idb_media__') {
+    const cachedUrl = offlineStorage.obterMidiaEmCache('escola', esc.id, 'logotipoUrl') || offlineStorage.obterMidiaEmCache('escola', esc.id, 'logotipo');
+    if (cachedUrl && cachedUrl !== '__idb_media__') {
+      logoUrl = cachedUrl;
+      alterou = true;
+    } else if (logo && logo !== '__idb_media__') {
+      logoUrl = logo;
+      alterou = true;
+    } else if (logoUrl === '__idb_media__') {
+      logoUrl = '';
+      alterou = true;
+    }
+  }
+  if ((!logo || logo === '') && logoUrl && logoUrl !== '__idb_media__') {
+    logo = logoUrl;
+    alterou = true;
+  }
+  if (logo && logo !== '__idb_media__' && !offlineStorage.obterMidiaEmCache('escola', esc.id, 'logotipo')) {
+    offlineStorage.definirMidiaEmCache('escola', esc.id, logo, 'logotipo');
+  }
+
+  if (!assinatura || assinatura === '__idb_media__') {
+    const cachedAss = offlineStorage.obterMidiaEmCache('escola', esc.id, 'assinaturaDiretorUrl');
+    if (cachedAss && cachedAss !== '__idb_media__') {
+      assinatura = cachedAss;
+      alterou = true;
+    } else if (assinatura === '__idb_media__') {
+      assinatura = '';
+      alterou = true;
+    }
+  } else if (!offlineStorage.obterMidiaEmCache('escola', esc.id, 'assinaturaDiretorUrl')) {
+    offlineStorage.definirMidiaEmCache('escola', esc.id, assinatura, 'assinaturaDiretorUrl');
+  }
+
+  return alterou ? { ...esc, logotipo: logo || '', logotipoUrl: logoUrl || logo || '', assinaturaDiretorUrl: assinatura || '' } : esc;
+}
+
+function hidratarMidiasEscolas(items: Escola[]): Escola[] {
+  if (!Array.isArray(items) || items.length === 0) return items;
+  let alterou = false;
+  const res = items.map(e => {
+    const h = hidratarMidiasEscolaItem(e);
+    if (h !== e) alterou = true;
+    return h;
+  });
+  return alterou ? res : items;
+}
+
+function hidratarMidiaConfigSistema(cfg: ConfiguracaoSistema): ConfiguracaoSistema {
+  if (!cfg) return cfg;
+  const val = cfg.insigniaNacionalUrl;
+  if (!val || val === '__idb_media__' || val === '[CHUNKED]') {
+    const cached = offlineStorage.obterMidiaEmCache('config', 'sistema', 'insigniaNacionalUrl');
+    if (cached && cached !== '__idb_media__' && cached !== '[CHUNKED]') {
+      return { ...cfg, insigniaNacionalUrl: cached };
+    }
+    if (val === '__idb_media__' || val === '[CHUNKED]') {
+      return { ...cfg, insigniaNacionalUrl: '' };
+    }
+  } else if (!offlineStorage.obterMidiaEmCache('config', 'sistema', 'insigniaNacionalUrl')) {
+    offlineStorage.definirMidiaEmCache('config', 'sistema', val, 'insigniaNacionalUrl');
+  }
+  return cfg;
 }
 
 async function normalizarEPersistirFuncionarioAsync(
@@ -1748,7 +1864,7 @@ export function podeVerLogAuditoriaPorHierarquia(
 // Data Access API
 export const dbService = {
   // Getters brutos internos (apenas para autenticação, setup, sync e manipulação segura sem apagar dados do AdminGeral)
-  getEscolasBrutas: (): Escola[] => getLocal<Escola[]>(STORAGE_KEYS.ESCOLAS, []),
+  getEscolasBrutas: (): Escola[] => hidratarMidiasEscolas(getLocal<Escola[]>(STORAGE_KEYS.ESCOLAS, [])),
   getFuncionariosBruto: (): Funcionario[] => {
     const lista = getLocal<Funcionario[]>(STORAGE_KEYS.FUNCIONARIOS, []);
     return hidratarFotoDeLista(lista, 'funcionario');
@@ -1843,7 +1959,7 @@ export const dbService = {
           return {
             ...esc,
             diretorGeralId: undefined,
-            diretorGeralNome: 'Não Atribuído',
+            diretorGeralNome: '',
             diretorGeralEmail: undefined,
             diretorGeralTelefone: undefined,
             atualizadoEm: esc.atualizadoEm || new Date().toISOString()
@@ -1987,15 +2103,50 @@ export const dbService = {
   salvarEscola: (escola: Escola) => {
     const escolas = dbService.getEscolasBrutas();
     const idx = escolas.findIndex(e => e.id === escola.id);
+    const prev = idx >= 0 ? escolas[idx] : undefined;
     const agora = new Date().toISOString();
     const temPropSessao = Object.prototype.hasOwnProperty.call(escola, 'sessaoApoioTecnicoAtiva');
     const sessaoResolvida = temPropSessao
       ? ((escola as any).sessaoApoioTecnicoAtiva || undefined)
-      : (idx >= 0 ? escolas[idx].sessaoApoioTecnicoAtiva : undefined);
+      : prev?.sessaoApoioTecnicoAtiva;
+
+    // Preservar logotipo/assinatura quando não explicitamente alterados ou sincronizar logotipo <-> logotipoUrl
+    const logoExplicitamentePassado =
+      Object.prototype.hasOwnProperty.call(escola, 'logotipo') ||
+      Object.prototype.hasOwnProperty.call(escola, 'logotipoUrl');
+    const logoCandidato =
+      escola.logotipoUrl && escola.logotipoUrl !== '__idb_media__'
+        ? escola.logotipoUrl
+        : escola.logotipo && escola.logotipo !== '__idb_media__'
+        ? escola.logotipo
+        : logoExplicitamentePassado && escola.logotipo === '' && escola.logotipoUrl === ''
+        ? ''
+        : (prev?.logotipoUrl || prev?.logotipo || offlineStorage.obterMidiaEmCache('escola', escola.id, 'logotipo') || '');
+
+    const assExplicitamentePassada = Object.prototype.hasOwnProperty.call(escola, 'assinaturaDiretorUrl');
+    const assinaturaCandidata =
+      escola.assinaturaDiretorUrl && escola.assinaturaDiretorUrl !== '__idb_media__'
+        ? escola.assinaturaDiretorUrl
+        : assExplicitamentePassada && escola.assinaturaDiretorUrl === ''
+        ? ''
+        : (prev?.assinaturaDiretorUrl || offlineStorage.obterMidiaEmCache('escola', escola.id, 'assinaturaDiretorUrl') || '');
 
     const escolaFinal: Escola = idx >= 0
-      ? { ...escolas[idx], ...escola, atualizadoEm: agora }
-      : { ...escola, atualizadoEm: agora };
+      ? {
+          ...prev!,
+          ...escola,
+          logotipo: logoCandidato,
+          logotipoUrl: logoCandidato,
+          assinaturaDiretorUrl: assinaturaCandidata,
+          atualizadoEm: agora
+        }
+      : {
+          ...escola,
+          logotipo: logoCandidato,
+          logotipoUrl: logoCandidato,
+          assinaturaDiretorUrl: assinaturaCandidata,
+          atualizadoEm: agora
+        };
 
     if (sessaoResolvida) {
       escolaFinal.sessaoApoioTecnicoAtiva = sessaoResolvida;
@@ -2003,10 +2154,26 @@ export const dbService = {
       delete escolaFinal.sessaoApoioTecnicoAtiva;
     }
 
+    if (logoCandidato) {
+      offlineStorage.definirMidiaEmCache('escola', escolaFinal.id, logoCandidato, 'logotipo');
+      offlineStorage.salvarMidia('escola', escolaFinal.id, logoCandidato, agora, 'logotipo').catch(() => {});
+      offlineStorage.salvarMidia('escola', escolaFinal.id, logoCandidato, agora, 'logotipoUrl').catch(() => {});
+    } else if (logoExplicitamentePassado) {
+      offlineStorage.salvarMidia('escola', escolaFinal.id, '', agora, 'logotipo').catch(() => {});
+      offlineStorage.salvarMidia('escola', escolaFinal.id, '', agora, 'logotipoUrl').catch(() => {});
+    }
+
+    if (assinaturaCandidata) {
+      offlineStorage.definirMidiaEmCache('escola', escolaFinal.id, assinaturaCandidata, 'assinaturaDiretorUrl');
+      offlineStorage.salvarMidia('escola', escolaFinal.id, assinaturaCandidata, agora, 'assinaturaDiretorUrl').catch(() => {});
+    } else if (assExplicitamentePassada) {
+      offlineStorage.salvarMidia('escola', escolaFinal.id, '', agora, 'assinaturaDiretorUrl').catch(() => {});
+    }
+
     if (idx >= 0) escolas[idx] = escolaFinal;
     else escolas.push(escolaFinal);
     setLocal(STORAGE_KEYS.ESCOLAS, escolas);
-    offlineStorage.gravarChaveNoIndexedDB(STORAGE_KEYS.ESCOLAS, JSON.stringify(escolas));
+    offlineStorage.gravarChaveNoIndexedDB(STORAGE_KEYS.ESCOLAS, JSON.stringify(escolas), agora);
     firebaseSyncEngine.salvarEscola(escolaFinal);
     try {
       dbService.garantirDiretorNosFuncionarios(escolaFinal);
@@ -2534,7 +2701,7 @@ export const dbService = {
         escolas[idxAntiga] = {
           ...escolas[idxAntiga],
           diretorGeralId: undefined,
-          diretorGeralNome: 'Não Atribuído',
+          diretorGeralNome: '',
           diretorGeralEmail: undefined,
           diretorGeralTelefone: undefined,
           atualizadoEm: agora
@@ -2800,7 +2967,7 @@ export const dbService = {
         const atualizada: Escola = {
           ...esc,
           diretorGeralId: undefined,
-          diretorGeralNome: 'Não Atribuído',
+          diretorGeralNome: '',
           diretorGeralEmail: undefined,
           diretorGeralTelefone: undefined,
           atualizadoEm: agora
@@ -4649,15 +4816,21 @@ export const dbService = {
     return securityEngine.obterMetricas();
   },
 
-  // Alunos (isolamento estrito sem reescrever alunos para outras escolas)
+  // Alunos (isolamento estrito e ordenação alfabética permanente)
   getAlunos: (escolaId?: string, anoLectivo?: string): Aluno[] => {
     const raw = hidratarFotoDeLista(getLocal<Aluno[]>(STORAGE_KEYS.ALUNOS, DEFAULT_ALUNOS), 'aluno');
     const filtroAno = isFiltroAnoEspecifico(anoLectivo);
-    if ((!escolaId || escolaId === 'todas') && !filtroAno) return raw;
-    return raw.filter(a => {
-      if (escolaId && escolaId !== 'todas' && a.escolaId !== escolaId) return false;
-      if (filtroAno && (a.anoLectivo || a.anoMatricula) !== anoLectivo) return false;
-      return true;
+    const filtrados = (!escolaId || escolaId === 'todas') && !filtroAno
+      ? raw
+      : raw.filter(a => {
+          if (escolaId && escolaId !== 'todas' && a.escolaId !== escolaId) return false;
+          if (filtroAno && (a.anoLectivo || a.anoMatricula) !== anoLectivo) return false;
+          return true;
+        });
+    return [...filtrados].sort((a, b) => {
+      const cmp = (a.nomeCompleto || '').trim().localeCompare((b.nomeCompleto || '').trim(), 'pt', { sensitivity: 'base' });
+      if (cmp !== 0) return cmp;
+      return (a.codigoMatricula || a.numeroProcesso || '').localeCompare(b.codigoMatricula || b.numeroProcesso || '', 'pt');
     });
   },
   salvarAluno: (aluno: Aluno) => {
@@ -4743,9 +4916,17 @@ export const dbService = {
     firebaseSyncEngine.salvarAlunosLote(alunosComAno);
   },
   excluirAluno: (id: string) => {
-    const alunos = dbService.getAlunos().filter(a => a.id !== id);
-    setLocal(STORAGE_KEYS.ALUNOS, alunos);
+    const todos = dbService.getAlunos();
+    const alvo = todos.find(a => a.id === id);
+    const alunosRestantes = todos.filter(a => a.id !== id);
+    setLocal(STORAGE_KEYS.ALUNOS, alunosRestantes);
+    try {
+      offlineStorage.salvarMidia('aluno', id, '').catch(() => {});
+    } catch {}
     firebaseSyncEngine.excluirAluno(id);
+    if (alvo) {
+      dbService.registarLog('Eliminação de Aluno', `Registo do aluno ${alvo.nomeCompleto} (${alvo.codigoMatricula || alvo.id}) eliminado.`);
+    }
   },
   confirmarRenovacaoMatricula: (dados: {
     alunoId: string;
@@ -5144,15 +5325,23 @@ export const dbService = {
     const escolaAtiva = dbService.getEscolaAtiva();
     const respId = coord.funcionarioId || coord.professorId || '';
     const respNome = coord.funcionarioNome || coord.professorNome || '';
+    const niveisNorm: NivelCoordenacaoEnsino[] =
+      coord.niveisEnsino && coord.niveisEnsino.length > 0
+        ? Array.from(new Set(coord.niveisEnsino))
+        : [coord.nivelEnsino || 'Primario'];
+    const nivelPrincipal = niveisNorm[0];
+    const incluiIICiclo = niveisNorm.includes('IICiclo');
     const coordFinal: CoordenacaoEscolar = {
       ...coord,
       escolaId: coord.escolaId || escolaAtiva?.id || '',
       anoLectivo: coord.anoLectivo || escolaAtiva?.anoLectivoActivo || '',
+      nivelEnsino: nivelPrincipal,
+      niveisEnsino: niveisNorm,
       funcionarioId: respId,
       funcionarioNome: respNome,
       professorId: respId,
       professorNome: respNome,
-      curso: coord.nivelEnsino === 'IICiclo' ? coord.curso : undefined,
+      curso: incluiIICiclo ? coord.curso : undefined,
       ativo: coord.ativo !== false,
       criadoEm: coord.criadoEm || new Date().toISOString(),
       atualizadoEm: new Date().toISOString()
@@ -5177,7 +5366,7 @@ export const dbService = {
 
     dbService.registarLog(
       'Gestão de Coordenações',
-      `${coordFinal.tipoCoordenacao} (${coordFinal.nivelEnsino}) atribuída a ${respNome}.`,
+      `${coordFinal.tipoCoordenacao} (${niveisNorm.join(', ')}) atribuída a ${respNome}.`,
       coordFinal.escolaId
     );
     return coordFinal;
@@ -5353,7 +5542,7 @@ export const dbService = {
           escolas[idxAntiga] = {
             ...escolas[idxAntiga],
             diretorGeralId: undefined,
-            diretorGeralNome: 'Não Atribuído',
+            diretorGeralNome: '',
             diretorGeralEmail: undefined,
             diretorGeralTelefone: undefined,
             atualizadoEm: funcComTimestamp.atualizadoEm
@@ -5424,7 +5613,7 @@ export const dbService = {
           const limpada: Escola = {
             ...esc,
             diretorGeralId: undefined,
-            diretorGeralNome: 'Não Atribuído',
+            diretorGeralNome: '',
             diretorGeralEmail: undefined,
             diretorGeralTelefone: undefined,
             atualizadoEm: funcComTimestamp.atualizadoEm
@@ -6877,7 +7066,7 @@ export const dbService = {
       if (Array.isArray(f.outrasFormacoes)) {
         f.outrasFormacoes.forEach(of => {
           linhasFormacoesExtras.push({
-            'Instituição Escolar': esc?.nomeOficial || 'SGE-NG Central',
+            'Instituição Escolar': esc?.nomeOficial || 'Instituição Escolar',
             'Funcionário': f.nomeCompleto,
             'Cargo / Função': f.cargo,
             'Nível de Formação': of.nivelFormacao || '—',
@@ -6890,7 +7079,7 @@ export const dbService = {
       }
 
       const row: Record<string, any> = {
-        'Instituição Escolar': esc?.nomeOficial || 'SGE-NG Central',
+        'Instituição Escolar': esc?.nomeOficial || 'Instituição Escolar',
         'Código SIGE Escola': esc?.codigoSIGE || esc?.codigoMEC || '',
         'ID Funcionário': f.id,
         'Nome Completo': f.nomeCompleto,
@@ -7025,7 +7214,7 @@ export const dbService = {
     // Aba 1: Resumo Institucional
     const resumo = [{
       'Instituição Escolar': isEscolaEspecifica ? (escola?.nomeOficial || effectiveEscolaId) : 'Rede Nacional Completa',
-      'Sigla': escola?.sigla || 'SGE-NG',
+      'Sigla': escola?.sigla || 'MED',
       'Código SIGE / MEC': escola?.codigoSIGE || escola?.codigoMEC || escola?.id || '',
       'Ano Lectivo Activo': escola?.anoLectivoActivo || '—',
       'Data de Exportação': new Date().toLocaleDateString('pt-AO'),
@@ -8866,16 +9055,43 @@ export const dbService = {
   // CONFIGURAÇÕES GERAIS DO SISTEMA (ADMIN GERAL)
   // ==========================================
   getConfiguracaoSistema: (): ConfiguracaoSistema => {
-    return getLocal<ConfiguracaoSistema>(STORAGE_KEYS.CONFIGURACAO_SISTEMA, DEFAULT_CONFIGURACAO_SISTEMA);
+    const raw = getLocal<ConfiguracaoSistema>(STORAGE_KEYS.CONFIGURACAO_SISTEMA, DEFAULT_CONFIGURACAO_SISTEMA);
+    return hidratarMidiaConfigSistema(raw);
   },
   salvarConfiguracaoSistema: (config: ConfiguracaoSistema): void => {
+    const agora = new Date().toISOString();
+    const prev = getLocal<ConfiguracaoSistema>(STORAGE_KEYS.CONFIGURACAO_SISTEMA, DEFAULT_CONFIGURACAO_SISTEMA);
+    const temPropInsignia = Object.prototype.hasOwnProperty.call(config, 'insigniaNacionalUrl');
+    const insigniaResolvida =
+      config.insigniaNacionalUrl && config.insigniaNacionalUrl !== '__idb_media__' && config.insigniaNacionalUrl !== '[CHUNKED]'
+        ? config.insigniaNacionalUrl
+        : temPropInsignia && config.insigniaNacionalUrl === ''
+        ? ''
+        : (prev?.insigniaNacionalUrl && prev.insigniaNacionalUrl !== '__idb_media__' && prev.insigniaNacionalUrl !== '[CHUNKED]'
+            ? prev.insigniaNacionalUrl
+            : offlineStorage.obterMidiaEmCache('config', 'sistema', 'insigniaNacionalUrl') || '');
+
     const configComTimestamp: ConfiguracaoSistema = {
+      ...prev,
       ...config,
-      atualizadoEm: new Date().toISOString()
+      insigniaNacionalUrl: insigniaResolvida,
+      atualizadoEm: agora
     };
+
+    if (insigniaResolvida) {
+      offlineStorage.definirMidiaEmCache('config', 'sistema', insigniaResolvida, 'insigniaNacionalUrl');
+      offlineStorage.salvarMidia('config', 'sistema', insigniaResolvida, agora, 'insigniaNacionalUrl').catch(() => {});
+    } else if (temPropInsignia) {
+      offlineStorage.salvarMidia('config', 'sistema', '', agora, 'insigniaNacionalUrl').catch(() => {});
+    }
+
     setLocal(STORAGE_KEYS.CONFIGURACAO_SISTEMA, configComTimestamp);
+    offlineStorage.gravarChaveNoIndexedDB(STORAGE_KEYS.CONFIGURACAO_SISTEMA, JSON.stringify(configComTimestamp), agora);
     // Gravação e sincronização imediata no Firebase Firestore e no dispositivo
     firebaseSyncEngine.salvarConfiguracaoSistema(configComTimestamp);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('sge_configuracao_sistema_atualizada', { detail: configComTimestamp }));
+    }
     dbService.registarLog('Configuração Geral', 'Parâmetros e Insígnia do Sistema atualizados pelo Administrador Geral.');
   },
 
@@ -10178,16 +10394,16 @@ export const dbService = {
         tipoDocumento: 'certificado',
         tituloOficial: 'CERTIFICADO DE HABILITAÇÕES LITERÁRIAS',
         subtitulo: 'Conclusão de Estudos do Ensino Secundário Geral',
-        textoCabecalho: 'REPÚBLICA DE ANGOLA\nGOVERNO PROVINCIAL\nGABINETE PROVINCIAL DA EDUCAÇÃO',
-        textoCorpoAbertura: 'Certifico, para os efeitos devidos e em cumprimento da lei, que o estudante abaixo identificado concluiu com aproveitamento o plano curricular.',
-        textoFechamento: 'Por ser verdade e ter sido solicitado pelo interessado, mandou-se passar o presente certificado que vai assinado e autenticado com o selo branco em uso nesta instituição.',
-        textoRodape: 'Registado sob o Livro de Termos Oficial na Secretaria da Escola.',
-        artigoLegalDecreto: 'Decreto Presidencial n.º 160/18 de 03 de Julho',
+        textoCabecalho: 'REPÚBLICA DE ANGOLA\nMINISTÉRIO DA EDUCAÇÃO',
+        textoCorpoAbertura: 'Certifica, para os devidos efeitos legais, que o estudante abaixo identificado concluiu o plano curricular oficial.',
+        textoFechamento: 'Para efeitos legais, é passado o presente CERTIFICADO, assinado por mim e autenticado com carimbo a óleo / selo branco em uso neste estabelecimento de ensino.',
+        textoRodape: '',
+        artigoLegalDecreto: 'Decreto Executivo n.º 250/18 de 06 de Outubro, alínea e) do artigo 109º da Lei n.º 32/20 de 12 de Agosto',
         disposicao: {
           orientacao: 'retrato',
           alinhamentoLogo: 'centro',
           exibirInsigniaRepublica: true,
-          exibirLogoEscola: true,
+          exibirLogoEscola: false,
           exibirCarimboBranco: true,
           exibirCodigoQR: true,
           exibirAssinaturaDiretor: true,
@@ -10195,7 +10411,7 @@ export const dbService = {
           exibirAssinaturaSecretaria: false,
           exibirAssinaturaProfessor: false,
           tamanhoFonte: 'padrao',
-          corDestaque: '#0f172a'
+          corDestaque: '#000000'
         }
       },
       declaracao_notas: {
@@ -10431,6 +10647,318 @@ export const dbService = {
           tamanhoFonte: 'compacto',
           corDestaque: '#1e3a8a'
         }
+      },
+      lista_nominal: {
+        id: `conf-lista-nominal-${escId}`,
+        escolaId: escId,
+        tipoDocumento: 'lista_nominal',
+        tituloOficial: 'LISTA NOMINAL OFICIAL DE ESTUDANTES',
+        subtitulo: 'Relação Alfabética de Turma / Classe para Controlo Académico',
+        textoCabecalho: 'REPÚBLICA DE ANGOLA\nMINISTÉRIO DA EDUCAÇÃO\nGABINETE PROVINCIAL DA EDUCAÇÃO',
+        textoCorpoAbertura: 'Relação nominal oficial dos estudantes ordenados alfabeticamente no presente ano lectivo.',
+        textoFechamento: 'Conferida pela Secretaria Escolar e homologada pela Direcção.',
+        textoRodape: '',
+        artigoLegalDecreto: 'Regulamento Geral das Escolas do Ensino Primário e Secundário',
+        disposicao: {
+          orientacao: 'retrato',
+          alinhamentoLogo: 'duplo',
+          exibirInsigniaRepublica: true,
+          exibirLogoEscola: true,
+          exibirCarimboBranco: false,
+          exibirCodigoQR: true,
+          exibirAssinaturaDiretor: true,
+          exibirAssinaturaSubdiretor: true,
+          exibirAssinaturaSecretaria: false,
+          exibirAssinaturaProfessor: false,
+          tamanhoFonte: 'compacto',
+          corDestaque: '#1e3a8a'
+        }
+      },
+      ficha_matricula_confirmacao: {
+        id: `conf-ficha-matricula-${escId}`,
+        escolaId: escId,
+        tipoDocumento: 'ficha_matricula_confirmacao',
+        tituloOficial: 'FICHA DE MATRÍCULA / CONFIRMAÇÃO DE MATRÍCULA',
+        subtitulo: 'Registo Oficial de Ingresso e Reconfirmação Anual do Estudante',
+        textoCabecalho: 'REPÚBLICA DE ANGOLA\nMINISTÉRIO DA EDUCAÇÃO\nGABINETE PROVINCIAL DA EDUCAÇÃO',
+        textoCorpoAbertura: 'Comprovativo oficial de inscrição escolar contendo os dados biográficos, colocação académica e validação pelas partes.',
+        textoFechamento: 'Confirmado presencialmente pelo Encarregado de Educação e pelo Pessoal da Direcção / Secretaria.',
+        textoRodape: '',
+        artigoLegalDecreto: 'Normativo de Matrículas e Reconfirmação — Ministério da Educação',
+        disposicao: {
+          orientacao: 'retrato',
+          alinhamentoLogo: 'duplo',
+          exibirInsigniaRepublica: true,
+          exibirLogoEscola: true,
+          exibirCarimboBranco: true,
+          exibirCodigoQR: true,
+          exibirAssinaturaDiretor: true,
+          exibirAssinaturaSubdiretor: false,
+          exibirAssinaturaSecretaria: true,
+          exibirAssinaturaProfessor: false,
+          tamanhoFonte: 'padrao',
+          corDestaque: '#1e3a8a'
+        }
+      },
+      mapa_faltas: {
+        id: `conf-mapa-faltas-${escId}`,
+        escolaId: escId,
+        tipoDocumento: 'mapa_faltas',
+        tituloOficial: 'MAPA OFICIAL DE FALTAS E TAXAS APLICADAS',
+        subtitulo: 'Relação Nominal de Assiduidade por Classe, Turma ou Curso',
+        textoCabecalho: 'REPÚBLICA DE ANGOLA\nMINISTÉRIO DA EDUCAÇÃO\nGABINETE PROVINCIAL DA EDUCAÇÃO',
+        textoCorpoAbertura: 'Apuramento mensal, trimestral ou anual das faltas registadas e respectivos valores de acordo com a taxa aplicável.',
+        textoFechamento: 'Conferido pela Subdirecção Pedagógica e homologado pelo Director da Escola.',
+        textoRodape: '',
+        artigoLegalDecreto: 'Regulamento Disciplinar e de Assiduidade Escolar',
+        disposicao: {
+          orientacao: 'paisagem',
+          alinhamentoLogo: 'duplo',
+          exibirInsigniaRepublica: true,
+          exibirLogoEscola: true,
+          exibirCarimboBranco: true,
+          exibirCodigoQR: true,
+          exibirAssinaturaDiretor: true,
+          exibirAssinaturaSubdiretor: true,
+          exibirAssinaturaSecretaria: false,
+          exibirAssinaturaProfessor: false,
+          tamanhoFonte: 'compacto',
+          corDestaque: '#1e3a8a'
+        }
+      },
+      ata_juri: {
+        id: `conf-ata-juri-${escId}`,
+        escolaId: escId,
+        tipoDocumento: 'ata_juri',
+        tituloOficial: 'ACTA DE DELIBERAÇÃO DE COMISSÃO / JÚRI',
+        subtitulo: 'Registo Formal de Reunião, Supervisão e Deliberações Colegiais',
+        textoCabecalho: 'REPÚBLICA DE ANGOLA\nMINISTÉRIO DA EDUCAÇÃO\nGABINETE PROVINCIAL DA EDUCAÇÃO',
+        textoCorpoAbertura: 'Lavra-se a presente acta com as deliberações e apreciações aprovadas pelos membros da comissão.',
+        textoFechamento: 'Nada mais havendo a tratar, foi encerrada a sessão e assinada pelos membros presentes.',
+        textoRodape: '',
+        artigoLegalDecreto: 'Regulamento das Comissões de Júri e Avaliação MED',
+        disposicao: {
+          orientacao: 'retrato',
+          alinhamentoLogo: 'duplo',
+          exibirInsigniaRepublica: true,
+          exibirLogoEscola: true,
+          exibirCarimboBranco: true,
+          exibirCodigoQR: true,
+          exibirAssinaturaDiretor: true,
+          exibirAssinaturaSubdiretor: true,
+          exibirAssinaturaSecretaria: true,
+          exibirAssinaturaProfessor: false,
+          tamanhoFonte: 'padrao',
+          corDestaque: '#0f172a'
+        }
+      },
+      relatorio_pedagogico: {
+        id: `conf-relatorio-pedagogico-${escId}`,
+        escolaId: escId,
+        tipoDocumento: 'relatorio_pedagogico',
+        tituloOficial: 'RELATÓRIO PEDAGÓGICO TRIMESTRAL / ANUAL',
+        subtitulo: 'Balanço de Aproveitamento Escolar, Assiduidade e Coordenação',
+        textoCabecalho: 'REPÚBLICA DE ANGOLA\nMINISTÉRIO DA EDUCAÇÃO\nGABINETE PROVINCIAL DA EDUCAÇÃO',
+        textoCorpoAbertura: 'Apresenta-se o relatório analítico do processo de ensino e aprendizagem do período em referência.',
+        textoFechamento: 'Submetido à apreciação da Subdirecção Pedagógica e da Direcção Geral da Escola.',
+        textoRodape: '',
+        artigoLegalDecreto: 'Normativo de Supervisão Pedagógica MED',
+        disposicao: {
+          orientacao: 'retrato',
+          alinhamentoLogo: 'duplo',
+          exibirInsigniaRepublica: true,
+          exibirLogoEscola: true,
+          exibirCarimboBranco: true,
+          exibirCodigoQR: true,
+          exibirAssinaturaDiretor: true,
+          exibirAssinaturaSubdiretor: true,
+          exibirAssinaturaSecretaria: false,
+          exibirAssinaturaProfessor: true,
+          tamanhoFonte: 'padrao',
+          corDestaque: '#1e3a8a'
+        }
+      },
+      relatorio_acontecimentos: {
+        id: `conf-relatorio-acontecimentos-${escId}`,
+        escolaId: escId,
+        tipoDocumento: 'relatorio_acontecimentos',
+        tituloOficial: 'RELATÓRIO DE ACONTECIMENTOS E OCORRÊNCIAS',
+        subtitulo: 'Registo Institucional de Ocorrências Pedagógicas e Disciplinares',
+        textoCabecalho: 'REPÚBLICA DE ANGOLA\nMINISTÉRIO DA EDUCAÇÃO\nGABINETE PROVINCIAL DA EDUCAÇÃO',
+        textoCorpoAbertura: 'Participação formal das ocorrências verificadas na instituição de ensino.',
+        textoFechamento: 'Submetido para conhecimento e despacho superior da Direcção.',
+        textoRodape: '',
+        artigoLegalDecreto: 'Regulamento Interno da Instituição Escolar',
+        disposicao: {
+          orientacao: 'retrato',
+          alinhamentoLogo: 'duplo',
+          exibirInsigniaRepublica: true,
+          exibirLogoEscola: true,
+          exibirCarimboBranco: true,
+          exibirCodigoQR: true,
+          exibirAssinaturaDiretor: true,
+          exibirAssinaturaSubdiretor: true,
+          exibirAssinaturaSecretaria: false,
+          exibirAssinaturaProfessor: false,
+          tamanhoFonte: 'padrao',
+          corDestaque: '#1e3a8a'
+        }
+      },
+      plano_atividades: {
+        id: `conf-plano-atividades-${escId}`,
+        escolaId: escId,
+        tipoDocumento: 'plano_atividades',
+        tituloOficial: 'PLANO E RELATÓRIO DE ACTIVIDADES ESCOLARES',
+        subtitulo: 'Programação Anual e Controlo de Execução Institucional',
+        textoCabecalho: 'REPÚBLICA DE ANGOLA\nMINISTÉRIO DA EDUCAÇÃO\nGABINETE PROVINCIAL DA EDUCAÇÃO',
+        textoCorpoAbertura: 'Mapa de acções programadas e respectivo grau de cumprimento na instituição.',
+        textoFechamento: 'Aprovado pela Direcção da Escola para execução no ano lectivo.',
+        textoRodape: '',
+        artigoLegalDecreto: 'Plano Anual de Actividades Escolares MED',
+        disposicao: {
+          orientacao: 'paisagem',
+          alinhamentoLogo: 'duplo',
+          exibirInsigniaRepublica: true,
+          exibirLogoEscola: true,
+          exibirCarimboBranco: true,
+          exibirCodigoQR: true,
+          exibirAssinaturaDiretor: true,
+          exibirAssinaturaSubdiretor: true,
+          exibirAssinaturaSecretaria: false,
+          exibirAssinaturaProfessor: false,
+          tamanhoFonte: 'compacto',
+          corDestaque: '#1e3a8a'
+        }
+      },
+      mapa_fiscalizacao_provas: {
+        id: `conf-mapa-fiscalizacao-${escId}`,
+        escolaId: escId,
+        tipoDocumento: 'mapa_fiscalizacao_provas',
+        tituloOficial: 'MAPA DE FISCALIZAÇÃO E CALENDÁRIO DE PROVAS',
+        subtitulo: 'Controlo Pedagógico de Enunciados, Vigilância e Provas',
+        textoCabecalho: 'REPÚBLICA DE ANGOLA\nMINISTÉRIO DA EDUCAÇÃO\nGABINETE PROVINCIAL DA EDUCAÇÃO',
+        textoCorpoAbertura: 'Mapa de controlo da entrega de enunciados, vigilância de salas e execução do calendário de provas.',
+        textoFechamento: 'Conferido pela Subdirecção Pedagógica.',
+        textoRodape: '',
+        artigoLegalDecreto: 'Regulamento de Avaliação e Fiscalização de Provas',
+        disposicao: {
+          orientacao: 'paisagem',
+          alinhamentoLogo: 'duplo',
+          exibirInsigniaRepublica: true,
+          exibirLogoEscola: true,
+          exibirCarimboBranco: false,
+          exibirCodigoQR: true,
+          exibirAssinaturaDiretor: true,
+          exibirAssinaturaSubdiretor: true,
+          exibirAssinaturaSecretaria: false,
+          exibirAssinaturaProfessor: false,
+          tamanhoFonte: 'compacto',
+          corDestaque: '#1e3a8a'
+        }
+      },
+      mapa_financeiro: {
+        id: `conf-mapa-financeiro-${escId}`,
+        escolaId: escId,
+        tipoDocumento: 'mapa_financeiro',
+        tituloOficial: 'MAPA FINANCEIRO, PATRIMONIAL E CONSUMÍVEIS',
+        subtitulo: 'Demonstração Contabilística e Inventário da Instituição',
+        textoCabecalho: 'REPÚBLICA DE ANGOLA\nMINISTÉRIO DA EDUCAÇÃO\nGABINETE PROVINCIAL DA EDUCAÇÃO',
+        textoCorpoAbertura: 'Relatório discriminado dos movimentos financeiros e bens patrimoniais da escola.',
+        textoFechamento: 'Elaborado pela Subdirecção Administrativa e visado pelo Director Geral.',
+        textoRodape: '',
+        artigoLegalDecreto: 'Normativo de Gestão Administrativa e Financeira Escolar',
+        disposicao: {
+          orientacao: 'paisagem',
+          alinhamentoLogo: 'duplo',
+          exibirInsigniaRepublica: true,
+          exibirLogoEscola: true,
+          exibirCarimboBranco: true,
+          exibirCodigoQR: true,
+          exibirAssinaturaDiretor: true,
+          exibirAssinaturaSubdiretor: false,
+          exibirAssinaturaSecretaria: true,
+          exibirAssinaturaProfessor: false,
+          tamanhoFonte: 'compacto',
+          corDestaque: '#0f172a'
+        }
+      },
+      folha_salarios: {
+        id: `conf-folha-salarios-${escId}`,
+        escolaId: escId,
+        tipoDocumento: 'folha_salarios',
+        tituloOficial: 'FOLHA E RECIBO DE REMUNERAÇÃO SALARIAL',
+        subtitulo: 'Processamento Mensal de Vencimentos, Subsídios e Descontos',
+        textoCabecalho: 'REPÚBLICA DE ANGOLA\nMINISTÉRIO DA EDUCAÇÃO',
+        textoCorpoAbertura: 'Discriminação dos abonos e deduções referentes ao período salarial indicado.',
+        textoFechamento: 'Processado pelos Recursos Humanos / Administração Escolar.',
+        textoRodape: '',
+        artigoLegalDecreto: 'Regime Remuneratório da Função Pública e Ensino',
+        disposicao: {
+          orientacao: 'retrato',
+          alinhamentoLogo: 'duplo',
+          exibirInsigniaRepublica: true,
+          exibirLogoEscola: true,
+          exibirCarimboBranco: false,
+          exibirCodigoQR: true,
+          exibirAssinaturaDiretor: true,
+          exibirAssinaturaSubdiretor: false,
+          exibirAssinaturaSecretaria: true,
+          exibirAssinaturaProfessor: false,
+          tamanhoFonte: 'padrao',
+          corDestaque: '#0f172a'
+        }
+      },
+      ficha_avaliacao_desempenho: {
+        id: `conf-avaliacao-desempenho-${escId}`,
+        escolaId: escId,
+        tipoDocumento: 'ficha_avaliacao_desempenho',
+        tituloOficial: 'FICHA DE AVALIAÇÃO DE DESEMPENHO',
+        subtitulo: 'Apreciação Anual de Docentes e Funcionários Administrativos',
+        textoCabecalho: 'REPÚBLICA DE ANGOLA\nMINISTÉRIO DA EDUCAÇÃO\nGABINETE PROVINCIAL DA EDUCAÇÃO',
+        textoCorpoAbertura: 'Ficha oficial de avaliação de desempenho de acordo com os parâmetros de supervisão e mérito.',
+        textoFechamento: 'Tomado conhecimento pelo avaliado e homologado pela Direcção da Escola.',
+        textoRodape: '',
+        artigoLegalDecreto: 'Regulamento de Avaliação de Desempenho dos Agentes da Educação',
+        disposicao: {
+          orientacao: 'retrato',
+          alinhamentoLogo: 'duplo',
+          exibirInsigniaRepublica: true,
+          exibirLogoEscola: true,
+          exibirCarimboBranco: true,
+          exibirCodigoQR: true,
+          exibirAssinaturaDiretor: true,
+          exibirAssinaturaSubdiretor: true,
+          exibirAssinaturaSecretaria: false,
+          exibirAssinaturaProfessor: false,
+          tamanhoFonte: 'padrao',
+          corDestaque: '#0f172a'
+        }
+      },
+      despacho_ata_direcao: {
+        id: `conf-despacho-direcao-${escId}`,
+        escolaId: escId,
+        tipoDocumento: 'despacho_ata_direcao',
+        tituloOficial: 'DOCUMENTO EXECUTIVO DA DIRECÇÃO',
+        subtitulo: 'Despachos, Actas, Calendários, Férias e Mapas Estatísticos',
+        textoCabecalho: 'REPÚBLICA DE ANGOLA\nMINISTÉRIO DA EDUCAÇÃO\nGABINETE PROVINCIAL DA EDUCAÇÃO',
+        textoCorpoAbertura: 'Documento oficial emitido pela Direcção Executiva da instituição escolar.',
+        textoFechamento: 'Cumpra-se e arquive-se nos termos regulamentares.',
+        textoRodape: '',
+        artigoLegalDecreto: 'Estatuto Orgânico das Instituições de Ensino',
+        disposicao: {
+          orientacao: 'retrato',
+          alinhamentoLogo: 'duplo',
+          exibirInsigniaRepublica: true,
+          exibirLogoEscola: true,
+          exibirCarimboBranco: true,
+          exibirCodigoQR: true,
+          exibirAssinaturaDiretor: true,
+          exibirAssinaturaSubdiretor: true,
+          exibirAssinaturaSecretaria: true,
+          exibirAssinaturaProfessor: false,
+          tamanhoFonte: 'padrao',
+          corDestaque: '#1e3a8a'
+        }
       }
     };
 
@@ -10475,6 +11003,15 @@ export const dbService = {
     });
 
     return resultado;
+  },
+
+  getConfiguracaoDocumentoPorTipo: (
+    escolaId: string | undefined,
+    tipoDocumento: string
+  ): ConfiguracaoDocumentoCustomizado => {
+    const mapa = dbService.getConfiguracoesDocumentos(escolaId);
+    if (mapa[tipoDocumento]) return mapa[tipoDocumento];
+    return mapa['despacho_ata_direcao'] || Object.values(mapa)[0];
   },
 
   salvarConfiguracaoDocumento: (config: ConfiguracaoDocumentoCustomizado): void => {
@@ -10921,12 +11458,32 @@ export const dbService = {
     return ativos.filter(t => t.escolaId === escolaId);
   },
 
+  getCertificadoClassesConfig: (escola: Escola | undefined, classeFinal: string): string[] => {
+    const chave = String(classeFinal || '').trim().replace(/\s*classe/i, '');
+    const configEscola = escola?.certificadoClassesConfig?.[chave]?.classesIncluidas;
+    if (Array.isArray(configEscola) && configEscola.length > 0) {
+      return configEscola;
+    }
+    if (chave === '6ª') return ['2ª', '4ª', '6ª'];
+    if (chave === '9ª') return ['7ª', '8ª', '9ª'];
+    if (chave === '12ª') return ['10ª', '11ª', '12ª'];
+    if (chave === '13ª') return ['10ª', '11ª', '12ª', '13ª'];
+    return [chave || '6ª'];
+  },
+
   salvarTipoCoordenacaoPersonalizada: (item: TipoCoordenacaoPersonalizada): TipoCoordenacaoPersonalizada => {
     const lista = getLocal<TipoCoordenacaoPersonalizada[]>(STORAGE_KEYS.TIPOS_COORDENACAO, []);
     const agora = new Date().toISOString();
+    const niveisNorm: NivelCoordenacaoEnsino[] =
+      item.niveisEnsino && item.niveisEnsino.length > 0
+        ? Array.from(new Set(item.niveisEnsino))
+        : [item.nivelEnsino || 'Primario'];
+    const nivelPrincipal = niveisNorm[0];
     const itemFinal: TipoCoordenacaoPersonalizada = {
       ...item,
-      requerCurso: item.nivelEnsino === 'IICiclo' ? Boolean(item.requerCurso) : false,
+      nivelEnsino: nivelPrincipal,
+      niveisEnsino: niveisNorm,
+      requerCurso: niveisNorm.includes('IICiclo') ? Boolean(item.requerCurso) : false,
       ativo: true,
       atualizadoEm: agora,
       criadoEm: item.criadoEm || agora
@@ -10941,7 +11498,7 @@ export const dbService = {
     firebaseSyncEngine.salvarTipoCoordenacao(itemFinal);
     dbService.registarLog(
       'Coordenação Personalizada',
-      `Nova coordenação "${itemFinal.tipo}" (${itemFinal.nivelEnsino}) adicionada pela Direção.`,
+      `Nova coordenação "${itemFinal.tipo}" (${niveisNorm.join(', ')}) adicionada pela Direção.`,
       itemFinal.escolaId
     );
     return itemFinal;
@@ -11930,6 +12487,146 @@ export const dbService = {
     firebaseSyncEngine.eliminarFichaAvaliacaoDesempenho(id);
     dbService.registarLog('Avaliação de Desempenho', `Ficha de avaliação de ${alvo.funcionarioNome} removida.`, alvo.escolaId);
     return true;
+  },
+
+  isEscolaSuspensa: (esc?: Escola | null): boolean => {
+    if (!esc) return false;
+    return esc.ativo === false || esc.estadoEscola === 'Suspensa' || esc.estadoEscola === 'Inativa';
+  },
+
+  isModuloAtivoNaEscola: (tab: string, esc?: Escola | null, cfg?: ConfiguracaoSistema): boolean => {
+    const conf = cfg || dbService.getConfiguracaoSistema();
+    const escolaAlvo = esc || dbService.getEscolaAtiva();
+    const t = String(tab || '').toLowerCase();
+
+    if (
+      t === 'dashboard' ||
+      t === 'configuracoes' ||
+      t === 'meu_perfil' ||
+      t === 'admin_escolas' ||
+      t === 'apoio_tecnico' ||
+      t === 'usuarios_perfis' ||
+      t === 'auditoria_logs' ||
+      t === 'auditoria' ||
+      t === 'backup_restauro' ||
+      t === 'sistema'
+    ) {
+      return true;
+    }
+
+    if (['pagamentos', 'cobranca_rapida', 'lembrete_whatsapp', 'registo_anulacoes', 'receitas_despesas', 'relatorios_financeiros', 'financeiro'].includes(t)) {
+      return conf.moduloFinanceiroGlobalAtivo !== false && escolaAlvo?.moduloFinanceiroAtivo !== false;
+    }
+    if (['salarios', 'relatorio_salarial'].includes(t)) {
+      return conf.moduloSalariosGlobalAtivo !== false && escolaAlvo?.moduloSalariosAtivo !== false;
+    }
+    if (t === 'passes_escolares') {
+      return conf.moduloPassesGlobalAtivo !== false && escolaAlvo?.emissaoPassesAtiva !== false;
+    }
+    if (t === 'biblioteca') {
+      return conf.moduloBibliotecaGlobalAtivo !== false && escolaAlvo?.moduloBibliotecaAtivo !== false;
+    }
+    if (t === 'comunicacao') {
+      return escolaAlvo?.moduloComunicacaoAtivo !== false;
+    }
+    if (t === 'horarios') {
+      return escolaAlvo?.moduloHorariosAtivo !== false;
+    }
+    if (t === 'presencas') {
+      return escolaAlvo?.moduloAssiduidadeAtivo !== false;
+    }
+    if (['coordenacao', 'avaliacoes', 'provas_fiscalizacao'].includes(t)) {
+      return escolaAlvo?.moduloAvaliacoesAtivo !== false;
+    }
+    if (t === 'patrimonio') {
+      return escolaAlvo?.moduloPatrimonioAtivo !== false;
+    }
+    if (t === 'comissao_juri') {
+      return escolaAlvo?.moduloComissaoJuriAtivo !== false;
+    }
+    if (['declaracoes', 'certificados', 'pautas', 'boletins', 'termos_exame', 'documentos'].includes(t)) {
+      return escolaAlvo?.moduloDocumentosOficiaisAtivo !== false;
+    }
+    if (t === 'plano_atividades') {
+      return escolaAlvo?.moduloPlanoAtividadesAtivo !== false;
+    }
+    if (t === 'mapa_ferias') {
+      return escolaAlvo?.moduloMapaFeriasAtivo !== false;
+    }
+    if (t === 'estoque_limpeza') {
+      return escolaAlvo?.moduloEstoqueLimpezaAtivo !== false;
+    }
+    if (['relatorios', 'estatisticas'].includes(t)) {
+      return conf.moduloRelatoriosEstatisticasGlobalAtivo !== false && escolaAlvo?.moduloRelatoriosEstatisticasAtivo !== false;
+    }
+    return true;
+  },
+
+  usuarioPodeGerirSenhaDespesas: (user?: Funcionario | null, escolaId?: string): boolean => {
+    if (!user) return false;
+    const rolesAutorizados = new Set<string>([
+      'AdminGeral',
+      'DiretorGeral',
+      'SubdiretorAdministrativo',
+      'SubdirectorAdministrativo'
+    ]);
+    if (rolesAutorizados.has(user.role)) return true;
+    const inter = dbService.getInterinidadeAtivaUsuario(user.id, escolaId || user.escolaId);
+    if (inter) {
+      const cargoDel = String(inter.cargoDelegadoRole || inter.delegadoPorRole || '');
+      if (rolesAutorizados.has(cargoDel)) return true;
+    }
+    return false;
+  },
+
+  escolaTemSenhaDespesas: (escolaId?: string): boolean => {
+    const esc = escolaId ? dbService.getEscolaPorId(escolaId) : dbService.getEscolaAtiva();
+    return Boolean(esc?.senhaDespesasHash && esc.senhaDespesasHash.trim().length > 0);
+  },
+
+  definirSenhaDespesasEscola: async (
+    escolaId: string,
+    novaSenha: string,
+    operador: Funcionario
+  ): Promise<Escola | null> => {
+    const limpa = String(novaSenha || '').trim();
+    if (!limpa || limpa.length < 4) return null;
+    const esc = dbService.getEscolaPorId(escolaId) || dbService.getEscolaAtiva();
+    if (!esc) return null;
+    const salt = `SGE_DESPESA_${esc.id}`;
+    const sha = await cryptoService.calcularSHA256(`${salt}:${limpa}`);
+    const agora = new Date().toISOString();
+    const atualizada: Escola = {
+      ...esc,
+      senhaDespesasHash: `sha256:${sha}`,
+      senhaDespesasAtualizadaEm: agora,
+      senhaDespesasDefinidaPorId: operador.id,
+      senhaDespesasDefinidaPorNome: operador.nomeCompleto,
+      senhaDespesasDefinidaPorCargo: operador.cargo || operador.role,
+      atualizadoEm: agora
+    };
+    dbService.salvarEscola(atualizada);
+    dbService.registarLog(
+      'Segurança Financeira - Senha de Despesas',
+      `${operador.nomeCompleto} (${operador.cargo || operador.role}) definiu/atualizou a senha de autorização de despesas dos fundos da escola.`,
+      esc.id
+    );
+    return atualizada;
+  },
+
+  verificarSenhaDespesasEscola: async (escolaId: string, senhaInformada: string): Promise<boolean> => {
+    const esc = dbService.getEscolaPorId(escolaId) || dbService.getEscolaAtiva();
+    const stored = esc?.senhaDespesasHash?.trim() || '';
+    if (!stored) return false;
+    const limpa = String(senhaInformada || '').trim();
+    if (!limpa) return false;
+    if (stored.startsWith('sha256:')) {
+      const targetHash = stored.slice('sha256:'.length).toLowerCase();
+      const salt = `SGE_DESPESA_${esc!.id}`;
+      const sha = (await cryptoService.calcularSHA256(`${salt}:${limpa}`)).toLowerCase();
+      return sha === targetHash;
+    }
+    return stored === limpa;
   }
 };
 

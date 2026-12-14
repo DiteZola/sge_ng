@@ -425,19 +425,51 @@ class OfflineStorageEngine {
     });
   }
 
-  public obterMidiaEmCache(entityType: StoredMediaEntry['entityType'], entityId: string): string | undefined {
-    if (!entityId) return undefined;
-    return this.mediaCache.get(`${entityType}:${entityId}`);
+  private buildMediaKey(
+    entityType: StoredMediaEntry['entityType'],
+    entityId: string,
+    fieldName?: string
+  ): string {
+    const cleanField = fieldName && fieldName !== 'fotoUrl' && fieldName !== 'foto' ? `__${fieldName}` : '';
+    return `${entityType}:${entityId}${cleanField}`;
   }
 
-  public definirMidiaEmCache(entityType: StoredMediaEntry['entityType'], entityId: string, base64: string): void {
+  public obterMidiaEmCache(
+    entityType: StoredMediaEntry['entityType'],
+    entityId: string,
+    fieldName?: string
+  ): string | undefined {
+    if (!entityId) return undefined;
+    const key = this.buildMediaKey(entityType, entityId, fieldName);
+    const val = this.mediaCache.get(key);
+    if (val !== undefined) return val;
+    if (fieldName === 'logotipo') {
+      return this.mediaCache.get(this.buildMediaKey(entityType, entityId, 'logotipoUrl'));
+    }
+    if (fieldName === 'logotipoUrl') {
+      return this.mediaCache.get(this.buildMediaKey(entityType, entityId, 'logotipo'));
+    }
+    return undefined;
+  }
+
+  public definirMidiaEmCache(
+    entityType: StoredMediaEntry['entityType'],
+    entityId: string,
+    base64: string,
+    fieldName?: string
+  ): void {
     if (!entityId) return;
-    const key = `${entityType}:${entityId}`;
+    const key = this.buildMediaKey(entityType, entityId, fieldName);
     if (!base64 || base64 === '__idb_media__') {
       if (base64 === '') this.mediaCache.set(key, '');
       return;
     }
     this.mediaCache.set(key, base64);
+    if (fieldName === 'logotipo') {
+      this.mediaCache.set(this.buildMediaKey(entityType, entityId, 'logotipoUrl'), base64);
+    } else if (fieldName === 'logotipoUrl') {
+      this.mediaCache.set(this.buildMediaKey(entityType, entityId, 'logotipo'), base64);
+    }
   }
 
   /**
@@ -494,10 +526,11 @@ class OfflineStorageEngine {
     entityType: StoredMediaEntry['entityType'],
     entityId: string,
     valor: string | Blob | null | undefined,
-    updatedAt: string = new Date().toISOString()
+    updatedAt: string = new Date().toISOString(),
+    fieldName?: string
   ): Promise<string> {
     if (!entityId) return '';
-    const cacheKey = `${entityType}:${entityId}`;
+    const cacheKey = this.buildMediaKey(entityType, entityId, fieldName);
 
     if (valor === '' || valor === null) {
       this.mediaCache.set(cacheKey, '');
@@ -534,12 +567,12 @@ class OfflineStorageEngine {
     }
 
     if (base64) {
-      this.mediaCache.set(cacheKey, base64);
+      this.definirMidiaEmCache(entityType, entityId, base64, fieldName);
       await this.dbReadyPromise;
       const entry: StoredMediaEntry = {
         id: cacheKey,
         entityType,
-        entityId,
+        entityId: fieldName && fieldName !== 'fotoUrl' && fieldName !== 'foto' ? `${entityId}__${fieldName}` : entityId,
         base64,
         blob,
         mimeType: blob?.type || 'image/jpeg',
@@ -551,23 +584,36 @@ class OfflineStorageEngine {
     return base64;
   }
 
-  public async obterMidia(entityType: StoredMediaEntry['entityType'], entityId: string): Promise<string> {
+  public async obterMidia(
+    entityType: StoredMediaEntry['entityType'],
+    entityId: string,
+    fieldName?: string
+  ): Promise<string> {
     if (!entityId) return '';
-    const cacheKey = `${entityType}:${entityId}`;
-    const cached = this.mediaCache.get(cacheKey);
-    if (cached !== undefined && cached !== '__idb_media__') return cached;
+    const cachedDirect = this.obterMidiaEmCache(entityType, entityId, fieldName);
+    if (cachedDirect !== undefined && cachedDirect !== '__idb_media__' && cachedDirect !== '') return cachedDirect;
 
     await this.dbReadyPromise;
-    const entry = await this.lerUmDoIndexedDB<StoredMediaEntry>(STORE_MEDIA, cacheKey);
-    if (!entry) return '';
-    let base64 = entry.base64 || '';
-    if (!base64 && entry.blob) {
-      base64 = await blobToBase64(entry.blob);
+    const keysToTry = [this.buildMediaKey(entityType, entityId, fieldName)];
+    if (fieldName === 'logotipo') keysToTry.push(this.buildMediaKey(entityType, entityId, 'logotipoUrl'));
+    if (fieldName === 'logotipoUrl') keysToTry.push(this.buildMediaKey(entityType, entityId, 'logotipo'));
+    if (fieldName && fieldName !== 'fotoUrl' && fieldName !== 'foto') {
+      keysToTry.push(`${entityType}:${entityId}`);
     }
-    if (base64) {
-      this.mediaCache.set(cacheKey, base64);
+
+    for (const k of keysToTry) {
+      const entry = await this.lerUmDoIndexedDB<StoredMediaEntry>(STORE_MEDIA, k);
+      if (!entry) continue;
+      let base64 = entry.base64 || '';
+      if (!base64 && entry.blob) {
+        base64 = await blobToBase64(entry.blob);
+      }
+      if (base64) {
+        this.definirMidiaEmCache(entityType, entityId, base64, fieldName);
+        return base64;
+      }
     }
-    return base64;
+    return '';
   }
 
   public async gravarChaveNoIndexedDB(key: string, value: string, updatedAt: string = new Date().toISOString()): Promise<boolean> {
@@ -709,21 +755,87 @@ class OfflineStorageEngine {
       const blobsPendentes: StoredMediaEntry[] = [];
       let carregouBase64 = false;
       for (const m of medias) {
-        if (m.base64 && m.entityType && m.entityId) {
-          if (!this.mediaCache.has(`${m.entityType}:${m.entityId}`)) {
-            this.mediaCache.set(`${m.entityType}:${m.entityId}`, m.base64);
+        const cacheKey = m.id || (m.entityType && m.entityId ? `${m.entityType}:${m.entityId}` : '');
+        if (m.base64 && cacheKey) {
+          if (!this.mediaCache.has(cacheKey)) {
+            this.mediaCache.set(cacheKey, m.base64);
             carregouBase64 = true;
           }
-        } else if (m.blob && m.entityType && m.entityId) {
+        } else if (m.blob && cacheKey) {
           blobsPendentes.push(m);
         }
       }
       if (blobsPendentes.length > 0) {
         await this.hidratarBlobsMediaEmSegundoPlano(blobsPendentes);
-      } else if (carregouBase64 && typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('sge_dados_atualizados_remoto'));
+      } else if (carregouBase64) {
+        this.aplicarMidiasEmEscolasEConfigLocal();
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('sge_dados_atualizados_remoto'));
+          window.dispatchEvent(new CustomEvent('sge_configuracao_sistema_atualizada'));
+        }
       }
     } catch {}
+  }
+
+  private aplicarMidiasEmEscolasEConfigLocal(): boolean {
+    if (typeof localStorage === 'undefined' || this.mediaCache.size === 0) return false;
+    let mudou = false;
+    try {
+      const escRaw = localStorage.getItem('sge_escolas');
+      if (escRaw && escRaw !== 'undefined' && escRaw !== 'null') {
+        const escParsed = JSON.parse(escRaw);
+        if (Array.isArray(escParsed)) {
+          let escChanged = false;
+          const escHydrated = escParsed.map((e: any) => {
+            if (!e?.id) return e;
+            const updated = { ...e };
+            const cachedLogo =
+              this.obterMidiaEmCache('escola', e.id, 'logotipoUrl') ||
+              this.obterMidiaEmCache('escola', e.id, 'logotipo');
+            const curLogo =
+              (e.logotipoUrl && e.logotipoUrl !== '__idb_media__' && !e.logotipoUrl.startsWith('blob:') ? e.logotipoUrl : '') ||
+              (e.logotipo && e.logotipo !== '__idb_media__' && !e.logotipo.startsWith('blob:') ? e.logotipo : '');
+            const logoFinal = curLogo || cachedLogo || '';
+            if (logoFinal && (updated.logotipoUrl !== logoFinal || updated.logotipo !== logoFinal)) {
+              updated.logotipoUrl = logoFinal;
+              updated.logotipo = logoFinal;
+              escChanged = true;
+            }
+            const cachedAssin = this.obterMidiaEmCache('escola', e.id, 'assinaturaDiretorUrl');
+            if ((!updated.assinaturaDiretorUrl || updated.assinaturaDiretorUrl === '__idb_media__' || updated.assinaturaDiretorUrl.startsWith('blob:')) && cachedAssin) {
+              updated.assinaturaDiretorUrl = cachedAssin;
+              escChanged = true;
+            }
+            return updated;
+          });
+          if (escChanged) {
+            try {
+              localStorage.setItem('sge_escolas', JSON.stringify(escHydrated));
+              invalidateLocalCache('sge_escolas');
+              mudou = true;
+            } catch {}
+          }
+        }
+      }
+    } catch {}
+    try {
+      const cfgRaw = localStorage.getItem('sge_configuracao_sistema');
+      if (cfgRaw && cfgRaw !== 'undefined' && cfgRaw !== 'null') {
+        const cfg = JSON.parse(cfgRaw);
+        const cachedIns =
+          this.obterMidiaEmCache('config', 'global', 'insigniaNacionalUrl') ||
+          this.obterMidiaEmCache('config', 'global');
+        if (cfg && (!cfg.insigniaNacionalUrl || cfg.insigniaNacionalUrl === '__idb_media__' || cfg.insigniaNacionalUrl === '[CHUNKED]' || cfg.insigniaNacionalUrl.startsWith('blob:')) && cachedIns) {
+          cfg.insigniaNacionalUrl = cachedIns;
+          try {
+            localStorage.setItem('sge_configuracao_sistema', JSON.stringify(cfg));
+            invalidateLocalCache('sge_configuracao_sistema');
+            mudou = true;
+          } catch {}
+        }
+      }
+    } catch {}
+    return mudou;
   }
 
   private async hidratarBlobsMediaEmSegundoPlano(blobsPendentes: StoredMediaEntry[]): Promise<void> {
@@ -731,8 +843,8 @@ class OfflineStorageEngine {
     let mudouMidia = false;
     for (let i = 0; i < blobsPendentes.length; i++) {
       const m = blobsPendentes[i];
-      if (!m?.blob || !m.entityType || !m.entityId) continue;
-      const cacheKey = `${m.entityType}:${m.entityId}`;
+      const cacheKey = m?.id || (m?.entityType && m?.entityId ? `${m.entityType}:${m.entityId}` : '');
+      if (!m?.blob || !cacheKey) continue;
       if (this.mediaCache.has(cacheKey)) continue;
       try {
         const b64 = await blobToBase64(m.blob);
@@ -760,9 +872,11 @@ class OfflineStorageEngine {
         }
       }
     } catch {}
+    this.aplicarMidiasEmEscolasEConfigLocal();
 
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('sge_dados_atualizados_remoto'));
+      window.dispatchEvent(new CustomEvent('sge_configuracao_sistema_atualizada'));
     }
   }
 
@@ -969,7 +1083,10 @@ class OfflineStorageEngine {
           } catch {}
         }
 
-        // Hidratar fotos de alunos que já possuem base64 em cache
+        // Hidratar fotos de alunos e mídias da escola/insígnia que já possuem base64 em cache
+        if (this.aplicarMidiasEmEscolasEConfigLocal()) {
+          mudouAlgumDado = true;
+        }
         if (typeof localStorage !== 'undefined' && this.mediaCache.size > 0) {
           try {
             const alRaw = localStorage.getItem('sge_alunos');
@@ -999,6 +1116,7 @@ class OfflineStorageEngine {
 
         if (mudouAlgumDado && typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent('sge_dados_atualizados_remoto'));
+          window.dispatchEvent(new CustomEvent('sge_configuracao_sistema_atualizada'));
         }
 
         // Fase 2 diferida: carregar fotografias (STORE_MEDIA) em tempo ocioso sem travar a abertura inicial
@@ -1442,8 +1560,8 @@ class OfflineStorageEngine {
       const val = dados[k];
       if (typeof val === 'string' && val.length > 4096 && val !== '__idb_media__' && !val.startsWith('http')) {
         const target = cloned ?? (cloned = { ...dados });
-        this.definirMidiaEmCache(entityType, mediaEntityId, val);
-        this.salvarMidia(entityType, mediaEntityId, val, dados.atualizadoEm);
+        this.definirMidiaEmCache(entityType, mediaEntityId, val, k);
+        this.salvarMidia(entityType, mediaEntityId, val, dados.atualizadoEm, k);
         target[k] = '__idb_media__';
       }
     }
@@ -1472,13 +1590,18 @@ class OfflineStorageEngine {
     this.pendingQueueMemory = cleanList;
     const nowIso = new Date().toISOString();
     const serialized = JSON.stringify(cleanList);
+    this.mirrorQueue.delete('sge_pending_sync_queue');
     this.marcarTimestampLocalStorage('sge_pending_sync_queue', nowIso);
-    if (cleanList.length === 0 && typeof localStorage !== 'undefined') {
+    if (typeof localStorage !== 'undefined') {
       try {
-        localStorage.setItem('sge_pending_queue_drained_at', nowIso);
+        if (cleanList.length === 0) {
+          localStorage.setItem('sge_pending_queue_drained_at', nowIso);
+        } else {
+          localStorage.removeItem('sge_pending_queue_drained_at');
+        }
       } catch {}
     }
-    this.gravarChaveNoIndexedDB('sge_pending_sync_queue', serialized, nowIso);
+    this.gravarChaveNoIndexedDB('sge_pending_sync_queue', serialized, nowIso).catch(() => {});
     try {
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem('sge_pending_sync_queue', serialized);
@@ -1492,7 +1615,7 @@ class OfflineStorageEngine {
         }));
         this.pendingQueueMemory = ultraSlim;
         const slimJson = JSON.stringify(ultraSlim);
-        this.gravarChaveNoIndexedDB('sge_pending_sync_queue', slimJson, nowIso);
+        this.gravarChaveNoIndexedDB('sge_pending_sync_queue', slimJson, nowIso).catch(() => {});
         if (typeof localStorage !== 'undefined') {
           localStorage.setItem('sge_pending_sync_queue', slimJson);
         }

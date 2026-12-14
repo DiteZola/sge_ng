@@ -31,6 +31,7 @@ import {
   obterTituloSubdiretorAdministrativo
 } from '../utils/directorHelper';
 import { formatarDataAngolana, hojeAngolano, MESES_ANGOLA } from '../utils/dateFormat';
+import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
 
 interface VacationMapViewProps {
   escola: Escola;
@@ -109,7 +110,12 @@ export const VacationMapView: React.FC<VacationMapViewProps> = ({ escola, curren
   const [grupoFiltro, setGrupoFiltro] = useState<'Todos' | CategoriaGrupoFerias>('Todos');
   const [estadoFiltro, setEstadoFiltro] = useState<'Todos' | EstadoFeriasItem>('Todos');
   const [busca, setBusca] = useState('');
-  const [orientacaoPdf, setOrientacaoPdf] = useState<'portrait' | 'landscape'>('landscape');
+  const [orientacaoPdf, setOrientacaoPdf] = useState<'portrait' | 'landscape'>(() =>
+    resolverOrientacaoPdfDocumento(
+      dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'ficha_presencas'),
+      'landscape'
+    )
+  );
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [registos, setRegistos] = useState<MapaFeriasItem[]>(() => dbService.getMapasFerias(escola.id));
   const [toast, setToast] = useState<{ tipo: 'sucesso' | 'erro'; texto: string } | null>(null);

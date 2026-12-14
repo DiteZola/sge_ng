@@ -57,9 +57,12 @@ export function converterNotaParaExtenso(nota: number | string | undefined | nul
 }
 
 /**
- * Retorna o texto por extenso direto para a coluna do Certificado (ex: "Onze valores", "Quinze valores")
+ * Retorna o texto por extenso direto para a coluna do Certificado (ex: "Onze valores", ou "Oito" no Primário)
  */
-export function converterNotaParaCertificadoExtenso(nota: number | string | undefined | null): string {
+export function converterNotaParaCertificadoExtenso(
+  nota: number | string | undefined | null,
+  incluirPalavraValores = true
+): string {
   if (nota === undefined || nota === null || nota === '-' || nota === '') {
     return '== ==== ======';
   }
@@ -69,7 +72,7 @@ export function converterNotaParaCertificadoExtenso(nota: number | string | unde
 
   const inteiro = Math.round(num);
   const nome = NOTAS_EXTENSO[inteiro] || String(inteiro);
-  return `${nome} valores`;
+  return incluirPalavraValores ? `${nome} valores` : nome;
 }
 
 // Aliases para máxima compatibilidade com componentes oficiais MED

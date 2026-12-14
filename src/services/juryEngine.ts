@@ -934,6 +934,10 @@ export class JuryEngine {
         somaFreq += a.dados.frequenciaPercentual;
       });
 
+      const alunosTurmaOrdenados = [...alunosTurma].sort((a, b) =>
+        (a.aluno.nomeCompleto || '').trim().localeCompare((b.aluno.nomeCompleto || '').trim(), 'pt', { sensitivity: 'base' })
+      );
+
       resumos.push({
         turmaId,
         turmaNome: turmaObj?.nome || 'Turma sem nome',
@@ -948,7 +952,7 @@ export class JuryEngine {
         conflitos,
         mediaTurma: totalAlunos > 0 ? Math.round((somaMedias / totalAlunos) * 10) / 10 : 0,
         frequenciaMedia: totalAlunos > 0 ? Math.round(somaFreq / totalAlunos) : 0,
-        alunos: alunosTurma
+        alunos: alunosTurmaOrdenados
       });
     });
 

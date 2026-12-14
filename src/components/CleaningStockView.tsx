@@ -38,6 +38,7 @@ import {
   obterTituloSubdiretorAdministrativo
 } from '../utils/directorHelper';
 import { formatarDataAngolana, hojeAngolano } from '../utils/dateFormat';
+import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
 
 interface CleaningStockViewProps {
   escola: Escola;
@@ -71,7 +72,12 @@ export const CleaningStockView: React.FC<CleaningStockViewProps> = ({ escola, cu
   const [busca, setBusca] = useState('');
   const [filtroCategoria, setFiltroCategoria] = useState<string>('todas');
   const [apenasBaixoStock, setApenasBaixoStock] = useState(false);
-  const [orientacaoPdf, setOrientacaoPdf] = useState<'portrait' | 'landscape'>('landscape');
+  const [orientacaoPdf, setOrientacaoPdf] = useState<'portrait' | 'landscape'>(() =>
+    resolverOrientacaoPdfDocumento(
+      dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'mapa_financeiro'),
+      'landscape'
+    )
+  );
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [toast, setToast] = useState<{ tipo: 'sucesso' | 'erro'; texto: string } | null>(null);
 

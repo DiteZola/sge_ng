@@ -287,10 +287,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
         return;
       }
 
-      // Sucesso no login - resetar contador de falhas e atualizar utilizador no dispositivo
-      dbService.registarTentativaLogin(identificador, true);
-      firebaseSyncEngine.atualizarUsuarioNoDispositivo(utilizadorEncontrado);
-
       let escolaParaLogin = selectedEscola;
       if (utilizadorEncontrado.escolaId && utilizadorEncontrado.role !== 'AdminGeral') {
         const escolaDoUsuario = escolas.find(e => e.id === utilizadorEncontrado.escolaId);
@@ -301,6 +297,23 @@ export const LoginView: React.FC<LoginViewProps> = ({
       if (!escolaParaLogin) {
         escolaParaLogin = escolas[0] || dbService.getEscolaAtiva();
       }
+
+      // Suspensão Total da Escola: impede qualquer acesso de funcionários e direção da instituição suspensa
+      if (!ehRealmenteAdminGeral && escolaParaLogin && dbService.isEscolaSuspensa(escolaParaLogin)) {
+        setIsLoading(false);
+        const motivo = escolaParaLogin.motivoSuspensao
+          ? ` Motivo: ${escolaParaLogin.motivoSuspensao}.`
+          : '';
+        setErroLogin(
+          `INSTITUIÇÃO SUSPENSA: Todas as funcionalidades e acessos de "${escolaParaLogin.nomeOficial}" encontram-se suspensos pelo Administrador Geral.${motivo}`
+        );
+        return;
+      }
+
+      // Sucesso no login - resetar contador de falhas e atualizar utilizador no dispositivo
+      dbService.registarTentativaLogin(identificador, true);
+      firebaseSyncEngine.atualizarUsuarioNoDispositivo(utilizadorEncontrado);
+
       setIsLoading(false);
       onLogin(utilizadorEncontrado, escolaParaLogin, selectedAno || escolaParaLogin.anoLectivoActivo || '');
     } catch (err: any) {
@@ -371,6 +384,17 @@ export const LoginView: React.FC<LoginViewProps> = ({
     };
 
     const escolaDoAluno = escolas.find(e => e.id === aluno.escolaId) || selectedEscola;
+    if (escolaDoAluno && dbService.isEscolaSuspensa(escolaDoAluno)) {
+      setErroConsulta(
+        `O acesso ao portal da instituição "${escolaDoAluno.nomeOficial}" encontra-se temporariamente suspenso pela Administração Central.`
+      );
+      return;
+    }
+    const cfgSistema = dbService.getConfiguracaoSistema();
+    if (cfgSistema.portalEncarregadosGlobalAtivo === false) {
+      setErroConsulta('O Portal do Encarregado encontra-se temporariamente desativado pela Administração Geral.');
+      return;
+    }
     onLogin(encarregadoUser, escolaDoAluno, selectedAno);
   };
 

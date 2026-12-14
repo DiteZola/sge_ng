@@ -42,6 +42,11 @@ import {
   ResponsiveContainer, 
   BarChart, 
   Bar, 
+  AreaChart,
+  Area,
+  ComposedChart,
+  Line,
+  CartesianGrid,
   XAxis, 
   YAxis, 
   Tooltip, 
@@ -3721,17 +3726,28 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     ) : (
                       <div className="h-64 w-full">
                         <ResponsiveContainer width="100%" height="100%">
-                          <BarChart data={dadosFinanceiro}>
+                          <AreaChart data={dadosFinanceiro}>
+                            <defs>
+                              <linearGradient id="dashFinRecWave" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="5%" stopColor="#2563eb" stopOpacity={0.38} />
+                                <stop offset="95%" stopColor="#2563eb" stopOpacity={0.02} />
+                              </linearGradient>
+                              <linearGradient id="dashFinDespWave" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="5%" stopColor="#f43f5e" stopOpacity={0.32} />
+                                <stop offset="95%" stopColor="#f43f5e" stopOpacity={0.02} />
+                              </linearGradient>
+                            </defs>
+                            <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                             <XAxis dataKey="mes" stroke="#94a3b8" fontSize={11} />
                             <YAxis stroke="#94a3b8" fontSize={10} tickFormatter={(val) => `${Math.round(val / 1000)}k`} />
                             <Tooltip
-                              formatter={(value: any) => [`${Number(value).toLocaleString('pt-AO')} Kz`, '']}
+                              formatter={(value: any, name: any) => [`${Number(value).toLocaleString('pt-AO')} Kz`, name]}
                               contentStyle={{ backgroundColor: '#0f172a', color: '#fff', borderRadius: '8px', border: '1px solid #334155', fontSize: '11px' }}
                             />
                             <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '8px' }} />
-                            <Bar dataKey="Receitas" fill="#2563eb" radius={[4, 4, 0, 0]} />
-                            <Bar dataKey="Despesas" fill="#f43f5e" radius={[4, 4, 0, 0]} />
-                          </BarChart>
+                            <Area type="monotone" dataKey="Receitas" name="Receitas" stroke="#2563eb" strokeWidth={2.5} fill="url(#dashFinRecWave)" />
+                            <Area type="monotone" dataKey="Despesas" name="Despesas" stroke="#f43f5e" strokeWidth={2.5} fill="url(#dashFinDespWave)" />
+                          </AreaChart>
                         </ResponsiveContainer>
                       </div>
                     )}
@@ -3849,17 +3865,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       <>
                         <div className="h-64 w-full">
                           <ResponsiveContainer width="100%" height="100%">
-                            <BarChart data={dadosDesempenhoDisciplinas.slice(0, 8)}>
+                            <ComposedChart data={dadosDesempenhoDisciplinas.slice(0, 8)}>
+                              <defs>
+                                <linearGradient id="dashDiscWave" x1="0" y1="0" x2="0" y2="1">
+                                  <stop offset="5%" stopColor="#4f46e5" stopOpacity={0.35} />
+                                  <stop offset="95%" stopColor="#4f46e5" stopOpacity={0.03} />
+                                </linearGradient>
+                              </defs>
+                              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                               <XAxis dataKey="disciplina" stroke="#94a3b8" fontSize={10} />
-                              <YAxis stroke="#94a3b8" fontSize={10} domain={[0, 20]} />
-                              <Tooltip 
-                                formatter={(val: any) => [`${Number(val).toFixed(1)} val`, 'Média Oficial']}
+                              <YAxis yAxisId="left" stroke="#4f46e5" fontSize={10} domain={[0, 20]} />
+                              <YAxis yAxisId="right" orientation="right" stroke="#10b981" fontSize={10} unit="%" domain={[0, 100]} />
+                              <Tooltip
+                                formatter={(val: any, name: any) => [
+                                  name === 'Positivas (%)' ? `${Number(val)}%` : `${Number(val).toFixed(1)} val`,
+                                  name
+                                ]}
                                 labelFormatter={(label, payload) => payload?.[0]?.payload?.nomeCompleto || label}
-                                contentStyle={{ backgroundColor: '#0f172a', color: '#fff', borderRadius: '8px', border: '1px solid #334155', fontSize: '11px' }} 
+                                contentStyle={{ backgroundColor: '#0f172a', color: '#fff', borderRadius: '8px', border: '1px solid #334155', fontSize: '11px' }}
                               />
                               <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '6px' }} />
-                              <Bar dataKey="media" name="Média" fill="#4f46e5" radius={[4, 4, 0, 0]} />
-                            </BarChart>
+                              <Area yAxisId="left" type="monotone" dataKey="media" name="Média" stroke="#4f46e5" strokeWidth={2.5} fill="url(#dashDiscWave)" />
+                              <Line yAxisId="right" type="monotone" dataKey="taxaAprovacao" name="Positivas (%)" stroke="#10b981" strokeWidth={2} dot={{ r: 3 }} />
+                            </ComposedChart>
                           </ResponsiveContainer>
                         </div>
 
@@ -4216,29 +4244,41 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </table>
                 </div>
 
-                {/* Gráfico Comparativo entre Níveis */}
+                {/* Gráfico Comparativo Ondulado entre Níveis de Ensino */}
                 <div className="bg-gray-50/50 dark:bg-slate-800/40 rounded-xl p-4 border border-gray-200 dark:border-slate-700 space-y-2">
-                  <h4 className="font-bold text-gray-900 dark:text-white text-xs">Comparativo de Rendimento por Nível de Ensino</h4>
+                  <h4 className="font-bold text-gray-900 dark:text-white text-xs">Curva Comparativa de Rendimento por Nível de Ensino (Ondulada)</h4>
                   <div className="h-64 w-full">
                     <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={estatisticasPorNivel.map(n => ({
+                      <AreaChart data={estatisticasPorNivel.map(n => ({
                         nivel: n.nivel.replace('do Ensino Secundário Geral', '').replace('Ensino ', ''),
                         Matriculados: n.matriculados,
                         Avaliados: n.avaliados,
                         Aprovados: n.aprovados,
-                        Reprovados: n.reprovados,
-                        Desistentes: n.desistentes
+                        Reprovados: n.reprovados
                       }))}>
+                        <defs>
+                          <linearGradient id="nivelMatWave" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#2563eb" stopOpacity={0.32} />
+                            <stop offset="95%" stopColor="#2563eb" stopOpacity={0.02} />
+                          </linearGradient>
+                          <linearGradient id="nivelAprWave" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#10b981" stopOpacity={0.35} />
+                            <stop offset="95%" stopColor="#10b981" stopOpacity={0.02} />
+                          </linearGradient>
+                          <linearGradient id="nivelRepWave" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#ef4444" stopOpacity={0.28} />
+                            <stop offset="95%" stopColor="#ef4444" stopOpacity={0.02} />
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                         <XAxis dataKey="nivel" stroke="#94a3b8" fontSize={11} />
                         <YAxis stroke="#94a3b8" fontSize={11} />
                         <Tooltip contentStyle={{ backgroundColor: '#0f172a', color: '#fff', borderRadius: '8px', border: '1px solid #334155', fontSize: '11px' }} />
                         <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '8px' }} />
-                        <Bar dataKey="Matriculados" fill="#2563eb" />
-                        <Bar dataKey="Avaliados" fill="#6366f1" />
-                        <Bar dataKey="Aprovados" fill="#10b981" />
-                        <Bar dataKey="Reprovados" fill="#ef4444" />
-                        <Bar dataKey="Desistentes" fill="#f59e0b" />
-                      </BarChart>
+                        <Area type="monotone" dataKey="Matriculados" stroke="#2563eb" strokeWidth={2.5} fill="url(#nivelMatWave)" />
+                        <Area type="monotone" dataKey="Aprovados" stroke="#10b981" strokeWidth={2.5} fill="url(#nivelAprWave)" />
+                        <Area type="monotone" dataKey="Reprovados" stroke="#ef4444" strokeWidth={2} fill="url(#nivelRepWave)" />
+                      </AreaChart>
                     </ResponsiveContainer>
                   </div>
                 </div>

@@ -132,7 +132,7 @@ class AppUpdateService {
 
       if (window.location.hostname.toLowerCase().endsWith('.github.io')) {
         const segs = path.split('/').filter(Boolean);
-        if (segs.length > 0) {
+        if (segs.length > 0 && segs[0].toLowerCase() !== 'docs' && segs[0].toLowerCase() !== 'documentos') {
           bases.add(`${origin}/${segs[0]}/`);
           bases.add(`${origin}/${segs[0]}/docs/`);
         }
@@ -151,6 +151,19 @@ class AppUpdateService {
     const candidatos = this.obterCandidatosBaseUrl();
     if (candidatos.length > 0) return candidatos[0];
     return typeof window !== 'undefined' ? `${window.location.origin}/` : '/';
+  }
+
+  private extrairScriptPrincipalAtual(): string | null {
+    if (typeof document === 'undefined') return null;
+    try {
+      const scripts = Array.from(document.querySelectorAll('script[type="module"][src]'));
+      for (const s of scripts) {
+        const src = s.getAttribute('src') || '';
+        const match = src.match(/(assets\/index-[^"'?\s]+\.js)/i);
+        if (match?.[1]) return match[1];
+      }
+    } catch {}
+    return null;
   }
 
   public inicializar(): void {
@@ -243,16 +256,16 @@ class AppUpdateService {
       } catch {}
     }
 
-    // Verificação imediata + periódica + foco + reconexão
+    // Verificação imediata + periódica (45s) + foco + reconexão
     setTimeout(() => {
       this.verificarAtualizacaoAgora().catch(() => {});
-    }, 600);
+    }, 300);
 
     setInterval(() => {
       if ((typeof navigator === 'undefined' || navigator.onLine) && (typeof document === 'undefined' || document.visibilityState === 'visible')) {
         this.verificarAtualizacaoAgora().catch(() => {});
       }
-    }, 60 * 1000);
+    }, 45 * 1000);
 
     window.addEventListener('online', () => {
       this.verificarAtualizacaoAgora().catch(() => {});
@@ -381,7 +394,7 @@ class AppUpdateService {
       return { hasUpdate: this.state.updateAvailable, state: this.getState() };
     }
 
-    // 1. Verificar manifesto version.json sem cache (compatível com raiz, raiz do GitHub, /docs e /documentos)
+    // 1. Verificar manifesto version.json em todos os caminhos candidatos (raiz, GitHub root, /docs, /documentos)
     let versionConfirmadaViaJson = false;
     try {
       const candidatos = this.obterCandidatosVersionUrl();
@@ -410,8 +423,8 @@ class AppUpdateService {
             if (localVersion && localVersion !== 'dev-local' && serverVersion !== localVersion) {
               hasUpdate = true;
               this.marcarAtualizacaoDisponivel(serverVersion, 'version_json');
+              break;
             }
-            break;
           }
         } catch {
           if (timer) clearTimeout(timer);
@@ -419,9 +432,10 @@ class AppUpdateService {
       }
     } catch {}
 
-    // 2. Verificar diretamente o meta sge-build-version no index.html remoto (ignora cache do Workbox via ?sge_check=)
+    // 2. Verificar diretamente o meta sge-build-version E o hash do script principal no index.html remoto
     if (!hasUpdate && this.state.currentVersion !== 'dev-local') {
       try {
+        const localMainScript = this.extrairScriptPrincipalAtual();
         const htmlCandidatos = this.obterCandidatosHtmlUrl();
         for (const htmlUrl of htmlCandidatos) {
           const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -441,12 +455,19 @@ class AppUpdateService {
             const htmlTxt = await resp.text();
             const match = htmlTxt.match(/<meta\s+name=["']sge-build-version["']\s+content=["']([^"']+)["']/i);
             const htmlVersion = match?.[1]?.trim() || '';
-            if (htmlVersion) {
-              if (htmlVersion !== this.state.currentVersion) {
-                hasUpdate = true;
-                this.marcarAtualizacaoDisponivel(htmlVersion, 'version_json');
-              }
+            if (htmlVersion && htmlVersion !== this.state.currentVersion) {
+              hasUpdate = true;
+              this.marcarAtualizacaoDisponivel(htmlVersion, 'version_json');
               break;
+            }
+            if (localMainScript) {
+              const scriptMatch = htmlTxt.match(/assets\/index-[^"'?\s]+\.js/i);
+              const remoteScript = scriptMatch?.[0] || '';
+              if (remoteScript && remoteScript !== localMainScript) {
+                hasUpdate = true;
+                this.marcarAtualizacaoDisponivel(htmlVersion || `Nova versão (${remoteScript.slice(-10, -3)})`, 'version_json');
+                break;
+              }
             }
           } catch {
             if (timer) clearTimeout(timer);

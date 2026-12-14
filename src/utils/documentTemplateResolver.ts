@@ -7,6 +7,7 @@ import {
   Turma
 } from '../types';
 import { DEFAULT_CAMPOS_DADOS_DOCUMENTO } from '../services/storage';
+import { obterNomeDiretorGeral, obterNomeSubdiretorPedagogico, isPlaceholderInvalido } from './directorHelper';
 
 export interface DocumentTemplateContext {
   escola?: Escola | null;
@@ -91,6 +92,307 @@ export interface SecaoCamposDocumento {
   campos: CampoDocumentoToggleDef[];
 }
 
+export interface PdfDocumentDefinition {
+  id: string;
+  titulo: string;
+  categoria: string;
+  orientacaoPadrao: 'retrato' | 'paisagem';
+  descricao: string;
+  assinaturas: string;
+  badge: string;
+  grupoModulo: 'Pedagógico' | 'Secretaria & Alunos' | 'Finanças & RH' | 'Direcção & Relatórios';
+}
+
+export const PDF_DOCUMENT_DEFINITIONS: PdfDocumentDefinition[] = [
+  {
+    id: 'pauta_trimestral',
+    titulo: 'Pauta Trimestral Oficial',
+    categoria: 'Avaliação & Rendimento',
+    orientacaoPadrao: 'paisagem',
+    descricao: 'Pauta consolidada com disciplinas estritas da classe, médias trimestrais, MAC, NPP, NPT e validação estatística.',
+    assinaturas: 'Director Geral, Subdirector Pedagógico e Coordenador',
+    badge: 'MED Angola',
+    grupoModulo: 'Pedagógico'
+  },
+  {
+    id: 'boletim_oficial',
+    titulo: 'Boletim de Notas Trimestrais',
+    categoria: 'Comunicação com Encarregados',
+    orientacaoPadrao: 'retrato',
+    descricao: 'Boletim individual com aproveitamento por disciplina, assiduidade, comportamento e observações pedagógicas (1, 2 ou 4 por A4).',
+    assinaturas: 'Director Geral, Professor Titular e Encarregado',
+    badge: 'Oficial',
+    grupoModulo: 'Pedagógico'
+  },
+  {
+    id: 'certificado',
+    titulo: 'Certificado de Habilitações Literárias',
+    categoria: 'Certificação de Nível',
+    orientacaoPadrao: 'retrato',
+    descricao: 'Documento solene para 6ª, 9ª, 12ª e 13ª classes com averbamento ministerial, classes selecionadas e notas por extenso.',
+    assinaturas: 'Director Geral e Conferência',
+    badge: 'Soberania MED',
+    grupoModulo: 'Secretaria & Alunos'
+  },
+  {
+    id: 'declaracao_notas',
+    titulo: 'Declaração com Notas',
+    categoria: 'Certidão Provisória',
+    orientacaoPadrao: 'retrato',
+    descricao: 'Declaração provisória de aproveitamento (incluindo 6ª classe e restantes classes) para matrícula ou transferência.',
+    assinaturas: 'Director Geral e Subdirector Pedagógico',
+    badge: 'Com Notas',
+    grupoModulo: 'Secretaria & Alunos'
+  },
+  {
+    id: 'declaracao_matricula',
+    titulo: 'Declaração de Matrícula Efectiva',
+    categoria: 'Comprovativo de Frequência',
+    orientacaoPadrao: 'retrato',
+    descricao: 'Atestado de frequência regular do educando para apresentação em serviços consulares, bolsas ou instituições.',
+    assinaturas: 'Director Geral e Secretaria Escolar',
+    badge: 'Frequência',
+    grupoModulo: 'Secretaria & Alunos'
+  },
+  {
+    id: 'ficha_matricula_confirmacao',
+    titulo: 'Ficha de Matrícula / Confirmação',
+    categoria: 'Acto de Matrícula',
+    orientacaoPadrao: 'retrato',
+    descricao: 'Ficha oficial de matrícula ou reconfirmação com dados completos do estudante, encarregado e assinaturas obrigatórias.',
+    assinaturas: 'Encarregado de Educação e Pessoal da Direcção / Secretaria',
+    badge: 'Matrícula',
+    grupoModulo: 'Secretaria & Alunos'
+  },
+  {
+    id: 'ficha_individual_aluno',
+    titulo: 'Ficha Individual do Estudante',
+    categoria: 'Cadastro Discente',
+    orientacaoPadrao: 'retrato',
+    descricao: 'Cadastro biográfico completo, filiação, contacto, colocação académica e histórico de ocorrências.',
+    assinaturas: 'Director Geral e Secretaria Escolar',
+    badge: 'Cadastro',
+    grupoModulo: 'Secretaria & Alunos'
+  },
+  {
+    id: 'lista_nominal',
+    titulo: 'Lista Nominal de Estudantes',
+    categoria: 'Listagens & Pautas Nominais',
+    orientacaoPadrao: 'retrato',
+    descricao: 'Lista alfabética oficial por turma ou classe com colunas configuráveis (processo, contacto, género, encarregado).',
+    assinaturas: 'Director Geral / Subdirector Pedagógico',
+    badge: 'Ordem Alfabética',
+    grupoModulo: 'Secretaria & Alunos'
+  },
+  {
+    id: 'cartao_estudante',
+    titulo: 'Cartão / Passe Escolar',
+    categoria: 'Identificação Escolar',
+    orientacaoPadrao: 'retrato',
+    descricao: 'Passe estudantil e de funcionário com fotografia, código QR, dados selecionáveis e validade configurável.',
+    assinaturas: 'Director Geral',
+    badge: 'QR Dinâmico',
+    grupoModulo: 'Secretaria & Alunos'
+  },
+  {
+    id: 'termo_exame',
+    titulo: 'Termo de Exame e Deliberação do Júri',
+    categoria: 'Exames Finais de Nível',
+    orientacaoPadrao: 'paisagem',
+    descricao: 'Termo de exame com notas de frequência, prova escrita, deliberação final e assinaturas da comissão.',
+    assinaturas: 'Presidente do Júri, Secretário e Vigilantes',
+    badge: 'Júri Homologado',
+    grupoModulo: 'Pedagógico'
+  },
+  {
+    id: 'guia_transferencia',
+    titulo: 'Guia de Transferência Escolar',
+    categoria: 'Mobilidade Discente',
+    orientacaoPadrao: 'retrato',
+    descricao: 'Guia oficial de desvinculação e transferência entre instituições escolares com despacho da Direcção.',
+    assinaturas: 'Director Geral e Secretaria Escolar',
+    badge: 'Tramitação MED',
+    grupoModulo: 'Secretaria & Alunos'
+  },
+  {
+    id: 'recibo_pagamento',
+    titulo: 'Recibo de Pagamento de Propinas',
+    categoria: 'Tesouraria & Finanças',
+    orientacaoPadrao: 'retrato',
+    descricao: 'Comprovativo de propinas e emolumentos (POS ou 2 a 6 por folha A4) com classe, NIF e código QR.',
+    assinaturas: 'Operador de Cobrança / Secretaria',
+    badge: 'Tesouraria',
+    grupoModulo: 'Finanças & RH'
+  },
+  {
+    id: 'ficha_individual_funcionario',
+    titulo: 'Ficha Individual do Funcionário',
+    categoria: 'Recursos Humanos',
+    orientacaoPadrao: 'retrato',
+    descricao: 'Registo cadastral completo do docente ou funcionário administrativo, habilitações e carga horária.',
+    assinaturas: 'Director Geral e Recursos Humanos',
+    badge: 'RH MED',
+    grupoModulo: 'Finanças & RH'
+  },
+  {
+    id: 'ficha_presencas',
+    titulo: 'Folha de Presenças & Assiduidade',
+    categoria: 'Controlo Diário',
+    orientacaoPadrao: 'paisagem',
+    descricao: 'Mapa oficial de presenças diárias de estudantes ou folha de ponto dos funcionários.',
+    assinaturas: 'Professor Titular / Subdirector Pedagógico',
+    badge: 'Assiduidade',
+    grupoModulo: 'Pedagógico'
+  },
+  {
+    id: 'mapa_faltas',
+    titulo: 'Mapa de Faltas e Taxas Aplicadas',
+    categoria: 'Assiduidade & Taxas',
+    orientacaoPadrao: 'paisagem',
+    descricao: 'Listagem mensal, trimestral ou anual de faltas por classe, turma ou curso com valores aplicados.',
+    assinaturas: 'Subdirector Pedagógico e Director Geral',
+    badge: 'Faltas',
+    grupoModulo: 'Pedagógico'
+  },
+  {
+    id: 'ata_juri',
+    titulo: 'Acta de Reunião / Comissão de Júri',
+    categoria: 'Comissões & Júri',
+    orientacaoPadrao: 'retrato',
+    descricao: 'Acta formal de deliberação da Comissão de Júri ou de comissões de trabalho e visitas de supervisão.',
+    assinaturas: 'Presidente da Comissão e Secretário',
+    badge: 'Actas',
+    grupoModulo: 'Direcção & Relatórios'
+  },
+  {
+    id: 'relatorio_pedagogico',
+    titulo: 'Relatório Pedagógico / Coordenação',
+    categoria: 'Relatórios Pedagógicos',
+    orientacaoPadrao: 'retrato',
+    descricao: 'Relatório trimestral ou anual de aproveitamento docente e coordenação pedagógica com mapas estatísticos.',
+    assinaturas: 'Docente / Coordenador, Subdirector e Director',
+    badge: 'Pedagógico',
+    grupoModulo: 'Direcção & Relatórios'
+  },
+  {
+    id: 'relatorio_acontecimentos',
+    titulo: 'Relatório de Acontecimentos & Ocorrências',
+    categoria: 'Direcção & Ocorrências',
+    orientacaoPadrao: 'retrato',
+    descricao: 'Registo oficial de ocorrências institucionais, disciplinares ou administrativas para arquivo da Direcção.',
+    assinaturas: 'Subdirector e Director Geral',
+    badge: 'Arquivo',
+    grupoModulo: 'Direcção & Relatórios'
+  },
+  {
+    id: 'plano_atividades',
+    titulo: 'Plano & Relatório de Actividades',
+    categoria: 'Planeamento Escolar',
+    orientacaoPadrao: 'paisagem',
+    descricao: 'Mapa cronológico de actividades pedagógicas e institucionais com execução e relatórios associados.',
+    assinaturas: 'Subdirector Pedagógico e Director Geral',
+    badge: 'Planeamento',
+    grupoModulo: 'Direcção & Relatórios'
+  },
+  {
+    id: 'mapa_fiscalizacao_provas',
+    titulo: 'Mapa de Fiscalização de Provas',
+    categoria: 'Avaliação & Vigilância',
+    orientacaoPadrao: 'paisagem',
+    descricao: 'Relatório de inspecção, controlo de entrega e aplicação de provas e calendário de exames.',
+    assinaturas: 'Subdirector Pedagógico e Director Geral',
+    badge: 'Fiscalização',
+    grupoModulo: 'Pedagógico'
+  },
+  {
+    id: 'mapa_financeiro',
+    titulo: 'Relatório Financeiro & Património',
+    categoria: 'Finanças & Património',
+    orientacaoPadrao: 'paisagem',
+    descricao: 'Balancete de receitas, despesas, inventário patrimonial e mapas de consumíveis da instituição.',
+    assinaturas: 'Subdirector Administrativo e Director Geral',
+    badge: 'Finanças',
+    grupoModulo: 'Finanças & RH'
+  },
+  {
+    id: 'folha_salarios',
+    titulo: 'Folha & Recibo de Salários',
+    categoria: 'Vencimentos & RH',
+    orientacaoPadrao: 'retrato',
+    descricao: 'Comprovativo individual e mapa de processamento salarial, subsídios e descontos de colaboradores.',
+    assinaturas: 'Recursos Humanos e Director Geral',
+    badge: 'Salários',
+    grupoModulo: 'Finanças & RH'
+  },
+  {
+    id: 'ficha_avaliacao_desempenho',
+    titulo: 'Ficha de Avaliação de Desempenho',
+    categoria: 'Avaliação de Pessoal',
+    orientacaoPadrao: 'retrato',
+    descricao: 'Ficha oficial angolana de avaliação de desempenho docente e administrativo por comissão avaliadora.',
+    assinaturas: 'Avaliado, Subdirector Pedagógico e Comissão',
+    badge: 'Desempenho',
+    grupoModulo: 'Finanças & RH'
+  },
+  {
+    id: 'despacho_ata_direcao',
+    titulo: 'Despachos, Actas & Mapas Executivos',
+    categoria: 'Direcção Executiva',
+    orientacaoPadrao: 'retrato',
+    descricao: 'Despachos, actas da direcção, calendário escolar, mapa de férias, eventos e estatísticas institucionais.',
+    assinaturas: 'Director Geral e Secretaria',
+    badge: 'Executivo',
+    grupoModulo: 'Direcção & Relatórios'
+  }
+];
+
+export function resolverOrientacaoPdfDocumento(
+  config?: ConfiguracaoDocumentoCustomizado | null,
+  fallback: 'portrait' | 'landscape' = 'portrait'
+): 'portrait' | 'landscape' {
+  const ori = config?.disposicao?.orientacao as string | undefined;
+  if (ori === 'paisagem' || ori === 'landscape') return 'landscape';
+  if (ori === 'retrato' || ori === 'portrait') return 'portrait';
+  return fallback;
+}
+
+export function formatarNomeEstudanteNatural(nome?: string): string {
+  if (!nome || !nome.trim()) return '';
+  const particulasMinusculas = new Set(['de', 'da', 'do', 'das', 'dos', 'e']);
+  return nome
+    .trim()
+    .split(/\s+/)
+    .map((palavra, idx) => {
+      const lower = palavra.toLocaleLowerCase('pt-PT');
+      if (idx > 0 && particulasMinusculas.has(lower)) {
+        return lower;
+      }
+      if (lower.includes('-')) {
+        return lower
+          .split('-')
+          .map(p => (p ? p.charAt(0).toLocaleUpperCase('pt-PT') + p.slice(1) : ''))
+          .join('-');
+      }
+      return lower.charAt(0).toLocaleUpperCase('pt-PT') + lower.slice(1);
+    })
+    .join(' ');
+}
+
+export function limparMencoesSoftwareTexto(texto?: string): string {
+  if (!texto) return '';
+  return texto
+    .replace(/Sistema de Gest[aã]o Escolar\s*\(?SGE-NG(?:\s*Angola)?\)?/gi, '')
+    .replace(/Emitido eletronicamente pelo\s+SGE-NG(?:\s*Angola)?/gi, 'Emitido oficialmente')
+    .replace(/Autenticidade\s+SGE-NG/gi, 'Autenticidade Escolar')
+    .replace(/\bSGE-NG(?:\s*Angola)?\b/gi, '')
+    .replace(/\bno sistema\b/gi, 'nos registos escolares')
+    .replace(/\bpelo sistema\b/gi, 'pela instituição')
+    .replace(/\bdo sistema\b/gi, 'da instituição')
+    .replace(/\[Assinatura\]/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 export function mesclarCamposDocumento(
   config?: ConfiguracaoDocumentoCustomizado | null
 ): ConfiguracaoCamposDocumento {
@@ -133,8 +435,8 @@ export function interpolarTextoDocumento(
     '{{ESCOLA_DECRETO}}': campos.mostrarDecreto ? (esc?.decretoCriacao || '') : '',
     '{{ESCOLA_TELEFONE}}': campos.mostrarContatosEmail ? (esc?.telefone || '') : '',
     '{{ESCOLA_EMAIL}}': campos.mostrarContatosEmail ? (esc?.email || '') : '',
-    '{{DIRETOR_NOME}}': ctx.diretor?.nomeCompleto || esc?.diretorGeralNome || '',
-    '{{SUBDIRETOR_NOME}}': ctx.subdiretor?.nomeCompleto || '',
+    '{{DIRETOR_NOME}}': (ctx.diretor?.nomeCompleto && !isPlaceholderInvalido(ctx.diretor.nomeCompleto) ? ctx.diretor.nomeCompleto : '') || obterNomeDiretorGeral(esc),
+    '{{SUBDIRETOR_NOME}}': (ctx.subdiretor?.nomeCompleto && !isPlaceholderInvalido(ctx.subdiretor.nomeCompleto) ? ctx.subdiretor.nomeCompleto : '') || obterNomeSubdiretorPedagogico(esc),
     '{{ANO_LECTIVO}}': ctx.anoLectivo || esc?.anoLectivoActivo || '',
     '{{DATA_EXTENSO}}': campos.mostrarDataLocalExtenso ? formatarDataExtensoAngola() : '',
 
@@ -296,7 +598,7 @@ export function obterSecoesCamposPorDocumento(tipoDocumento: string): SecaoCampo
     ];
   }
 
-  if (tipoDocumento === 'ficha_individual_aluno') {
+  if (tipoDocumento === 'ficha_individual_aluno' || tipoDocumento === 'ficha_matricula_confirmacao') {
     return [
       secaoEscola,
       secaoAlunoCompleta,
@@ -307,6 +609,41 @@ export function obterSecoesCamposPorDocumento(tipoDocumento: string): SecaoCampo
         )
       }
     ];
+  }
+
+  if (tipoDocumento === 'lista_nominal' || tipoDocumento === 'mapa_faltas') {
+    return [
+      secaoEscola,
+      {
+        ...secaoAlunoCompleta,
+        campos: secaoAlunoCompleta.campos.filter(c =>
+          ['mostrarNumeroProcessoMatricula', 'mostrarNumeroOrdem', 'mostrarBI', 'mostrarDataNascimento', 'mostrarEncarregado', 'mostrarContactoEncarregado', 'mostrarTurmaSalaTurno', 'mostrarCurso'].includes(c.chave)
+        )
+      },
+      {
+        ...secaoAcademico,
+        campos: secaoAcademico.campos.filter(c => ['mostrarFaltas', 'mostrarSituacaoFinal'].includes(c.chave))
+      }
+    ];
+  }
+
+  if (
+    tipoDocumento === 'ficha_avaliacao_desempenho' ||
+    tipoDocumento === 'folha_salarios'
+  ) {
+    return [secaoEscola, secaoFuncionario];
+  }
+
+  if (
+    tipoDocumento === 'ata_juri' ||
+    tipoDocumento === 'relatorio_pedagogico' ||
+    tipoDocumento === 'relatorio_acontecimentos' ||
+    tipoDocumento === 'plano_atividades' ||
+    tipoDocumento === 'mapa_fiscalizacao_provas' ||
+    tipoDocumento === 'mapa_financeiro' ||
+    tipoDocumento === 'despacho_ata_direcao'
+  ) {
+    return [secaoEscola];
   }
 
   return [secaoEscola, secaoAlunoCompleta, secaoAcademico];

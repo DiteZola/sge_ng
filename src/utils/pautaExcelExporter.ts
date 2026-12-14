@@ -358,9 +358,13 @@ export function exportarPautaGeralExcel(params: PautaGeralExcelParams): void {
   let reprovadosFallback = 0;
   let somaMediasTurma = 0;
 
-  alunos.forEach((aluno, idx) => {
+  const alunosOrdenados = [...alunos].sort((a, b) =>
+    (a.nomeCompleto || '').trim().localeCompare((b.nomeCompleto || '').trim(), 'pt', { sensitivity: 'base' })
+  );
+
+  alunosOrdenados.forEach((aluno, idx) => {
     const excelR = curRow0 + 1;
-    setCell(ws, curRow0, 0, numCell(aluno.numeroOrdem || idx + 1, '0'));
+    setCell(ws, curRow0, 0, numCell(idx + 1, '0'));
     setCell(ws, curRow0, 1, strCell(aluno.numeroProcesso || aluno.codigoMatricula || '—'));
     setCell(ws, curRow0, 2, strCell(aluno.nomeCompleto));
     setCell(ws, curRow0, 3, strCell(aluno.genero === 'F' ? 'F' : 'M'));
@@ -706,7 +710,11 @@ export function exportarPautaDisciplinaAnualExcel(params: PautaDisciplinaExcelPa
   const pesoMDF = regraVigente?.pesoMDFClassesFinais || (regraVigente?.pesoMediasTrimestrais ? (regraVigente.pesoMediasTrimestrais > 1 ? regraVigente.pesoMediasTrimestrais : regraVigente.pesoMediasTrimestrais * 100) : 40);
   const totalPesos = pesoNE + pesoMDF || 100;
 
-  alunos.forEach((aluno, idx) => {
+  const alunosOrdenados = [...alunos].sort((a, b) =>
+    (a.nomeCompleto || '').trim().localeCompare((b.nomeCompleto || '').trim(), 'pt', { sensitivity: 'base' })
+  );
+
+  alunosOrdenados.forEach((aluno, idx) => {
     const excelR = curRow0 + 1;
     const notasAl = notasConsolidadas.filter(
       (n) => n.alunoId === aluno.id && notaCorrespondeDiscExcel(n, disciplina)
@@ -985,7 +993,11 @@ export function exportarPautaTrimestralComFormulasExcel(params: PautaTrimestralA
   let somaFinais = 0;
   let countAvaliados = 0;
 
-  alunos.forEach((aluno, idx) => {
+  const alunosOrdenados = [...alunos].sort((a, b) =>
+    (a.nomeCompleto || '').trim().localeCompare((b.nomeCompleto || '').trim(), 'pt', { sensitivity: 'base' })
+  );
+
+  alunosOrdenados.forEach((aluno, idx) => {
     const excelR = curRow0 + 1;
     const resMAC = calcularMACEstudante(
       aluno.id,

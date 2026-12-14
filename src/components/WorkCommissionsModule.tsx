@@ -39,6 +39,7 @@ import { dbService } from '../services/storage';
 import { InsigniaAngola } from '../constants/insignia';
 import { downloadElementAsPdf, imprimirElementoDiretamente } from '../utils/pdfGenerator';
 import { formatarDataAngolana } from '../utils/dateFormat';
+import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
 
 interface WorkCommissionsModuleProps {
   escola: Escola;
@@ -421,11 +422,15 @@ export const WorkCommissionsModule: React.FC<WorkCommissionsModuleProps> = ({
     await new Promise<void>(resolve => setTimeout(resolve, 220));
     const el = document.getElementById('ata-comissao-a4-pdf');
     if (!el) return;
+    const ori = resolverOrientacaoPdfDocumento(
+      dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'ata_juri'),
+      'portrait'
+    );
     if (imprimir) {
-      imprimirElementoDiretamente(el, `${r.titulo} - ${r.comissaoNome}`, { orientation: 'portrait', format: 'a4' });
+      imprimirElementoDiretamente(el, `${r.titulo} - ${r.comissaoNome}`, { orientation: ori, format: 'a4' });
     } else {
       await downloadElementAsPdf(el, `Ata_${r.comissaoNome.replace(/\s+/g, '_')}_${r.data}`, {
-        orientation: 'portrait',
+        orientation: ori,
         format: 'a4'
       });
       avisar('Ata da comissão descarregada em PDF.');
@@ -566,11 +571,15 @@ export const WorkCommissionsModule: React.FC<WorkCommissionsModuleProps> = ({
     await new Promise<void>(resolve => setTimeout(resolve, 220));
     const el = document.getElementById('visita-supervisao-a4-pdf');
     if (!el) return;
+    const ori = resolverOrientacaoPdfDocumento(
+      dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'ata_juri'),
+      'portrait'
+    );
     if (imprimir) {
-      imprimirElementoDiretamente(el, `Visita_Supervisao_${v.avaliadoNome}`, { orientation: 'portrait', format: 'a4' });
+      imprimirElementoDiretamente(el, `Visita_Supervisao_${v.avaliadoNome}`, { orientation: ori, format: 'a4' });
     } else {
       await downloadElementAsPdf(el, `Visita_${v.avaliadoNome.replace(/\s+/g, '_')}_${v.dataVisita}`, {
-        orientation: 'portrait',
+        orientation: ori,
         format: 'a4'
       });
       avisar('Relatório de visita descarregado em PDF.');
@@ -908,14 +917,18 @@ export const WorkCommissionsModule: React.FC<WorkCommissionsModuleProps> = ({
     await new Promise<void>(resolve => setTimeout(resolve, 240));
     const el = document.getElementById('ficha-desempenho-angola-a4-pdf');
     if (!el) return;
+    const ori = resolverOrientacaoPdfDocumento(
+      dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'ficha_avaliacao_desempenho'),
+      'portrait'
+    );
     if (imprimir) {
       imprimirElementoDiretamente(el, `Ficha_Avaliacao_${f.funcionarioNome}`, {
-        orientation: 'portrait',
+        orientation: ori,
         format: 'a4'
       });
     } else {
       await downloadElementAsPdf(el, `Ficha_Avaliacao_${f.funcionarioNome.replace(/\s+/g, '_')}_${f.anoLectivo}`, {
-        orientation: 'portrait',
+        orientation: ori,
         format: 'a4'
       });
       avisar('Ficha oficial de avaliação descarregada em PDF.');

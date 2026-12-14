@@ -99,6 +99,8 @@ import { SchoolPassCard } from './SchoolPassCard';
 import {
   interpolarTextoDocumento,
   mesclarCamposDocumento,
+  formatarNomeEstudanteNatural,
+  limparMencoesSoftwareTexto,
   DocumentTemplateContext
 } from '../utils/documentTemplateResolver';
 import { 
@@ -570,7 +572,9 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
         safeSearchMatch(a.numeroBI, buscaAlunoDocumento)
       );
     }
-    return alunosMatch;
+    return [...alunosMatch].sort((a, b) =>
+      (a.nomeCompleto || '').trim().localeCompare((b.nomeCompleto || '').trim(), 'pt', { sensitivity: 'base' })
+    );
   }, [alunosPermitidos, selectedClasse, selectedCurso, selectedTurmaId, buscaAlunoDocumento, turmas, selectedAnoLectivo, escola.anoLectivoActivo, docType, mostrarFiltroCursoDoc, notasConsolidadas, avaliacoesLocal, notasAvaliacoesLocal]);
 
   const [larguraTermica, setLarguraTermica] = useState<'58mm' | '80mm'>('58mm');
@@ -771,48 +775,54 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
     return isClasseFinal(turmaSelecionada?.classe);
   }, [turmaSelecionada?.classe]);
 
-  // Alunos exclusivos e estritos da turma e classe selecionada no ano letivo selecionado
+  // Alunos exclusivos e estritos da turma e classe selecionada no ano letivo selecionado (sempre em ordem alfabética)
   const alunosDaTurma = useMemo(() => {
     if (!turmaSelecionada.id) return [];
-    return alunosPermitidos.filter(a => {
-      const ctx = resolverContextoAlunoNoAno(a, selectedAnoLectivo);
-      if (!ctx) return false;
-      const turmaAlId = ctx.turma?.id || a.turmaId;
-      if (turmaAlId !== turmaSelecionada.id) return false;
-      if (turmaSelecionada.classe && ctx.classe) {
-        if (normalizarClasse(ctx.classe) !== normalizarClasse(turmaSelecionada.classe)) {
-          return false;
+    return alunosPermitidos
+      .filter(a => {
+        const ctx = resolverContextoAlunoNoAno(a, selectedAnoLectivo);
+        if (!ctx) return false;
+        const turmaAlId = ctx.turma?.id || a.turmaId;
+        if (turmaAlId !== turmaSelecionada.id) return false;
+        if (turmaSelecionada.classe && ctx.classe) {
+          if (normalizarClasse(ctx.classe) !== normalizarClasse(turmaSelecionada.classe)) {
+            return false;
+          }
         }
-      }
-      return true;
-    });
+        return true;
+      })
+      .sort((a, b) => (a.nomeCompleto || '').trim().localeCompare((b.nomeCompleto || '').trim(), 'pt', { sensitivity: 'base' }));
   }, [alunosPermitidos, turmaSelecionada, selectedAnoLectivo, turmas, escola.anoLectivoActivo, notasConsolidadas, avaliacoesLocal, notasAvaliacoesLocal]);
 
-  // Alunos para a Lista Nominal (suporta turma específica OU todas as turmas da classe/curso)
+  // Alunos para a Lista Nominal (suporta turma específica OU todas as turmas da classe/curso, em ordem alfabética)
   const alunosListaNominal = useMemo(() => {
-    return alunosPermitidos.filter(a => {
-      const ctx = resolverContextoAlunoNoAno(a, selectedAnoLectivo);
-      if (!ctx) return false;
-      if (selectedTurmaId && selectedTurmaId !== 'TODAS') {
-        return (ctx.turma?.id || a.turmaId) === selectedTurmaId;
-      }
-      if (selectedClasse && selectedClasse !== 'TODAS' && ctx.classe !== normalizarClasse(selectedClasse)) {
-        return false;
-      }
-      if (mostrarFiltroCursoDoc && selectedCurso && selectedCurso !== 'TODOS') {
-        if ((ctx.curso || '').trim().toLowerCase() !== selectedCurso.trim().toLowerCase()) return false;
-      }
-      return true;
-    });
+    return alunosPermitidos
+      .filter(a => {
+        const ctx = resolverContextoAlunoNoAno(a, selectedAnoLectivo);
+        if (!ctx) return false;
+        if (selectedTurmaId && selectedTurmaId !== 'TODAS') {
+          return (ctx.turma?.id || a.turmaId) === selectedTurmaId;
+        }
+        if (selectedClasse && selectedClasse !== 'TODAS' && ctx.classe !== normalizarClasse(selectedClasse)) {
+          return false;
+        }
+        if (mostrarFiltroCursoDoc && selectedCurso && selectedCurso !== 'TODOS') {
+          if ((ctx.curso || '').trim().toLowerCase() !== selectedCurso.trim().toLowerCase()) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => (a.nomeCompleto || '').trim().localeCompare((b.nomeCompleto || '').trim(), 'pt', { sensitivity: 'base' }));
   }, [alunosPermitidos, turmas, selectedAnoLectivo, escola.anoLectivoActivo, selectedTurmaId, selectedClasse, selectedCurso, mostrarFiltroCursoDoc, notasConsolidadas, avaliacoesLocal, notasAvaliacoesLocal]);
 
   const alunosDaClasse = useMemo(() => {
     if (!selectedClasse || selectedClasse === 'TODAS') return [];
     const clAlvo = normalizarClasse(selectedClasse);
-    return alunosPermitidos.filter(a => {
-      const ctx = resolverContextoAlunoNoAno(a, selectedAnoLectivo);
-      return Boolean(ctx && ctx.classe === clAlvo);
-    });
+    return alunosPermitidos
+      .filter(a => {
+        const ctx = resolverContextoAlunoNoAno(a, selectedAnoLectivo);
+        return Boolean(ctx && ctx.classe === clAlvo);
+      })
+      .sort((a, b) => (a.nomeCompleto || '').trim().localeCompare((b.nomeCompleto || '').trim(), 'pt', { sensitivity: 'base' }));
   }, [alunosPermitidos, selectedClasse, selectedAnoLectivo, turmas, escola.anoLectivoActivo, notasConsolidadas, avaliacoesLocal, notasAvaliacoesLocal]);
 
   // Sincronizar o discente selecionado automaticamente quando o filtro ou classe muda
@@ -1913,10 +1923,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
 
   const limparTextoSistema = (texto?: string): string => {
     if (!texto) return '';
-    return texto
-      .replace(/Sistema de Gest[aã]o Escolar\s*\(?SGE-NG(?:\s*Angola)?\)?/gi, '')
-      .replace(/\bSGE-NG(?:\s*Angola)?\b/gi, '')
-      .replace(/Minist[eé]rio da Educa[çc][aã]o(?:\s+(?:de|da\s+Rep[uú]blica\s+de)\s+Angola)?/gi, '')
+    return limparMencoesSoftwareTexto(texto)
       .replace(/Normas Oficiais MED Angola/gi, '')
       .replace(/Documento Oficial de Tesouraria Escolar/gi, '')
       .replace(/OBRIGADO PELA PREFER[EÊ]NCIA/gi, '')
@@ -3672,9 +3679,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                               alt="Assinatura Director"
                               className={`${isCompact4 ? 'max-h-3.5' : 'max-h-4'} mx-auto object-contain`}
                             />
-                          ) : (
-                            <span className="text-[6px] text-gray-400 italic font-mono">[Assinatura]</span>
-                          )}
+                          ) : null}
                         </div>
                         <p className="w-full text-center text-[6.5px] font-bold text-gray-950 whitespace-normal break-words leading-[1.25]">
                           {nomeDiretorGeral}
@@ -4917,7 +4922,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
         ) : (() => {
           const ctxDecl = buildTemplateCtx({ aluno: alunoDocAlinhado || alunoSelecionado, turma: turmaDoAluno, anoLectivo: anoAlunoDoc });
           const cabDecl = resolverCabecalhoPersonalizado({ aluno: alunoDocAlinhado || alunoSelecionado, turma: turmaDoAluno, anoLectivo: anoAlunoDoc });
-          const tituloDecl = resolverTextoDiretor(configAtual?.tituloOficial, { aluno: alunoDocAlinhado || alunoSelecionado, turma: turmaDoAluno, anoLectivo: anoAlunoDoc }) || 'DECLARAÇÃO DE HABILITAÇÕES (COM NOTAS)';
+          const tituloDecl = resolverTextoDiretor(configAtual?.tituloOficial, { aluno: alunoDocAlinhado || alunoSelecionado, turma: turmaDoAluno, anoLectivo: anoAlunoDoc }) || 'DECLARAÇÃO';
           const subtituloDecl = resolverTextoDiretor(configAtual?.subtitulo, { aluno: alunoDocAlinhado || alunoSelecionado, turma: turmaDoAluno, anoLectivo: anoAlunoDoc });
           const aberturaDecl = resolverTextoDiretor(configAtual?.textoCorpoAbertura, { aluno: alunoDocAlinhado || alunoSelecionado, turma: turmaDoAluno, anoLectivo: anoAlunoDoc });
           const fechamentoDecl = resolverTextoDiretor(configAtual?.textoFechamento, { aluno: alunoDocAlinhado || alunoSelecionado, turma: turmaDoAluno, anoLectivo: anoAlunoDoc });
@@ -4927,11 +4932,18 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
           const biExibidoDecl = podeVerDocAluno ? (alunoSelecionado.numeroDocumento || alunoSelecionado.numeroBI || '—') : '*** Protegido ***';
           const telEncExibidoDecl = podeVerContactoAluno ? (alunoSelecionado.telefoneEncarregado || alunoSelecionado.telefone || '—') : '*** Protegido ***';
           const colsAssinDecl = [exibirAssinSubdiretorDoc, exibirAssinDiretorDoc].filter(Boolean).length || 1;
+          const ehPrimarioDecl = escalaAlunoDoc.escalaMaxima === 10 || normalizarClasse(classeAlunoDoc) === '6ª';
+          const nomeAlunoDecl = formatarNomeEstudanteNatural(alunoSelecionado.nomeCompleto || 'Estudante');
+          const formatarNotaDecl = (val: number | null) => {
+            if (val === null || isNaN(val)) return ehPrimarioDecl ? '=====' : '=';
+            const nInt = Math.round(val);
+            return ehPrimarioDecl ? String(nInt).padStart(2, '0') : String(nInt);
+          };
 
           return (
-        <div id="documento-para-impressao" data-doc-root="true" className={`documento-oficial-print bg-white border-2 border-gray-900 p-6 sm:p-8 md:p-10 rounded-xl shadow-md max-w-4xl mx-auto text-black print:shadow-none print:p-6 print:border-2 print:border-gray-900 space-y-6 ${fontScaleClassDoc}`}>
+        <div id="documento-para-impressao" data-doc-root="true" className={`documento-oficial-print bg-white border-[2px] border-black p-6 sm:p-8 md:p-10 rounded-none shadow-md max-w-4xl mx-auto text-black print:shadow-none print:p-6 print:border-[2px] print:border-black space-y-5 font-serif ${fontScaleClassDoc}`}>
           {/* Cabeçalho Oficial com Insígnia Centralizada Fixa */}
-          <div data-pdf-fixed-header="true" data-pdf-center-insignia="true" className={`relative text-center space-y-1 ${exibirLogoEscolaDoc ? 'px-16 sm:px-20' : ''}`}>
+          <div data-pdf-fixed-header="true" data-pdf-center-insignia="true" className={`relative text-center space-y-0.5 ${exibirLogoEscolaDoc ? 'px-16 sm:px-20' : ''}`}>
             {exibirLogoEscolaDoc && (
               <div data-pdf-corner-right="true" className="absolute right-0 top-0 z-10">
                 <img
@@ -4958,120 +4970,115 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
             )}
             {cabDecl ? (
               cabDecl.map((linha, idx) => (
-                <p key={idx} className={idx === 0 ? 'text-xs font-black uppercase tracking-widest text-gray-900' : 'text-[11px] font-bold uppercase text-gray-800'}>
+                <p key={idx} className={idx === 0 ? 'text-xs font-bold uppercase tracking-wider text-black' : 'text-[11px] font-semibold uppercase text-black'}>
                   {linha}
                 </p>
               ))
             ) : (
               <>
-                <p className="text-xs font-black uppercase tracking-widest text-gray-900">REPÚBLICA DE ANGOLA</p>
+                <p className="text-xs font-bold uppercase tracking-wider text-black">REPÚBLICA DE ANGOLA</p>
+                <p className="text-[11px] font-semibold uppercase text-black">MINISTÉRIO DA EDUCAÇÃO</p>
                 {camposDoc.mostrarGovernoGabinete && (
                   <>
-                    <p className="text-[11px] font-bold uppercase text-gray-800">
+                    <p className="text-[10.5px] font-semibold uppercase text-gray-800">
                       {escola.governoProvincial || (escola.provincia ? `GOVERNO PROVINCIAL DE ${escola.provincia.toUpperCase()}` : 'GOVERNO PROVINCIAL')}
                     </p>
-                    <p className="text-[11px] font-bold uppercase text-gray-800">
+                    <p className="text-[10.5px] font-semibold uppercase text-gray-800">
                       {escola.gabineteEducacao || 'GABINETE PROVINCIAL DA EDUCAÇÃO'}
                     </p>
                   </>
                 )}
               </>
             )}
-            <h2 className="text-sm sm:text-base font-black uppercase pt-1" style={{ color: corDestaqueDoc }}>
+            <p className="text-sm font-bold uppercase pt-1 text-black">
               {escola.nomeOficial}
-            </h2>
+            </p>
             {camposDoc.mostrarProvinciaMunicipio && (escola.municipio || escola.provincia) && (
-              <p className="text-[10px] font-bold uppercase text-gray-600">
+              <p className="text-[10px] uppercase text-gray-700">
                 {[escola.municipio, escola.provincia].filter(Boolean).join(' • ')}
               </p>
             )}
           </div>
 
           {/* Título da Declaração */}
-          <div className="text-center py-2">
-            <h3 className="text-base sm:text-lg font-serif font-black uppercase tracking-wide border-b-2 border-black inline-block px-4 pb-1" style={{ color: corDestaqueDoc, borderColor: corDestaqueDoc }}>
+          <div className="text-center py-1">
+            <h3 className="text-lg sm:text-xl font-bold uppercase tracking-[0.14em] text-black">
               {tituloDecl}
             </h3>
-            {subtituloDecl && subtituloDecl !== 'Ministério da Educação de Angola' && (
-              <p className="text-xs font-semibold text-gray-700 mt-1">{subtituloDecl}</p>
+            {subtituloDecl && subtituloDecl !== 'Ministério da Educação de Angola' && subtituloDecl !== 'Aproveitamento Escolar Curricular' && (
+              <p className="text-xs text-gray-700 mt-0.5">{subtituloDecl}</p>
             )}
           </div>
 
-          {/* Texto Legal e Identificação Completa do Aluno */}
+          {/* Texto Legal e Identificação Completa do Aluno (Negrito apenas no Director e Estudante em Vermelho) */}
           <div data-pdf-fixed-student="true" className="flex flex-col sm:flex-row gap-4 items-start">
             {camposDoc.mostrarFoto && alunoSelecionado.fotoUrl && (
               <img
                 src={alunoSelecionado.fotoUrl}
-                alt={alunoSelecionado.nomeCompleto}
+                alt={nomeAlunoDecl}
                 className="h-24 w-20 rounded-md object-cover border border-black shrink-0"
               />
             )}
-            <div className="flex-1 text-xs sm:text-[13px] leading-relaxed text-justify space-y-3">
+            <div className="flex-1 text-xs sm:text-[13px] leading-relaxed text-justify space-y-2.5">
               <p>
-                <strong>{nomeDiretorGeral}</strong>, {tituloDiretorGeral} da instituição de ensino <strong>{escola.nomeOficial}</strong>
+                <strong>{nomeDiretorGeral}</strong>, {tituloDiretorGeral} do {escola.nomeOficial}
                 {camposDoc.mostrarDecreto ? (
                   <>
-                    , criada sob o <strong>{limparTextoSistema(escola.decretoCriacao || configAtual?.artigoLegalDecreto) || 'Decreto de Criação da Instituição'}</strong>, ao abrigo da <strong>{limparTextoSistema(escola.artigoLegal || configAtual?.artigoLegalDecreto) || 'Lei n.º 32/20 de 12 de Agosto (Lei de Bases do Sistema de Educação e Ensino)'}</strong>
+                    , criado sob o {limparTextoSistema(escola.decretoCriacao || configAtual?.artigoLegalDecreto) || 'Decreto Executivo de Criação'}, ao abrigo do disposto na {limparTextoSistema(escola.artigoLegal || configAtual?.artigoLegalDecreto) || 'alínea e) do artigo 109º da Lei n.º 32/20 de 12 de Agosto'}
                   </>
                 ) : null}
-                {aberturaDecl ? `: ${aberturaDecl}` : ':'}
-              </p>
-
-              <p>
-                Declara que <strong>{alunoSelecionado.nomeCompleto.toUpperCase()}</strong>
+                , declara que <strong className="text-red-600">{nomeAlunoDecl}</strong>
                 {camposDoc.mostrarFiliacao && (
-                  <>, {alunoSelecionado.genero === 'F' ? 'filha' : 'filho'} de <strong>{alunoSelecionado.nomePai || '—'}</strong> e de <strong>{alunoSelecionado.nomeMae || '—'}</strong></>
+                  <>, {alunoSelecionado.genero === 'F' ? 'filha' : 'filho'} de {alunoSelecionado.nomePai || '—'} e de {alunoSelecionado.nomeMae || '—'}</>
                 )}
                 {camposDoc.mostrarDataNascimento && (
-                  <>, {alunoSelecionado.genero === 'F' ? 'nascida' : 'nascido'} aos <strong>{formatarDataAngolana(alunoSelecionado.dataNascimento, 'extenso')}</strong></>
+                  <>, {alunoSelecionado.genero === 'F' ? 'nascida' : 'nascido'} aos {formatarDataAngolana(alunoSelecionado.dataNascimento, 'curto')}</>
                 )}
                 {camposDoc.mostrarNaturalidadeProvincia && (
-                  <>, natural de <strong>{alunoSelecionado.naturalidade || '—'}</strong>, Município de <strong>{alunoSelecionado.municipioNascimento || '—'}</strong>, Província de <strong>{alunoSelecionado.provinciaOrigem || '—'}</strong></>
+                  <>, natural de {alunoSelecionado.naturalidade || '—'}, Município de {alunoSelecionado.municipioNascimento || alunoSelecionado.naturalidade || '—'}, Província de {alunoSelecionado.provinciaOrigem || '—'}</>
                 )}
                 {camposDoc.mostrarBI && (
                   <>
-                    , {alunoSelecionado.genero === 'F' ? 'portadora' : 'portador'} do {alunoSelecionado.tipoDocumento || 'Bilhete de Identidade'} n.º <strong>{biExibidoDecl}</strong>
+                    , {alunoSelecionado.genero === 'F' ? 'portadora' : 'portador'} do {alunoSelecionado.tipoDocumento === 'BI' || !alunoSelecionado.tipoDocumento ? 'B.I.' : alunoSelecionado.tipoDocumento} n.º {biExibidoDecl}
                     {camposDoc.mostrarDataEmissaoBI && (
-                      <>, emitido aos <strong>{formatarDataAngolana(alunoSelecionado.dataEmissaoBI, 'extenso')}</strong>, pelo <strong>{alunoSelecionado.arquivoIdentificacao || '—'}</strong></>
+                      <>, passado pelo {alunoSelecionado.arquivoIdentificacao || 'Arquivo de Identificação'}, aos {formatarDataAngolana(alunoSelecionado.dataEmissaoBI, 'curto')}</>
                     )}
                   </>
                 )}
                 {camposDoc.mostrarResidencia && (alunoSelecionado.endereco || (alunoSelecionado as any).residencia) && (
-                  <>, residente em <strong>{alunoSelecionado.endereco || (alunoSelecionado as any).residencia}</strong></>
+                  <>, residente em {alunoSelecionado.endereco || (alunoSelecionado as any).residencia}</>
                 )}
                 {camposDoc.mostrarEncarregado && (alunoSelecionado.nomeEncarregado || alunoSelecionado.encarregadoNome) && (
                   <>
-                    , sob encargo de <strong>{alunoSelecionado.nomeEncarregado || alunoSelecionado.encarregadoNome}</strong>
-                    {camposDoc.mostrarContactoEncarregado && <> (Tel.: <strong>{telEncExibidoDecl}</strong>)</>}
+                    , sob encargo de {alunoSelecionado.nomeEncarregado || alunoSelecionado.encarregadoNome}
+                    {camposDoc.mostrarContactoEncarregado && <> (Tel.: {telEncExibidoDecl})</>}
                   </>
                 )}
-                .
-              </p>
-
-              <p>
                 {(() => {
                   const mediaNum = mediaGeralCalculada !== '—' && !isNaN(Number(mediaGeralCalculada)) ? Number(mediaGeralCalculada) : null;
+                  const eh6ClasseDecl = normalizarClasse(classeAlunoDoc) === '6ª';
                   const situacaoTexto =
                     mediaNum === null
-                      ? `Frequentou a`
+                      ? `frequentou a`
                       : mediaNum >= escalaAlunoDoc.notaAprovacao
-                      ? `Concluiu com aproveitamento a`
-                      : `Frequentou com aproveitamento insuficiente a`;
+                      ? `concluiu no ano lectivo ${anoAlunoDoc || '—'} a`
+                      : `frequentou com aproveitamento insuficiente no ano lectivo ${anoAlunoDoc || '—'} a`;
                   const turnoReal = turmaDoAluno?.turno || alunoSelecionado.periodo;
-                  const anoReal = anoAlunoDoc || '—';
                   return (
                     <>
-                      {situacaoTexto} <strong>{classeAlunoDoc ? `${classeAlunoDoc} Classe` : '—'}</strong>, no Ano Lectivo de <strong>{anoReal}</strong>
-                      {camposDoc.mostrarCurso && ehSegundoCicloAlunoDoc && cursoAlunoDoc ? (
-                        <>, no Curso de <strong>{cursoAlunoDoc}</strong></>
-                      ) : null}
+                      .{' '}
+                      {aberturaDecl ? `${aberturaDecl} ` : ''}
+                      {situacaoTexto.charAt(0).toUpperCase() + situacaoTexto.slice(1)}{' '}
+                      {eh6ClasseDecl ? '6.ª Classe do Ensino Primário' : (classeAlunoDoc ? `${classeAlunoDoc} Classe` : '—')}
+                      {camposDoc.mostrarCurso && ehSegundoCicloAlunoDoc && cursoAlunoDoc ? `, no Curso de ${cursoAlunoDoc}` : ''}
                       {camposDoc.mostrarTurmaSalaTurno && (turmaDoAluno?.nome || turnoReal) ? (
                         <>
-                          {turmaDoAluno?.nome ? <>, Turma <strong>{turmaDoAluno.nome}</strong></> : null}
-                          {turnoReal ? <>, no Período <strong>{turnoReal}</strong></> : null}
+                          {turmaDoAluno?.nome ? `, Turma ${turmaDoAluno.nome}` : ''}
+                          {turnoReal ? `, Período ${turnoReal}` : ''}
                         </>
-                      ) : null}
-                      , com a seguinte classificação curricular:
+                      ) : ''}
+                      {camposDoc.mostrarNumeroProcessoMatricula ? `, conforme consta do processo individual n.º ${alunoSelecionado.numeroProcesso || alunoSelecionado.codigoMatricula || '—'}` : ''}
+                      , obtendo as seguintes classificações por disciplina:
                     </>
                   );
                 })()}
@@ -5080,12 +5087,12 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
           </div>
 
           {/* Tabela de Disciplinas & Classificação Real da Classe do Aluno */}
-          <div className="pt-2 overflow-x-auto">
+          <div className="pt-1 overflow-x-auto">
             <table className="w-full text-xs border border-black border-collapse table-auto">
               <thead className="bg-gray-100 font-bold border-b border-black text-left">
                 <tr>
-                  <th className="p-2 border-r border-black whitespace-normal break-words">DISCIPLINAS ({classeAlunoDoc || '—'})</th>
-                  <th className="p-2 text-center w-[42%] whitespace-normal break-words">CLASSIFICAÇÃO CURRICULAR</th>
+                  <th className="p-2 border-r border-black whitespace-normal break-words">Disciplinas ({classeAlunoDoc || '—'})</th>
+                  <th className="p-2 text-center w-[42%] whitespace-normal break-words">Classificação Curricular</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-black">
@@ -5107,15 +5114,18 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                       .map(disc => {
                         const { valorFinal } = resolverNotaRealAluno(disc, classeAlunoDoc);
                         const notaArredondada = valorFinal !== null ? Math.round(valorFinal) : null;
+                        const ext = notaArredondada !== null
+                          ? converterNotaParaCertificadoExtenso(notaArredondada, !ehPrimarioDecl)
+                          : '';
                         return (
                           <tr key={disc.id}>
-                            <td className="p-1.5 border-r border-black pl-3 font-medium whitespace-normal break-words">{disc.nome}</td>
-                            <td className="p-1.5 text-center font-semibold whitespace-normal break-words">
+                            <td className="p-1.5 border-r border-black pl-3 whitespace-normal break-words">{disc.nome}</td>
+                            <td className="p-1.5 text-center whitespace-normal break-words">
                               {notaArredondada !== null
                                 ? (camposDoc.mostrarEscalaExtenso
-                                    ? `${notaArredondada} (${converterNotaParaExtensoMED(notaArredondada)})`
-                                    : `${notaArredondada}`)
-                                : '—'}
+                                    ? `${formatarNotaDecl(notaArredondada)} (${ext})`
+                                    : formatarNotaDecl(notaArredondada))
+                                : (ehPrimarioDecl ? '=====' : '=')}
                             </td>
                           </tr>
                         );
@@ -5131,15 +5141,18 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                           .map(disc => {
                             const { valorFinal } = resolverNotaRealAluno(disc, classeAlunoDoc);
                             const notaArredondada = valorFinal !== null ? Math.round(valorFinal) : null;
+                            const ext = notaArredondada !== null
+                              ? converterNotaParaCertificadoExtenso(notaArredondada, !ehPrimarioDecl)
+                              : '';
                             return (
                               <tr key={disc.id}>
-                                <td className="p-1.5 border-r border-black pl-3 font-medium whitespace-normal break-words">{disc.nome}</td>
-                                <td className="p-1.5 text-center font-semibold whitespace-normal break-words">
+                                <td className="p-1.5 border-r border-black pl-3 whitespace-normal break-words">{disc.nome}</td>
+                                <td className="p-1.5 text-center whitespace-normal break-words">
                                   {notaArredondada !== null
                                     ? (camposDoc.mostrarEscalaExtenso
-                                        ? `${notaArredondada} (${converterNotaParaExtensoMED(notaArredondada)})`
-                                        : `${notaArredondada}`)
-                                    : '—'}
+                                        ? `${formatarNotaDecl(notaArredondada)} (${ext})`
+                                        : formatarNotaDecl(notaArredondada))
+                                    : (ehPrimarioDecl ? '=====' : '=')}
                                 </td>
                               </tr>
                             );
@@ -5152,13 +5165,17 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                 {/* Linha Média Global */}
                 {camposDoc.mostrarMediaGeral && (
                   <tr className="bg-gray-100 font-bold border-t-2 border-black">
-                    <td className="p-2 border-r border-black uppercase">MÉDIA GLOBAL OBTIDA</td>
-                    <td className="p-2 text-center text-sm font-black">
+                    <td className="p-2 border-r border-black">Média Final Obtida</td>
+                    <td className="p-2 text-center text-sm font-bold">
                       {mediaGeralCalculada !== '—' && !isNaN(Number(mediaGeralCalculada))
-                        ? (camposDoc.mostrarEscalaExtenso
-                            ? `${Math.round(Number(mediaGeralCalculada))} (${converterNotaParaExtensoMED(Math.round(Number(mediaGeralCalculada)))}) Valores`
-                            : `${Math.round(Number(mediaGeralCalculada))} Valores`)
-                        : '—'}
+                        ? (() => {
+                            const mInt = Math.round(Number(mediaGeralCalculada));
+                            const extM = converterNotaParaCertificadoExtenso(mInt, !ehPrimarioDecl);
+                            return camposDoc.mostrarEscalaExtenso
+                              ? `${formatarNotaDecl(mInt)} (${extM})`
+                              : formatarNotaDecl(mInt);
+                          })()
+                        : (ehPrimarioDecl ? '=====' : '=')}
                     </td>
                   </tr>
                 )}
@@ -5166,45 +5183,45 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
             </table>
           </div>
 
-          {/* Parágrafo de Livro de Registo */}
-          <div className="text-xs leading-relaxed text-justify space-y-2 pt-2">
-            {(camposDoc.mostrarLivroFolhaRegisto || camposDoc.mostrarNumeroProcessoMatricula) && (
-              <p>
-                Consta
-                {camposDoc.mostrarLivroFolhaRegisto && (
-                  <> no livro de registo n.º <strong>{alunoSelecionado.livroRegisto || '—'}</strong>, à folha <strong>{alunoSelecionado.folhaRegisto || '—'}</strong></>
-                )}
-                {camposDoc.mostrarNumeroProcessoMatricula && (
-                  <>{camposDoc.mostrarLivroFolhaRegisto ? ', com o' : ' com o'} processo n.º <strong>{alunoSelecionado.numeroProcesso || alunoSelecionado.codigoMatricula || '—'}</strong></>
-                )}
-                .
-              </p>
-            )}
+          {/* Parágrafo de Livro de Registo & Fecho */}
+          <div className="text-xs leading-relaxed text-justify space-y-2 pt-1">
             <p>
               {fechamentoDecl ||
-                'Por ser verdade e ter sido solicitada pela parte interessada, mandou-se passar a presente declaração que vai por mim assinada e autenticada com o carimbo a óleo e selo branco em uso neste estabelecimento de ensino.'}
+                'Para efeitos legais, é passada a presente declaração'}
+              {(camposDoc.mostrarLivroFolhaRegisto || camposDoc.mostrarNumeroProcessoMatricula) && (
+                <>
+                  , que consta
+                  {camposDoc.mostrarLivroFolhaRegisto && (
+                    <> no livro de registo n.º {alunoSelecionado.livroRegisto || '—'}, folha {alunoSelecionado.folhaRegisto || '—'}</>
+                  )}
+                  {camposDoc.mostrarNumeroProcessoMatricula && (
+                    <>{camposDoc.mostrarLivroFolhaRegisto ? ', processo n.º ' : ' do processo n.º '}{alunoSelecionado.numeroProcesso || alunoSelecionado.codigoMatricula || '—'}</>
+                  )}
+                </>
+              )}
+              , assinada por mim e autenticada com o carimbo a óleo / selo branco em uso neste estabelecimento de ensino.
             </p>
             {camposDoc.mostrarDataLocalExtenso && (
-              <p className="text-center pt-2 font-bold">
-                {[escola.municipio, escola.provincia].filter(Boolean).join(', ') || 'República de Angola'}, aos {hojeAngolano('extenso')}.
+              <p className="text-center pt-3 font-bold uppercase">
+                {escola.nomeOficial?.toUpperCase()}{escola.municipio ? ` - ${escola.municipio.toUpperCase()}` : (escola.provincia ? ` - ${escola.provincia.toUpperCase()}` : '')}, AOS {hojeAngolano('extenso').toUpperCase()}.
               </p>
             )}
           </div>
 
-          {/* Assinaturas Oficiais: Título (topo) -> Traço (+ assinatura) -> Nome (baixo) */}
+          {/* Assinaturas Oficiais */}
           {(exibirAssinSubdiretorDoc || exibirAssinDiretorDoc) && (
-            <div className={`grid ${colsAssinDecl === 2 ? 'grid-cols-2' : 'grid-cols-1'} gap-8 pt-8 text-xs text-center border-t border-gray-300`}>
+            <div className={`grid ${colsAssinDecl === 2 ? 'grid-cols-2' : 'grid-cols-1'} gap-8 pt-6 text-xs text-center`}>
               {exibirAssinSubdiretorDoc && (
                 <div className="space-y-1 flex flex-col items-center justify-end">
-                  <p className="font-bold text-gray-950 uppercase text-xs">{getTituloSubPedagogico(escola)}</p>
+                  <p className="font-bold text-black text-xs">{getTituloSubPedagogico(escola)}</p>
                   <div className="h-8" />
-                  <div className="w-56 border-b border-black mx-auto my-1.5" />
-                  <p className="font-bold text-gray-900 text-xs uppercase">{subdirectorPedagogicoNome}</p>
+                  <div className="w-56 border-b border-black mx-auto my-1" />
+                  <p className="font-bold text-black text-xs">{subdirectorPedagogicoNome}</p>
                 </div>
               )}
               {exibirAssinDiretorDoc && (
                 <div className="space-y-1 flex flex-col items-center justify-end">
-                  <p className="font-bold text-gray-950 uppercase text-xs">{getTituloDiretor(escola)}</p>
+                  <p className="font-bold text-black text-xs">{getTituloDiretor(escola)}</p>
                   {Boolean((escola.assinaturaDiretorUrl || escola.configuracaoPasses?.assinaturaDiretorUrl)?.trim()) ? (
                     <div className="h-10 flex items-center justify-center -mb-1">
                       <img 
@@ -5216,8 +5233,8 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                   ) : (
                     <div className="h-8" />
                   )}
-                  <div className="w-56 border-b border-black mx-auto my-1.5" />
-                  <p className="font-bold text-gray-900 text-xs uppercase">{nomeDiretorGeral}</p>
+                  <div className="w-56 border-b border-black mx-auto my-1" />
+                  <p className="font-bold text-black text-xs">{nomeDiretorGeral}</p>
                 </div>
               )}
             </div>
@@ -5225,7 +5242,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
 
           {/* Rodapé + Código QR */}
           {(exibirCodigoQrDoc || rodapeDecl) && (
-            <div className="pt-3 flex items-center justify-between gap-4 text-[10px] text-gray-600">
+            <div className="pt-2 flex items-center justify-between gap-4 text-[10px] text-gray-600">
               <div className="text-left">
                 {rodapeDecl && <p>{rodapeDecl}</p>}
               </div>
@@ -5240,7 +5257,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                     turmaId: turmaDoAluno?.id,
                     anoLectivo: ctxDecl.anoLectivo
                   })}
-                  size={56}
+                  size={54}
                 />
               )}
             </div>
@@ -5274,7 +5291,6 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
           const ctxCert = buildTemplateCtx({ aluno: alunoDocAlinhado || alunoSelecionado, turma: turmaDoAluno, anoLectivo: anoAlunoDoc });
           const cabCert = resolverCabecalhoPersonalizado({ aluno: alunoDocAlinhado || alunoSelecionado, turma: turmaDoAluno, anoLectivo: anoAlunoDoc });
           const tituloCertRaw = resolverTextoDiretor(configAtual?.tituloOficial, { aluno: alunoDocAlinhado || alunoSelecionado, turma: turmaDoAluno, anoLectivo: anoAlunoDoc });
-          const aberturaCert = resolverTextoDiretor(configAtual?.textoCorpoAbertura, { aluno: alunoDocAlinhado || alunoSelecionado, turma: turmaDoAluno, anoLectivo: anoAlunoDoc });
           const fechamentoCert = resolverTextoDiretor(configAtual?.textoFechamento, { aluno: alunoDocAlinhado || alunoSelecionado, turma: turmaDoAluno, anoLectivo: anoAlunoDoc });
           const rodapeCert = resolverTextoDiretor(configAtual?.textoRodape, { aluno: alunoDocAlinhado || alunoSelecionado, turma: turmaDoAluno, anoLectivo: anoAlunoDoc });
           const podeVerDocAlunoCert = visibilidadeUsuario.dadosSensiveis.verDocumentosIdentificacaoAlunos;
@@ -5292,16 +5308,161 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
             } as Disciplina));
           };
 
+          const classeFinalAlvo =
+            tipoCertificadoEfetivo === 'primario_6'
+              ? '6ª'
+              : tipoCertificadoEfetivo === 'iciclo_9'
+              ? '9ª'
+              : tipoCertificadoEfetivo === 'tecnico_12_13' && normalizarClasse(classeAlunoDoc) === '13ª'
+              ? '13ª'
+              : '12ª';
+
+          const classesCert = [...dbService.getCertificadoClassesConfig(escola, classeFinalAlvo)].sort(
+            (a, b) => (parseInt(a, 10) || 0) - (parseInt(b, 10) || 0)
+          );
+          const ehPrimarioCert = tipoCertificadoEfetivo === 'primario_6' || classeFinalAlvo === '6ª';
+
+          // Unificar disciplinas across classesCert SEM REPETIR disciplinas já existentes
+          const mapaDiscsCert = new Map<
+            string,
+            { disc: Disciplina; presenteEmClasses: Set<string>; keysCompact: string }
+          >();
+
+          classesCert.forEach((cls) => {
+            const listaCls = obterDisciplinasCertificado(cls, isSegundoCiclo(cls) ? cursoAlunoDoc : undefined);
+            listaCls.forEach((d) => {
+              const norm = normalizarNomeDisciplina(d.nome);
+              const compact = normalizarTextoComparacaoDisciplina(d.nome);
+              let chaveExistente = mapaDiscsCert.has(norm) ? norm : '';
+              if (!chaveExistente && compact) {
+                for (const [k, item] of mapaDiscsCert.entries()) {
+                  if (item.keysCompact && item.keysCompact === compact) {
+                    chaveExistente = k;
+                    break;
+                  }
+                }
+              }
+              if (chaveExistente) {
+                mapaDiscsCert.get(chaveExistente)!.presenteEmClasses.add(cls);
+              } else {
+                mapaDiscsCert.set(norm || d.nome, {
+                  disc: d,
+                  presenteEmClasses: new Set([cls]),
+                  keysCompact: compact
+                });
+              }
+            });
+          });
+
+          const discsOrdenadasCert = ordenarDisciplinas(
+            Array.from(mapaDiscsCert.values()).map((x) => x.disc),
+            classeFinalAlvo,
+            isSegundoCiclo(classeFinalAlvo) ? cursoAlunoDoc : undefined
+          );
+
+          const linhasCert = discsOrdenadasCert.map((disc) => {
+            const norm = normalizarNomeDisciplina(disc.nome);
+            const compact = normalizarTextoComparacaoDisciplina(disc.nome);
+            const entry =
+              mapaDiscsCert.get(norm) ||
+              Array.from(mapaDiscsCert.values()).find((x) => x.keysCompact && x.keysCompact === compact);
+            const presenteSet = entry?.presenteEmClasses || new Set(classesCert);
+
+            const notasPorClasse: Record<string, string> = {};
+            const valoresValidos: number[] = [];
+
+            classesCert.forEach((cls) => {
+              if (!presenteSet.has(cls)) {
+                notasPorClasse[cls] = ehPrimarioCert ? '=====' : '=';
+                return;
+              }
+              const res = resolverNotaRealAluno(disc, cls).valorFinal;
+              if (res !== null && !isNaN(res)) {
+                const nInt = Math.round(res);
+                valoresValidos.push(nInt);
+                notasPorClasse[cls] = ehPrimarioCert ? String(nInt).padStart(2, '0') : String(nInt);
+              } else {
+                notasPorClasse[cls] = ehPrimarioCert ? '=====' : '=';
+              }
+            });
+
+            const mf =
+              valoresValidos.length > 0
+                ? Math.round(valoresValidos.reduce((acc, v) => acc + v, 0) / valoresValidos.length)
+                : null;
+
+            return {
+              disc: disc.nome,
+              notasPorClasse,
+              mf,
+              mfTexto:
+                mf !== null
+                  ? ehPrimarioCert
+                    ? String(mf).padStart(2, '0')
+                    : String(mf)
+                  : ehPrimarioCert
+                  ? '====='
+                  : '=',
+              extenso:
+                mf !== null
+                  ? converterNotaParaCertificadoExtenso(mf, !ehPrimarioCert)
+                  : ehPrimarioCert
+                  ? '====='
+                  : '='
+            };
+          });
+
+          const linhasComMediaCert = linhasCert.filter((l) => l.mf !== null);
+          const mediaFinalCertGlobal =
+            linhasComMediaCert.length > 0
+              ? Math.round(linhasComMediaCert.reduce((acc, l) => acc + (l.mf || 0), 0) / linhasComMediaCert.length)
+              : null;
+
+          const mediaResumoCert =
+            mediaFinalCertGlobal !== null
+              ? ehPrimarioCert
+                ? `(${String(mediaFinalCertGlobal).padStart(2, '0')}) ${numeroParaExtenso(mediaFinalCertGlobal)}`
+                : `${mediaFinalCertGlobal} valores`
+              : '—';
+
+          const nivelLabelCert =
+            tipoCertificadoEfetivo === 'primario_6'
+              ? 'ENSINO PRIMÁRIO'
+              : tipoCertificadoEfetivo === 'iciclo_9'
+              ? 'I Ciclo do Ensino Secundário Geral'
+              : tipoCertificadoEfetivo === 'tecnico_12_13'
+              ? `Ensino Técnico-Profissional${cursoAlunoDoc ? ` (${cursoAlunoDoc})` : ''}`
+              : 'II Ciclo do Ensino Secundário Geral';
+
+          const nomeAlunoCert = formatarNomeEstudanteNatural(alunoSelecionado.nomeCompleto || 'Estudante');
+          const ehCabecalhoDefaultAntigo =
+            !configAtual?.textoCabecalho ||
+            configAtual.textoCabecalho.trim() === 'REPÚBLICA DE ANGOLA\nGOVERNO PROVINCIAL\nGABINETE PROVINCIAL DA EDUCAÇÃO' ||
+            configAtual.textoCabecalho.trim() === 'REPÚBLICA DE ANGOLA\nMINISTÉRIO DA EDUCAÇÃO';
+          const usarTituloPadraoCertificado =
+            !tituloCertRaw ||
+            configAtual?.tituloOficial === 'CERTIFICADO DE HABILITAÇÕES' ||
+            configAtual?.tituloOficial === 'CERTIFICADO DE HABILITAÇÕES LITERÁRIAS';
+
           return (
-        <div id="documento-para-impressao" data-doc-root="true" className={`documento-oficial-print bg-white border-4 border-double border-gray-900 p-6 sm:p-8 md:p-10 rounded-xl shadow-lg max-w-5xl mx-auto text-black print:shadow-none print:p-6 print:border-4 print:border-double print:border-gray-900 space-y-6 ${fontScaleClassDoc}`}>
-          {/* Cabeçalho Oficial com Insígnia Centralizada Fixa */}
-          <div data-pdf-fixed-header="true" data-pdf-center-insignia="true" className={`relative text-center space-y-1 ${exibirLogoEscolaDoc ? 'px-16 sm:px-20' : ''}`}>
-            {exibirLogoEscolaDoc && (
+        <div id="documento-para-impressao" data-doc-root="true" className={`documento-oficial-print bg-white border-[2.5px] border-black p-6 sm:p-8 md:p-10 rounded-none shadow-lg max-w-4xl mx-auto text-black print:shadow-none print:p-6 print:border-[2.5px] print:border-black space-y-4 font-serif ${fontScaleClassDoc}`}>
+          {/* Indicador apenas no ecrã das classes configuradas pelo Director */}
+          <div className="no-print flex items-center justify-between text-[11px] bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-lg font-sans text-slate-700">
+            <span>
+              Classes incluídas neste certificado ({classeFinalAlvo}):{' '}
+              <strong className="text-slate-900">{classesCert.join(' • ')}</strong>
+            </span>
+            <span className="text-slate-500">Configurável em Administração &gt; Certificados</span>
+          </div>
+
+          {/* Cabeçalho Oficial Estritamente Idêntico ao Modelo */}
+          <div data-pdf-fixed-header="true" data-pdf-center-insignia="true" className={`relative text-center space-y-0.5 ${exibirLogoEscolaDoc && dispConfig?.alinhamentoLogo !== 'centro' ? 'px-16 sm:px-20' : ''}`}>
+            {exibirLogoEscolaDoc && dispConfig?.alinhamentoLogo !== 'centro' && (
               <div data-pdf-corner-right="true" className="absolute right-0 top-0 z-10">
                 <img
                   src={escola.logotipoUrl || escola.logotipo}
                   alt={`Logotipo ${escola.nomeOficial}`}
-                  className="h-14 w-14 object-contain rounded-md"
+                  className="h-14 w-14 object-contain"
                   referrerPolicy="no-referrer"
                 />
               </div>
@@ -5320,451 +5481,205 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                 )}
               </div>
             )}
-            {cabCert ? (
+            {!ehCabecalhoDefaultAntigo && cabCert ? (
               cabCert.map((linha, idx) => (
-                <p key={idx} className={idx === 0 ? 'text-xs font-black uppercase tracking-widest text-gray-900' : 'text-[11px] font-bold uppercase text-gray-800'}>
+                <p key={idx} className="text-xs font-semibold uppercase tracking-wide text-black">
                   {linha}
                 </p>
               ))
             ) : (
               <>
-                <p className="text-xs font-black uppercase tracking-widest text-gray-900">REPÚBLICA DE ANGOLA</p>
-                {camposDoc.mostrarGovernoGabinete && (
-                  <>
-                    <p className="text-[11px] font-bold uppercase text-gray-800">
-                      {escola.governoProvincial || (escola.provincia ? `GOVERNO PROVINCIAL DE ${escola.provincia.toUpperCase()}` : 'GOVERNO PROVINCIAL')}
-                    </p>
-                    <p className="text-[11px] font-bold uppercase text-gray-800">
-                      {escola.gabineteEducacao || 'GABINETE PROVINCIAL DA EDUCAÇÃO'}
-                    </p>
-                  </>
-                )}
+                <p className="text-xs font-semibold uppercase tracking-wide text-black">REPÚBLICA DE ANGOLA</p>
+                <p className="text-xs font-semibold uppercase tracking-wide text-black">MINISTÉRIO DA EDUCAÇÃO</p>
               </>
-            )}
-            <h2 className="text-sm sm:text-base font-black uppercase pt-1" style={{ color: corDestaqueDoc }}>
-              {escola.nomeOficial}
-            </h2>
-            {camposDoc.mostrarProvinciaMunicipio && (escola.municipio || escola.provincia) && (
-              <p className="text-[10px] font-bold uppercase text-gray-600">
-                {[escola.municipio, escola.provincia].filter(Boolean).join(' • ')}
-              </p>
             )}
           </div>
 
-          {/* Título do Certificado Oficial Dinâmico por Nível de Ensino */}
-          <div className="text-center py-2">
-            <h3 className="text-base sm:text-lg font-serif font-black uppercase tracking-wider border-b-2 border-black inline-block px-6 pb-1" style={{ color: corDestaqueDoc, borderColor: corDestaqueDoc }}>
-              {tituloCertRaw && configAtual?.tituloOficial !== 'CERTIFICADO DE HABILITAÇÕES'
-                ? tituloCertRaw
-                : tipoCertificadoEfetivo === 'primario_6' 
-                ? 'CERTIFICADO DE CONCLUSÃO DO ENSINO PRIMÁRIO (6.ª CLASSE)' 
-                : tipoCertificadoEfetivo === 'iciclo_9'
-                  ? 'CERTIFICADO DE CONCLUSÃO DO Iº CICLO DO ENSINO SECUNDÁRIO GERAL (9.ª CLASSE)'
-                  : tipoCertificadoEfetivo === 'tecnico_12_13'
-                    ? 'CERTIFICADO DE HABILITAÇÕES TÉCNICO-PROFISSIONAIS (TÉCNICO MÉDIO)'
-                    : 'CERTIFICADO DO IIº CICLO DO ENSINO SECUNDÁRIO GERAL (12.ª CLASSE)'}
+          {/* Título Centralizado: CERTIFICADO */}
+          <div className="text-center pt-1 pb-2">
+            <h3 className="text-xl sm:text-2xl font-sans font-black uppercase tracking-[0.22em] text-black">
+              {usarTituloPadraoCertificado ? 'CERTIFICADO' : tituloCertRaw}
             </h3>
           </div>
 
-          {/* Texto de Certificação */}
+          {/* Texto de Certificação (Negrito estrito apenas nos elementos do modelo; Nome em Vermelho não maiúsculo) */}
           <div data-pdf-fixed-student="true" className="flex flex-col sm:flex-row gap-4 items-start">
             {camposDoc.mostrarFoto && alunoSelecionado.fotoUrl && (
               <img
                 src={alunoSelecionado.fotoUrl}
-                alt={alunoSelecionado.nomeCompleto}
-                className="h-24 w-20 rounded-md object-cover border border-black shrink-0"
+                alt={nomeAlunoCert}
+                className="h-24 w-20 object-cover border border-black shrink-0"
               />
             )}
-            <div className="flex-1 text-xs sm:text-[13px] leading-relaxed text-justify space-y-3">
+            <div className="flex-1 text-xs sm:text-[13px] leading-relaxed text-justify">
               <p>
-                <strong>{nomeDiretorGeral}</strong>, {tituloDiretorGeral} da instituição de ensino <strong>{escola.nomeOficial}</strong>
+                <strong>{nomeDiretorGeral}</strong>, {tituloDiretorGeral} do {escola.nomeOficial}
                 {camposDoc.mostrarDecreto ? (
                   <>
-                    , criada sob o <strong>{limparTextoSistema(escola.decretoCriacao || configAtual?.artigoLegalDecreto) || 'Decreto de Criação da Instituição'}</strong>, ao abrigo da alínea e) do artigo 109º da Lei n.º 32/20 de 12 de Agosto (Lei de Bases do Sistema de Educação e Ensino)
+                    , criado sob o {limparTextoSistema(escola.decretoCriacao || configAtual?.artigoLegalDecreto) || 'Decreto Executivo n.º 250/18 de 06 de Outubro'}, ao abrigo do disposto na alínea {ehPrimarioCert ? 'b)' : 'e)'} do artigo 109º da Lei n.º 32/20 de 12 de Agosto
                   </>
                 ) : null}
-                {aberturaCert ? `: ${aberturaCert}` : ':'}
-              </p>
-
-              <p>
-                Certifica que <strong>{(alunoSelecionado.nomeCompleto || '[NOME DO ESTUDANTE]').toUpperCase()}</strong>
+                , certifica que{' '}
+                <strong className="text-red-600">{nomeAlunoCert}</strong>
                 {camposDoc.mostrarFiliacao && (
-                  <>, {alunoSelecionado.genero === 'F' ? 'filha' : 'filho'} de <strong>{alunoSelecionado.nomePai || '—'}</strong> e de <strong>{alunoSelecionado.nomeMae || '—'}</strong></>
+                  <>, {alunoSelecionado.genero === 'F' ? 'filha' : 'filho'} de {alunoSelecionado.nomePai || '—'} e de {alunoSelecionado.nomeMae || '—'}</>
                 )}
                 {camposDoc.mostrarDataNascimento && (
-                  <>, {alunoSelecionado.genero === 'F' ? 'nascida' : 'nascido'} aos <strong>{formatarDataAngolana(alunoSelecionado.dataNascimento, 'extenso')}</strong></>
+                  <>, {alunoSelecionado.genero === 'F' ? 'nascida' : 'nascido'} aos {formatarDataAngolana(alunoSelecionado.dataNascimento, 'curto')}</>
                 )}
                 {camposDoc.mostrarNaturalidadeProvincia && (
-                  <>, natural de <strong>{alunoSelecionado.naturalidade || '—'}</strong>, Município de <strong>{alunoSelecionado.municipioNascimento || '—'}</strong>, Província de <strong>{alunoSelecionado.provinciaOrigem || '—'}</strong></>
+                  <>, natural de {alunoSelecionado.naturalidade || '—'}, Município de {alunoSelecionado.municipioNascimento || alunoSelecionado.naturalidade || '—'}, Província de {alunoSelecionado.provinciaOrigem || '—'}</>
                 )}
                 {camposDoc.mostrarBI && (
                   <>
-                    , {alunoSelecionado.genero === 'F' ? 'portadora' : 'portador'} do {alunoSelecionado.tipoDocumento || 'Bilhete de Identidade'} n.º <strong>{biExibidoCert}</strong>
+                    , {alunoSelecionado.genero === 'F' ? 'portadora' : 'portador'} do B.I. nº {biExibidoCert}
                     {camposDoc.mostrarDataEmissaoBI && (
-                      <>, emitido aos <strong>{formatarDataAngolana(alunoSelecionado.dataEmissaoBI, 'extenso')}</strong>, pelo <strong>{alunoSelecionado.arquivoIdentificacao || '—'}</strong></>
+                      <>, passado pelo {alunoSelecionado.arquivoIdentificacao || 'arquivo de identificação de Luanda'}, aos {formatarDataAngolana(alunoSelecionado.dataEmissaoBI, 'curto')}</>
                     )}
                   </>
                 )}
                 {camposDoc.mostrarResidencia && (alunoSelecionado.endereco || (alunoSelecionado as any).residencia) && (
-                  <>, residente em <strong>{alunoSelecionado.endereco || (alunoSelecionado as any).residencia}</strong></>
+                  <>, residente em {alunoSelecionado.endereco || (alunoSelecionado as any).residencia}</>
                 )}
-                .
-              </p>
-
-              <p>
-                {(() => {
-                  const anoReal = anoAlunoDoc || '—';
-                  const turnoSpan = camposDoc.mostrarTurmaSalaTurno && (turmaDoAluno?.nome || turmaDoAluno?.turno)
-                    ? <>{turmaDoAluno?.nome ? <>, na Turma <strong>{turmaDoAluno.nome}</strong></> : null}{turmaDoAluno?.turno ? <>, Período <strong>{turmaDoAluno.turno}</strong></> : null}</>
-                    : null;
-                  if (tipoCertificadoEfetivo === 'primario_6') {
-                    return <>Concluiu a <strong>6.ª Classe do Ensino Primário</strong>, no Ano Lectivo de <strong>{anoReal}</strong>{turnoSpan}, nos termos da matriz curricular nacional do Ensino Primário, tendo obtido as seguintes classificações:</>;
-                  }
-                  if (tipoCertificadoEfetivo === 'iciclo_9') {
-                    return <>Concluiu a <strong>9.ª Classe do Iº Ciclo do Ensino Secundário Geral</strong>, no Ano Lectivo de <strong>{anoReal}</strong>{turnoSpan}, tendo obtido aproveitamento no Exame de Saída e as seguintes classificações:</>;
-                  }
-                  if (tipoCertificadoEfetivo === 'tecnico_12_13') {
-                    return <>Concluiu a Formação Técnico-Profissional (<strong>{classeAlunoDoc || alunoSelecionado.classeId || '12.ª / 13.ª Classe'}</strong>), no Ano Lectivo de <strong>{anoReal}</strong>{camposDoc.mostrarCurso && cursoAlunoDoc ? <>, no Curso de Técnico Médio de <strong>{cursoAlunoDoc}</strong></> : null}{turnoSpan}, tendo obtido as seguintes classificações:</>;
-                  }
-                  return <>Concluiu a <strong>12.ª Classe do IIº Ciclo do Ensino Secundário Geral</strong>, no Ano Lectivo de <strong>{anoReal}</strong>{camposDoc.mostrarCurso && cursoAlunoDoc ? <>, na Área de <strong>{cursoAlunoDoc}</strong></> : null}{turnoSpan}, tendo obtido as seguintes classificações:</>;
-                })()}
+                {'. '}
+                Concluiu no ano lectivo de {anoAlunoDoc || '—'} o{' '}
+                <strong>{nivelLabelCert}</strong>
+                {camposDoc.mostrarCurso && !ehPrimarioCert && ehSegundoCicloAlunoDoc && cursoAlunoDoc && tipoCertificadoEfetivo !== 'tecnico_12_13'
+                  ? `, na área de ${cursoAlunoDoc}`
+                  : ''}
+                {camposDoc.mostrarNumeroProcessoMatricula
+                  ? `, conforme consta do processo individual n.º ${alunoSelecionado.numeroProcesso || alunoSelecionado.codigoMatricula || '—'}`
+                  : ''}
+                {camposDoc.mostrarMediaGeral ? (
+                  <>
+                    , com a média final de <strong>{mediaResumoCert}</strong>
+                  </>
+                ) : ''}
+                , obtida pelas seguintes classificações{ehPrimarioCert && classesCert.length > 1 ? ' por ciclos de aprendizagem' : ' por disciplina'}:
               </p>
             </div>
           </div>
 
-          {/* TABELA 1: ENSINO PRIMÁRIO (6ª CLASSE) */}
-          {tipoCertificadoEfetivo === 'primario_6' && (() => {
-            const discs = obterDisciplinasCertificado('6ª', undefined);
-            const linhas = discs.map(disc => {
-              const real = resolverNotaRealAluno(disc, '6ª');
-              const mac = real.mac !== null ? Math.round(real.mac) : null;
-              const cf = real.valorFinal !== null ? Math.round(real.valorFinal) : null;
-              return { disc: disc.nome, mac, cf };
-            });
-            const comNota = linhas.filter(l => l.cf !== null);
-            const mediaFinalCalc = comNota.length > 0 ? Math.round(comNota.reduce((a, b) => a + (b.cf || 0), 0) / comNota.length) : null;
-
-            return (
-              <div className="pt-2 overflow-x-auto">
-                <table className="w-full text-xs border border-black border-collapse text-left table-auto">
-                  <thead className="bg-gray-100 font-bold border-b border-black text-center text-[10px]">
-                    <tr>
-                      <th className="p-1.5 border-r border-black text-left whitespace-normal break-words">DISCIPLINAS CURRICULARES (6.ª CLASSE)</th>
-                      <th className="p-1.5 border-r border-black whitespace-normal break-words">Avaliação Contínua (MAC)</th>
-                      <th className={`p-1.5 ${camposDoc.mostrarEscalaExtenso ? 'border-r border-black' : ''} bg-gray-200 whitespace-normal break-words`}>Classificação Final</th>
+          {/* TABELA UNIFICADA DINÂMICA COM CLASSES CONFIGURADAS E DISCIPLINAS SEM REPETIÇÃO */}
+          <div className="pt-1 overflow-x-auto">
+            <table className="w-full text-[11px] border border-black border-collapse table-auto">
+              <thead className={`${ehPrimarioCert ? 'bg-white' : 'bg-[#d5cbb3]'} font-bold border-b border-black text-center`}>
+                <tr>
+                  <th className="p-1.5 border border-black text-left whitespace-normal break-words">Disciplinas</th>
+                  {classesCert.map((cls) => (
+                    <th key={cls} className="p-1.5 border border-black whitespace-nowrap">
+                      {cls.replace(/ª/, '.ª')} Classe
+                    </th>
+                  ))}
+                  <th className="p-1.5 border border-black whitespace-nowrap">Média Final</th>
+                  {camposDoc.mostrarEscalaExtenso && (
+                    <th className="p-1.5 border border-black w-[26%] whitespace-normal break-words">Média por Extenso</th>
+                  )}
+                </tr>
+              </thead>
+              <tbody>
+                {linhasCert.length === 0 ? (
+                  <tr>
+                    <td colSpan={classesCert.length + (camposDoc.mostrarEscalaExtenso ? 3 : 2)} className="p-4 text-center text-gray-500 italic border border-black">
+                      Nenhuma disciplina configurada para as classes deste certificado.
+                    </td>
+                  </tr>
+                ) : (
+                  linhasCert.map((row, idx) => (
+                    <tr key={idx}>
+                      <td className="px-2 py-1 border border-black whitespace-normal break-words">{row.disc}</td>
+                      {classesCert.map((cls) => (
+                        <td key={cls} className="px-2 py-1 border border-black text-center whitespace-nowrap">
+                          {row.notasPorClasse[cls]}
+                        </td>
+                      ))}
+                      <td className="px-2 py-1 border border-black text-center font-bold whitespace-nowrap">
+                        {row.mfTexto}
+                      </td>
                       {camposDoc.mostrarEscalaExtenso && (
-                        <th className="p-1.5 w-[30%] whitespace-normal break-words">Classificação por Extenso</th>
+                        <td className="px-2 py-1 border border-black text-center font-bold whitespace-normal break-words">
+                          {row.extenso}
+                        </td>
                       )}
                     </tr>
-                  </thead>
-                  <tbody className="divide-y divide-black text-[11px]">
-                    {linhas.map((row, idx) => (
-                      <tr key={idx} className="hover:bg-gray-50">
-                        <td className="p-1.5 border-r border-black font-medium whitespace-normal break-words">{row.disc}</td>
-                        <td className="p-1.5 border-r border-black text-center font-mono whitespace-nowrap">{row.mac !== null ? row.mac : '—'}</td>
-                        <td className={`p-1.5 ${camposDoc.mostrarEscalaExtenso ? 'border-r border-black' : ''} text-center font-mono font-bold bg-gray-50 whitespace-nowrap`}>{row.cf !== null ? row.cf : '—'}</td>
-                        {camposDoc.mostrarEscalaExtenso && (
-                          <td className="p-1.5 text-center font-medium whitespace-normal break-words">{row.cf !== null ? converterNotaParaCertificadoExtenso(row.cf) : '—'}</td>
-                        )}
-                      </tr>
-                    ))}
-                    {camposDoc.mostrarMediaGeral && (
-                      <tr className="bg-gray-100 font-black border-t-2 border-black text-xs">
-                        <td className="p-2 border-r border-black uppercase">MÉDIA GERAL DO ENSINO PRIMÁRIO</td>
-                        <td className="p-2 border-r border-black text-center">Conclusão do Ensino Primário</td>
-                        <td className={`p-2 ${camposDoc.mostrarEscalaExtenso ? 'border-r border-black' : ''} text-center text-sm font-black`}>{mediaFinalCalc !== null ? mediaFinalCalc : '—'}</td>
-                        {camposDoc.mostrarEscalaExtenso && (
-                          <td className="p-2 text-center text-xs font-black uppercase whitespace-normal break-words">{mediaFinalCalc !== null ? converterNotaParaCertificadoExtenso(mediaFinalCalc) : 'Sem notas lançadas'}</td>
-                        )}
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            );
-          })()}
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
 
-          {/* TABELA 2: Iº CICLO DO ENSINO SECUNDÁRIO (7ª, 8ª e 9ª CLASSES) */}
-          {tipoCertificadoEfetivo === 'iciclo_9' && (() => {
-            const discs = obterDisciplinasCertificado('9ª', undefined);
-            const linhas = discs.map(disc => {
-              const r7 = resolverNotaRealAluno(disc, '7ª').valorFinal;
-              const r8 = resolverNotaRealAluno(disc, '8ª').valorFinal;
-              const r9 = resolverNotaRealAluno(disc, '9ª').valorFinal;
-              const nums = [r7, r8, r9].filter((v): v is number => v !== null);
-              const mf = nums.length > 0 ? Math.round(nums.reduce((a, b) => a + b, 0) / nums.length) : null;
-              return {
-                disc: disc.nome,
-                n7: r7 !== null ? Math.round(r7) : '—',
-                n8: r8 !== null ? Math.round(r8) : '—',
-                n9: r9 !== null ? Math.round(r9) : '—',
-                mf
-              };
-            });
-            const comNota = linhas.filter(l => l.mf !== null);
-            const mediaFinalCalc = comNota.length > 0 ? Math.round(comNota.reduce((a, b) => a + (b.mf || 0), 0) / comNota.length) : null;
-
-            return (
-              <div className="pt-2 overflow-x-auto">
-                <table className="w-full text-xs border border-black border-collapse text-left table-auto">
-                  <thead className="bg-gray-100 font-bold border-b border-black text-center text-[10px]">
-                    <tr>
-                      <th className="p-1.5 border-r border-black text-left whitespace-normal break-words">DISCIPLINAS DO Iº CICLO</th>
-                      <th className="p-1.5 border-r border-black whitespace-nowrap">7.ª Classe</th>
-                      <th className="p-1.5 border-r border-black whitespace-nowrap">8.ª Classe</th>
-                      <th className="p-1.5 border-r border-black whitespace-nowrap">9.ª Classe</th>
-                      <th className={`p-1.5 ${camposDoc.mostrarEscalaExtenso ? 'border-r border-black' : ''} bg-gray-200 whitespace-nowrap`}>M. Final</th>
-                      {camposDoc.mostrarEscalaExtenso && (
-                        <th className="p-1.5 w-[28%] whitespace-normal break-words">Média por Extenso</th>
-                      )}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-black text-[11px]">
-                    {linhas.map((row, idx) => (
-                      <tr key={idx} className="hover:bg-gray-50">
-                        <td className="p-1.5 border-r border-black font-medium whitespace-normal break-words">{row.disc}</td>
-                        <td className="p-1.5 border-r border-black text-center font-mono whitespace-nowrap">{row.n7}</td>
-                        <td className="p-1.5 border-r border-black text-center font-mono whitespace-nowrap">{row.n8}</td>
-                        <td className="p-1.5 border-r border-black text-center font-mono font-bold whitespace-nowrap">{row.n9}</td>
-                        <td className={`p-1.5 ${camposDoc.mostrarEscalaExtenso ? 'border-r border-black' : ''} text-center font-mono font-bold bg-gray-50 whitespace-nowrap`}>{row.mf !== null ? row.mf : '—'}</td>
-                        {camposDoc.mostrarEscalaExtenso && (
-                          <td className="p-1.5 text-center font-medium whitespace-normal break-words">{row.mf !== null ? converterNotaParaCertificadoExtenso(row.mf) : '—'}</td>
-                        )}
-                      </tr>
-                    ))}
-                    {camposDoc.mostrarMediaGeral && (
-                      <tr className="bg-gray-100 font-black border-t-2 border-black text-xs">
-                        <td className="p-2 border-r border-black uppercase">MÉDIA GERAL DO Iº CICLO</td>
-                        <td colSpan={3} className="p-2 border-r border-black text-center">Conclusão do Iº Ciclo Geral</td>
-                        <td className={`p-2 ${camposDoc.mostrarEscalaExtenso ? 'border-r border-black' : ''} text-center text-sm font-black`}>{mediaFinalCalc !== null ? mediaFinalCalc : '—'}</td>
-                        {camposDoc.mostrarEscalaExtenso && (
-                          <td className="p-2 text-center text-xs font-black uppercase whitespace-normal break-words">{mediaFinalCalc !== null ? converterNotaParaCertificadoExtenso(mediaFinalCalc) : 'Sem notas lançadas'}</td>
-                        )}
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            );
-          })()}
-
-          {/* TABELA 3: IIº CICLO GERAL (10ª, 11ª e 12ª CLASSES) */}
-          {tipoCertificadoEfetivo === 'iiciclo_12' && (() => {
-            const discs = obterDisciplinasCertificado('12ª', cursoAlunoDoc);
-            const linhas = discs.map(disc => {
-              const r10 = resolverNotaRealAluno(disc, '10ª').valorFinal;
-              const r11 = resolverNotaRealAluno(disc, '11ª').valorFinal;
-              const r12 = resolverNotaRealAluno(disc, '12ª').valorFinal;
-              const nums = [r10, r11, r12].filter((v): v is number => v !== null);
-              const mf = nums.length > 0 ? Math.round(nums.reduce((a, b) => a + b, 0) / nums.length) : null;
-              return {
-                disciplinaNome: disc.nome,
-                nota10: r10 !== null ? Math.round(r10) : '—',
-                nota11: r11 !== null ? Math.round(r11) : '—',
-                nota12: r12 !== null ? Math.round(r12) : '—',
-                mediaFinal: mf
-              };
-            });
-            const validas = linhas.filter(i => i.mediaFinal !== null);
-            const mediaFinalCiclo = validas.length > 0 ? Math.round(validas.reduce((a, b) => a + (b.mediaFinal || 0), 0) / validas.length) : null;
-
-            return (
-              <div className="pt-2 overflow-x-auto">
-                <table className="w-full text-xs border border-black border-collapse text-left table-auto">
-                  <thead className="bg-gray-100 font-bold border-b border-black text-center text-[10px]">
-                    <tr>
-                      <th className="p-1.5 border-r border-black text-left whitespace-normal break-words">DISCIPLINAS</th>
-                      <th className="p-1.5 border-r border-black whitespace-nowrap">10.ª Classe</th>
-                      <th className="p-1.5 border-r border-black whitespace-nowrap">11.ª Classe</th>
-                      <th className="p-1.5 border-r border-black whitespace-nowrap">12.ª Classe</th>
-                      <th className={`p-1.5 ${camposDoc.mostrarEscalaExtenso ? 'border-r border-black' : ''} bg-gray-200 whitespace-nowrap`}>M. Final</th>
-                      {camposDoc.mostrarEscalaExtenso && (
-                        <th className="p-1.5 w-[28%] whitespace-normal break-words">Média por Extenso</th>
-                      )}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-black text-[11px]">
-                    {linhas.map((item, idx) => (
-                      <tr key={idx} className="hover:bg-gray-50">
-                        <td className="p-1.5 border-r border-black font-medium whitespace-normal break-words">{item.disciplinaNome}</td>
-                        <td className="p-1.5 border-r border-black text-center font-mono whitespace-nowrap">{item.nota10}</td>
-                        <td className="p-1.5 border-r border-black text-center font-mono whitespace-nowrap">{item.nota11}</td>
-                        <td className="p-1.5 border-r border-black text-center font-mono whitespace-nowrap">{item.nota12}</td>
-                        <td className={`p-1.5 ${camposDoc.mostrarEscalaExtenso ? 'border-r border-black' : ''} text-center font-mono font-bold bg-gray-50 whitespace-nowrap`}>{item.mediaFinal !== null ? item.mediaFinal : '—'}</td>
-                        {camposDoc.mostrarEscalaExtenso && (
-                          <td className="p-1.5 text-center font-medium whitespace-normal break-words">
-                            {item.mediaFinal !== null ? converterNotaParaCertificadoExtenso(item.mediaFinal) : '—'}
-                          </td>
-                        )}
-                      </tr>
-                    ))}
-                    {camposDoc.mostrarMediaGeral && (
-                      <tr className="bg-gray-100 font-black border-t-2 border-black text-xs">
-                        <td className="p-2 border-r border-black uppercase">MÉDIA DO CICLO</td>
-                        <td colSpan={3} className="p-2 border-r border-black text-center">Conclusão do Ensino Secundário Geral</td>
-                        <td className={`p-2 ${camposDoc.mostrarEscalaExtenso ? 'border-r border-black' : ''} text-center text-sm font-black`}>{mediaFinalCiclo !== null ? mediaFinalCiclo : '—'}</td>
-                        {camposDoc.mostrarEscalaExtenso && (
-                          <td className="p-2 text-center text-xs font-black uppercase whitespace-normal break-words">{mediaFinalCiclo !== null ? converterNotaParaCertificadoExtenso(mediaFinalCiclo) : 'Sem notas lançadas'}</td>
-                        )}
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            );
-          })()}
-
-          {/* TABELA 4: ENSINO TÉCNICO-PROFISSIONAL / MAGISTÉRIO (10ª A 13ª CLASSES) */}
-          {tipoCertificadoEfetivo === 'tecnico_12_13' && (() => {
-            const discs = obterDisciplinasCertificado(classeAlunoDoc || '12ª', cursoAlunoDoc);
-            const notaPapGlobal = (() => {
-              const discPap = discs.find(d => {
-                const nm = normalizarNomeDisciplina(d.nome);
-                return nm.includes('pap') || nm.includes('aptidao profissional') || nm.includes('estagio');
-              });
-              if (!discPap) return null;
-              return resolverNotaRealAluno(discPap, classeAlunoDoc || '13ª').valorFinal;
-            })();
-            const linhas = discs.map(disc => {
-              const r10 = resolverNotaRealAluno(disc, '10ª').valorFinal;
-              const r11 = resolverNotaRealAluno(disc, '11ª').valorFinal;
-              const r12 = resolverNotaRealAluno(disc, '12ª').valorFinal;
-              const r13 = resolverNotaRealAluno(disc, '13ª').valorFinal;
-              const nums = [r10, r11, r12, r13].filter((v): v is number => v !== null);
-              const mf = nums.length > 0 ? Math.round(nums.reduce((a, b) => a + b, 0) / nums.length) : null;
-              const ehDiscPap = (() => {
-                const nm = normalizarNomeDisciplina(disc.nome);
-                return nm.includes('pap') || nm.includes('aptidao profissional') || nm.includes('estagio');
-              })();
-              const papVal = ehDiscPap ? (mf !== null ? mf : notaPapGlobal !== null ? Math.round(notaPapGlobal) : '—') : '—';
-              return {
-                disc: disc.nome,
-                n10: r10 !== null ? Math.round(r10) : '—',
-                n11: r11 !== null ? Math.round(r11) : '—',
-                n12: r12 !== null ? Math.round(r12) : '—',
-                n13: r13 !== null ? Math.round(r13) : '—',
-                pap: papVal,
-                mf
-              };
-            });
-            const validas = linhas.filter(l => l.mf !== null);
-            const mediaFinalTecnico = validas.length > 0 ? Math.round(validas.reduce((a, b) => a + (b.mf || 0), 0) / validas.length) : null;
-
-            return (
-              <div className="pt-2 overflow-x-auto">
-                <table className="w-full text-xs border border-black border-collapse text-left table-auto">
-                  <thead className="bg-gray-100 font-bold border-b border-black text-center text-[10px]">
-                    <tr>
-                      <th className="p-1.5 border-r border-black text-left whitespace-normal break-words">COMPONENTES DE FORMAÇÃO TÉCNICA</th>
-                      <th className="p-1.5 border-r border-black whitespace-nowrap">10.ª</th>
-                      <th className="p-1.5 border-r border-black whitespace-nowrap">11.ª</th>
-                      <th className="p-1.5 border-r border-black whitespace-nowrap">12.ª</th>
-                      <th className="p-1.5 border-r border-black whitespace-nowrap">13.ª</th>
-                      <th className="p-1.5 border-r border-black whitespace-nowrap">PAP/Estágio</th>
-                      <th className={`p-1.5 ${camposDoc.mostrarEscalaExtenso ? 'border-r border-black' : ''} bg-gray-200 whitespace-nowrap`}>M. Final</th>
-                      {camposDoc.mostrarEscalaExtenso && (
-                        <th className="p-1.5 w-[24%] whitespace-normal break-words">Por Extenso</th>
-                      )}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-black text-[11px]">
-                    {linhas.map((row, idx) => (
-                      <tr key={idx} className="hover:bg-gray-50">
-                        <td className="p-1.5 border-r border-black font-medium whitespace-normal break-words">{row.disc}</td>
-                        <td className="p-1.5 border-r border-black text-center font-mono whitespace-nowrap">{row.n10}</td>
-                        <td className="p-1.5 border-r border-black text-center font-mono whitespace-nowrap">{row.n11}</td>
-                        <td className="p-1.5 border-r border-black text-center font-mono whitespace-nowrap">{row.n12}</td>
-                        <td className="p-1.5 border-r border-black text-center font-mono whitespace-nowrap">{row.n13}</td>
-                        <td className="p-1.5 border-r border-black text-center font-mono whitespace-nowrap">{row.pap}</td>
-                        <td className={`p-1.5 ${camposDoc.mostrarEscalaExtenso ? 'border-r border-black' : ''} text-center font-mono font-bold bg-gray-50 whitespace-nowrap`}>{row.mf !== null ? row.mf : '—'}</td>
-                        {camposDoc.mostrarEscalaExtenso && (
-                          <td className="p-1.5 text-center font-medium whitespace-normal break-words">{row.mf !== null ? converterNotaParaCertificadoExtenso(row.mf) : '—'}</td>
-                        )}
-                      </tr>
-                    ))}
-                    {camposDoc.mostrarMediaGeral && (
-                      <tr className="bg-gray-100 font-black border-t-2 border-black text-xs">
-                        <td className="p-2 border-r border-black uppercase">MÉDIA FINAL DO CURSO TÉCNICO</td>
-                        <td colSpan={5} className="p-2 border-r border-black text-center">Habilitação de Técnico Médio</td>
-                        <td className={`p-2 ${camposDoc.mostrarEscalaExtenso ? 'border-r border-black' : ''} text-center text-sm font-black`}>{mediaFinalTecnico !== null ? mediaFinalTecnico : '—'}</td>
-                        {camposDoc.mostrarEscalaExtenso && (
-                          <td className="p-2 text-center text-xs font-black uppercase whitespace-normal break-words">{mediaFinalTecnico !== null ? converterNotaParaCertificadoExtenso(mediaFinalTecnico) : 'Sem notas lançadas'}</td>
-                        )}
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            );
-          })()}
-
-          {/* Dados de Registo no Livro e Folha */}
-          <div className="text-xs leading-relaxed text-justify space-y-2 pt-2">
-            {(camposDoc.mostrarLivroFolhaRegisto || camposDoc.mostrarNumeroProcessoMatricula) && (
-              <p>
-                Registado
-                {camposDoc.mostrarLivroFolhaRegisto && <> no Livro de Matrícula sob o n.º <strong>{alunoSelecionado.livroRegisto || '—'}</strong></>}
-                {camposDoc.mostrarNumeroProcessoMatricula && <>, Processo n.º <strong>{alunoSelecionado.numeroProcesso || alunoSelecionado.codigoMatricula || '—'}</strong></>}
-                {camposDoc.mostrarLivroFolhaRegisto && <>, Folha n.º <strong>{alunoSelecionado.folhaRegisto || '—'}</strong></>}
-                .
-              </p>
-            )}
+          {/* Parágrafo de Registo no Livro e Fechamento */}
+          <div className="text-xs leading-relaxed text-justify space-y-3 pt-1">
             <p>
-              {fechamentoCert ||
-                'Por ser verdade e ter sido requerido, mandou-se passar o presente Certificado que vai assinado e autenticado com o carimbo a óleo e selo branco em uso nesta Instituição de Ensino.'}
+              {fechamentoCert && configAtual?.textoFechamento !== 'Por ser verdade e ter sido solicitado pelo interessado, mandou-se passar o presente certificado que vai assinado e autenticado com o selo branco em uso nesta instituição.'
+                ? fechamentoCert
+                : (
+                  <>
+                    Para efeitos legais, é passado o presente <strong>CERTIFICADO</strong>
+                    {camposDoc.mostrarLivroFolhaRegisto && (
+                      <>
+                        , que consta no livro de registo n.º <strong>{alunoSelecionado.livroRegisto || '02'}</strong> folha{' '}
+                        <strong>{alunoSelecionado.folhaRegisto || '—'}</strong>
+                      </>
+                    )}
+                    , assinado por mim e autenticado com carimbo a óleo / selo branco em uso neste estabelecimento de ensino.
+                  </>
+                )}
             </p>
             {camposDoc.mostrarDataLocalExtenso && (
-              <p className="text-center pt-2 font-bold">
-                {[escola.municipio, escola.provincia].filter(Boolean).join(', ') || 'República de Angola'}, aos {hojeAngolano('extenso')}.
+              <p className="text-center pt-2 font-sans font-black text-xs uppercase tracking-wide text-black">
+                {escola.nomeOficial?.toUpperCase()}
+                {escola.municipio ? ` EM ${escola.municipio.toUpperCase()}` : ''}
+                , AOS {hojeAngolano('extenso').toUpperCase()}.
               </p>
             )}
           </div>
 
-          {/* Conferência + QR Code + Assinatura do Director */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 pt-6 text-xs items-end border-t border-gray-300">
-            <div className="flex flex-col items-start justify-end pb-2">
-              <p className="font-bold text-gray-900 whitespace-nowrap">
-                Conferido por: <span className="inline-block w-32 border-b border-black align-bottom ml-1" />
-              </p>
-              {rodapeCert && <p className="text-[9px] text-gray-600 mt-1">{rodapeCert}</p>}
-            </div>
-
-            <div className="flex flex-col items-center justify-center">
-              {exibirCodigoQrDoc && (
-                <OfficialQrCode
-                  value={gerarPayloadQrDocumento({
-                    docType: 'CERTIFICADO_CICLO',
-                    escolaId: escola.id,
-                    docRef: `CERT-${alunoSelecionado.codigoMatricula}`,
-                    alunoId: alunoSelecionado.id,
-                    alunoNome: alunoSelecionado.nomeCompleto,
-                    turmaId: turmaDoAluno?.id,
-                    anoLectivo: ctxCert.anoLectivo
-                  })}
-                  size={62}
-                />
-              )}
+          {/* Conferido por & O Director */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-10 pt-5 text-xs items-end">
+            <div className="flex flex-col items-center justify-end text-center space-y-1">
+              <p className="font-sans font-bold text-black">Conferido por:</p>
+              <div className="h-7" />
+              <div className="w-56 border-b border-black mx-auto" />
+              {rodapeCert && <p className="text-[9px] text-gray-600 pt-1">{rodapeCert}</p>}
             </div>
 
             {exibirAssinDiretorDoc && (
-              <div className="space-y-1 flex flex-col items-center justify-end text-center">
-                <p className="font-bold text-gray-950 uppercase text-xs">{getTituloDiretor(escola)}</p>
+              <div className="flex flex-col items-center justify-end text-center space-y-1">
+                <p className="font-sans font-bold text-black">{getTituloDiretor(escola)}</p>
                 {Boolean((escola.assinaturaDiretorUrl || escola.configuracaoPasses?.assinaturaDiretorUrl)?.trim()) ? (
-                  <div className="h-10 flex items-center justify-center -mb-1">
+                  <div className="h-9 flex items-center justify-center -mb-1">
                     <img 
                       src={escola.assinaturaDiretorUrl || escola.configuracaoPasses?.assinaturaDiretorUrl} 
                       alt="Assinatura do Director" 
-                      className="max-h-9 max-w-[140px] object-contain mix-blend-multiply" 
+                      className="max-h-8 max-w-[140px] object-contain mix-blend-multiply" 
                     />
                   </div>
                 ) : (
-                  <div className="h-8" />
+                  <div className="h-7" />
                 )}
-                <div className="w-48 border-b border-black mx-auto my-1.5" />
-                <p className="font-bold text-gray-900 text-xs uppercase">{nomeDiretorGeral}</p>
+                <div className="w-56 border-b border-black mx-auto" />
+                <p className="font-sans font-bold text-black">{nomeDiretorGeral}</p>
               </div>
             )}
           </div>
+
+          {exibirCodigoQrDoc && (
+            <div className="flex justify-center pt-1">
+              <OfficialQrCode
+                value={gerarPayloadQrDocumento({
+                  docType: 'CERTIFICADO_CICLO',
+                  escolaId: escola.id,
+                  docRef: `CERT-${alunoSelecionado.codigoMatricula}`,
+                  alunoId: alunoSelecionado.id,
+                  alunoNome: alunoSelecionado.nomeCompleto,
+                  turmaId: turmaDoAluno?.id,
+                  anoLectivo: ctxCert.anoLectivo
+                })}
+                size={52}
+              />
+            </div>
+          )}
         </div>
           );
         })()

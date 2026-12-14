@@ -43,9 +43,10 @@ import { InsigniaAngola, DEFAULT_INSIGNIA_SVG_DATA_URL } from '../constants/insi
 import { downloadHtmlDocument } from '../utils/curriculoAngola';
 import { downloadElementAsPdf, imprimirElementoDiretamente } from '../utils/pdfGenerator';
 import { formatarDataAngolana } from '../utils/dateFormat';
-import { obterGeneroDiretorGeral } from '../utils/directorHelper';
+import { obterGeneroDiretorGeral, obterNomeDiretorGeral, obterNomeSubdiretorPedagogico } from '../utils/directorHelper';
 import { DelegationsManagementView } from './DelegationsManagementView';
 import { WorkCommissionsModule } from './WorkCommissionsModule';
+import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
 
 export interface DespachoDirecao {
   id: string;
@@ -260,7 +261,7 @@ export const ExecutiveDirectionView: React.FC<ExecutiveDirectionViewProps> = ({
       fundamentacaoLegal: novoDespachoLegal.trim(),
       conteudo: novoDespachoConteudo.trim(),
       dataEmissao: new Date().toISOString().split('T')[0],
-      assinadoPor: escola.diretorGeralNome || currentUser.nomeCompleto,
+      assinadoPor: obterNomeDiretorGeral(escola, funcionarios) || currentUser.nomeCompleto,
       cargoSignatario: 'Diretor Geral da Instituição',
       publicoAlvo: novoDespachoPublico,
       status: 'Em Vigor'
@@ -291,8 +292,8 @@ export const ExecutiveDirectionView: React.FC<ExecutiveDirectionViewProps> = ({
       local: novaReuniaoLocal.trim(),
       ordemDoDia: ordemArray.length > 0 ? ordemArray : ['Apreciação de assuntos gerais da escola'],
       membrosPresentes: [
-        escola.diretorGeralNome || 'Diretor Geral',
-        escola.subdiretorPedagogicoNome || 'Subdiretor Pedagógico',
+        obterNomeDiretorGeral(escola, funcionarios),
+        obterNomeSubdiretorPedagogico(escola, funcionarios),
         'Subdirector Administrativo',
         'Chefe de Secretaria'
       ],
@@ -312,9 +313,13 @@ export const ExecutiveDirectionView: React.FC<ExecutiveDirectionViewProps> = ({
     setDocParaExportar({ tipo: 'despacho', item: desp });
     await new Promise<void>(resolve => setTimeout(resolve, 220));
     const el = document.getElementById('despacho-direcao-a4-pdf');
+    const ori = resolverOrientacaoPdfDocumento(
+      dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'despacho_ata_direcao'),
+      'portrait'
+    );
     if (el) {
       await downloadElementAsPdf(el, `${desp.numeroDespacho.replace(/[\/\s]/g, '_')}`, {
-        orientation: 'portrait',
+        orientation: ori,
         format: 'a4'
       });
       notificar('Despacho oficial descarregado em PDF (.pdf) com sucesso.');
@@ -325,9 +330,13 @@ export const ExecutiveDirectionView: React.FC<ExecutiveDirectionViewProps> = ({
     setDocParaExportar({ tipo: 'despacho', item: desp });
     await new Promise<void>(resolve => setTimeout(resolve, 220));
     const el = document.getElementById('despacho-direcao-a4-pdf');
+    const ori = resolverOrientacaoPdfDocumento(
+      dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'despacho_ata_direcao'),
+      'portrait'
+    );
     if (el) {
       imprimirElementoDiretamente(el, `${desp.numeroDespacho} - ${escola.nomeOficial}`, {
-        orientation: 'portrait',
+        orientation: ori,
         format: 'a4'
       });
     }
@@ -337,9 +346,13 @@ export const ExecutiveDirectionView: React.FC<ExecutiveDirectionViewProps> = ({
     setDocParaExportar({ tipo: 'ata', item: reun });
     await new Promise<void>(resolve => setTimeout(resolve, 220));
     const el = document.getElementById('ata-direcao-a4-pdf');
+    const ori = resolverOrientacaoPdfDocumento(
+      dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'despacho_ata_direcao'),
+      'portrait'
+    );
     if (el) {
       await downloadElementAsPdf(el, `${reun.numeroAta.replace(/[\/\s]/g, '_')}`, {
-        orientation: 'portrait',
+        orientation: ori,
         format: 'a4'
       });
       notificar('Ata do Conselho de Direção descarregada em PDF (.pdf) com sucesso.');
@@ -350,9 +363,13 @@ export const ExecutiveDirectionView: React.FC<ExecutiveDirectionViewProps> = ({
     setDocParaExportar({ tipo: 'ata', item: reun });
     await new Promise<void>(resolve => setTimeout(resolve, 220));
     const el = document.getElementById('ata-direcao-a4-pdf');
+    const ori = resolverOrientacaoPdfDocumento(
+      dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'despacho_ata_direcao'),
+      'portrait'
+    );
     if (el) {
       imprimirElementoDiretamente(el, `${reun.numeroAta} - Conselho de Direção`, {
-        orientation: 'portrait',
+        orientation: ori,
         format: 'a4'
       });
     }
@@ -474,7 +491,7 @@ export const ExecutiveDirectionView: React.FC<ExecutiveDirectionViewProps> = ({
         <div class="title">${reun.numeroAta} • CONSELHO DE DIREÇÃO</div>
 
         <div class="section">
-          Aos ${formatarDataAngolana(reun.data, 'extenso')}, pelas ${reun.hora}, reuniu-se em sessão ${reun.tipo} o Conselho de Direção da instituição, em <strong>${reun.local}</strong>, sob a presidência ${obterGeneroDiretorGeral(escola) === 'F' ? 'da Directora Geral' : 'do Director Geral'} <strong>${escola.diretorGeralNome || currentUser.nomeCompleto}</strong>.
+          Aos ${formatarDataAngolana(reun.data, 'extenso')}, pelas ${reun.hora}, reuniu-se em sessão ${reun.tipo} o Conselho de Direção da instituição, em <strong>${reun.local}</strong>, sob a presidência ${obterGeneroDiretorGeral(escola, funcionarios) === 'F' ? 'da Directora Geral' : 'do Director Geral'} <strong>${obterNomeDiretorGeral(escola, funcionarios)}</strong>.
         </div>
 
         <div class="section">
@@ -510,12 +527,12 @@ export const ExecutiveDirectionView: React.FC<ExecutiveDirectionViewProps> = ({
           <div class="sign-box">
             <div class="sign-title">${tituloDir}</div>
             <div class="sign-line"></div>
-            <div class="sign-name">${escola.diretorGeralNome || 'Diretor Geral'}</div>
+            <div class="sign-name">${obterNomeDiretorGeral(escola, funcionarios)}</div>
           </div>
           <div class="sign-box">
             <div class="sign-title">O Subdirector Pedagógico</div>
             <div class="sign-line"></div>
-            <div class="sign-name">${escola.subdiretorPedagogicoNome || 'Subdiretor Pedagógico'}</div>
+            <div class="sign-name">${obterNomeSubdiretorPedagogico(escola, funcionarios)}</div>
           </div>
         </div>
       </body>
@@ -558,9 +575,9 @@ export const ExecutiveDirectionView: React.FC<ExecutiveDirectionViewProps> = ({
               Conselho de Direção Executiva: Emissão de Despachos Oficiais, Ordens de Serviço, Atas do Conselho de Direção e Gestão de Governação Escolar.
             </p>
             <div className="flex flex-wrap items-center gap-3 pt-2 text-xs text-slate-300">
-              <span>Diretor Geral: <strong className="text-white">{escola.diretorGeralNome || currentUser.nomeCompleto}</strong></span>
+              <span>Diretor Geral: <strong className="text-white">{obterNomeDiretorGeral(escola, funcionarios)}</strong></span>
               <span>•</span>
-              <span>Subdiretora Pedagógica: <strong className="text-white">{escola.subdiretorPedagogicoNome || 'Em exercício'}</strong></span>
+              <span>Subdiretora Pedagógica: <strong className="text-white">{obterNomeSubdiretorPedagogico(escola, funcionarios)}</strong></span>
               <span>•</span>
               <span>Ano Letivo: <strong className="text-amber-400">{escola.anoLectivoActivo}</strong></span>
             </div>
@@ -1727,7 +1744,7 @@ export const ExecutiveDirectionView: React.FC<ExecutiveDirectionViewProps> = ({
                   <input
                     type="text"
                     disabled
-                    value={escola.diretorGeralNome || currentUser.nomeCompleto}
+                    value={obterNomeDiretorGeral(escola, funcionarios)}
                     className="w-full p-2.5 border border-gray-200 bg-gray-50 rounded-xl text-gray-600"
                   />
                 </div>
@@ -2116,7 +2133,7 @@ export const ExecutiveDirectionView: React.FC<ExecutiveDirectionViewProps> = ({
           </div>
 
           <p className="text-xs text-justify leading-relaxed">
-            Aos {formatarDataAngolana(docParaExportar.item.data, 'extenso')}, pelas {docParaExportar.item.hora}, reuniu-se em sessão {docParaExportar.item.tipo} o Conselho de Direção da instituição, em <strong>{docParaExportar.item.local}</strong>, sob a presidência {obterGeneroDiretorGeral(escola) === 'F' ? 'da Directora Geral' : 'do Director Geral'} <strong>{escola.diretorGeralNome || currentUser.nomeCompleto}</strong>.
+            Aos {formatarDataAngolana(docParaExportar.item.data, 'extenso')}, pelas {docParaExportar.item.hora}, reuniu-se em sessão {docParaExportar.item.tipo} o Conselho de Direção da instituição, em <strong>{docParaExportar.item.local}</strong>, sob a presidência {obterGeneroDiretorGeral(escola, funcionarios) === 'F' ? 'da Directora Geral' : 'do Director Geral'} <strong>{obterNomeDiretorGeral(escola, funcionarios)}</strong>.
           </p>
 
           <div className="text-xs space-y-1">
@@ -2171,13 +2188,13 @@ export const ExecutiveDirectionView: React.FC<ExecutiveDirectionViewProps> = ({
                 <div className="h-8" />
               )}
               <div className="w-48 border-b border-black my-1" />
-              <p className="font-bold uppercase">{escola.diretorGeralNome || 'Direcção da Escola'}</p>
+              <p className="font-bold uppercase">{obterNomeDiretorGeral(escola, funcionarios)}</p>
             </div>
             <div className="flex flex-col items-center">
               <p className="font-bold uppercase">O Subdirector Pedagógico</p>
               <div className="h-8" />
               <div className="w-48 border-b border-black my-1" />
-              <p className="font-bold uppercase">{escola.subdiretorPedagogicoNome || 'Subdirecção Pedagógica'}</p>
+              <p className="font-bold uppercase">{obterNomeSubdiretorPedagogico(escola, funcionarios)}</p>
             </div>
           </div>
         </div>

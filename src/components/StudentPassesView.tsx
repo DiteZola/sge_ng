@@ -60,6 +60,7 @@ import {
 import { InsigniaAngola } from '../constants/insignia';
 import { dbService, DEFAULT_CONFIGURACAO_PASSES } from '../services/storage';
 import { SchoolPassCard } from './SchoolPassCard';
+import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
 import {
   StaffPassCard,
   obterCategoriaFuncional,
@@ -626,12 +627,16 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
   const handleBaixarPdf = async () => {
     setGerandoPdf(true);
     const prefixo = passMode === 'funcionarios' ? 'Passes_Funcionarios' : 'Passes_Escolares';
+    const oriPass = resolverOrientacaoPdfDocumento(
+      dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'cartao_estudante'),
+      'portrait'
+    );
     try {
       await downloadElementAsPdf(
         'passes-print-grid',
         `${prefixo}_${escola.sigla || 'MED'}_${passesAtivosPorPagina}porA4.pdf`,
         {
-          orientation: 'portrait',
+          orientation: oriPass,
           format: 'a4',
           margins: { top: 8, right: 8, bottom: 14, left: 8 }
         }
@@ -646,10 +651,14 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
   const handlePrint = () => {
     const el = document.getElementById('passes-print-grid');
     const titulo = passMode === 'funcionarios' ? 'Passes de Funcionários' : 'Passes Escolares';
+    const oriPass = resolverOrientacaoPdfDocumento(
+      dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'cartao_estudante'),
+      'portrait'
+    );
     if (el) {
       imprimirElementoDiretamente(el, `${titulo} - ${escola.nomeOficial}`, {
         format: 'a4',
-        orientation: 'portrait',
+        orientation: oriPass,
         margins: { top: 8, right: 8, bottom: 14, left: 8 }
       });
     } else {

@@ -38,12 +38,19 @@ import {
   History,
   Scale,
   Copy,
-  ExternalLink
+  ExternalLink,
+  Lock,
+  KeyRound
 } from 'lucide-react';
 import { 
   ResponsiveContainer, 
   BarChart, 
   Bar, 
+  AreaChart,
+  Area,
+  ComposedChart,
+  Line,
+  CartesianGrid,
   XAxis, 
   YAxis, 
   Tooltip, 
@@ -78,6 +85,7 @@ import { OfficialQrCode, gerarPayloadQrDocumento } from '../utils/qrCodeUtils';
 import { AngolaDateInput } from './AngolaDateInput';
 import {
   calcularEvolucaoFinanceiraMensal,
+  calcularComparativoFinanceiroDetalhado,
   calcularDistribuicaoReceitasPorCategoria,
   normalizarMovimentosReceita
 } from '../utils/financialAnalytics';
@@ -94,6 +102,7 @@ import {
 import { sanitizeSearchInput, safeSearchMatch } from '../utils/securitySanitizer';
 import { obterNomeDiretorGeral, obterTituloDiretorGeral } from '../utils/directorHelper';
 import { formatarDataAngolana, formatarDataHoraAngolana } from '../utils/dateFormat';
+import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
 
 interface AdministrativeFinanceViewProps {
   escola: Escola;
@@ -265,6 +274,16 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
   const [emolDescricao, setEmolDescricao] = useState('');
   const [erroModalEmolumento, setErroModalEmolumento] = useState<string | null>(null);
   const [erroModalDespesa, setErroModalDespesa] = useState<string | null>(null);
+  const [erroModalEliminarDespesa, setErroModalEliminarDespesa] = useState<string | null>(null);
+  const [despSenhaAutorizacao, setDespSenhaAutorizacao] = useState('');
+  const [elimDespSenhaAutorizacao, setElimDespSenhaAutorizacao] = useState('');
+  const [novaSenhaDespInline, setNovaSenhaDespInline] = useState('');
+  const [confSenhaDespInline, setConfSenhaDespInline] = useState('');
+  const [showGerirSenhaDespesasModal, setShowGerirSenhaDespesasModal] = useState(false);
+  const [novaSenhaGerirDesp, setNovaSenhaGerirDesp] = useState('');
+  const [confSenhaGerirDesp, setConfSenhaGerirDesp] = useState('');
+  const [erroGerirSenhaDesp, setErroGerirSenhaDesp] = useState<string | null>(null);
+  const [perspetivaGraficoFin, setPerspetivaGraficoFin] = useState<'mensal' | 'anual'>('mensal');
   const [emolumentoParaExcluirId, setEmolumentoParaExcluirId] = useState<string | null>(null);
   const [patrimonioParaEliminar, setPatrimonioParaEliminar] = useState<{ id: string; nome: string } | null>(null);
 
@@ -281,7 +300,12 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
   const [relatorioEscopo, setRelatorioEscopo] = useState<'ano_completo' | 'periodo'>('ano_completo');
   const [relatorioDataInicio, setRelatorioDataInicio] = useState<string>(() => `${new Date().toISOString().slice(0, 7)}-01`);
   const [relatorioDataFim, setRelatorioDataFim] = useState<string>(() => new Date().toISOString().slice(0, 10));
-  const [relatorioOrientacao, setRelatorioOrientacao] = useState<'portrait' | 'landscape'>('portrait');
+  const [relatorioOrientacao, setRelatorioOrientacao] = useState<'portrait' | 'landscape'>(() =>
+    resolverOrientacaoPdfDocumento(
+      dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'mapa_financeiro'),
+      'portrait'
+    )
+  );
   const [isExportingRelPdf, setIsExportingRelPdf] = useState(false);
 
   // Modais
@@ -646,7 +670,12 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
   const [revLocalDestino, setRevLocalDestino] = useState<string>('');
   const [revObs, setRevObs] = useState('');
   const [isExportingPatPdf, setIsExportingPatPdf] = useState(false);
-  const [patrimonioOrientacaoPdf, setPatrimonioOrientacaoPdf] = useState<'portrait' | 'landscape'>('landscape');
+  const [patrimonioOrientacaoPdf, setPatrimonioOrientacaoPdf] = useState<'portrait' | 'landscape'>(() =>
+    resolverOrientacaoPdfDocumento(
+      dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'mapa_financeiro'),
+      'landscape'
+    )
+  );
 
   const handleBaixarPdfPatrimonioFin = async () => {
     const el = document.getElementById('financeiro-patrimonio-inventario-pdf');
@@ -835,14 +864,26 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
   const handleAbrirEliminarDespesa = (d: DespesaEscolar) => {
     setDespesaParaEliminar(d);
     setMotivoEliminarDespesa('');
+    setElimDespSenhaAutorizacao('');
+    setErroModalEliminarDespesa(null);
     setShowEliminarDespesaModal(true);
   };
 
-  const handleConfirmarEliminarDespesa = (e: React.FormEvent) => {
+  const handleConfirmarEliminarDespesa = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!despesaParaEliminar) return;
+    setErroModalEliminarDespesa(null);
     if (!motivoEliminarDespesa.trim()) {
-      notificar('O motivo da anulação/eliminação da despesa é obrigatório.');
+      setErroModalEliminarDespesa('O motivo da anulação/eliminação da despesa é obrigatório.');
+      return;
+    }
+    if (!dbService.escolaTemSenhaDespesas(escola.id)) {
+      setErroModalEliminarDespesa('Nenhuma senha de autorização de despesas foi definida pela Direção/Administração em Configurações.');
+      return;
+    }
+    const senhaValida = await dbService.verificarSenhaDespesasEscola(escola.id, elimDespSenhaAutorizacao);
+    if (!senhaValida) {
+      setErroModalEliminarDespesa('Senha de autorização de despesas incorreta. Verifique com o Diretor, Subdiretor Administrativo ou Interino.');
       return;
     }
     const sucesso = dbService.eliminarDespesaEscolar(
@@ -854,9 +895,10 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
       setDespesas(dbService.getDespesasEscolares(escola.id, escola.anoLectivoActivo));
       setShowEliminarDespesaModal(false);
       setDespesaParaEliminar(null);
+      setElimDespSenhaAutorizacao('');
       notificar(`Despesa "${despesaParaEliminar.descricao}" eliminada com sucesso.`);
     } else {
-      notificar('Erro ao eliminar a despesa.');
+      setErroModalEliminarDespesa('Erro ao eliminar a despesa.');
     }
   };
 
@@ -884,7 +926,9 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
         safeSearchMatch(a.numeroBI, modalPagBuscaAluno)
       );
     }
-    return list;
+    return [...list].sort((a, b) =>
+      (a.nomeCompleto || '').trim().localeCompare((b.nomeCompleto || '').trim(), 'pt', { sensitivity: 'base' })
+    );
   }, [alunos, escola.id, escola.anoLectivoActivo, mostrarTodosAnosPagamento, modalPagFiltroClasse, modalPagBuscaAluno, turmas]);
 
   // Cálculo real e transparente de dívidas com base EXCLUSIVA nos emolumentos cadastrados aplicáveis à Classe & Nível Académico
@@ -1495,7 +1539,7 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
       valorMaximoPorCobrancaKz: delLimiteKz && delLimiteKz > 0 ? delLimiteKz : undefined,
       permitirAnulacao: delPermitirAnulacao,
       dataDelegacao: new Date().toISOString(),
-      delegadoPorNome: escola.diretorGeralNome || currentUser.nomeCompleto,
+      delegadoPorNome: obterNomeDiretorGeral(escola) || currentUser.nomeCompleto,
       observacoes: delObservacoes || undefined
     };
 
@@ -1513,8 +1557,8 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
     notificar('Delegação financeira revogada pelo Diretor Geral.');
   };
 
-  // Submissão de Nova Despesa
-  const handleRegistrarDespesa = (e: React.FormEvent) => {
+  // Submissão de Nova Despesa (protegida por Senha de Autorização de Despesas)
+  const handleRegistrarDespesa = async (e: React.FormEvent) => {
     e.preventDefault();
     setErroModalDespesa(null);
     if (!despDescricao || despValor <= 0) {
@@ -1522,9 +1566,35 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
       return;
     }
 
+    const temSenha = dbService.escolaTemSenhaDespesas(escola.id);
+    const podeGerirSenha = dbService.usuarioPodeGerirSenhaDespesas(currentUser, escola.id);
+
+    if (!temSenha) {
+      if (!podeGerirSenha) {
+        setErroModalDespesa('O Diretor, Subdiretor Administrativo ou Interino deve definir primeiro a senha de autorização de despesas em Configurações.');
+        return;
+      }
+      if (novaSenhaDespInline.trim().length < 4) {
+        setErroModalDespesa('Crie primeiro uma senha de autorização de despesas com pelo menos 4 caracteres.');
+        return;
+      }
+      if (novaSenhaDespInline !== confSenhaDespInline) {
+        setErroModalDespesa('A confirmação da nova senha de despesas não coincide.');
+        return;
+      }
+      await dbService.definirSenhaDespesasEscola(escola.id, novaSenhaDespInline.trim(), currentUser);
+    } else {
+      const senhaValida = await dbService.verificarSenhaDespesasEscola(escola.id, despSenhaAutorizacao);
+      if (!senhaValida) {
+        setErroModalDespesa('Senha de autorização de despesas incorreta. Apenas Diretor, Subdiretor Administrativo ou Interino autorizado podem movimentar fundos.');
+        return;
+      }
+    }
+
     const novaDespesa: DespesaEscolar = {
       id: `desp-${Date.now()}`,
       escolaId: escola.id,
+      anoLectivo: escola.anoLectivoActivo,
       descricao: despDescricao,
       categoria: despCategoria,
       valorKz: despValor,
@@ -1533,7 +1603,7 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
       metodoPagamento: despMetodo,
       numeroComprovativo: despComprovativo || undefined,
       registadoPorNome: currentUser.nomeCompleto,
-      aprovadoPorNome: escola.diretorGeralNome || 'Diretor Geral',
+      aprovadoPorNome: obterNomeDiretorGeral(escola),
       observacao: despObservacao || undefined
     };
 
@@ -1541,7 +1611,10 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
     setDespesas(dbService.getDespesasEscolares(escola.id, escola.anoLectivoActivo));
     setShowNovaDespesaModal(false);
     setDespDescricao('');
-    notificar(`Despesa de ${despValor.toLocaleString()} Kz debitada com sucesso.`);
+    setDespSenhaAutorizacao('');
+    setNovaSenhaDespInline('');
+    setConfSenhaDespInline('');
+    notificar(`Despesa de ${despValor.toLocaleString('pt-AO')} Kz debitada e autorizada com sucesso.`);
   };
 
   // Submissão de Tombamento de Património
@@ -1600,7 +1673,7 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
     notificar('Tabela de propinas, taxas, recibos por folha A4 e parâmetros bancários atualizados com sucesso.');
   };
 
-  // Dados reais para gráficos (Recharts)
+  // Dados reais para gráficos (Recharts) - Mensal e Anual comparativo
   const dadosGraficoMensal = useMemo(() => {
     return calcularEvolucaoFinanceiraMensal({
       transacoes,
@@ -1609,6 +1682,31 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
       anoLectivo: escola.anoLectivoActivo
     });
   }, [transacoes, recibosEscola, despesas, escola.anoLectivoActivo]);
+
+  const dadosGraficoComparativoLinked = useMemo(() => {
+    if (perspetivaGraficoFin === 'anual') {
+      const todasTransacoes = dbService.getTransacoesFinanceiras(escola.id);
+      const todosRecibos = dbService.getRecibos(escola.id).filter(r => r.escolaId === escola.id);
+      const todasDespesas = dbService.getDespesasEscolares(escola.id);
+      const todosSalarios = dbService.getRegistosSalarios(escola.id);
+      return calcularComparativoFinanceiroDetalhado({
+        transacoes: todasTransacoes,
+        recibos: todosRecibos,
+        despesas: todasDespesas,
+        salarios: todosSalarios,
+        anoLectivo: escola.anoLectivoActivo,
+        perspetiva: 'anual'
+      });
+    }
+    return calcularComparativoFinanceiroDetalhado({
+      transacoes,
+      recibos: recibosEscola,
+      despesas,
+      salarios: salariosFolha,
+      anoLectivo: escola.anoLectivoActivo,
+      perspetiva: 'mensal'
+    });
+  }, [perspetivaGraficoFin, escola.id, escola.anoLectivoActivo, transacoes, recibosEscola, despesas, salariosFolha]);
 
   const dadosGraficoCategorias = useMemo(() => {
     return calcularDistribuicaoReceitasPorCategoria({
@@ -1924,40 +2022,115 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
             </div>
           </div>
 
-          {/* Gráficos Recharts (100% Reais) */}
+          {/* Gráficos Recharts (Comparativo Mensal & Anual de Valores Atrelados) */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <div className="lg:col-span-8 bg-white dark:bg-slate-900 p-6 rounded-2xl border border-gray-200 dark:border-slate-800 shadow-xs">
-              <div className="flex items-center justify-between mb-4">
+            <div className="lg:col-span-8 bg-white dark:bg-slate-900 p-6 rounded-2xl border border-gray-200 dark:border-slate-800 shadow-xs space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h3 className="text-sm font-bold text-gray-900 dark:text-white">Evolução Mensal: Receitas vs Despesas</h3>
-                  <p className="text-xs text-gray-500 dark:text-slate-400">Fluxo real de caixa agrupado por mês no ano lectivo activo</p>
+                  <h3 className="text-sm font-black text-gray-900 dark:text-white">
+                    {perspetivaGraficoFin === 'mensal'
+                      ? 'Comparativo Mensal: Valores Atrelados & Fluxo Ondulado'
+                      : 'Perspetiva Anual Comparativa (Multi-Ano)'}
+                  </h3>
+                  <p className="text-xs text-gray-500 dark:text-slate-400">
+                    {perspetivaGraficoFin === 'mensal'
+                      ? `Propinas, Emolumentos, Despesas, Salários e Saldo Líquido mês a mês (${escola.anoLectivoActivo})`
+                      : 'Comparação consolidada de receitas, salários, despesas e saldo entre anos letivos'}
+                  </p>
                 </div>
-                <span className="text-xs bg-blue-50 dark:bg-blue-950/60 text-blue-800 dark:text-blue-300 font-bold px-2.5 py-1 rounded-md border border-blue-200 dark:border-blue-800">
-                  Em Kwanzas (Kz)
-                </span>
+                <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700">
+                  <button
+                    type="button"
+                    onClick={() => setPerspetivaGraficoFin('mensal')}
+                    className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                      perspetivaGraficoFin === 'mensal'
+                        ? 'bg-blue-700 text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    Mensal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPerspetivaGraficoFin('anual')}
+                    className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                      perspetivaGraficoFin === 'anual'
+                        ? 'bg-blue-700 text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    Anual
+                  </button>
+                </div>
               </div>
 
-              {dadosGraficoMensal.length === 0 ? (
+              {dadosGraficoComparativoLinked.length === 0 ? (
                 <div className="h-72 flex flex-col items-center justify-center text-center bg-slate-50 dark:bg-slate-800/50 border border-dashed border-gray-200 dark:border-slate-700 rounded-xl p-6">
                   <BarChart3 className="h-8 w-8 text-gray-300 dark:text-slate-600 mb-2" />
-                  <p className="text-xs font-bold text-gray-700 dark:text-slate-300">Sem lançamentos financeiros neste ano letivo</p>
-                  <p className="text-[11px] text-gray-500 dark:text-slate-400 mt-1">Os meses com receitas ou despesas confirmadas aparecerão aqui automaticamente.</p>
+                  <p className="text-xs font-bold text-gray-700 dark:text-slate-300">Sem lançamentos financeiros neste período</p>
+                  <p className="text-[11px] text-gray-500 dark:text-slate-400 mt-1">Os períodos com receitas, salários ou despesas confirmadas aparecerão aqui automaticamente.</p>
                 </div>
               ) : (
-                <div className="h-72 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={dadosGraficoMensal}>
-                      <XAxis dataKey="mes" stroke="#94a3b8" fontSize={12} />
-                      <YAxis stroke="#94a3b8" fontSize={12} tickFormatter={(v) => `${Math.round(v / 1000)}k`} />
-                      <Tooltip
-                        formatter={(v: any) => [`${Number(v).toLocaleString('pt-AO')} Kz`, '']}
-                        contentStyle={{ backgroundColor: '#0f172a', color: '#fff', borderRadius: '12px', border: '1px solid #334155', fontSize: '12px' }}
-                      />
-                      <Legend />
-                      <Bar dataKey="Receitas" fill="#2563eb" radius={[6, 6, 0, 0]} />
-                      <Bar dataKey="Despesas" fill="#f43f5e" radius={[6, 6, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
+                <div className="space-y-5">
+                  <div className="h-64 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <ComposedChart data={dadosGraficoComparativoLinked}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                        <XAxis dataKey="periodo" stroke="#94a3b8" fontSize={11} />
+                        <YAxis stroke="#94a3b8" fontSize={11} tickFormatter={(v) => `${Math.round(v / 1000)}k`} />
+                        <Tooltip
+                          formatter={(v: any, name: any) => [`${Number(v).toLocaleString('pt-AO')} Kz`, name]}
+                          contentStyle={{ backgroundColor: '#0f172a', color: '#fff', borderRadius: '12px', border: '1px solid #334155', fontSize: '12px' }}
+                        />
+                        <Legend wrapperStyle={{ fontSize: '11px' }} />
+                        <Bar dataKey="Propinas" name="Propinas" stackId="rec" fill="#2563eb" radius={[0, 0, 0, 0]} />
+                        <Bar dataKey="Emolumentos" name="Emolumentos" stackId="rec" fill="#0ea5e9" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="Salarios" name="Salários" stackId="desp" fill="#f59e0b" radius={[0, 0, 0, 0]} />
+                        <Bar dataKey="OutrasDespesas" name="Outras Despesas" stackId="desp" fill="#f43f5e" radius={[4, 4, 0, 0]} />
+                        <Line type="monotone" dataKey="Saldo" name="Saldo Líquido" stroke="#10b981" strokeWidth={3} dot={{ r: 4 }} />
+                      </ComposedChart>
+                    </ResponsiveContainer>
+                  </div>
+
+                  <div className="pt-4 border-t border-slate-100 dark:border-slate-800">
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                        Curva Ondulada de Tendência ({perspetivaGraficoFin === 'mensal' ? 'Evolução Mensal' : 'Evolução Anual'})
+                      </span>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">Receitas vs Despesas vs Saldo Acumulado</span>
+                    </div>
+                    <div className="h-52 w-full">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <AreaChart data={dadosGraficoComparativoLinked}>
+                          <defs>
+                            <linearGradient id="finWaveRec" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="5%" stopColor="#2563eb" stopOpacity={0.38} />
+                              <stop offset="95%" stopColor="#2563eb" stopOpacity={0.02} />
+                            </linearGradient>
+                            <linearGradient id="finWaveDesp" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="5%" stopColor="#f43f5e" stopOpacity={0.32} />
+                              <stop offset="95%" stopColor="#f43f5e" stopOpacity={0.02} />
+                            </linearGradient>
+                            <linearGradient id="finWaveSaldo" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="5%" stopColor="#10b981" stopOpacity={0.28} />
+                              <stop offset="95%" stopColor="#10b981" stopOpacity={0.02} />
+                            </linearGradient>
+                          </defs>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                          <XAxis dataKey="periodo" stroke="#94a3b8" fontSize={11} />
+                          <YAxis stroke="#94a3b8" fontSize={11} tickFormatter={(v) => `${Math.round(v / 1000)}k`} />
+                          <Tooltip
+                            formatter={(v: any, name: any) => [`${Number(v).toLocaleString('pt-AO')} Kz`, name]}
+                            contentStyle={{ backgroundColor: '#0f172a', color: '#fff', borderRadius: '12px', border: '1px solid #334155', fontSize: '12px' }}
+                          />
+                          <Legend wrapperStyle={{ fontSize: '11px' }} />
+                          <Area type="monotone" dataKey="Receitas" name="Receitas Totais" stroke="#2563eb" strokeWidth={2.5} fill="url(#finWaveRec)" />
+                          <Area type="monotone" dataKey="Despesas" name="Despesas Totais" stroke="#f43f5e" strokeWidth={2.5} fill="url(#finWaveDesp)" />
+                          <Area type="monotone" dataKey="SaldoAcumulado" name="Saldo Acumulado" stroke="#10b981" strokeWidth={2.5} fill="url(#finWaveSaldo)" />
+                        </AreaChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
@@ -2269,7 +2442,7 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
               <p className="text-xs text-gray-500">Saídas de caixa, combustível do gerador, manutenção e material de expediente</p>
             </div>
 
-            <div className="flex items-center space-x-2">
+            <div className="flex flex-wrap items-center gap-2">
               <div className="relative">
                 <Search className="h-4 w-4 absolute left-3 top-2.5 text-gray-400" />
                 <input
@@ -2277,12 +2450,31 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
                   value={buscaDespesa}
                   onChange={(e) => setBuscaDespesa(e.target.value)}
                   placeholder="Buscar despesa ou fornecedor..."
-                  className="pl-9 pr-3 py-2 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-rose-600 w-64"
+                  className="pl-9 pr-3 py-2 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-rose-600 w-56 sm:w-64"
                 />
               </div>
+              {dbService.usuarioPodeGerirSenhaDespesas(currentUser, escola.id) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNovaSenhaGerirDesp('');
+                    setConfSenhaGerirDesp('');
+                    setErroGerirSenhaDesp(null);
+                    setShowGerirSenhaDespesasModal(true);
+                  }}
+                  className="px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded-lg text-xs font-bold flex items-center space-x-1.5 cursor-pointer shrink-0"
+                >
+                  <KeyRound className="h-3.5 w-3.5" />
+                  <span>{dbService.escolaTemSenhaDespesas(escola.id) ? 'Alterar Senha' : 'Criar Senha'}</span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => setShowNovaDespesaModal(true)}
+                onClick={() => {
+                  setDespSenhaAutorizacao('');
+                  setErroModalDespesa(null);
+                  setShowNovaDespesaModal(true);
+                }}
                 className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-bold flex items-center space-x-1.5 cursor-pointer shrink-0"
               >
                 <Plus className="h-4 w-4" />
@@ -3512,7 +3704,7 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
             <div className="p-4 bg-gray-50 rounded-xl border border-gray-200">
               <span className="text-xs font-bold text-gray-700">Responsabilidade Jurídica</span>
               <div className="text-xs font-black text-gray-900 mt-1">
-                {escola.diretorGeralNome || 'Diretor Geral'}
+                {obterNomeDiretorGeral(escola)}
               </div>
               <p className="text-[11px] text-gray-500 mt-0.5">Titular da delegação executiva</p>
             </div>
@@ -4629,7 +4821,11 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
                   type="button"
                   onClick={() => {
                     const el = document.getElementById('mapa-anulacoes-print');
-                    if (el) imprimirElementoDiretamente(el, `Registo_Anulacoes_${escola.anoLectivoActivo}`, { orientation: 'landscape', format: 'a4' });
+                    const oriFin = resolverOrientacaoPdfDocumento(
+                      dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'mapa_financeiro'),
+                      'landscape'
+                    );
+                    if (el) imprimirElementoDiretamente(el, `Registo_Anulacoes_${escola.anoLectivoActivo}`, { orientation: oriFin, format: 'a4' });
                   }}
                   className="px-3 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                 >
@@ -4733,7 +4929,11 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
                   type="button"
                   onClick={() => {
                     const el = document.getElementById('receitas-vs-despesas-print');
-                    if (el) imprimirElementoDiretamente(el, `Receitas_vs_Despesas_${escola.anoLectivoActivo}`, { orientation: 'portrait', format: 'a4' });
+                    const oriFin = resolverOrientacaoPdfDocumento(
+                      dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'mapa_financeiro'),
+                      'portrait'
+                    );
+                    if (el) imprimirElementoDiretamente(el, `Receitas_vs_Despesas_${escola.anoLectivoActivo}`, { orientation: oriFin, format: 'a4' });
                   }}
                   className="px-3.5 py-2 bg-indigo-700 hover:bg-indigo-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                 >
@@ -4764,15 +4964,67 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
                   </div>
                 </div>
 
-                <div className="h-64 w-full border border-gray-200 rounded-xl p-3 no-print">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={comparativoDados}>
-                      <XAxis dataKey="nome" stroke="#64748b" fontSize={11} />
-                      <YAxis stroke="#64748b" fontSize={11} tickFormatter={(v) => `${Math.round(v / 1000)}k`} />
-                      <Tooltip formatter={(v: any) => [`${Number(v).toLocaleString('pt-AO')} Kz`, 'Montante']} />
-                      <Bar dataKey="Valor" fill="#4f46e5" radius={[6, 6, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 no-print">
+                  <div className="h-64 w-full border border-gray-200 rounded-xl p-3">
+                    <p className="text-[11px] font-bold text-slate-700 mb-2">Resumo Consolidado ({escola.anoLectivoActivo})</p>
+                    <ResponsiveContainer width="100%" height="90%">
+                      <BarChart data={comparativoDados}>
+                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                        <XAxis dataKey="nome" stroke="#64748b" fontSize={10} />
+                        <YAxis stroke="#64748b" fontSize={10} tickFormatter={(v) => `${Math.round(v / 1000)}k`} />
+                        <Tooltip formatter={(v: any) => [`${Number(v).toLocaleString('pt-AO')} Kz`, 'Montante']} />
+                        <Bar dataKey="Valor" fill="#4f46e5" radius={[6, 6, 0, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+
+                  <div className="h-64 w-full border border-gray-200 rounded-xl p-3">
+                    <div className="flex items-center justify-between mb-2">
+                      <p className="text-[11px] font-bold text-slate-700">
+                        Curva Ondulada ({perspetivaGraficoFin === 'mensal' ? 'Mensal' : 'Anual'})
+                      </p>
+                      <div className="flex gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setPerspetivaGraficoFin('mensal')}
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                            perspetivaGraficoFin === 'mensal' ? 'bg-indigo-700 text-white' : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          Mensal
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPerspetivaGraficoFin('anual')}
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                            perspetivaGraficoFin === 'anual' ? 'bg-indigo-700 text-white' : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          Anual
+                        </button>
+                      </div>
+                    </div>
+                    <ResponsiveContainer width="100%" height="88%">
+                      <AreaChart data={dadosGraficoComparativoLinked}>
+                        <defs>
+                          <linearGradient id="balRecWave" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#10b981" stopOpacity={0.35} />
+                            <stop offset="95%" stopColor="#10b981" stopOpacity={0.02} />
+                          </linearGradient>
+                          <linearGradient id="balDespWave" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#f43f5e" stopOpacity={0.3} />
+                            <stop offset="95%" stopColor="#f43f5e" stopOpacity={0.02} />
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                        <XAxis dataKey="periodo" stroke="#64748b" fontSize={10} />
+                        <YAxis stroke="#64748b" fontSize={10} tickFormatter={(v) => `${Math.round(v / 1000)}k`} />
+                        <Tooltip formatter={(v: any, n: any) => [`${Number(v).toLocaleString('pt-AO')} Kz`, n]} />
+                        <Area type="monotone" dataKey="Receitas" name="Receitas" stroke="#10b981" strokeWidth={2} fill="url(#balRecWave)" />
+                        <Area type="monotone" dataKey="Despesas" name="Despesas" stroke="#f43f5e" strokeWidth={2} fill="url(#balDespWave)" />
+                      </AreaChart>
+                    </ResponsiveContainer>
+                  </div>
                 </div>
 
                 <div className="text-center font-bold pt-2 text-xs text-slate-900">{localidadeData}</div>
@@ -5435,19 +5687,69 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
                 />
               </div>
 
+              {/* Gate de Senha de Autorização de Despesas */}
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 space-y-2">
+                <div className="flex items-center gap-1.5 text-amber-900 font-bold text-xs">
+                  <Lock className="w-4 h-4 text-amber-700 shrink-0" />
+                  <span>Autorização Obrigatória (Senha de Despesas dos Fundos)</span>
+                </div>
+                {dbService.escolaTemSenhaDespesas(escola.id) ? (
+                  <div>
+                    <input
+                      type="password"
+                      required
+                      value={despSenhaAutorizacao}
+                      onChange={(e) => setDespSenhaAutorizacao(e.target.value)}
+                      placeholder="Introduza a senha de despesas (Diretor / Sub. Adm / Interino)"
+                      className="w-full p-2 border border-amber-300 rounded-lg bg-white text-xs font-bold"
+                    />
+                  </div>
+                ) : dbService.usuarioPodeGerirSenhaDespesas(currentUser, escola.id) ? (
+                  <div className="space-y-2">
+                    <p className="text-[11px] text-amber-800">
+                      Esta escola ainda não possui senha de despesas. Defina agora para autorizar este e próximos levantamentos:
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="password"
+                        required
+                        minLength={4}
+                        value={novaSenhaDespInline}
+                        onChange={(e) => setNovaSenhaDespInline(e.target.value)}
+                        placeholder="Nova senha (mín. 4 dígitos)"
+                        className="w-full p-2 border border-amber-300 rounded-lg bg-white text-xs font-bold"
+                      />
+                      <input
+                        type="password"
+                        required
+                        minLength={4}
+                        value={confSenhaDespInline}
+                        onChange={(e) => setConfSenhaDespInline(e.target.value)}
+                        placeholder="Confirmar senha"
+                        className="w-full p-2 border border-amber-300 rounded-lg bg-white text-xs font-bold"
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-rose-700 font-bold">
+                    A senha de autorização ainda não foi criada pelo Diretor, Subdiretor Administrativo ou Interino em Configurações.
+                  </p>
+                )}
+              </div>
+
               <div className="flex justify-end space-x-2 pt-3 border-t border-gray-200">
                 <button
                   type="button"
                   onClick={() => setShowNovaDespesaModal(false)}
-                  className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg font-bold"
+                  className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg font-bold cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-rose-700 hover:bg-rose-800 text-white rounded-lg font-bold shadow-md"
+                  className="px-5 py-2 bg-rose-700 hover:bg-rose-800 text-white rounded-lg font-bold shadow-md cursor-pointer"
                 >
-                  Salvar Despesa
+                  Autorizar & Salvar Despesa
                 </button>
               </div>
             </form>
@@ -5743,7 +6045,14 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
               <button
                 type="button"
                 onClick={async () => {
-                  await downloadElementAsPdf('recibo-imprimir-modal', `Recibo_${reciboParaImprimir.numeroRecibo || 'Pagamento'}`);
+                  const oriRec = resolverOrientacaoPdfDocumento(
+                    dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'recibo_pagamento'),
+                    'portrait'
+                  );
+                  await downloadElementAsPdf('recibo-imprimir-modal', `Recibo_${reciboParaImprimir.numeroRecibo || 'Pagamento'}`, {
+                    orientation: oriRec,
+                    format: 'a4'
+                  });
                 }}
                 className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center space-x-1.5 shadow-md cursor-pointer"
               >
@@ -5754,9 +6063,13 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
                 type="button"
                 onClick={() => {
                   const el = document.getElementById('recibo-imprimir-modal');
+                  const oriRec = resolverOrientacaoPdfDocumento(
+                    dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'recibo_pagamento'),
+                    'portrait'
+                  );
                   if (el) {
                     imprimirElementoDiretamente(el, `Recibo_${reciboParaImprimir.numeroRecibo || 'Pagamento'}`, {
-                      orientation: 'portrait',
+                      orientation: oriRec,
                       format: 'a4'
                     });
                   }
@@ -6459,6 +6772,11 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
             </div>
 
             <form onSubmit={handleConfirmarEliminarDespesa} className="space-y-4 text-xs">
+              {erroModalEliminarDespesa && (
+                <div className="p-2.5 bg-red-50 border border-red-300 text-red-800 rounded-lg text-xs font-bold">
+                  {erroModalEliminarDespesa}
+                </div>
+              )}
               <div>
                 <label className="block font-bold text-gray-800 mb-1">
                   Motivo da Exclusão (Obrigatório) *
@@ -6470,6 +6788,21 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
                   onChange={(e) => setMotivoEliminarDespesa(e.target.value)}
                   placeholder="Ex: Despesa duplicada por engano, valor digitado incorretamente, fatura cancelada pelo fornecedor..."
                   className="w-full p-2.5 border border-rose-300 focus:border-rose-600 rounded-xl text-xs focus:ring-1 focus:ring-rose-500"
+                />
+              </div>
+
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 space-y-1.5">
+                <label className="flex items-center gap-1.5 font-bold text-amber-900">
+                  <Lock className="w-3.5 h-3.5 text-amber-700" />
+                  <span>Senha de Autorização de Despesas *</span>
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={elimDespSenhaAutorizacao}
+                  onChange={(e) => setElimDespSenhaAutorizacao(e.target.value)}
+                  placeholder="Senha definida pelo Diretor / Sub. Adm / Interino"
+                  className="w-full p-2 border border-amber-300 rounded-lg bg-white text-xs font-bold"
                 />
               </div>
 
@@ -6493,6 +6826,84 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {showGerirSenhaDespesasModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-amber-300 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+              <div className="flex items-center gap-2 text-amber-700">
+                <KeyRound className="w-5 h-5" />
+                <h3 className="text-sm font-black text-slate-900 dark:text-white">
+                  Senha de Autorização de Despesas
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowGerirSenhaDespesasModal(false)}
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              A senha de despesas protege os fundos da escola ao exigir confirmação para lançar ou anular despesas e confirmar saídas de salários.
+            </p>
+            {erroGerirSenhaDesp && (
+              <div className="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg text-xs font-bold">
+                {erroGerirSenhaDesp}
+              </div>
+            )}
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">Nova Senha (mín. 4 caracteres)</label>
+                <input
+                  type="password"
+                  value={novaSenhaGerirDesp}
+                  onChange={(e) => setNovaSenhaGerirDesp(e.target.value)}
+                  className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 font-bold"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">Confirmar Nova Senha</label>
+                <input
+                  type="password"
+                  value={confSenhaGerirDesp}
+                  onChange={(e) => setConfSenhaGerirDesp(e.target.value)}
+                  className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 font-bold"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setShowGerirSenhaDespesasModal(false)}
+                className="px-4 py-2 bg-slate-100 text-slate-700 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (novaSenhaGerirDesp.trim().length < 4) {
+                    setErroGerirSenhaDesp('A senha deve ter pelo menos 4 caracteres.');
+                    return;
+                  }
+                  if (novaSenhaGerirDesp !== confSenhaGerirDesp) {
+                    setErroGerirSenhaDesp('As senhas não coincidem.');
+                    return;
+                  }
+                  await dbService.definirSenhaDespesasEscola(escola.id, novaSenhaGerirDesp.trim(), currentUser);
+                  setShowGerirSenhaDespesasModal(false);
+                  notificar('Senha de autorização de despesas guardada com sucesso.');
+                }}
+                className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold cursor-pointer"
+              >
+                Guardar Senha
+              </button>
+            </div>
           </div>
         </div>
       )}

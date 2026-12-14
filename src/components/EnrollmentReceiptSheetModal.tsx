@@ -27,6 +27,8 @@ import {
 import { dbService } from '../services/storage';
 import { obterNomeDiretorGeral, inferirGeneroPorNomeOuParentesco, obterTituloEncarregado } from '../utils/directorHelper';
 import { safeSearchMatch } from '../utils/securitySanitizer';
+import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
+import { StudentEnrollmentFormPdfModal } from './StudentEnrollmentFormPdfModal';
 
 export interface ReciboMatriculaSlot {
   slotIndex: number;
@@ -149,10 +151,16 @@ export const EnrollmentReceiptSheetModal: React.FC<EnrollmentReceiptSheetModalPr
   const [configSistema] = useState(() => dbService.getConfiguracaoSistema());
   const [gerandoPdf, setGerandoPdf] = useState(false);
   const [slotFocadoSugestao, setSlotFocadoSugestao] = useState<number | null>(null);
+  const [fichaModalSlot, setFichaModalSlot] = useState<ReciboMatriculaSlot | null>(null);
   const [recibosPorFolha, setRecibosPorFolha] = useState<number>(() =>
     dbService.getRecibosMatriculaPorFolhaA4(escola.id)
   );
-  const [orientacao, setOrientacao] = useState<'portrait' | 'landscape'>('portrait');
+  const [orientacao, setOrientacao] = useState<'portrait' | 'landscape'>(() =>
+    resolverOrientacaoPdfDocumento(
+      dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'ficha_matricula_confirmacao'),
+      'portrait'
+    )
+  );
 
   const isDirecao = useMemo(() => {
     const role = currentUser?.role || dbService.getCurrentUser()?.role || '';
@@ -195,6 +203,12 @@ export const EnrollmentReceiptSheetModal: React.FC<EnrollmentReceiptSheetModalPr
     if (isOpen) {
       const porFolhaSalvo = dbService.getRecibosMatriculaPorFolhaA4(escola.id);
       setRecibosPorFolha(porFolhaSalvo);
+      setOrientacao(
+        resolverOrientacaoPdfDocumento(
+          dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'ficha_matricula_confirmacao'),
+          'portrait'
+        )
+      );
       setSlots(construirSlotsIniciais(porFolhaSalvo));
       setSlotFocadoSugestao(null);
     }
@@ -481,14 +495,25 @@ export const EnrollmentReceiptSheetModal: React.FC<EnrollmentReceiptSheetModalPr
                       <option value="Matricula">Matrícula</option>
                     </select>
                     {preenchido && (
-                      <button
-                        type="button"
-                        onClick={() => limparSlot(idx)}
-                        className="text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 p-0.5 cursor-pointer"
-                        title="Limpar este recibo"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setFichaModalSlot(slot)}
+                          className="text-teal-700 hover:text-teal-900 dark:text-teal-300 dark:hover:text-teal-200 px-1.5 py-0.5 bg-teal-50 dark:bg-teal-950/50 border border-teal-200 dark:border-teal-800 rounded text-[10px] font-bold inline-flex items-center space-x-1 cursor-pointer"
+                          title="Baixar Ficha Oficial de Matrícula / Confirmação em PDF com assinaturas"
+                        >
+                          <Download className="h-3 w-3" />
+                          <span>Ficha PDF</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => limparSlot(idx)}
+                          className="text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 p-0.5 cursor-pointer"
+                          title="Limpar este recibo"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>
@@ -868,6 +893,57 @@ export const EnrollmentReceiptSheetModal: React.FC<EnrollmentReceiptSheetModalPr
           )}
         </div>
       </div>
+
+      {fichaModalSlot && (
+        <StudentEnrollmentFormPdfModal
+          isOpen={Boolean(fichaModalSlot)}
+          onClose={() => setFichaModalSlot(null)}
+          escola={escola}
+          aluno={
+            (fichaModalSlot.alunoId && alunos.find(a => a.id === fichaModalSlot.alunoId)) || {
+              id: fichaModalSlot.alunoId || `slot-${fichaModalSlot.slotIndex}`,
+              escolaId: escola.id,
+              numeroOrdem: 0,
+              nomeCompleto: fichaModalSlot.nomeCompleto,
+              codigoMatricula: fichaModalSlot.codigoMatricula || '—',
+              numeroProcesso: fichaModalSlot.numeroProcesso || fichaModalSlot.codigoMatricula || '—',
+              numeroBI: fichaModalSlot.documentoId || '—',
+              numeroDocumento: fichaModalSlot.documentoId || '—',
+              genero: 'M',
+              dataNascimento: '',
+              naturalidade: '',
+              provinciaOrigem: escola.provincia || '',
+              telefone: fichaModalSlot.encarregadoTelefone || '',
+              propinaStatus: 'Regularizada',
+              classeId: fichaModalSlot.classe,
+              turmaId:
+                turmas.find(t => t.nome === fichaModalSlot.turmaNome && (!fichaModalSlot.classe || normalizarClasse(t.classe) === normalizarClasse(fichaModalSlot.classe)))?.id ||
+                '',
+              curso: fichaModalSlot.curso,
+              anoLectivo: fichaModalSlot.anoLectivo,
+              anoMatricula: fichaModalSlot.anoLectivo,
+              nomeEncarregado: fichaModalSlot.encarregadoNome,
+              encarregadoNome: fichaModalSlot.encarregadoNome,
+              encarregadoParentesco: '',
+              telefoneEncarregado: fichaModalSlot.encarregadoTelefone,
+              encarregadoTelefone: fichaModalSlot.encarregadoTelefone,
+              fotoUrl: '',
+              nomePai: '',
+              nomeMae: '',
+              endereco: '',
+              historicoAnterior: [],
+              estado: 'Ativo',
+              cadastradoEm: fichaModalSlot.dataEmissao,
+              matriculadoPorNome: fichaModalSlot.atendenteNome || nomeFuncionarioOperador,
+              tipoUltimoAtoMatricula: fichaModalSlot.tipoOperacao
+            }
+          }
+          turmas={turmas}
+          currentUser={currentUser}
+          tipoAto={fichaModalSlot.tipoOperacao}
+          classeAnterior={fichaModalSlot.classeAnterior}
+        />
+      )}
     </div>
   );
 };

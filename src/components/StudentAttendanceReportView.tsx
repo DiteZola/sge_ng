@@ -18,8 +18,19 @@ import {
   Briefcase,
   Coins,
   Filter,
-  Printer
+  Printer,
+  LayoutGrid,
+  List
 } from 'lucide-react';
+import {
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip
+} from 'recharts';
 import {
   Escola,
   Turma,
@@ -34,6 +45,7 @@ import {
 import { dbService } from '../services/storage';
 import { InsigniaAngola } from '../constants/insignia';
 import { downloadElementAsPdf, imprimirElementoDiretamente } from '../utils/pdfGenerator';
+import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
 import {
   getTurmasPorClasse,
   normalizarClasse,
@@ -167,11 +179,31 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
   const [selectedClasse, setSelectedClasse] = useState<string>(() => {
     return turmaInicial?.classe ? normalizarClasse(turmaInicial.classe) : '10ª';
   });
+  const [selectedCursoChamada, setSelectedCursoChamada] = useState<string>('TODOS');
+  const [modoVistaChamada, setModoVistaChamada] = useState<'miniaturas' | 'tabela'>('miniaturas');
+  const [modoVistaDocentes, setModoVistaDocentes] = useState<'miniaturas' | 'tabela'>('miniaturas');
 
-  const turmasDaClasse = useMemo(() => {
+  const turmasPorClasseBase = useMemo(() => {
     const list = getTurmasPorClasse(turmasDisponiveis, selectedClasse);
     return list.length > 0 ? list : turmasDisponiveis;
   }, [turmasDisponiveis, selectedClasse]);
+
+  const cursosDisponiveisChamada = useMemo(() => {
+    const set = new Set<string>();
+    turmasPorClasseBase.forEach((t) => {
+      const c = (t.curso || '').trim();
+      if (c && c.toLowerCase() !== 'ensino geral') set.add(c);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt'));
+  }, [turmasPorClasseBase]);
+
+  const turmasDaClasse = useMemo(() => {
+    if (selectedCursoChamada === 'TODOS') return turmasPorClasseBase;
+    const filtradas = turmasPorClasseBase.filter(
+      (t) => (t.curso || '').trim().toLowerCase() === selectedCursoChamada.toLowerCase()
+    );
+    return filtradas.length > 0 ? filtradas : turmasPorClasseBase;
+  }, [turmasPorClasseBase, selectedCursoChamada]);
 
   const [selectedTurmaId, setSelectedTurmaId] = useState<string>(turmaInicial?.id || '');
 
@@ -181,7 +213,7 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
     } else if (turmasDaClasse.length === 0 && selectedTurmaId !== '') {
       setSelectedTurmaId('');
     }
-  }, [selectedClasse, turmasDaClasse, selectedTurmaId]);
+  }, [selectedClasse, selectedCursoChamada, turmasDaClasse, selectedTurmaId]);
 
   const [selectedDisciplinaId, setSelectedDisciplinaId] = useState<string>('todas');
   const [dataChamadaManual, setDataChamadaManual] = useState<string>(hojeIso);
@@ -278,11 +310,11 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
     }
   }, [isProfessor, disciplinasDaClasse, selectedDisciplinaId]);
 
-  // Alunos desta turma
+  // Alunos desta turma ordenados alfabeticamente
   const alunosDaTurma = useMemo(() => {
     return alunos
       .filter(a => a.turmaId === selectedTurmaId)
-      .sort((a, b) => (a.numeroOrdem || 0) - (b.numeroOrdem || 0) || a.nomeCompleto.localeCompare(b.nomeCompleto, 'pt-AO'));
+      .sort((a, b) => (a.nomeCompleto || '').trim().localeCompare((b.nomeCompleto || '').trim(), 'pt', { sensitivity: 'base' }));
   }, [alunos, selectedTurmaId]);
 
   // Alunos filtrados por busca com proteção anti-ReDoS
@@ -420,6 +452,20 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
     );
   };
 
+  const ciclarPresencaAluno = (alunoId: string, dataStr: string) => {
+    if (!podeLancarAlunos) return;
+    const reg = encontrarPresencaAluno(alunoId, dataStr);
+    if (!reg) {
+      marcarPresencaManualAluno(alunoId, dataStr, 'Presente');
+    } else if (reg.estado === 'Presente') {
+      marcarPresencaManualAluno(alunoId, dataStr, 'Falta_Injustificada');
+    } else if (reg.estado === 'Falta_Injustificada') {
+      marcarPresencaManualAluno(alunoId, dataStr, 'Falta_Justificada', reg.justificativa || 'Falta justificada');
+    } else {
+      limparPresencaAlunoDia(alunoId, dataStr);
+    }
+  };
+
   // Resumo da chamada diária dos alunos
   const resumoChamadaDia = useMemo(() => {
     let presentes = 0;
@@ -438,9 +484,51 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
     return { total: alunosFiltrados.length, presentes, faltasInjust, faltasJust, porMarcar };
   }, [alunosFiltrados, presencas, dataChamadaManual, selectedDisciplinaId, selectedTurmaId]);
 
-  // Professores & funcionários da escola para o módulo de ponto manual
+  const curvaAssiduidadeChamada = useMemo(() => {
+    const baseDate = dataChamadaManual ? new Date(`${dataChamadaManual}T00:00:00`) : new Date();
+    const pontos: { dia: string; presentes: number; faltas: number; justificadas: number }[] = [];
+    const cursor = new Date(baseDate);
+    let coletados = 0;
+    let tentativas = 0;
+    const datasValidas: string[] = [];
+    while (coletados < 7 && tentativas < 20) {
+      const dow = cursor.getDay();
+      if (dow >= 1 && dow <= 5) {
+        const iso = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, '0')}-${String(cursor.getDate()).padStart(2, '0')}`;
+        datasValidas.unshift(iso);
+        coletados++;
+      }
+      cursor.setDate(cursor.getDate() - 1);
+      tentativas++;
+    }
+    for (const iso of datasValidas) {
+      let presentes = 0;
+      let faltas = 0;
+      let justificadas = 0;
+      for (const al of alunosFiltrados) {
+        const reg = presencas.find(
+          (p) =>
+            p.alunoId === al.id &&
+            p.data === iso &&
+            p.turmaId === selectedTurmaId &&
+            (selectedDisciplinaId === 'todas' || p.disciplinaId === selectedDisciplinaId || !p.disciplinaId)
+        );
+        if (reg?.estado === 'Presente') presentes++;
+        else if (reg?.estado === 'Falta_Injustificada') faltas++;
+        else if (reg?.estado === 'Falta_Justificada') justificadas++;
+      }
+      const [, m, d] = iso.split('-');
+      pontos.push({ dia: `${d}/${m}`, presentes, faltas, justificadas });
+    }
+    return pontos;
+  }, [dataChamadaManual, alunosFiltrados, presencas, selectedTurmaId, selectedDisciplinaId]);
+
+  // Professores & funcionários da escola para o módulo de ponto manual (sempre ordenados alfabeticamente)
   const equipeDaEscola = useMemo(() => {
-    const base = funcionarios.filter(f => (currentUser.role === 'AdminGeral' || f.escolaId === escola.id) && f.role !== 'AdminGeral');
+    const base = funcionarios
+      .filter(f => (currentUser.role === 'AdminGeral' || f.escolaId === escola.id) && f.role !== 'AdminGeral')
+      .slice()
+      .sort((a, b) => (a.nomeCompleto || '').trim().localeCompare((b.nomeCompleto || '').trim(), 'pt', { sensitivity: 'base' }));
     const porTipo = base.filter(f => {
       if (filtroTipoDocente === 'docentes') {
         return f.role === 'Professor' || f.ehProfessor || f.ehAdministrativoQueLeciona;
@@ -536,6 +624,53 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
     setPresencasDocentesLocal(dbService.getPresencas(escola.id, escola.anoLectivoActivo));
     onAtualizarAssiduidade?.();
   };
+
+  const ciclarPontoDocente = (func: Funcionario) => {
+    if (!podeGerirPontoDocentes) return;
+    const reg = presencasDocentesLocal.find((a) => a.funcionarioId === func.id && a.data === dataPontoDocentes);
+    if (!reg) {
+      marcarPresencaManualDocente(func, 'Presente');
+    } else if (reg.estado === 'Presente') {
+      marcarPresencaManualDocente(func, 'Falta_Injustificada', 'Falta injustificada');
+    } else if (reg.estado === 'Falta_Injustificada') {
+      marcarPresencaManualDocente(func, 'Falta_Justificada', reg.justificativa || 'Falta justificada');
+    } else {
+      limparPontoDocenteDia(func.id);
+    }
+  };
+
+  const curvaAssiduidadeDocentes = useMemo(() => {
+    const baseDate = dataPontoDocentes ? new Date(`${dataPontoDocentes}T00:00:00`) : new Date();
+    const pontos: { dia: string; presentes: number; faltas: number; justificadas: number }[] = [];
+    const cursor = new Date(baseDate);
+    let coletados = 0;
+    let tentativas = 0;
+    const datasValidas: string[] = [];
+    while (coletados < 7 && tentativas < 20) {
+      const dow = cursor.getDay();
+      if (dow >= 1 && dow <= 5) {
+        const iso = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, '0')}-${String(cursor.getDate()).padStart(2, '0')}`;
+        datasValidas.unshift(iso);
+        coletados++;
+      }
+      cursor.setDate(cursor.getDate() - 1);
+      tentativas++;
+    }
+    for (const iso of datasValidas) {
+      let presentes = 0;
+      let faltas = 0;
+      let justificadas = 0;
+      for (const f of equipeDaEscola) {
+        const reg = presencasDocentesLocal.find((a) => a.funcionarioId === f.id && a.data === iso);
+        if (reg?.estado === 'Presente') presentes++;
+        else if (reg?.estado === 'Falta_Injustificada') faltas++;
+        else if (reg?.estado === 'Falta_Justificada') justificadas++;
+      }
+      const [, m, d] = iso.split('-');
+      pontos.push({ dia: `${d}/${m}`, presentes, faltas, justificadas });
+    }
+    return pontos;
+  }, [dataPontoDocentes, equipeDaEscola, presencasDocentesLocal]);
 
   // Dias letivos calculados conforme o período selecionado (Início e Fim ou Mês)
   const diasLetivos = useMemo(() => {
@@ -755,8 +890,12 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
     if (!el) return;
     setGerandoPdf(true);
     try {
+      const oriMapa = resolverOrientacaoPdfDocumento(
+        dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'mapa_faltas'),
+        'landscape'
+      );
       const nome = `Ficha_Presencas_${turmaSelecionada?.nome || 'Turma'}_${tipoPeriodo === 'intervalo' ? `${dataInicio}_a_${dataFim}` : selectedMes}`;
-      await downloadElementAsPdf(el, nome, { orientation: 'landscape' });
+      await downloadElementAsPdf(el, nome, { orientation: oriMapa });
     } finally {
       setGerandoPdf(false);
     }
@@ -893,7 +1032,7 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
         if (cmpClasse !== 0) return cmpClasse;
         const cmpTurma = (tA?.nome || '').localeCompare(tB?.nome || '', 'pt');
         if (cmpTurma !== 0) return cmpTurma;
-        return (a.numeroOrdem || 0) - (b.numeroOrdem || 0) || a.nomeCompleto.localeCompare(b.nomeCompleto, 'pt-AO');
+        return (a.nomeCompleto || '').trim().localeCompare((b.nomeCompleto || '').trim(), 'pt', { sensitivity: 'base' });
       });
 
     const presencasDoPeriodo = presencasTodasEscola.filter(p => {
@@ -1116,7 +1255,11 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
     if (!el) return;
     setGerandoPdf(true);
     try {
-      await downloadElementAsPdf(el, `Lista_Faltas_Taxas_${escopoFaltas}_${periodoFaltas}`, { orientation: 'landscape' });
+      const oriMapa = resolverOrientacaoPdfDocumento(
+        dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'mapa_faltas'),
+        'landscape'
+      );
+      await downloadElementAsPdf(el, `Lista_Faltas_Taxas_${escopoFaltas}_${periodoFaltas}`, { orientation: oriMapa });
     } finally {
       setGerandoPdf(false);
     }
@@ -1220,7 +1363,11 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
                   type="button"
                   onClick={() => {
                     const el = document.getElementById('lista-faltas-taxas-print');
-                    if (el) imprimirElementoDiretamente(el, `Lista_Faltas_Taxas_${escopoFaltas}_${periodoFaltas}`, { orientation: 'landscape' });
+                    const oriMapa = resolverOrientacaoPdfDocumento(
+                      dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'mapa_faltas'),
+                      'landscape'
+                    );
+                    if (el) imprimirElementoDiretamente(el, `Lista_Faltas_Taxas_${escopoFaltas}_${periodoFaltas}`, { orientation: oriMapa });
                   }}
                   className="px-3.5 py-2 text-xs font-bold text-slate-900 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-xl transition-colors flex items-center space-x-1.5 cursor-pointer shadow-2xs"
                 >
@@ -1352,14 +1499,15 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
               )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
               <div>
-                <label className="block font-bold text-gray-700 mb-1">1. Classe Curricular</label>
+                <label className="block font-bold text-gray-700 mb-1">1. Classe</label>
                 <select
                   value={selectedClasse}
                   onChange={(e) => {
                     const novaC = e.target.value;
                     setSelectedClasse(novaC);
+                    setSelectedCursoChamada('TODOS');
                     const validas = getTurmasPorClasse(turmasDisponiveis, novaC);
                     if (validas.length > 0) {
                       setSelectedTurmaId(validas[0].id);
@@ -1381,8 +1529,36 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
               </div>
 
               <div>
+                <label className="block font-bold text-gray-700 mb-1">2. Curso</label>
+                <select
+                  value={selectedCursoChamada}
+                  onChange={(e) => {
+                    const cursoSel = e.target.value;
+                    setSelectedCursoChamada(cursoSel);
+                    const filtradas = cursoSel === 'TODOS'
+                      ? turmasPorClasseBase
+                      : turmasPorClasseBase.filter((t) => (t.curso || '').trim().toLowerCase() === cursoSel.toLowerCase());
+                    if (filtradas.length > 0) {
+                      setSelectedTurmaId(filtradas[0].id);
+                      setPresencas(dbService.obterPresencasAlunos(filtradas[0].id));
+                    }
+                  }}
+                  className="w-full p-2 border border-gray-300 rounded-lg font-bold text-gray-900 bg-white focus:ring-2 focus:ring-blue-600 focus:outline-none"
+                >
+                  <option value="TODOS">
+                    {cursosDisponiveisChamada.length > 0 ? 'Todos os Cursos' : 'Ensino Geral'}
+                  </option>
+                  {cursosDisponiveisChamada.map((curso) => (
+                    <option key={curso} value={curso}>
+                      {curso}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
                 <label className="block font-bold text-gray-700 mb-1">
-                  2. Turma ({turmasDaClasse.length} disponível)
+                  3. Turma ({turmasDaClasse.length})
                 </label>
                 <select
                   value={selectedTurmaId}
@@ -1398,7 +1574,7 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
                     turmasDaClasse.map(t => (
                       <option key={t.id} value={t.id}>
                         {turmasProfessorIds.has(t.id) ? '★ ' : ''}
-                        {t.nome} • {t.turno} • {t.sala || 'Sala'}
+                        {t.nome} · {t.turno} · {t.sala || 'Sala'}
                       </option>
                     ))
                   )}
@@ -1407,7 +1583,7 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
 
               <div>
                 <label className="block font-bold text-gray-700 mb-1">
-                  3. {isProfessor ? 'Minha Disciplina Atribuída' : 'Disciplina (Opcional)'}
+                  4. {isProfessor ? 'Disciplina' : 'Disciplina (Opc.)'}
                 </label>
                 <select
                   value={selectedDisciplinaId}
@@ -1416,11 +1592,11 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
                 >
                   {(!isProfessor || disciplinasDaClasse.length === 0) && (
                     <option value="todas">
-                      {isProfessor ? 'Coordenação Geral da Turma' : 'Chamada Geral do Dia'}
+                      {isProfessor ? 'Coordenação da Turma' : 'Chamada Geral'}
                     </option>
                   )}
                   {isProfessor && disciplinasDaClasse.length > 1 && (
-                    <option value="todas">Todas as Minhas Disciplinas</option>
+                    <option value="todas">Todas Minhas Disciplinas</option>
                   )}
                   {disciplinasDaClasse.map(d => (
                     <option key={d.id} value={d.id}>
@@ -1432,14 +1608,14 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
 
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="font-bold text-gray-700">4. Data da Chamada</label>
+                  <label className="font-bold text-gray-700">5. Data</label>
                   {dataChamadaManual !== hojeIso && (
                     <button
                       type="button"
                       onClick={() => setDataChamadaManual(hojeIso)}
                       className="text-[10px] font-bold text-emerald-700 hover:underline cursor-pointer"
                     >
-                      Voltar para Hoje
+                      Hoje
                     </button>
                   )}
                 </div>
@@ -1452,18 +1628,42 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
               </div>
             </div>
 
-            {/* Pesquisa e Botões em Lote */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pt-2 border-t border-gray-100">
-              <div className="relative flex-1 max-w-md">
-                <Search className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
-                <input
-                  type="text"
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(sanitizeSearchInput(e.target.value, 80))}
-                  maxLength={80}
-                  placeholder={`Filtrar aluno nesta turma (${alunosFiltrados.length} na lista)...`}
-                  className="w-full p-2 pl-9 border border-gray-300 rounded-lg text-xs font-semibold text-gray-900 focus:ring-2 focus:ring-blue-600 focus:outline-none"
-                />
+            {/* Pesquisa e Botões em Lote + Alternador de Vista */}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-2 border-t border-gray-100">
+              <div className="flex items-center gap-2 flex-1 max-w-lg">
+                <div className="relative flex-1">
+                  <Search className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(sanitizeSearchInput(e.target.value, 80))}
+                    maxLength={80}
+                    placeholder={`Filtrar aluno (${alunosFiltrados.length})...`}
+                    className="w-full p-2 pl-9 border border-gray-300 rounded-lg text-xs font-semibold text-gray-900 focus:ring-2 focus:ring-blue-600 focus:outline-none"
+                  />
+                </div>
+                <div className="inline-flex rounded-lg border border-gray-300 bg-gray-50 p-0.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setModoVistaChamada('miniaturas')}
+                    className={`px-2.5 py-1.5 rounded-md text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+                      modoVistaChamada === 'miniaturas' ? 'bg-blue-700 text-white shadow-2xs' : 'text-gray-700 hover:bg-white'
+                    }`}
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                    <span>Fotos</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setModoVistaChamada('tabela')}
+                    className={`px-2.5 py-1.5 rounded-md text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+                      modoVistaChamada === 'tabela' ? 'bg-blue-700 text-white shadow-2xs' : 'text-gray-700 hover:bg-white'
+                    }`}
+                  >
+                    <List className="w-3.5 h-3.5" />
+                    <span>Lista</span>
+                  </button>
+                </div>
               </div>
 
               {podeLancarAlunos && (
@@ -1471,209 +1671,377 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
                   <button
                     type="button"
                     onClick={() => handleMarcarTodosAlunos('Presente', false)}
-                    className="px-3.5 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-xs flex items-center space-x-1.5 cursor-pointer transition-colors"
+                    className="px-3 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-xs flex items-center space-x-1.5 cursor-pointer transition-colors"
                   >
                     <CheckCheck className="h-4 w-4" />
-                    <span>Marcar Todos Presentes</span>
+                    <span>Todos Presentes</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => handleMarcarTodosAlunos('Falta_Injustificada', true)}
-                    className="px-3.5 py-2 text-xs font-bold text-red-900 bg-red-50 hover:bg-red-100 border border-red-300 rounded-xl flex items-center space-x-1.5 cursor-pointer transition-colors"
-                    title="Marca como Falta apenas os alunos que ainda não foram marcados hoje"
+                    className="px-3 py-2 text-xs font-bold text-red-900 bg-red-50 hover:bg-red-100 border border-red-300 rounded-xl flex items-center space-x-1.5 cursor-pointer transition-colors"
+                    title="Marca como Falta apenas os alunos ainda por marcar"
                   >
                     <XCircle className="h-4 w-4 text-red-600" />
-                    <span>Marcar Restantes como Falta</span>
+                    <span>Restantes Falta</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={handleGuardarChamadaDia}
-                    className="px-3.5 py-2 text-xs font-bold text-white bg-blue-700 hover:bg-blue-800 rounded-xl shadow-xs flex items-center space-x-1.5 cursor-pointer transition-colors"
+                    className="px-3 py-2 text-xs font-bold text-white bg-blue-700 hover:bg-blue-800 rounded-xl shadow-xs flex items-center space-x-1.5 cursor-pointer transition-colors"
                   >
                     <Save className="h-4 w-4" />
-                    <span>Guardar & Sincronizar</span>
+                    <span>Guardar</span>
                   </button>
                 </div>
               )}
             </div>
           </div>
 
-          {/* KPIs do Dia Selecionado */}
+          {/* Legenda rápida do clique na miniatura + KPIs */}
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
             <div className="bg-white border border-gray-200 rounded-xl p-3 shadow-2xs">
-              <span className="text-[11px] font-bold text-gray-500 uppercase block">Total na Turma</span>
-              <span className="text-xl font-black text-gray-900">{resumoChamadaDia.total}</span>
+              <span className="text-[11px] font-bold text-gray-500 uppercase block">Total Turma</span>
+              <span className="text-xl font-black text-gray-900 tabular-nums">{resumoChamadaDia.total}</span>
             </div>
             <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 shadow-2xs">
               <span className="text-[11px] font-bold text-emerald-700 uppercase block">Presentes (P)</span>
-              <span className="text-xl font-black text-emerald-800">{resumoChamadaDia.presentes}</span>
+              <span className="text-xl font-black text-emerald-800 tabular-nums">{resumoChamadaDia.presentes}</span>
             </div>
             <div className="bg-red-50 border border-red-200 rounded-xl p-3 shadow-2xs">
-              <span className="text-[11px] font-bold text-red-700 uppercase block">Faltas Injust. (FI)</span>
-              <span className="text-xl font-black text-red-800">{resumoChamadaDia.faltasInjust}</span>
+              <span className="text-[11px] font-bold text-red-700 uppercase block">Falta Injust. (FI)</span>
+              <span className="text-xl font-black text-red-800 tabular-nums">{resumoChamadaDia.faltasInjust}</span>
             </div>
-            <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 shadow-2xs">
-              <span className="text-[11px] font-bold text-amber-700 uppercase block">Faltas Just. (FJ)</span>
-              <span className="text-xl font-black text-amber-800">{resumoChamadaDia.faltasJust}</span>
+            <div className="bg-orange-50 border border-orange-200 rounded-xl p-3 shadow-2xs">
+              <span className="text-[11px] font-bold text-orange-700 uppercase block">Falta Just. (FJ)</span>
+              <span className="text-xl font-black text-orange-800 tabular-nums">{resumoChamadaDia.faltasJust}</span>
             </div>
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 shadow-2xs col-span-2 sm:col-span-1">
-              <span className="text-[11px] font-bold text-slate-600 uppercase block">Por Marcar</span>
-              <span className="text-xl font-black text-slate-800">{resumoChamadaDia.porMarcar}</span>
+              <span className="text-[11px] font-bold text-slate-600 uppercase block">Por Marcar (—)</span>
+              <span className="text-xl font-black text-slate-800 tabular-nums">{resumoChamadaDia.porMarcar}</span>
             </div>
           </div>
 
-          {/* Lista Completa da Turma para Marcação Manual */}
-          <div className="bg-white border border-gray-200 rounded-2xl shadow-xs overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-gray-100 text-gray-700 font-bold border-b border-gray-200 uppercase text-[11px]">
-                  <tr>
-                    <th className="p-3 w-12 text-center">Nº</th>
-                    <th className="p-3 w-32">Processo / Matrícula</th>
-                    <th className="p-3">Nome Completo do Estudante</th>
-                    <th className="p-3 w-40">Estado em {dataChamadaManual.split('-').reverse().join('/')}</th>
-                    <th className="p-3 text-right">Marcar Presença / Falta Manualmente</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-200">
-                  {alunosFiltrados.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} className="p-8 text-center text-gray-500 font-medium">
-                        Nenhum estudante encontrado nesta turma. Selecione outra classe ou turma acima.
-                      </td>
-                    </tr>
-                  ) : (
-                    alunosFiltrados.map((aluno, idx) => {
-                      const reg = encontrarPresencaAluno(aluno.id, dataChamadaManual);
-                      const isP = reg?.estado === 'Presente';
-                      const isFI = reg?.estado === 'Falta_Injustificada';
-                      const isFJ = reg?.estado === 'Falta_Justificada';
+          {/* Gráfico Ondulado de Tendência Semanal da Turma */}
+          {curvaAssiduidadeChamada.length > 0 && (
+            <div className="bg-white border border-gray-200 rounded-2xl p-4 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <h4 className="text-xs font-extrabold text-gray-800 uppercase tracking-wide">
+                  Curva Ondulada de Assiduidade (Últimos 7 Dias Letivos)
+                </h4>
+                <span className="text-[11px] text-gray-500 font-semibold">
+                  Presentes · Faltas Injustificadas · Justificadas
+                </span>
+              </div>
+              <div className="h-44 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={curvaAssiduidadeChamada} margin={{ top: 6, right: 12, left: -18, bottom: 0 }}>
+                    <defs>
+                      <linearGradient id="gradPresAlunos" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#10b981" stopOpacity={0.35} />
+                        <stop offset="95%" stopColor="#10b981" stopOpacity={0.02} />
+                      </linearGradient>
+                      <linearGradient id="gradFaltasAlunos" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#ef4444" stopOpacity={0.28} />
+                        <stop offset="95%" stopColor="#ef4444" stopOpacity={0.02} />
+                      </linearGradient>
+                      <linearGradient id="gradJustAlunos" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#f97316" stopOpacity={0.25} />
+                        <stop offset="95%" stopColor="#f97316" stopOpacity={0.02} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                    <XAxis dataKey="dia" tick={{ fontSize: 11 }} />
+                    <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                    <Tooltip />
+                    <Area type="monotone" dataKey="presentes" name="Presentes" stroke="#059669" strokeWidth={2.5} fill="url(#gradPresAlunos)" />
+                    <Area type="monotone" dataKey="faltas" name="Faltas Injust." stroke="#dc2626" strokeWidth={2} fill="url(#gradFaltasAlunos)" />
+                    <Area type="monotone" dataKey="justificadas" name="Faltas Just." stroke="#ea580c" strokeWidth={2} fill="url(#gradJustAlunos)" />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          )}
 
-                      return (
-                        <tr key={aluno.id} className="hover:bg-gray-50/80 transition-colors">
-                          <td className="p-3 text-center font-mono font-bold text-gray-700">{idx + 1}</td>
-                          <td className="p-3 font-mono font-semibold text-gray-700">
-                            {aluno.numeroProcesso || aluno.codigoMatricula || '—'}
-                          </td>
-                          <td className="p-3">
-                            <div className="flex items-center space-x-2.5">
-                              {aluno.fotoUrl && aluno.fotoUrl.trim() !== '' ? (
-                                <img
-                                  src={aluno.fotoUrl}
-                                  alt={aluno.nomeCompleto}
-                                  className="h-8 w-8 rounded-full object-cover border border-gray-200 shrink-0"
-                                />
-                              ) : (
-                                <div className="h-8 w-8 rounded-full bg-blue-100 text-blue-800 flex items-center justify-center font-bold text-[11px] border border-blue-200 shrink-0">
-                                  {aluno.nomeCompleto
-                                    ? aluno.nomeCompleto
-                                        .split(' ')
-                                        .map(n => n[0])
-                                        .slice(0, 2)
-                                        .join('')
-                                    : 'AL'}
-                                </div>
-                              )}
-                              <div>
-                                <p className="font-bold text-gray-900 uppercase">{aluno.nomeCompleto}</p>
-                                <p className="text-[10px] text-gray-500">
-                                  Matrícula: {aluno.codigoMatricula}
-                                  {reg?.registadoPorNome ? ` • Por: ${reg.registadoPorNome}` : ''}
-                                </p>
-                              </div>
+          {/* Lista / Miniaturas dos Alunos da Turma */}
+          {modoVistaChamada === 'miniaturas' ? (
+            <div className="bg-white border border-gray-200 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5">
+                <span className="font-bold text-slate-800">
+                  Toque ou clique na fotografia do aluno para alternar o estado:
+                </span>
+                <div className="flex flex-wrap items-center gap-3 font-bold text-[11px]">
+                  <span className="inline-flex items-center gap-1.5 text-emerald-700">
+                    <span className="w-3.5 h-3.5 rounded-full bg-emerald-500 inline-block" /> 1º Clique: Presente (P)
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 text-red-700">
+                    <span className="w-3.5 h-3.5 rounded-full bg-red-600 inline-block" /> 2º Clique: Falta (FI)
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 text-orange-700">
+                    <span className="w-3.5 h-3.5 rounded-full bg-orange-500 inline-block" /> 3º Clique: Justificada (FJ)
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 text-slate-600">
+                    <span className="w-3.5 h-3.5 rounded-full bg-slate-400 inline-block" /> 4º Clique: Limpar (—)
+                  </span>
+                </div>
+              </div>
+
+              {alunosFiltrados.length === 0 ? (
+                <div className="p-10 text-center text-gray-500 font-medium text-xs">
+                  Nenhum estudante encontrado nesta turma. Selecione outra classe, curso ou turma acima.
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5">
+                  {alunosFiltrados.map((aluno, idx) => {
+                    const reg = encontrarPresencaAluno(aluno.id, dataChamadaManual);
+                    const isP = reg?.estado === 'Presente';
+                    const isFI = reg?.estado === 'Falta_Injustificada';
+                    const isFJ = reg?.estado === 'Falta_Justificada';
+                    const initials = (aluno.nomeCompleto || 'AL')
+                      .split(' ')
+                      .filter(Boolean)
+                      .map((n) => n[0])
+                      .slice(0, 2)
+                      .join('')
+                      .toUpperCase();
+
+                    const borderClass = isP
+                      ? 'border-emerald-500 bg-emerald-50/40 ring-1 ring-emerald-400/50'
+                      : isFI
+                        ? 'border-red-500 bg-red-50/40 ring-1 ring-red-400/50'
+                        : isFJ
+                          ? 'border-orange-500 bg-orange-50/40 ring-1 ring-orange-400/50'
+                          : 'border-slate-200 bg-white hover:border-blue-400';
+
+                    const signalBg = isP
+                      ? 'bg-emerald-500 text-white'
+                      : isFI
+                        ? 'bg-red-600 text-white'
+                        : isFJ
+                          ? 'bg-orange-500 text-white'
+                          : 'bg-slate-400 text-white';
+
+                    const signalLabel = isP ? 'P' : isFI ? 'FI' : isFJ ? 'FJ' : '—';
+                    const statusText = isP
+                      ? 'Presente'
+                      : isFI
+                        ? 'Falta Injustificada'
+                        : isFJ
+                          ? 'Falta Justificada'
+                          : 'Não marcado';
+
+                    return (
+                      <div
+                        key={aluno.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => podeLancarAlunos && ciclarPresencaAluno(aluno.id, dataChamadaManual)}
+                        onKeyDown={(e) => {
+                          if ((e.key === 'Enter' || e.key === ' ') && podeLancarAlunos) {
+                            e.preventDefault();
+                            ciclarPresencaAluno(aluno.id, dataChamadaManual);
+                          }
+                        }}
+                        title={
+                          podeLancarAlunos
+                            ? `${aluno.nomeCompleto} — Clique para marcar/alterar presença (${statusText})`
+                            : `${aluno.nomeCompleto} (${statusText})`
+                        }
+                        className={`group relative rounded-2xl border-2 p-2.5 transition-all select-none flex flex-col ${borderClass} ${
+                          podeLancarAlunos ? 'cursor-pointer active:scale-[0.98]' : 'cursor-default'
+                        }`}
+                      >
+                        {/* Caixa da Fotografia / Miniatura */}
+                        <div className="relative w-full aspect-square rounded-xl overflow-hidden bg-slate-100 border border-slate-200/80 mb-2">
+                          {aluno.fotoUrl && aluno.fotoUrl.trim() !== '' ? (
+                            <img
+                              src={aluno.fotoUrl}
+                              alt={aluno.nomeCompleto}
+                              className="w-full h-full object-cover object-top"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-blue-50 to-slate-100 text-blue-800 font-black text-2xl">
+                              {initials}
                             </div>
-                          </td>
-                          <td className="p-3">
-                            {isP ? (
-                              <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                                <span>Presente</span>
-                              </span>
-                            ) : isFI ? (
-                              <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-red-100 text-red-800 border border-red-300">
-                                <XCircle className="h-3.5 w-3.5 text-red-600" />
-                                <span>Falta Injustificada</span>
-                              </span>
-                            ) : isFJ ? (
-                              <span
-                                className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300"
-                                title={reg?.justificativa || 'Falta Justificada'}
+                          )}
+
+                          {/* Número de Ordem no canto superior esquerdo */}
+                          <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-slate-900/80 text-white text-[10px] font-black tabular-nums shadow-xs">
+                            Nº {idx + 1}
+                          </span>
+
+                          {/* Sinal de Estado no canto superior direito (Verde / Vermelho / Laranja / Cinza) */}
+                          <span
+                            className={`absolute top-1.5 right-1.5 min-w-7 h-7 px-1.5 rounded-full flex items-center justify-center text-[11px] font-black ring-2 ring-white shadow-md ${signalBg}`}
+                            aria-label={statusText}
+                          >
+                            {signalLabel}
+                          </span>
+                        </div>
+
+                        {/* Nome Completo e Nº por baixo da miniatura */}
+                        <div className="flex-1 flex flex-col justify-between gap-1 text-center px-0.5">
+                          <p className="text-xs font-extrabold text-slate-900 leading-snug line-clamp-2" title={aluno.nomeCompleto}>
+                            {aluno.nomeCompleto}
+                          </p>
+                          <div className="flex items-center justify-between gap-1 pt-1 border-t border-slate-200/70 text-[10px] font-bold">
+                            <span
+                              className={
+                                isP
+                                  ? 'text-emerald-700'
+                                  : isFI
+                                    ? 'text-red-700'
+                                    : isFJ
+                                      ? 'text-orange-700'
+                                      : 'text-slate-500'
+                              }
+                            >
+                              {isP ? 'Presente' : isFI ? 'Falta' : isFJ ? 'Justificada' : 'Por marcar'}
+                            </span>
+                            {podeLancarAlunos && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setAlunoParaJustificar(aluno);
+                                }}
+                                className="text-[10px] font-bold text-amber-700 hover:text-amber-900 hover:underline cursor-pointer"
+                                title="Anexar documento / justificar falta"
                               >
-                                <ShieldCheck className="h-3.5 w-3.5 text-amber-600" />
-                                <span>Falta Justificada</span>
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600 border border-slate-300">
-                                <Clock className="h-3.5 w-3.5 text-slate-500" />
-                                <span>Por Marcar</span>
-                              </span>
+                                Justif.
+                              </button>
                             )}
-                          </td>
-                          <td className="p-3 text-right whitespace-nowrap space-x-1.5">
-                            {podeLancarAlunos ? (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => marcarPresencaManualAluno(aluno.id, dataChamadaManual, 'Presente')}
-                                  className={`px-3 py-1.5 text-[11px] font-bold rounded-lg border transition-all cursor-pointer ${
-                                    isP
-                                      ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs'
-                                      : 'bg-emerald-50 text-emerald-800 border-emerald-400 hover:bg-emerald-100'
-                                  }`}
-                                >
-                                  Presente
-                                </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="bg-white border border-gray-200 rounded-2xl shadow-xs overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-gray-100 text-gray-700 font-bold border-b border-gray-200 uppercase text-[11px]">
+                    <tr>
+                      <th className="p-3 w-12 text-center">Nº</th>
+                      <th className="p-3 w-32">Processo</th>
+                      <th className="p-3">Nome Completo</th>
+                      <th className="p-3 w-40">Estado em {dataChamadaManual.split('-').reverse().join('/')}</th>
+                      <th className="p-3 text-right">Marcar</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-200">
+                    {alunosFiltrados.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="p-8 text-center text-gray-500 font-medium">
+                          Nenhum estudante encontrado nesta turma.
+                        </td>
+                      </tr>
+                    ) : (
+                      alunosFiltrados.map((aluno, idx) => {
+                        const reg = encontrarPresencaAluno(aluno.id, dataChamadaManual);
+                        const isP = reg?.estado === 'Presente';
+                        const isFI = reg?.estado === 'Falta_Injustificada';
+                        const isFJ = reg?.estado === 'Falta_Justificada';
 
-                                <button
-                                  type="button"
-                                  onClick={() => marcarPresencaManualAluno(aluno.id, dataChamadaManual, 'Falta_Injustificada')}
-                                  className={`px-3 py-1.5 text-[11px] font-bold rounded-lg border transition-all cursor-pointer ${
-                                    isFI
-                                      ? 'bg-red-600 text-white border-red-700 shadow-xs'
-                                      : 'bg-red-50 text-red-800 border-red-400 hover:bg-red-100'
-                                  }`}
-                                >
-                                  Falta
-                                </button>
-
-                                <button
-                                  type="button"
-                                  onClick={() => setAlunoParaJustificar(aluno)}
-                                  className={`px-3 py-1.5 text-[11px] font-bold rounded-lg border transition-all cursor-pointer ${
-                                    isFJ
-                                      ? 'bg-amber-600 text-white border-amber-700 shadow-xs'
-                                      : 'bg-amber-50 text-amber-900 border-amber-400 hover:bg-amber-100'
-                                  }`}
-                                  title="Justificar falta formalmente com documento/motivo"
-                                >
-                                  Justificar
-                                </button>
-
-                                {reg && (
+                        return (
+                          <tr key={aluno.id} className="hover:bg-gray-50/80 transition-colors">
+                            <td className="p-3 text-center font-mono font-bold text-gray-700">{idx + 1}</td>
+                            <td className="p-3 font-mono font-semibold text-gray-700">
+                              {aluno.numeroProcesso || aluno.codigoMatricula || '—'}
+                            </td>
+                            <td className="p-3">
+                              <div className="flex items-center space-x-2.5">
+                                {aluno.fotoUrl && aluno.fotoUrl.trim() !== '' ? (
+                                  <img
+                                    src={aluno.fotoUrl}
+                                    alt={aluno.nomeCompleto}
+                                    className="h-9 w-9 rounded-lg object-cover border border-gray-200 shrink-0"
+                                  />
+                                ) : (
+                                  <div className="h-9 w-9 rounded-lg bg-blue-100 text-blue-800 flex items-center justify-center font-bold text-[11px] border border-blue-200 shrink-0">
+                                    {aluno.nomeCompleto
+                                      ? aluno.nomeCompleto.split(' ').map(n => n[0]).slice(0, 2).join('')
+                                      : 'AL'}
+                                  </div>
+                                )}
+                                <div>
+                                  <p className="font-bold text-gray-900">{aluno.nomeCompleto}</p>
+                                  <p className="text-[10px] text-gray-500">
+                                    Matrícula: {aluno.codigoMatricula}
+                                  </p>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="p-3 font-bold">
+                              {isP ? (
+                                <span className="text-emerald-700">● Presente</span>
+                              ) : isFI ? (
+                                <span className="text-red-700">● Falta Injustificada</span>
+                              ) : isFJ ? (
+                                <span className="text-orange-700">● Falta Justificada</span>
+                              ) : (
+                                <span className="text-slate-500">○ Por Marcar</span>
+                              )}
+                            </td>
+                            <td className="p-3 text-right whitespace-nowrap space-x-1.5">
+                              {podeLancarAlunos ? (
+                                <>
                                   <button
                                     type="button"
-                                    onClick={() => limparPresencaAlunoDia(aluno.id, dataChamadaManual)}
-                                    className="px-2 py-1.5 text-[11px] font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 border border-gray-300 rounded-lg cursor-pointer"
-                                    title="Limpar marcação do dia"
+                                    onClick={() => marcarPresencaManualAluno(aluno.id, dataChamadaManual, 'Presente')}
+                                    className={`px-3 py-1.5 text-[11px] font-bold rounded-lg border cursor-pointer ${
+                                      isP ? 'bg-emerald-600 text-white border-emerald-700' : 'bg-emerald-50 text-emerald-800 border-emerald-400'
+                                    }`}
                                   >
-                                    <RotateCcw className="h-3.5 w-3.5 inline" />
+                                    Presente
                                   </button>
-                                )}
-                              </>
-                            ) : (
-                              <span className="text-gray-400 text-[11px]">Apenas Leitura</span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
+                                  <button
+                                    type="button"
+                                    onClick={() => marcarPresencaManualAluno(aluno.id, dataChamadaManual, 'Falta_Injustificada')}
+                                    className={`px-3 py-1.5 text-[11px] font-bold rounded-lg border cursor-pointer ${
+                                      isFI ? 'bg-red-600 text-white border-red-700' : 'bg-red-50 text-red-800 border-red-400'
+                                    }`}
+                                  >
+                                    Falta
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setAlunoParaJustificar(aluno)}
+                                    className={`px-3 py-1.5 text-[11px] font-bold rounded-lg border cursor-pointer ${
+                                      isFJ ? 'bg-orange-500 text-white border-orange-600' : 'bg-orange-50 text-orange-900 border-orange-400'
+                                    }`}
+                                  >
+                                    Justificar
+                                  </button>
+                                  {reg && (
+                                    <button
+                                      type="button"
+                                      onClick={() => limparPresencaAlunoDia(aluno.id, dataChamadaManual)}
+                                      className="px-2 py-1.5 text-[11px] font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 border border-gray-300 rounded-lg cursor-pointer"
+                                      title="Limpar marcação do dia"
+                                    >
+                                      <RotateCcw className="h-3.5 w-3.5 inline" />
+                                    </button>
+                                  )}
+                                </>
+                              ) : (
+                                <span className="text-gray-400 text-[11px]">Leitura</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 
@@ -2439,192 +2807,338 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
               </div>
             </div>
 
-            {podeGerirPontoDocentes && (
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-100">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-100">
+              <div className="flex items-center gap-3">
                 <span className="text-xs text-gray-600 font-medium">
-                  Registo manual diário ({dataPontoDocentes === hojeIso ? 'Dia Atual' : dataPontoDocentes.split('-').reverse().join('/')})
+                  Clique na fotografia para alternar: Presente · Falta · Justificada · Limpar
                 </span>
+                <div className="inline-flex rounded-lg border border-gray-300 bg-gray-50 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setModoVistaDocentes('miniaturas')}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 cursor-pointer ${
+                      modoVistaDocentes === 'miniaturas' ? 'bg-indigo-700 text-white' : 'text-gray-700'
+                    }`}
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                    <span>Fotos</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setModoVistaDocentes('tabela')}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 cursor-pointer ${
+                      modoVistaDocentes === 'tabela' ? 'bg-indigo-700 text-white' : 'text-gray-700'
+                    }`}
+                  >
+                    <List className="w-3.5 h-3.5" />
+                    <span>Lista</span>
+                  </button>
+                </div>
+              </div>
+              {podeGerirPontoDocentes && (
                 <button
                   type="button"
                   onClick={handleMarcarTodosDocentesPresentes}
                   className="px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-xs flex items-center space-x-1.5 cursor-pointer transition-colors"
                 >
                   <CheckCheck className="h-4 w-4" />
-                  <span>Marcar Todos Presentes ({equipeDaEscola.length})</span>
+                  <span>Todos Presentes ({equipeDaEscola.length})</span>
                 </button>
-              </div>
-            )}
+              )}
+            </div>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
             <div className="bg-white border border-gray-200 rounded-xl p-3 shadow-2xs">
               <span className="text-[11px] font-bold text-gray-500 uppercase block">Total Quadro</span>
-              <span className="text-xl font-black text-gray-900">{resumoPontoDocentes.total}</span>
+              <span className="text-xl font-black text-gray-900 tabular-nums">{resumoPontoDocentes.total}</span>
             </div>
             <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 shadow-2xs">
-              <span className="text-[11px] font-bold text-emerald-700 uppercase block">Presentes</span>
-              <span className="text-xl font-black text-emerald-800">{resumoPontoDocentes.presentes}</span>
+              <span className="text-[11px] font-bold text-emerald-700 uppercase block">Presentes (P)</span>
+              <span className="text-xl font-black text-emerald-800 tabular-nums">{resumoPontoDocentes.presentes}</span>
             </div>
             <div className="bg-red-50 border border-red-200 rounded-xl p-3 shadow-2xs">
-              <span className="text-[11px] font-bold text-red-700 uppercase block">Faltas Injust.</span>
-              <span className="text-xl font-black text-red-800">{resumoPontoDocentes.faltasInjust}</span>
+              <span className="text-[11px] font-bold text-red-700 uppercase block">Falta Injust. (FI)</span>
+              <span className="text-xl font-black text-red-800 tabular-nums">{resumoPontoDocentes.faltasInjust}</span>
             </div>
-            <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 shadow-2xs">
-              <span className="text-[11px] font-bold text-amber-700 uppercase block">Faltas Just.</span>
-              <span className="text-xl font-black text-amber-800">{resumoPontoDocentes.faltasJust}</span>
+            <div className="bg-orange-50 border border-orange-200 rounded-xl p-3 shadow-2xs">
+              <span className="text-[11px] font-bold text-orange-700 uppercase block">Falta Just. (FJ)</span>
+              <span className="text-xl font-black text-orange-800 tabular-nums">{resumoPontoDocentes.faltasJust}</span>
             </div>
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 shadow-2xs col-span-2 sm:col-span-1">
-              <span className="text-[11px] font-bold text-slate-600 uppercase block">Por Marcar</span>
-              <span className="text-xl font-black text-slate-800">{resumoPontoDocentes.porMarcar}</span>
+              <span className="text-[11px] font-bold text-slate-600 uppercase block">Por Marcar (—)</span>
+              <span className="text-xl font-black text-slate-800 tabular-nums">{resumoPontoDocentes.porMarcar}</span>
             </div>
           </div>
 
-          <div className="bg-white border border-gray-200 rounded-2xl shadow-xs overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-gray-100 text-gray-700 font-bold border-b border-gray-200 uppercase text-[11px]">
-                  <tr>
-                    <th className="p-3 w-12 text-center">Nº</th>
-                    <th className="p-3">Nº Agente</th>
-                    <th className="p-3">Professor / Funcionário</th>
-                    <th className="p-3">Cargo / Função</th>
-                    <th className="p-3 w-44">Estado em {dataPontoDocentes.split('-').reverse().join('/')}</th>
-                    <th className="p-3 text-right">Marcação Manual</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-200">
-                  {equipeDaEscola.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="p-8 text-center text-gray-500 font-medium">
-                        Nenhum professor ou funcionário encontrado.
-                      </td>
-                    </tr>
-                  ) : (
-                    equipeDaEscola.map((func, idx) => {
-                      const reg = presencasDocentesLocal.find(a => a.funcionarioId === func.id && a.data === dataPontoDocentes);
-                      const isP = reg?.estado === 'Presente';
-                      const isFI = reg?.estado === 'Falta_Injustificada';
-                      const isFJ = reg?.estado === 'Falta_Justificada';
+          {curvaAssiduidadeDocentes.length > 0 && (
+            <div className="bg-white border border-gray-200 rounded-2xl p-4 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <h4 className="text-xs font-extrabold text-gray-800 uppercase tracking-wide">
+                  Curva Ondulada de Ponto do Pessoal (Últimos 7 Dias Úteis)
+                </h4>
+                <span className="text-[11px] text-gray-500 font-semibold">Presentes · Faltas · Justificadas</span>
+              </div>
+              <div className="h-44 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={curvaAssiduidadeDocentes} margin={{ top: 6, right: 12, left: -18, bottom: 0 }}>
+                    <defs>
+                      <linearGradient id="gradPresStaff" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#10b981" stopOpacity={0.35} />
+                        <stop offset="95%" stopColor="#10b981" stopOpacity={0.02} />
+                      </linearGradient>
+                      <linearGradient id="gradFaltasStaff" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#ef4444" stopOpacity={0.28} />
+                        <stop offset="95%" stopColor="#ef4444" stopOpacity={0.02} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                    <XAxis dataKey="dia" tick={{ fontSize: 11 }} />
+                    <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                    <Tooltip />
+                    <Area type="monotone" dataKey="presentes" name="Presentes" stroke="#059669" strokeWidth={2.5} fill="url(#gradPresStaff)" />
+                    <Area type="monotone" dataKey="faltas" name="Faltas Injust." stroke="#dc2626" strokeWidth={2} fill="url(#gradFaltasStaff)" />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          )}
 
-                      return (
-                        <tr key={func.id} className="hover:bg-gray-50/80">
-                          <td className="p-3 text-center font-mono font-bold text-gray-700">{idx + 1}</td>
-                          <td className="p-3 font-mono font-bold text-indigo-800">
-                            {func.numeroAgente || (func as any).numeroMecanografico || '—'}
-                          </td>
-                          <td className="p-3">
-                            <div className="flex items-center space-x-2.5">
-                              {func.fotoUrl && func.fotoUrl.trim() !== '' ? (
-                                <img src={func.fotoUrl} alt={func.nomeCompleto} className="h-8 w-8 rounded-full object-cover border shrink-0" />
-                              ) : (
-                                <div className="h-8 w-8 rounded-full bg-indigo-100 text-indigo-800 flex items-center justify-center font-bold text-[11px] shrink-0 border border-indigo-200">
-                                  {func.nomeCompleto
-                                    ? func.nomeCompleto
-                                        .split(' ')
-                                        .map(n => n[0])
-                                        .slice(0, 2)
-                                        .join('')
-                                    : 'PR'}
-                                </div>
-                              )}
-                              <div>
-                                <p className="font-bold text-gray-900">{func.nomeCompleto}</p>
-                                <p className="text-[10px] text-gray-500 font-mono">
-                                  BI: {func.numeroBI || '—'} {func.telefone ? `• ${func.telefone}` : ''}
-                                </p>
-                              </div>
+          {modoVistaDocentes === 'miniaturas' ? (
+            <div className="bg-white border border-gray-200 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4">
+              {equipeDaEscola.length === 0 ? (
+                <div className="p-10 text-center text-gray-500 font-medium text-xs">
+                  Nenhum professor ou funcionário encontrado.
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5">
+                  {equipeDaEscola.map((func, idx) => {
+                    const reg = presencasDocentesLocal.find((a) => a.funcionarioId === func.id && a.data === dataPontoDocentes);
+                    const isP = reg?.estado === 'Presente';
+                    const isFI = reg?.estado === 'Falta_Injustificada';
+                    const isFJ = reg?.estado === 'Falta_Justificada';
+                    const initials = (func.nomeCompleto || 'PR')
+                      .split(' ')
+                      .filter(Boolean)
+                      .map((n) => n[0])
+                      .slice(0, 2)
+                      .join('')
+                      .toUpperCase();
+
+                    const borderClass = isP
+                      ? 'border-emerald-500 bg-emerald-50/40 ring-1 ring-emerald-400/50'
+                      : isFI
+                        ? 'border-red-500 bg-red-50/40 ring-1 ring-red-400/50'
+                        : isFJ
+                          ? 'border-orange-500 bg-orange-50/40 ring-1 ring-orange-400/50'
+                          : 'border-slate-200 bg-white hover:border-indigo-400';
+
+                    const signalBg = isP
+                      ? 'bg-emerald-500 text-white'
+                      : isFI
+                        ? 'bg-red-600 text-white'
+                        : isFJ
+                          ? 'bg-orange-500 text-white'
+                          : 'bg-slate-400 text-white';
+
+                    const signalLabel = isP ? 'P' : isFI ? 'FI' : isFJ ? 'FJ' : '—';
+
+                    return (
+                      <div
+                        key={func.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => podeGerirPontoDocentes && ciclarPontoDocente(func)}
+                        onKeyDown={(e) => {
+                          if ((e.key === 'Enter' || e.key === ' ') && podeGerirPontoDocentes) {
+                            e.preventDefault();
+                            ciclarPontoDocente(func);
+                          }
+                        }}
+                        className={`group relative rounded-2xl border-2 p-2.5 transition-all select-none flex flex-col ${borderClass} ${
+                          podeGerirPontoDocentes ? 'cursor-pointer active:scale-[0.98]' : 'cursor-default'
+                        }`}
+                      >
+                        <div className="relative w-full aspect-square rounded-xl overflow-hidden bg-slate-100 border border-slate-200/80 mb-2">
+                          {func.fotoUrl && func.fotoUrl.trim() !== '' ? (
+                            <img src={func.fotoUrl} alt={func.nomeCompleto} className="w-full h-full object-cover object-top" />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-indigo-50 to-slate-100 text-indigo-800 font-black text-2xl">
+                              {initials}
                             </div>
-                          </td>
-                          <td className="p-3 font-medium text-gray-800">
-                            {func.cargo || func.role}
-                            {(func.role === 'Professor' || func.ehProfessor || func.ehAdministrativoQueLeciona) && (
-                              <span className="ml-1.5 px-1.5 py-0.5 rounded text-[9px] font-bold bg-blue-100 text-blue-800">
-                                Docente
-                              </span>
+                          )}
+
+                          <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-slate-900/80 text-white text-[10px] font-black tabular-nums shadow-xs">
+                            Nº {idx + 1}
+                          </span>
+
+                          <span
+                            className={`absolute top-1.5 right-1.5 min-w-7 h-7 px-1.5 rounded-full flex items-center justify-center text-[11px] font-black ring-2 ring-white shadow-md ${signalBg}`}
+                          >
+                            {signalLabel}
+                          </span>
+                        </div>
+
+                        <div className="flex-1 flex flex-col justify-between gap-1 text-center px-0.5">
+                          <div>
+                            <p className="text-xs font-extrabold text-slate-900 leading-snug line-clamp-2" title={func.nomeCompleto}>
+                              {func.nomeCompleto}
+                            </p>
+                            <p className="text-[10px] font-semibold text-indigo-700 truncate mt-0.5">
+                              {func.cargo || func.role}
+                            </p>
+                          </div>
+                          <div className="flex items-center justify-between gap-1 pt-1 border-t border-slate-200/70 text-[10px] font-bold">
+                            <span
+                              className={
+                                isP
+                                  ? 'text-emerald-700'
+                                  : isFI
+                                    ? 'text-red-700'
+                                    : isFJ
+                                      ? 'text-orange-700'
+                                      : 'text-slate-500'
+                              }
+                            >
+                              {isP ? 'Presente' : isFI ? 'Falta' : isFJ ? 'Justificada' : 'Por marcar'}
+                            </span>
+                            {podeGerirPontoDocentes && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setFuncionarioParaJustificar(func);
+                                }}
+                                className="text-[10px] font-bold text-amber-700 hover:underline cursor-pointer"
+                              >
+                                Justif.
+                              </button>
                             )}
-                          </td>
-                          <td className="p-3">
-                            {isP ? (
-                              <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                                <span>Presente</span>
-                              </span>
-                            ) : isFI ? (
-                              <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-red-100 text-red-800 border border-red-300">
-                                <XCircle className="h-3.5 w-3.5 text-red-600" />
-                                <span>Falta Injustificada</span>
-                              </span>
-                            ) : isFJ ? (
-                              <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
-                                <ShieldCheck className="h-3.5 w-3.5 text-amber-600" />
-                                <span>Falta Justificada</span>
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600 border border-slate-300">
-                                <Clock className="h-3.5 w-3.5 text-slate-500" />
-                                <span>Por Marcar</span>
-                              </span>
-                            )}
-                          </td>
-                          <td className="p-3 text-right whitespace-nowrap space-x-1.5">
-                            {podeGerirPontoDocentes ? (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => marcarPresencaManualDocente(func, 'Presente')}
-                                  className={`px-3 py-1.5 text-[11px] font-bold rounded-lg border transition-all cursor-pointer ${
-                                    isP
-                                      ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs'
-                                      : 'bg-emerald-50 text-emerald-800 border-emerald-400 hover:bg-emerald-100'
-                                  }`}
-                                >
-                                  Presente
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => marcarPresencaManualDocente(func, 'Falta_Injustificada', 'Falta injustificada')}
-                                  className={`px-3 py-1.5 text-[11px] font-bold rounded-lg border transition-all cursor-pointer ${
-                                    isFI
-                                      ? 'bg-red-600 text-white border-red-700 shadow-xs'
-                                      : 'bg-red-50 text-red-800 border-red-400 hover:bg-red-100'
-                                  }`}
-                                >
-                                  Falta
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setFuncionarioParaJustificar(func)}
-                                  className={`px-3 py-1.5 text-[11px] font-bold rounded-lg border transition-all cursor-pointer ${
-                                    isFJ
-                                      ? 'bg-amber-600 text-white border-amber-700 shadow-xs'
-                                      : 'bg-amber-50 text-amber-900 border-amber-400 hover:bg-amber-100'
-                                  }`}
-                                >
-                                  Justificar
-                                </button>
-                                {reg && (
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="bg-white border border-gray-200 rounded-2xl shadow-xs overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-gray-100 text-gray-700 font-bold border-b border-gray-200 uppercase text-[11px]">
+                    <tr>
+                      <th className="p-3 w-12 text-center">Nº</th>
+                      <th className="p-3">Nº Agente</th>
+                      <th className="p-3">Professor / Funcionário</th>
+                      <th className="p-3">Cargo</th>
+                      <th className="p-3 w-44">Estado em {dataPontoDocentes.split('-').reverse().join('/')}</th>
+                      <th className="p-3 text-right">Marcação</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-200">
+                    {equipeDaEscola.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="p-8 text-center text-gray-500 font-medium">
+                          Nenhum professor ou funcionário encontrado.
+                        </td>
+                      </tr>
+                    ) : (
+                      equipeDaEscola.map((func, idx) => {
+                        const reg = presencasDocentesLocal.find(a => a.funcionarioId === func.id && a.data === dataPontoDocentes);
+                        const isP = reg?.estado === 'Presente';
+                        const isFI = reg?.estado === 'Falta_Injustificada';
+                        const isFJ = reg?.estado === 'Falta_Justificada';
+
+                        return (
+                          <tr key={func.id} className="hover:bg-gray-50/80">
+                            <td className="p-3 text-center font-mono font-bold text-gray-700">{idx + 1}</td>
+                            <td className="p-3 font-mono font-bold text-indigo-800">
+                              {func.numeroAgente || (func as any).numeroMecanografico || '—'}
+                            </td>
+                            <td className="p-3">
+                              <div className="flex items-center space-x-2.5">
+                                {func.fotoUrl && func.fotoUrl.trim() !== '' ? (
+                                  <img src={func.fotoUrl} alt={func.nomeCompleto} className="h-8 w-8 rounded-lg object-cover border shrink-0" />
+                                ) : (
+                                  <div className="h-8 w-8 rounded-lg bg-indigo-100 text-indigo-800 flex items-center justify-center font-bold text-[11px] shrink-0 border border-indigo-200">
+                                    {func.nomeCompleto ? func.nomeCompleto.split(' ').map(n => n[0]).slice(0, 2).join('') : 'PR'}
+                                  </div>
+                                )}
+                                <div>
+                                  <p className="font-bold text-gray-900">{func.nomeCompleto}</p>
+                                  <p className="text-[10px] text-gray-500 font-mono">
+                                    BI: {func.numeroBI || '—'} {func.telefone ? `· ${func.telefone}` : ''}
+                                  </p>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="p-3 font-medium text-gray-800">{func.cargo || func.role}</td>
+                            <td className="p-3 font-bold">
+                              {isP ? (
+                                <span className="text-emerald-700">● Presente</span>
+                              ) : isFI ? (
+                                <span className="text-red-700">● Falta Injustificada</span>
+                              ) : isFJ ? (
+                                <span className="text-orange-700">● Falta Justificada</span>
+                              ) : (
+                                <span className="text-slate-500">○ Por Marcar</span>
+                              )}
+                            </td>
+                            <td className="p-3 text-right whitespace-nowrap space-x-1.5">
+                              {podeGerirPontoDocentes ? (
+                                <>
                                   <button
                                     type="button"
-                                    onClick={() => limparPontoDocenteDia(func.id)}
-                                    className="px-2 py-1.5 text-[11px] font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 border border-gray-300 rounded-lg cursor-pointer"
-                                    title="Limpar marcação do dia"
+                                    onClick={() => marcarPresencaManualDocente(func, 'Presente')}
+                                    className={`px-3 py-1.5 text-[11px] font-bold rounded-lg border cursor-pointer ${
+                                      isP ? 'bg-emerald-600 text-white border-emerald-700' : 'bg-emerald-50 text-emerald-800 border-emerald-400'
+                                    }`}
                                   >
-                                    <RotateCcw className="h-3.5 w-3.5 inline" />
+                                    Presente
                                   </button>
-                                )}
-                              </>
-                            ) : (
-                              <span className="text-gray-400 text-[11px]">Leitura</span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
+                                  <button
+                                    type="button"
+                                    onClick={() => marcarPresencaManualDocente(func, 'Falta_Injustificada', 'Falta injustificada')}
+                                    className={`px-3 py-1.5 text-[11px] font-bold rounded-lg border cursor-pointer ${
+                                      isFI ? 'bg-red-600 text-white border-red-700' : 'bg-red-50 text-red-800 border-red-400'
+                                    }`}
+                                  >
+                                    Falta
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setFuncionarioParaJustificar(func)}
+                                    className={`px-3 py-1.5 text-[11px] font-bold rounded-lg border cursor-pointer ${
+                                      isFJ ? 'bg-orange-500 text-white border-orange-600' : 'bg-orange-50 text-orange-900 border-orange-400'
+                                    }`}
+                                  >
+                                    Justificar
+                                  </button>
+                                  {reg && (
+                                    <button
+                                      type="button"
+                                      onClick={() => limparPontoDocenteDia(func.id)}
+                                      className="px-2 py-1.5 text-[11px] font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 border border-gray-300 rounded-lg cursor-pointer"
+                                      title="Limpar marcação do dia"
+                                    >
+                                      <RotateCcw className="h-3.5 w-3.5 inline" />
+                                    </button>
+                                  )}
+                                </>
+                              ) : (
+                                <span className="text-gray-400 text-[11px]">Leitura</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 

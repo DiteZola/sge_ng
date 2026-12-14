@@ -31,7 +31,9 @@ import {
   FileText,
   Upload,
   Camera,
-  HeartPulse
+  HeartPulse,
+  LayoutGrid,
+  List
 } from 'lucide-react';
 import {
   Funcionario,
@@ -55,6 +57,7 @@ import { LocationPicker, NaturalidadeInput, NacionalidadeInput } from './Locatio
 import { locationService } from '../services/locationService';
 import { formatarDataAngolana, hojeAngolano } from '../utils/dateFormat';
 import { obterNomeDiretorGeral, obterTituloDiretorGeral } from '../utils/directorHelper';
+import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
 
 interface HumanResourcesViewProps {
   escola: Escola;
@@ -159,8 +162,10 @@ export const HumanResourcesView: React.FC<HumanResourcesViewProps> = ({
   const [novaSenhaInput, setNovaSenhaInput] = useState('');
   const [senhaErro, setSenhaErro] = useState<string | null>(null);
 
-  // Modal Confirmação Eliminação
+  // Modal Confirmação Eliminação & Detalhes em Miniatura
   const [funcParaEliminar, setFuncParaEliminar] = useState<Funcionario | null>(null);
+  const [funcDetalhesModal, setFuncDetalhesModal] = useState<Funcionario | null>(null);
+  const [modoListaFuncionarios, setModoListaFuncionarios] = useState<'miniaturas' | 'tabela'>('miniaturas');
 
   // Notificações
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -185,11 +190,14 @@ export const HumanResourcesView: React.FC<HumanResourcesViewProps> = ({
     'ChefeSecretaria'
   ].includes(currentUser.role);
 
-  // Apenas funcionários estritamente pertencentes a esta escola (incluindo Diretor Geral)
-  const funcionariosDaEscola = funcionarios.filter(f =>
-    (escola.id === 'todas' || f.escolaId === escola.id || (escola.diretorGeralId && f.id === escola.diretorGeralId)) &&
-    f.role !== 'AdminGeral'
-  );
+  // Apenas funcionários estritamente pertencentes a esta escola (ordenados alfabeticamente)
+  const funcionariosDaEscola = funcionarios
+    .filter(f =>
+      (escola.id === 'todas' || f.escolaId === escola.id || (escola.diretorGeralId && f.id === escola.diretorGeralId)) &&
+      f.role !== 'AdminGeral'
+    )
+    .slice()
+    .sort((a, b) => (a.nomeCompleto || '').trim().localeCompare((b.nomeCompleto || '').trim(), 'pt', { sensitivity: 'base' }));
 
   const filteredFuncionarios = funcionariosDaEscola.filter(f => 
     f.nomeCompleto.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -861,29 +869,113 @@ export const HumanResourcesView: React.FC<HumanResourcesViewProps> = ({
           </div>
 
           <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-2xs flex flex-col sm:flex-row items-center justify-between gap-3">
-            <div className="relative w-full sm:w-80">
-              <Search className="absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
-              <input
-                type="text"
-                placeholder="Pesquisar funcionário por nome, cargo ou e-mail..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full pl-9 pr-4 py-2 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none"
-              />
+            <div className="flex items-center gap-2 w-full sm:w-auto flex-1">
+              <div className="relative w-full sm:w-80">
+                <Search className="absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
+                <input
+                  type="text"
+                  placeholder="Pesquisar funcionário..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  className="w-full pl-9 pr-4 py-2 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-600 focus:outline-none"
+                />
+              </div>
+              <div className="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setModoListaFuncionarios('miniaturas')}
+                  className={`px-2 py-1.5 rounded text-[10px] font-bold flex items-center gap-1 cursor-pointer ${
+                    modoListaFuncionarios === 'miniaturas' ? 'bg-blue-700 text-white' : 'text-gray-600'
+                  }`}
+                >
+                  <LayoutGrid className="w-3 h-3" />
+                  <span>Fotos</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setModoListaFuncionarios('tabela')}
+                  className={`px-2 py-1.5 rounded text-[10px] font-bold flex items-center gap-1 cursor-pointer ${
+                    modoListaFuncionarios === 'tabela' ? 'bg-blue-700 text-white' : 'text-gray-600'
+                  }`}
+                >
+                  <List className="w-3 h-3" />
+                  <span>Lista</span>
+                </button>
+              </div>
             </div>
 
             <button
               type="button"
               onClick={handleExportarTodosFuncionariosExcel}
               className="w-full sm:w-auto px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-all shadow-xs flex items-center justify-center space-x-2 cursor-pointer shrink-0"
-              title="Baixar lista completa de todos os funcionários com todos os dados e campos em Excel"
+              title="Baixar lista completa de todos os funcionários em Excel"
             >
               <FileSpreadsheet className="w-4 h-4" />
-              <span>Baixar Todos Funcionários (Excel)</span>
+              <span>Exportar Excel</span>
             </button>
           </div>
 
-          {/* Tabela de Colaboradores com Credenciais */}
+          {modoListaFuncionarios === 'miniaturas' ? (
+            <div className="bg-white rounded-xl border border-gray-200 p-3 sm:p-4 shadow-2xs space-y-3">
+              {filteredFuncionarios.length === 0 ? (
+                <div className="p-8 text-center text-gray-500 font-medium text-xs">
+                  Nenhum funcionário encontrado nos registos da instituição.
+                </div>
+              ) : (
+                <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10 gap-2 sm:gap-2.5">
+                  {filteredFuncionarios.map((func) => {
+                    const isSuspensa = func.statusConta === 'Suspensa' || func.ativo === false;
+                    const initials = (func.nomeCompleto || 'FC')
+                      .split(' ')
+                      .filter(Boolean)
+                      .map((n) => n[0])
+                      .slice(0, 2)
+                      .join('')
+                      .toUpperCase();
+
+                    return (
+                      <button
+                        key={`${func.id}-${func.escolaId || ''}-${func.numeroBI || ''}`}
+                        type="button"
+                        onClick={() => setFuncDetalhesModal(func)}
+                        title={`${func.nomeCompleto} — ${func.cargo || func.role}`}
+                        className={`group rounded-xl border bg-white hover:border-blue-500 hover:shadow-md p-1.5 transition-all text-left flex flex-col cursor-pointer active:scale-[0.97] ${
+                          isSuspensa ? 'border-red-300 bg-red-50/30' : 'border-slate-200'
+                        }`}
+                      >
+                        <div className="relative w-full aspect-square rounded-lg overflow-hidden bg-slate-100 border border-slate-200/80 mb-1.5">
+                          {func.fotoUrl && func.fotoUrl.trim() !== '' ? (
+                            <img
+                              src={func.fotoUrl}
+                              alt={func.nomeCompleto}
+                              className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-200"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-indigo-50 to-slate-100 text-indigo-800 font-black text-base">
+                              {initials}
+                            </div>
+                          )}
+                          <span
+                            className={`absolute top-1 right-1 w-2.5 h-2.5 rounded-full ring-2 ring-white ${
+                              isSuspensa ? 'bg-red-500' : 'bg-emerald-500'
+                            }`}
+                            title={isSuspensa ? 'Suspensa' : 'Ativa'}
+                          />
+                        </div>
+                        <p className="text-[11px] font-bold text-slate-900 leading-tight line-clamp-2 text-center w-full">
+                          {func.nomeCompleto}
+                        </p>
+                        <p className="text-[10px] font-semibold text-indigo-700 truncate text-center w-full mt-0.5">
+                          {func.cargo || func.role}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : (
+          /* Tabela de Colaboradores com Credenciais */
           <div className="bg-white rounded-xl border border-gray-200 shadow-2xs overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
@@ -1040,6 +1132,145 @@ export const HumanResourcesView: React.FC<HumanResourcesViewProps> = ({
               </table>
             </div>
           </div>
+          )}
+
+          {/* Modal de Detalhes & Ações ao clicar na miniatura do Funcionário */}
+          {funcDetalhesModal && (() => {
+            const f = funcionarios.find(x => x.id === funcDetalhesModal.id) || funcDetalhesModal;
+            const isSuspensaF = f.statusConta === 'Suspensa' || f.ativo === false;
+            return (
+              <div
+                className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 z-50"
+                onClick={() => setFuncDetalhesModal(null)}
+              >
+                <div
+                  className="bg-white rounded-2xl max-w-lg w-full border border-slate-200 shadow-2xl overflow-hidden max-h-[90vh] overflow-y-auto"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="p-4 sm:p-5 bg-slate-50 border-b border-slate-200 flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      {f.fotoUrl && f.fotoUrl.trim() !== '' ? (
+                        <img
+                          src={f.fotoUrl}
+                          alt={f.nomeCompleto}
+                          className="w-16 h-16 rounded-xl object-cover object-top border-2 border-indigo-600 shrink-0"
+                        />
+                      ) : (
+                        <div className="w-16 h-16 rounded-xl bg-indigo-100 border-2 border-indigo-600 flex items-center justify-center font-black text-indigo-800 text-lg shrink-0">
+                          {f.nomeCompleto ? f.nomeCompleto.split(' ').map(n => n[0]).slice(0, 2).join('') : 'FC'}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <h3 className="text-sm sm:text-base font-black text-slate-900 leading-snug">{f.nomeCompleto}</h3>
+                        <p className="text-xs font-bold text-indigo-700 mt-0.5">{f.cargo || f.role}</p>
+                        <p className="text-[11px] font-semibold mt-0.5 text-slate-600">
+                          {isSuspensaF ? '● Conta Suspensa' : '● Conta Ativa'} · {f.habilitacoes || f.grauAcademico || 'Quadro Escolar'}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setFuncDetalhesModal(null)}
+                      className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-200 cursor-pointer shrink-0"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="p-4 sm:p-5 space-y-4 text-xs">
+                    <div className="grid grid-cols-2 gap-2.5 bg-slate-50 p-3 rounded-xl border border-slate-200">
+                      <div>
+                        <span className="text-[10px] font-bold text-slate-500 uppercase block">Perfil / Acesso</span>
+                        <span className="font-bold text-slate-900">{f.role}</span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] font-bold text-slate-500 uppercase block">Nº Agente</span>
+                        <span className="font-mono font-bold text-slate-900">{f.numeroAgente || (f as any).numeroMecanografico || '—'}</span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] font-bold text-slate-500 uppercase block">Email / Login</span>
+                        <span className="font-mono text-blue-700 font-semibold break-all">
+                          {podeVerSensiveisDe(f) ? f.email : '*** Protegido ***'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] font-bold text-slate-500 uppercase block">BI / Contacto</span>
+                        <span className="text-slate-800 block">{podeVerSensiveisDe(f) ? f.numeroBI : '***'}</span>
+                        <span className="text-[10px] text-slate-500">{podeVerSensiveisDe(f) ? f.telefone : '***'}</span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFuncDetalhesModal(null);
+                          setFuncParaFicha(f);
+                          setShowFichaModal(true);
+                        }}
+                        className="px-3 py-2 font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                        <span>Ficha Individual</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFuncDetalhesModal(null);
+                          abrirModalEditarFuncionario(f);
+                        }}
+                        className="px-3 py-2 font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Edit2 className="w-3.5 h-3.5" />
+                        <span>Editar Dados</span>
+                      </button>
+                      {podeCadastrarFuncionarios && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFuncDetalhesModal(null);
+                              abrirModalSenha(f);
+                            }}
+                            className="px-3 py-2 font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <Key className="w-3.5 h-3.5" />
+                            <span>Senha</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFuncDetalhesModal(null);
+                              handleToggleStatus(f);
+                            }}
+                            className={`px-3 py-2 font-bold rounded-xl border flex items-center justify-center gap-1.5 cursor-pointer ${
+                              isSuspensaF
+                                ? 'text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border-emerald-200'
+                                : 'text-amber-800 bg-amber-50 hover:bg-amber-100 border-amber-200'
+                            }`}
+                          >
+                            {isSuspensaF ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                            <span>{isSuspensaF ? 'Reativar' : 'Suspender'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFuncDetalhesModal(null);
+                              handleEliminar(f);
+                            }}
+                            className="px-3 py-2 font-bold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Eliminar</span>
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -2457,16 +2688,23 @@ export const HumanResourcesView: React.FC<HumanResourcesViewProps> = ({
                 <button
                   type="button"
                   onClick={async () => {
+                    const oriFicha = resolverOrientacaoPdfDocumento(
+                      dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'ficha_individual_funcionario'),
+                      'portrait'
+                    );
                     try {
                       await downloadElementAsPdf(
                         'ficha-funcionario-dossier',
                         `Ficha_Individual_${funcParaFicha.nomeCompleto.replace(/\s+/g, '_')}.pdf`,
-                        { format: 'a4', orientation: 'portrait' }
+                        { format: 'a4', orientation: oriFicha }
                       );
                     } catch {
                       const el = document.getElementById('ficha-funcionario-dossier');
                       if (el) {
-                        imprimirElementoDiretamente(el, `Ficha Individual - ${funcParaFicha.nomeCompleto}`);
+                        imprimirElementoDiretamente(el, `Ficha Individual - ${funcParaFicha.nomeCompleto}`, {
+                          format: 'a4',
+                          orientation: oriFicha
+                        });
                       } else {
                         window.print();
                       }
@@ -2481,8 +2719,15 @@ export const HumanResourcesView: React.FC<HumanResourcesViewProps> = ({
                   type="button"
                   onClick={() => {
                     const el = document.getElementById('ficha-funcionario-dossier');
+                    const oriFicha = resolverOrientacaoPdfDocumento(
+                      dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'ficha_individual_funcionario'),
+                      'portrait'
+                    );
                     if (el) {
-                      imprimirElementoDiretamente(el, `Ficha Individual - ${funcParaFicha.nomeCompleto}`);
+                      imprimirElementoDiretamente(el, `Ficha Individual - ${funcParaFicha.nomeCompleto}`, {
+                        format: 'a4',
+                        orientation: oriFicha
+                      });
                     } else {
                       window.print();
                     }
@@ -2738,8 +2983,12 @@ export const HumanResourcesView: React.FC<HumanResourcesViewProps> = ({
                   onClick={async () => {
                     setGerandoPdfPresencas(true);
                     try {
+                      const oriPresencas = resolverOrientacaoPdfDocumento(
+                        dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'ficha_presencas'),
+                        'portrait'
+                      );
                       await downloadElementAsPdf('folha-presencas-funcionarios-print', `Folha_Presencas_${dataSelecionada}`, {
-                        orientation: 'portrait',
+                        orientation: oriPresencas,
                         marginMm: 8
                       });
                     } finally {
@@ -2755,8 +3004,16 @@ export const HumanResourcesView: React.FC<HumanResourcesViewProps> = ({
                   type="button"
                   onClick={() => {
                     const el = document.getElementById('folha-presencas-funcionarios-print');
+                    const oriPresencas = resolverOrientacaoPdfDocumento(
+                      dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'ficha_presencas'),
+                      'portrait'
+                    );
                     if (el) {
-                      imprimirElementoDiretamente(el, 'Folha de Presenças — Livro de Ponto');
+                      imprimirElementoDiretamente(el, 'Folha de Presenças — Livro de Ponto', {
+                        orientation: oriPresencas,
+                        format: 'a4',
+                        marginMm: 8
+                      });
                     } else {
                       window.print();
                     }

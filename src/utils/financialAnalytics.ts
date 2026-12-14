@@ -309,6 +309,205 @@ export function calcularEvolucaoFinanceiraMensal(params: {
   });
 }
 
+export interface PontoComparativoFinanceiroDetalhado {
+  chave: string;
+  periodo: string;
+  periodoCompleto: string;
+  Propinas: number;
+  Emolumentos: number;
+  Receitas: number;
+  Salarios: number;
+  OutrasDespesas: number;
+  Despesas: number;
+  Saldo: number;
+  SaldoAcumulado: number;
+}
+
+export function calcularComparativoFinanceiroDetalhado(params: {
+  transacoes: TransacaoFinanceira[];
+  recibos?: ReciboPagamento[];
+  despesas: DespesaEscolar[];
+  salarios?: Array<{
+    id: string;
+    mesReferencia: string;
+    anoLectivo?: string;
+    liquidoKz: number;
+    statusPagamento?: string;
+    dataPagamento?: string;
+  }>;
+  anoLectivo?: string;
+  perspetiva: 'mensal' | 'anual';
+}): PontoComparativoFinanceiroDetalhado[] {
+  const { transacoes, recibos = [], despesas, salarios = [], anoLectivo, perspetiva } = params;
+  const receitasNorm = normalizarMovimentosReceita(transacoes, recibos);
+  const despesasValidas = (despesas || []).filter(d => Number(d?.valorKz) > 0);
+  const salariosPagos = (salarios || []).filter(
+    s => s && s.statusPagamento === 'Pago' && Number(s.liquidoKz) > 0
+  );
+
+  // Evitar dupla contagem de salários já lançados em Despesas Escolares
+  const salariosIdsEmDespesa = new Set<string>();
+  despesasValidas.forEach(d => {
+    const m = (d.observacao || '').match(/\[([^\]]+)\]/);
+    if (m && m[1]) salariosIdsEmDespesa.add(m[1]);
+  });
+
+  if (receitasNorm.length === 0 && despesasValidas.length === 0 && salariosPagos.length === 0) {
+    return [];
+  }
+
+  type Bucket = {
+    year: number;
+    monthIndex: number;
+    labelAnual: string;
+    propinas: number;
+    emolumentos: number;
+    salarios: number;
+    outrasDespesas: number;
+  };
+  const map = new Map<string, Bucket>();
+
+  const obterChave = (
+    dataHora?: string,
+    atualizadoEm?: string,
+    mesRef?: string,
+    anoRef?: string
+  ): { key: string; year: number; monthIndex: number; labelAnual: string } => {
+    const parsed = parseDataMovimento(dataHora, atualizadoEm, mesRef, anoRef || anoLectivo);
+    const year = parsed?.year ?? new Date().getFullYear();
+    const monthIndex = parsed?.monthIndex ?? new Date().getMonth();
+    if (perspetiva === 'anual') {
+      const anoLabel = (anoRef || '').trim() || String(year);
+      return { key: anoLabel, year, monthIndex: 0, labelAnual: anoLabel };
+    }
+    const key = parsed?.key || 'sem-data';
+    return { key, year, monthIndex, labelAnual: String(year) };
+  };
+
+  const ensureBucket = (info: { key: string; year: number; monthIndex: number; labelAnual: string }): Bucket => {
+    const cur = map.get(info.key);
+    if (cur) return cur;
+    const novo: Bucket = {
+      year: info.year,
+      monthIndex: info.monthIndex,
+      labelAnual: info.labelAnual,
+      propinas: 0,
+      emolumentos: 0,
+      salarios: 0,
+      outrasDespesas: 0
+    };
+    map.set(info.key, novo);
+    return novo;
+  };
+
+  receitasNorm.forEach(r => {
+    const info = obterChave(r.dataHora, r.atualizadoEm, r.mesReferencia, r.anoLectivo);
+    const b = ensureBucket(info);
+    const normTipo = removerAcentos(r.tipo);
+    if (normTipo.includes('propina') || normTipo.includes('mensalidade')) {
+      b.propinas += r.valorKz;
+    } else {
+      b.emolumentos += r.valorKz;
+    }
+  });
+
+  despesasValidas.forEach(d => {
+    const info = obterChave(d.dataHora, d.atualizadoEm, undefined, d.anoLectivo);
+    const b = ensureBucket(info);
+    const val = Number(d.valorKz || 0);
+    const catNorm = removerAcentos(String(d.categoria || '') + ' ' + String(d.descricao || ''));
+    if (catNorm.includes('salario') || catNorm.includes('folha salarial') || catNorm.includes('subsidio')) {
+      b.salarios += val;
+    } else {
+      b.outrasDespesas += val;
+    }
+  });
+
+  salariosPagos.forEach(s => {
+    if (salariosIdsEmDespesa.has(s.id)) return;
+    const info = obterChave(s.dataPagamento || s.mesReferencia, undefined, s.mesReferencia, s.anoLectivo);
+    const b = ensureBucket(info);
+    b.salarios += Number(s.liquidoKz || 0);
+  });
+
+  if (perspetiva === 'mensal') {
+    const chavesOrdenadas = Array.from(map.keys()).filter(k => k !== 'sem-data').sort();
+    if (chavesOrdenadas.length >= 2) {
+      const first = map.get(chavesOrdenadas[0])!;
+      const last = map.get(chavesOrdenadas[chavesOrdenadas.length - 1])!;
+      const totalMeses = (last.year - first.year) * 12 + (last.monthIndex - first.monthIndex) + 1;
+      if (totalMeses > 1 && totalMeses <= 12) {
+        let y = first.year;
+        let m = first.monthIndex;
+        for (let i = 0; i < totalMeses; i++) {
+          const k = `${y}-${String(m + 1).padStart(2, '0')}`;
+          if (!map.has(k)) {
+            map.set(k, {
+              year: y,
+              monthIndex: m,
+              labelAnual: String(y),
+              propinas: 0,
+              emolumentos: 0,
+              salarios: 0,
+              outrasDespesas: 0
+            });
+          }
+          m++;
+          if (m > 11) {
+            m = 0;
+            y++;
+          }
+        }
+      }
+    }
+  }
+
+  const chavesFinais = Array.from(map.keys()).sort((a, b) => {
+    if (a === 'sem-data') return 1;
+    if (b === 'sem-data') return -1;
+    return a.localeCompare(b);
+  });
+
+  let acumulado = 0;
+  return chavesFinais.map(key => {
+    const b = map.get(key)!;
+    const propinas = Math.round(b.propinas);
+    const emolumentos = Math.round(b.emolumentos);
+    const receitas = propinas + emolumentos;
+    const salariosVal = Math.round(b.salarios);
+    const outrasDespesas = Math.round(b.outrasDespesas);
+    const desp = salariosVal + outrasDespesas;
+    const saldo = receitas - desp;
+    acumulado += saldo;
+
+    const periodo = perspetiva === 'anual'
+      ? b.labelAnual
+      : key === 'sem-data'
+        ? 'Atual'
+        : `${MESES_PT_CURTOS[b.monthIndex]}/${String(b.year).slice(-2)}`;
+
+    const periodoCompleto = perspetiva === 'anual'
+      ? `Ano ${b.labelAnual}`
+      : key === 'sem-data'
+        ? 'Movimentos sem data'
+        : `${MESES_PT_LONGOS[b.monthIndex]} ${b.year}`;
+
+    return {
+      chave: key,
+      periodo,
+      periodoCompleto,
+      Propinas: propinas,
+      Emolumentos: emolumentos,
+      Receitas: receitas,
+      Salarios: salariosVal,
+      OutrasDespesas: outrasDespesas,
+      Despesas: desp,
+      Saldo: saldo,
+      SaldoAcumulado: acumulado
+    };
+  });
+}
+
 function normalizarCategoriaReceita(tipo: string): string {
   const norm = removerAcentos(tipo);
   if (norm.includes('propina') || norm.includes('mensalidade')) return 'Propinas Mensais';

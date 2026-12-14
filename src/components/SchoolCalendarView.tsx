@@ -30,6 +30,8 @@ import { downloadElementAsPdf, imprimirElementoDiretamente } from '../utils/pdfG
 import { formatarDataAngolana } from '../utils/dateFormat';
 import { dbService } from '../services/storage';
 import { offlineStorage } from '../services/offlineStorage';
+import { obterNomeDiretorGeral, obterNomeSubdiretorPedagogico, obterGeneroDiretorGeral } from '../utils/directorHelper';
+import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
 
 export interface EventoCalendarioEscolar {
   id: string;
@@ -703,11 +705,15 @@ export const SchoolCalendarView: React.FC<SchoolCalendarViewProps> = ({
     setRenderizarA4Offscreen(true);
     await new Promise<void>(resolve => setTimeout(resolve, 160));
     const el = document.getElementById('calendario-escolar-a4-pdf');
+    const oriCal = resolverOrientacaoPdfDocumento(
+      dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'despacho_ata_direcao'),
+      'portrait'
+    );
     if (el) {
       await downloadElementAsPdf(
         el,
         `Calendario_Escolar_${escola.anoLectivoActivo.replace(/[\/\s]/g, '_')}`,
-        { orientation: 'portrait', format: 'a4' }
+        { orientation: oriCal, format: 'a4' }
       );
       notificar('Calendário Escolar Oficial descarregado em PDF (.pdf) com sucesso.');
     }
@@ -717,11 +723,15 @@ export const SchoolCalendarView: React.FC<SchoolCalendarViewProps> = ({
     setRenderizarA4Offscreen(true);
     await new Promise<void>(resolve => setTimeout(resolve, 160));
     const el = document.getElementById('calendario-escolar-a4-pdf');
+    const oriCal = resolverOrientacaoPdfDocumento(
+      dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'despacho_ata_direcao'),
+      'portrait'
+    );
     if (el) {
       imprimirElementoDiretamente(
         el,
         `Calendário Escolar Oficial - ${escola.nomeOficial}`,
-        { orientation: 'portrait', format: 'a4' }
+        { orientation: oriCal, format: 'a4' }
       );
     }
   };
@@ -806,12 +816,12 @@ export const SchoolCalendarView: React.FC<SchoolCalendarViewProps> = ({
           <div class="sign-box">
             <div class="sign-title">${tituloDir}</div>
             <div class="sign-line"></div>
-            <div class="sign-name">${escola.diretorGeralNome || 'Diretor Geral'}</div>
+            <div class="sign-name">${obterNomeDiretorGeral(escola)}</div>
           </div>
           <div class="sign-box">
             <div class="sign-title">O Subdirector Pedagógico</div>
             <div class="sign-line"></div>
-            <div class="sign-name">${escola.subdiretorPedagogicoNome || 'Subdiretor Pedagógico'}</div>
+            <div class="sign-name">${obterNomeSubdiretorPedagogico(escola)}</div>
           </div>
         </div>
 
@@ -1642,17 +1652,17 @@ export const SchoolCalendarView: React.FC<SchoolCalendarViewProps> = ({
           <div className="grid grid-cols-2 gap-8 pt-8 text-center text-xs items-end">
             <div className="flex flex-col items-center">
               <p className="font-bold uppercase">
-                {escola.diretorGeralGenero === 'F' ? 'A Directora Geral da Instituição' : 'O Director Geral da Instituição'}
+                {obterGeneroDiretorGeral(escola) === 'F' ? 'A Directora Geral da Instituição' : 'O Director Geral da Instituição'}
               </p>
               <div className="h-8" />
               <div className="w-48 border-b border-black my-1" />
-              <p className="font-bold uppercase">{escola.diretorGeralNome || 'Direcção da Escola'}</p>
+              <p className="font-bold uppercase">{obterNomeDiretorGeral(escola)}</p>
             </div>
             <div className="flex flex-col items-center">
               <p className="font-bold uppercase">O Subdirector Pedagógico</p>
               <div className="h-8" />
               <div className="w-48 border-b border-black my-1" />
-              <p className="font-bold uppercase">{escola.subdiretorPedagogicoNome || 'Subdirecção Pedagógica'}</p>
+              <p className="font-bold uppercase">{obterNomeSubdiretorPedagogico(escola)}</p>
             </div>
           </div>
         </div>

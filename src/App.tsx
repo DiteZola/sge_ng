@@ -1125,6 +1125,7 @@ export default function App() {
       'estoque_limpeza',
       'mapa_ferias',
       'auditoria_logs',
+      'configuracoes',
       'meu_perfil',
       'estudantes',
       'financeiro',
@@ -1167,6 +1168,7 @@ export default function App() {
       'estoque_limpeza',
       'mapa_ferias',
       'auditoria_logs',
+      'configuracoes',
       'meu_perfil',
       'estudantes',
       'financeiro',
@@ -2017,8 +2019,15 @@ export default function App() {
             || (activeTabEfetiva === 'relatorios' || activeTabEfetiva === 'estatisticas') // Acesso oficial para Direção, Professores, Coordenadores e Secretaria (sujeito às regras de visibilidade)
             || allowedTabsPorRole[effectiveUser.role]?.includes(activeTabEfetiva)));
 
+  const moduloAtivoNaEscola = useMemo(
+    () => dbService.isModuloAtivoNaEscola(activeTabEfetiva, escola),
+    [activeTabEfetiva, escola]
+  );
+
   const isAbaPermitida =
-    isEncarregadoPortal
+    !moduloAtivoNaEscola && currentUser.role !== 'AdminGeral'
+      ? false
+      : isEncarregadoPortal
       ? true
       : Boolean(modoApoioAtivo) || visibilidadeEfetivaUsuario.irrestrito || activeTabEfetiva === 'meu_perfil' || activeTabEfetiva === 'minhas_financas'
         ? isAbaPermitidaBase
@@ -2277,6 +2286,63 @@ export default function App() {
           onLogin={handleLogin}
         />
       </>
+    );
+  }
+
+  // Suspensão Total da Escola: bloqueia imediatamente sessões ativas (staff, direção, encarregados) caso a escola esteja suspensa
+  const escolaUtilizadorAtual =
+    !isAuthenticated || currentUser.role === 'AdminGeral'
+      ? escola
+      : currentUser.escolaId
+      ? escolas.find(e => e.id === currentUser.escolaId) || escola
+      : escola;
+
+  if (
+    isAuthenticated &&
+    currentUser.role !== 'AdminGeral' &&
+    escolaUtilizadorAtual &&
+    dbService.isEscolaSuspensa(escolaUtilizadorAtual)
+  ) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center p-6 font-sans relative">
+        <OptionalWidgetBoundary>
+          <VersionUpdateBanner />
+        </OptionalWidgetBoundary>
+        <div className="max-w-lg w-full bg-slate-900 border-2 border-red-500/60 rounded-2xl p-8 shadow-2xl space-y-5 text-center">
+          <div className="w-16 h-16 rounded-2xl bg-red-500/20 border border-red-400/40 text-red-400 mx-auto flex items-center justify-center">
+            <ShieldAlert className="h-8 w-8" />
+          </div>
+          <div className="space-y-2">
+            <p className="text-[11px] font-black uppercase tracking-widest text-red-400">
+              Acesso e Funcionalidades Suspensos
+            </p>
+            <h1 className="text-xl font-black text-white">
+              {escolaUtilizadorAtual.nomeOficial}
+            </h1>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Esta instituição de ensino encontra-se temporariamente suspensa pelo Administrador Geral. Todas as funcionalidades, emissões de documentos, notas e acessos permanecem bloqueados até à reativação oficial.
+            </p>
+          </div>
+          {escolaUtilizadorAtual.motivoSuspensao && (
+            <div className="bg-red-950/60 border border-red-800/70 rounded-xl p-3 text-left text-xs text-red-200">
+              <strong className="block text-[10px] uppercase tracking-wider text-red-400 mb-0.5">
+                Motivo Registado
+              </strong>
+              <span>{escolaUtilizadorAtual.motivoSuspensao}</span>
+            </div>
+          )}
+          <div className="pt-2">
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="w-full py-2.5 px-4 bg-red-600 hover:bg-red-500 text-white rounded-xl text-xs font-black flex items-center justify-center gap-2 cursor-pointer transition-colors"
+            >
+              <LogOut className="h-4 w-4" />
+              <span>Terminar Sessão</span>
+            </button>
+          </div>
+        </div>
+      </div>
     );
   }
 

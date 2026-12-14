@@ -25,7 +25,8 @@ import {
   X,
   Zap,
   Archive,
-  ArchiveRestore
+  ArchiveRestore,
+  Trash2
 } from 'lucide-react';
 import {
   Aluno,
@@ -51,6 +52,8 @@ import { downloadElementAsPdf, imprimirElementoDiretamente } from '../utils/pdfG
 import { OfficialQrCode, gerarPayloadQrDocumento } from '../utils/qrCodeUtils';
 import { obterNomeDiretorGeral, obterTituloDiretorSimples } from '../utils/directorHelper';
 import { InsigniaAngola } from '../constants/insignia';
+import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
+import { StudentEnrollmentFormPdfModal } from './StudentEnrollmentFormPdfModal';
 
 export interface StudentProfile360ViewProps {
   escola: Escola;
@@ -63,6 +66,7 @@ export interface StudentProfile360ViewProps {
   onVoltar: () => void;
   onSalvarAluno: (aluno: Aluno) => void;
   onEditar?: (aluno: Aluno) => void;
+  onExcluir?: (aluno: Aluno) => void;
   onAbrirHistorico?: (aluno: Aluno) => void;
   onAbrirCartao?: (aluno: Aluno) => void;
   onIrParaFinanceiro?: (subTab: 'pagamentos' | 'cobranca_rapida', alunoId?: string) => void;
@@ -74,11 +78,13 @@ export const StudentProfile360View: React.FC<StudentProfile360ViewProps> = ({
   escola,
   aluno,
   turmas,
+  currentUser,
   podeVerContactoAluno = true,
   podeVerPropinaAluno = true,
   onVoltar,
   onSalvarAluno,
   onEditar,
+  onExcluir,
   onAbrirHistorico,
   onAbrirCartao,
   onIrParaFinanceiro,
@@ -103,6 +109,7 @@ export const StudentProfile360View: React.FC<StudentProfile360ViewProps> = ({
   const [modalDoc, setModalDoc] = useState<
     null | 'cartao_prova' | 'cert_comportamento' | 'guia_transferencia' | 'extrato_financeiro'
   >(null);
+  const [showFichaMatriculaPdf, setShowFichaMatriculaPdf] = useState(false);
 
   useEffect(() => {
     setTaxaTransporteInput(String(aluno.taxaTransporteKz ?? 0));
@@ -419,6 +426,16 @@ export const StudentProfile360View: React.FC<StudentProfile360ViewProps> = ({
 
           <button
             type="button"
+            onClick={() => setShowFichaMatriculaPdf(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-teal-300 dark:border-teal-700 bg-teal-50 dark:bg-teal-950/40 text-teal-800 dark:text-teal-300 hover:bg-teal-100 text-xs font-bold cursor-pointer transition-colors"
+            title="Baixar Ficha Oficial de Matrícula ou Confirmação de Matrícula em PDF com assinaturas"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Ficha Matrícula / Confirmação</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setModalDoc('cartao_prova')}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-blue-300 dark:border-blue-700 bg-blue-50 dark:bg-blue-950/40 text-blue-800 dark:text-blue-300 hover:bg-blue-100 text-xs font-bold cursor-pointer transition-colors"
           >
@@ -475,6 +492,18 @@ export const StudentProfile360View: React.FC<StudentProfile360ViewProps> = ({
               </>
             )}
           </button>
+
+          {onExcluir && (
+            <button
+              type="button"
+              onClick={() => onExcluir(aluno)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-red-300 dark:border-red-700 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 hover:bg-red-100 text-xs font-bold cursor-pointer transition-colors"
+              title="Eliminar registo deste estudante feito por engano"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Eliminar Registo</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -908,7 +937,17 @@ export const StudentProfile360View: React.FC<StudentProfile360ViewProps> = ({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => downloadElementAsPdf('doc-360-print', `${modalDoc}_${aluno.codigoMatricula}`)}
+                  onClick={() => {
+                    const docTipo = modalDoc === 'guia_transferencia' ? 'guia_transferencia' : modalDoc === 'extrato_financeiro' ? 'recibo_pagamento' : 'declaracao_matricula';
+                    const ori = resolverOrientacaoPdfDocumento(
+                      dbService.getConfiguracaoDocumentoPorTipo(escola.id, docTipo),
+                      'portrait'
+                    );
+                    downloadElementAsPdf('doc-360-print', `${modalDoc}_${aluno.codigoMatricula}`, {
+                      orientation: ori,
+                      format: 'a4'
+                    });
+                  }}
                   className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
@@ -918,7 +957,12 @@ export const StudentProfile360View: React.FC<StudentProfile360ViewProps> = ({
                   type="button"
                   onClick={() => {
                     const el = document.getElementById('doc-360-print');
-                    if (el) imprimirElementoDiretamente(el, `${modalDoc}_${aluno.codigoMatricula}`, { orientation: 'portrait', format: 'a4' });
+                    const docTipo = modalDoc === 'guia_transferencia' ? 'guia_transferencia' : modalDoc === 'extrato_financeiro' ? 'recibo_pagamento' : 'declaracao_matricula';
+                    const ori = resolverOrientacaoPdfDocumento(
+                      dbService.getConfiguracaoDocumentoPorTipo(escola.id, docTipo),
+                      'portrait'
+                    );
+                    if (el) imprimirElementoDiretamente(el, `${modalDoc}_${aluno.codigoMatricula}`, { orientation: ori, format: 'a4' });
                   }}
                   className="px-3 py-1.5 bg-blue-700 hover:bg-blue-800 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                 >
@@ -1077,6 +1121,16 @@ export const StudentProfile360View: React.FC<StudentProfile360ViewProps> = ({
           </div>
         </div>
       )}
+
+      <StudentEnrollmentFormPdfModal
+        isOpen={showFichaMatriculaPdf}
+        onClose={() => setShowFichaMatriculaPdf(false)}
+        escola={escola}
+        aluno={aluno}
+        turmas={turmas}
+        currentUser={currentUser}
+        tipoAto={aluno.tipoUltimoAtoMatricula || 'Matricula'}
+      />
     </div>
   );
 };

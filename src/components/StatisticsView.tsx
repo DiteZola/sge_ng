@@ -20,6 +20,19 @@ import {
   Filter,
   FileBarChart
 } from 'lucide-react';
+import {
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  PieChart,
+  Pie,
+  Cell,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend
+} from 'recharts';
 import * as XLSX from 'xlsx';
 import { 
   Escola, 
@@ -58,6 +71,7 @@ import {
   isPeriodoGenuinamenteFechado
 } from '../services/macEngine';
 import { hojeAngolano, formatarDataHoraAngolana } from '../utils/dateFormat';
+import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
 
 type SubAbaEstatistica =
   | 'visao_geral'
@@ -115,7 +129,12 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
   const [configSistema, setConfigSistema] = useState(() => dbService.getConfiguracaoSistema());
   const [statRefreshTick, setStatRefreshTick] = useState(0);
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
-  const [orientacaoPdf, setOrientacaoPdf] = useState<'portrait' | 'landscape'>('portrait');
+  const [orientacaoPdf, setOrientacaoPdf] = useState<'portrait' | 'landscape'>(() =>
+    resolverOrientacaoPdfDocumento(
+      dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'despacho_ata_direcao'),
+      'portrait'
+    )
+  );
   const [statsFeedback, setStatsFeedback] = useState<string | null>(null);
 
   useEffect(() => {
@@ -2545,6 +2564,58 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
               />
             </div>
             <span className="text-[10px] text-rose-700 font-semibold block">Não Transita / Recuperação</span>
+          </div>
+        </div>
+
+        {/* Gráficos Recharts: Curva Ondulada por Classe + Rosca Qualitativa */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 mt-6 pt-5 border-t border-slate-100 no-print">
+          <div className="lg:col-span-8 h-60 border border-slate-200 rounded-xl p-3">
+            <p className="text-xs font-black text-slate-800 mb-2">Curva Ondulada de Sucesso & Média por Classe</p>
+            {rendimentoPorClasse.length === 0 ? (
+              <div className="h-44 flex items-center justify-center text-xs text-slate-400">Sem dados comparativos por classe.</div>
+            ) : (
+              <ResponsiveContainer width="100%" height="88%">
+                <AreaChart data={rendimentoPorClasse}>
+                  <defs>
+                    <linearGradient id="statSuccessWave" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#10b981" stopOpacity={0.35} />
+                      <stop offset="95%" stopColor="#10b981" stopOpacity={0.02} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                  <XAxis dataKey="classe" stroke="#64748b" fontSize={10} />
+                  <YAxis stroke="#64748b" fontSize={10} unit="%" domain={[0, 100]} />
+                  <Tooltip formatter={(v: any, n: any) => [n === 'Taxa Aprovação' ? `${v}%` : v, n]} />
+                  <Legend wrapperStyle={{ fontSize: '11px' }} />
+                  <Area type="monotone" dataKey="taxaAprovacao" name="Taxa Aprovação" stroke="#10b981" strokeWidth={2.5} fill="url(#statSuccessWave)" />
+                </AreaChart>
+              </ResponsiveContainer>
+            )}
+          </div>
+          <div className="lg:col-span-4 h-60 border border-slate-200 rounded-xl p-3">
+            <p className="text-xs font-black text-slate-800 mb-2">Proporção Qualitativa</p>
+            <ResponsiveContainer width="100%" height="88%">
+              <PieChart>
+                <Pie
+                  data={[
+                    { name: 'Excelente', value: metricasGlobais.distribuicaoNiveis.excelente.count, color: '#059669' },
+                    { name: 'Bom', value: metricasGlobais.distribuicaoNiveis.bom.count, color: '#2563eb' },
+                    { name: 'Suficiente', value: metricasGlobais.distribuicaoNiveis.suficiente.count, color: '#d97706' },
+                    { name: 'Insuficiente', value: metricasGlobais.distribuicaoNiveis.insuficiente.count, color: '#e11d48' }
+                  ]}
+                  dataKey="value"
+                  innerRadius={40}
+                  outerRadius={66}
+                  paddingAngle={3}
+                >
+                  {['#059669', '#2563eb', '#d97706', '#e11d48'].map((col, idx) => (
+                    <Cell key={idx} fill={col} />
+                  ))}
+                </Pie>
+                <Tooltip />
+                <Legend wrapperStyle={{ fontSize: '10px' }} />
+              </PieChart>
+            </ResponsiveContainer>
           </div>
         </div>
       </div>

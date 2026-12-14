@@ -27,6 +27,7 @@ import {
   normalizarNomeDisc,
   obterInformacaoEscala
 } from '../services/macEngine';
+import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
 
 interface StudentRankingSectionProps {
   escola: Escola;
@@ -839,8 +840,12 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
       
       const filename = `${prefixo}_${nomeLimpoEscola}_${escola.anoLectivoActivo || '2025_2026'}.pdf`;
 
+      const oriRank = resolverOrientacaoPdfDocumento(
+        dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'pauta_trimestral'),
+        'portrait'
+      );
       const sucesso = await downloadElementAsPdf(element, filename, {
-        orientation: 'portrait',
+        orientation: oriRank,
         marginMm: 6,
         scale: 2.2
       });

@@ -159,69 +159,132 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   if (userRole === 'Encarregado') return null;
 
-  // Menu oficial categorizado conforme especificação estrita do MED
   const menuGrupos: MenuGroup[] = [
     {
-      categoria: 'PRINCIPAL',
+      categoria: 'INÍCIO & DIA-A-DIA',
       items: [
         {
           id: 'dashboard',
-          label: userRole === 'AdminGeral' ? 'Painel Central Ministerial' : 'Painel de Controlo',
+          label: userRole === 'AdminGeral' ? 'Painel Central' : 'Início',
           icon: LayoutDashboard,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'CoordenadorPedagogico', 'SubdirectorAdministrativo', 'SubdiretorAdministrativo', 'CoordenadorTurno', 'CoordenadorDisciplina', 'Professor', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar', 'Tesoureiro', 'Bibliotecario', 'Estagiario', 'TecnicoTI', 'AuxiliarLimpeza', 'Encarregado'],
-          badge: userRole === 'AdminGeral' ? 'Macro' : undefined
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'CoordenadorPedagogico', 'SubdirectorAdministrativo', 'SubdiretorAdministrativo', 'CoordenadorTurno', 'CoordenadorDisciplina', 'Professor', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar', 'Tesoureiro', 'Bibliotecario', 'Estagiario', 'TecnicoTI', 'AuxiliarLimpeza', 'Encarregado']
+        },
+        {
+          id: 'presencas',
+          label: 'Presenças',
+          icon: ClipboardList,
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'Professor', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar', 'Estagiario']
+        },
+        {
+          id: 'horarios',
+          label: userRole === 'Professor' ? 'Meu Horário' : 'Horários',
+          icon: Clock,
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'Professor', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar', 'Bibliotecario', 'Estagiario']
+        },
+        {
+          id: 'avaliacoes',
+          label: 'Notas (MAC)',
+          icon: BarChart3,
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'CoordenadorPedagogico', 'CoordenadorTurno', 'Professor']
+        },
+        {
+          id: 'provas_fiscalizacao',
+          label: 'Provas & Atas',
+          icon: ClipboardCheck,
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'Professor']
+        },
+        {
+          id: 'plano_atividades',
+          label: 'Planos',
+          icon: CalendarCheck,
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar', 'Tesoureiro', 'Professor']
         }
       ]
     },
     {
-      categoria: 'MINISTÉRIO & REDE NACIONAL',
+      categoria: 'REDE NACIONAL',
       items: [
         {
           id: 'admin_escolas',
-          label: 'Rede Nacional de Escolas',
+          label: 'Escolas',
           icon: Building2,
-          roles: ['AdminGeral'],
-          badge: 'Instituições'
+          roles: ['AdminGeral']
         }
       ]
     },
     {
-      categoria: 'ACADÊMICO',
+      categoria: 'PESSOAS & PASSES',
+      items: [
+        {
+          id: 'alunos',
+          label: 'Alunos',
+          icon: Users,
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'Professor', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'Encarregado', 'SecretarioEscolar', 'CoordenadorDisciplina']
+        },
+        {
+          id: 'consultas_admissao',
+          label: 'Admissões',
+          icon: UserPlus,
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar']
+        },
+        {
+          id: 'professores',
+          label: 'Pessoal',
+          icon: UserCheck,
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico']
+        },
+        {
+          id: 'passes_escolares',
+          label: 'Passes',
+          icon: CreditCard,
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar']
+        },
+        {
+          id: 'comissao_juri',
+          label: 'Júris',
+          icon: Gavel,
+          roles: ['DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'Professor']
+        },
+        {
+          id: 'direcao',
+          label: 'Direção',
+          icon: ShieldAlert,
+          roles: ['DiretorGeral', 'SubdirectorAdministrativo', 'SubdiretorAdministrativo', 'SubdiretorPedagogico', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'ChefeSecretaria', 'Secretaria', 'Secretario', 'SecretarioEscolar', 'Professor', 'Tesoureiro', 'Bibliotecario', 'TecnicoTI', 'Estagiario']
+        },
+        {
+          id: 'mapa_ferias',
+          label: 'Férias',
+          icon: CalendarDays,
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar', 'Secretaria', 'Tesoureiro', 'Bibliotecario', 'TecnicoTI', 'Estagiario', 'AuxiliarLimpeza']
+        }
+      ]
+    },
+    {
+      categoria: 'SECRETARIA & ENSINO',
       items: [
         {
           id: 'ano_lectivo',
           label: 'Ano Letivo',
           icon: Calendar,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'CoordenadorPedagogico'],
-          badge: 'Gestão'
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'CoordenadorPedagogico']
         },
         {
           id: 'periodos_letivos',
-          label: 'Períodos Letivos',
+          label: 'Períodos',
           icon: CalendarDays,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'CoordenadorPedagogico', 'CoordenadorTurno', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar'],
-          badge: 'Trim./Sem.'
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'CoordenadorPedagogico', 'CoordenadorTurno', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar']
         },
         {
           id: 'calendario_escolar',
-          label: 'Calendário Escolar Oficial',
+          label: 'Calendário',
           icon: CalendarDays,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'Professor', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar', 'Tesoureiro', 'Bibliotecario', 'Estagiario', 'TecnicoTI', 'AuxiliarLimpeza', 'Encarregado'],
-          badge: 'MED'
-        },
-        {
-          id: 'plano_atividades',
-          label: 'Plano de Atividades e Eventos',
-          icon: CalendarCheck,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar', 'Tesoureiro', 'Professor'],
-          badge: 'Planos'
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'Professor', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar', 'Tesoureiro', 'Bibliotecario', 'Estagiario', 'TecnicoTI', 'AuxiliarLimpeza', 'Encarregado']
         },
         {
           id: 'classes',
           label: 'Classes',
           icon: Layers,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'CoordenadorPedagogico', 'CoordenadorTurno', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar'],
-          badge: 'Ciclos'
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'CoordenadorPedagogico', 'CoordenadorTurno', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar']
         },
         {
           id: 'cursos',
@@ -248,107 +311,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
           roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar']
         },
         {
-          id: 'horarios',
-          label: userRole === 'Professor' ? 'O Meu Horário & Aulas' : 'Horários & Notificações',
-          icon: Clock,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'Professor', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar', 'Bibliotecario', 'Estagiario'],
-          badge: 'Sino & Avisos'
-        },
-        {
-          id: 'presencas',
-          label: 'Fichas de Presenças',
-          icon: ClipboardList,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'Professor', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar', 'Estagiario'],
-          badge: 'Diário & Faltas'
-        },
-        {
-          id: 'avaliacoes',
-          label: 'Lançamento de Notas (MAC)',
-          icon: BarChart3,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'CoordenadorPedagogico', 'CoordenadorTurno', 'Professor'],
-          badge: 'Notas MED'
-        },
-        {
-          id: 'provas_fiscalizacao',
-          label: 'Provas, Fiscalização & Atas',
-          icon: ClipboardCheck,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'Professor'],
-          badge: 'Exames & Atas'
-        }
-      ]
-    },
-    {
-      categoria: 'GESTÃO & PESSOAL',
-      items: [
-        {
-          id: 'consultas_admissao',
-          label: 'Consultas de Admissão',
-          icon: UserPlus,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar'],
-          badge: 'Pré-Inscrição'
-        },
-        {
-          id: 'alunos',
-          label: 'Alunos & Ficha 360°',
-          icon: Users,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'Professor', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'Encarregado', 'SecretarioEscolar', 'CoordenadorDisciplina'],
-          badge: 'Matrículas'
+          id: 'coordenacao',
+          label: userRole === 'Professor' ? 'Notas Turma' : 'Coordenação',
+          icon: Award,
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'Professor']
         },
         {
           id: 'historico_escolar',
-          label: 'Histórico Escolar & Dossiê',
+          label: 'Histórico',
           icon: History,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar', 'CoordenadorDisciplina'],
-          badge: 'Notas & Dossiê'
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar', 'CoordenadorDisciplina']
         },
         {
           id: 'arquivo_finalistas',
-          label: 'Arquivo de Finalistas',
+          label: 'Finalistas',
           icon: Archive,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar'],
-          badge: 'Egressos'
-        },
-        {
-          id: 'professores',
-          label: 'Recursos Humanos & Docência',
-          icon: UserCheck,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico'],
-          badge: 'Quadro'
-        },
-        {
-          id: 'coordenacao',
-          label: userRole === 'Professor' ? 'Lançamento de Notas MAC' : 'Coordenação Pedagógica (MAC)',
-          icon: Award,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'Professor'],
-          badge: 'Notas'
-        },
-        {
-          id: 'comissao_juri',
-          label: 'Comissão de Júri',
-          icon: Gavel,
-          roles: ['DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'Professor'],
-          badge: 'Deliberação'
-        },
-        {
-          id: 'direcao',
-          label: ['Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar', 'CoordenadorTurno', 'CoordenadorDisciplina', 'Professor'].includes(userRole)
-            ? 'Direção, Comissões & Delegação'
-            : 'Presidência / Direção',
-          icon: ShieldAlert,
-          roles: ['DiretorGeral', 'SubdirectorAdministrativo', 'SubdiretorAdministrativo', 'SubdiretorPedagogico', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'ChefeSecretaria', 'Secretaria', 'Secretario', 'SecretarioEscolar', 'Professor', 'Tesoureiro', 'Bibliotecario', 'TecnicoTI', 'Estagiario'],
-          badge: 'Comissões'
-        },
-        {
-          id: 'mapa_ferias',
-          label: 'Mapa de Férias (Adm. & Limpeza)',
-          icon: CalendarDays,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar', 'Secretaria', 'Tesoureiro', 'Bibliotecario', 'TecnicoTI', 'Estagiario', 'AuxiliarLimpeza'],
-          badge: 'RH'
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar']
         }
       ]
     },
     {
-      categoria: 'DOCUMENTOS OFICIAIS',
+      categoria: 'DOCUMENTOS & RELATÓRIOS',
       items: [
         {
           id: 'declaracoes',
@@ -360,211 +343,172 @@ export const Sidebar: React.FC<SidebarProps> = ({
           id: 'certificados',
           label: 'Certificados',
           icon: FileCheck2,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'CoordenadorPedagogico', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar'],
-          badge: 'Autenticado'
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'CoordenadorPedagogico', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar']
         },
         {
           id: 'pautas',
-          label: 'Pautas Trimestrais',
+          label: 'Pautas',
           icon: FileSpreadsheet,
           roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'Professor', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar']
         },
         {
           id: 'boletins',
-          label: 'Boletins de Notas',
+          label: 'Boletins',
           icon: FileBox,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'Professor', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar', 'Encarregado'],
-          badge: '2 ou 4 / A4'
-        },
-        {
-          id: 'passes_escolares',
-          label: 'Passes Escolares (8 p/ A4)',
-          icon: CreditCard,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar'],
-          badge: 'Configurador'
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'Professor', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar', 'Encarregado']
         },
         {
           id: 'termos_exame',
-          label: 'Termos de Exame',
+          label: 'Termos',
           icon: ClipboardList,
           roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'CoordenadorPedagogico', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar']
-        }
-      ]
-    },
-    {
-      categoria: 'RELATÓRIOS & ESTATÍSTICAS',
-      items: [
+        },
         {
           id: 'relatorios',
-          label: 'Relatórios & Acontecimentos',
+          label: 'Relatórios',
           icon: FileSpreadsheet,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'Professor', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar', 'TecnicoTI'],
-          badge: userRole === 'AdminGeral' ? 'Todas Escolas' : 'Actas & Eventos'
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'Professor', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar', 'TecnicoTI']
         },
         {
           id: 'estatisticas',
-          label: 'Estatísticas & Rendimento',
+          label: 'Estatísticas',
           icon: TrendingUp,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'Professor', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar', 'TecnicoTI'],
-          badge: userRole === 'AdminGeral' ? 'Todas Escolas' : 'Analytics'
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'Professor', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar', 'TecnicoTI']
         }
       ]
     },
     {
-      categoria: 'FINANCEIRO & CAIXA',
+      categoria: 'FINANÇAS & SALÁRIOS',
       items: [
         {
           id: 'pagamentos',
-          label: 'Pagamentos & Caixa',
+          label: 'Caixa & Propinas',
           icon: DollarSign,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'Encarregado', 'Tesoureiro', 'SecretarioEscolar'],
-          badge: 'Caixa'
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'Encarregado', 'Tesoureiro', 'SecretarioEscolar']
         },
         {
           id: 'cobranca_rapida',
           label: 'Cobrança Rápida',
           icon: Zap,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'Tesoureiro', 'SecretarioEscolar'],
-          badge: 'Express'
-        },
-        {
-          id: 'lembrete_whatsapp',
-          label: 'Lembrete WhatsApp',
-          icon: MessageCircle,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'ChefeSecretaria', 'Tesoureiro', 'SecretarioEscolar'],
-          badge: 'Cobrança'
-        },
-        {
-          id: 'registo_anulacoes',
-          label: 'Registo de Anulações',
-          icon: History,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'ChefeSecretaria', 'Tesoureiro', 'SecretarioEscolar'],
-          badge: 'Estornos'
-        },
-        {
-          id: 'receitas_despesas',
-          label: 'Receitas vs Despesas',
-          icon: Scale,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'ChefeSecretaria', 'Tesoureiro', 'SecretarioEscolar'],
-          badge: 'Fluxo'
-        },
-        {
-          id: 'relatorios_financeiros',
-          label: 'Relatórios Financeiros',
-          icon: TrendingUp,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'ChefeSecretaria', 'Tesoureiro', 'SecretarioEscolar'],
-          badge: 'Balanço'
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'Tesoureiro', 'SecretarioEscolar']
         },
         {
           id: 'salarios',
-          label: 'Gestão de Salários',
+          label: 'Salários',
           icon: Banknote,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'ChefeSecretaria', 'Tesoureiro', 'SecretarioEscolar'],
-          badge: 'Folha'
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'ChefeSecretaria', 'Tesoureiro', 'SecretarioEscolar']
         },
         {
           id: 'relatorio_salarial',
-          label: 'Relatório Salarial',
+          label: 'Rel. Salários',
           icon: FileBarChart,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'ChefeSecretaria', 'Tesoureiro', 'SecretarioEscolar'],
-          badge: 'RH'
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'ChefeSecretaria', 'Tesoureiro', 'SecretarioEscolar']
+        },
+        {
+          id: 'receitas_despesas',
+          label: 'Despesas & Caixa',
+          icon: Scale,
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'ChefeSecretaria', 'Tesoureiro', 'SecretarioEscolar']
+        },
+        {
+          id: 'relatorios_financeiros',
+          label: 'Balancete',
+          icon: TrendingUp,
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'ChefeSecretaria', 'Tesoureiro', 'SecretarioEscolar']
+        },
+        {
+          id: 'lembrete_whatsapp',
+          label: 'Avisos Caixa',
+          icon: MessageCircle,
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'ChefeSecretaria', 'Tesoureiro', 'SecretarioEscolar']
+        },
+        {
+          id: 'registo_anulacoes',
+          label: 'Anulações',
+          icon: History,
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'ChefeSecretaria', 'Tesoureiro', 'SecretarioEscolar']
+        },
+        {
+          id: 'minhas_financas',
+          label: 'Minhas Finanças',
+          icon: Wallet,
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'CoordenadorPedagogico', 'SubdirectorAdministrativo', 'SubdiretorAdministrativo', 'CoordenadorTurno', 'CoordenadorDisciplina', 'Professor', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar', 'Tesoureiro', 'Bibliotecario', 'Estagiario', 'TecnicoTI', 'AuxiliarLimpeza']
         }
       ]
     },
     {
-      categoria: 'COMUNICAÇÃO & LOGÍSTICA',
+      categoria: 'COMUNIDADE & LOGÍSTICA',
       items: [
         {
           id: 'comunicacao',
-          label: 'Comunicação & Mensagens Internas',
+          label: 'Mensagens',
           icon: MessageSquare,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'Professor', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'Encarregado', 'SecretarioEscolar', 'CoordenadorDisciplina', 'Tesoureiro', 'Bibliotecario', 'Estagiario', 'TecnicoTI', 'AuxiliarLimpeza'],
-          badge: 'Mensagens'
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'Professor', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'Encarregado', 'SecretarioEscolar', 'CoordenadorDisciplina', 'Tesoureiro', 'Bibliotecario', 'Estagiario', 'TecnicoTI', 'AuxiliarLimpeza']
         },
         {
           id: 'biblioteca',
-          label: 'Biblioteca Escolar',
+          label: 'Biblioteca',
           icon: Library,
           roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'Professor', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar', 'Bibliotecario', 'Encarregado', 'Tesoureiro', 'Estagiario', 'TecnicoTI']
         },
         {
           id: 'patrimonio',
-          label: 'Património Escolar',
+          label: 'Património',
           icon: Boxes,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'Tesoureiro', 'TecnicoTI'],
-          badge: 'Inventário'
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'Tesoureiro', 'TecnicoTI']
         },
         {
           id: 'estoque_limpeza',
-          label: 'Estoque de Limpeza',
+          label: 'Limpeza',
           icon: PackageCheck,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'AuxiliarLimpeza'],
-          badge: 'Materiais'
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'AuxiliarLimpeza']
         }
       ]
     },
     {
-      categoria: 'SISTEMA & SEGURANÇA',
+      categoria: 'CONFIGURAÇÕES & SISTEMA',
       items: [
         {
-          id: 'usuarios_perfis',
-          label: userRole === 'AdminGeral' ? 'Diretores & Credenciais' : 'Usuários e Perfis',
-          icon: UserCog,
-          roles: ['AdminGeral', 'DiretorGeral', 'TecnicoTI', 'SecretarioEscolar'],
-          badge: 'RBAC'
+          id: 'configuracoes',
+          label: 'Configurações',
+          icon: Settings,
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'TecnicoTI']
         },
         {
-          id: 'configuracoes',
-          label: 'Configurações do Sistema',
-          icon: Settings,
-          roles: ['AdminGeral', 'DiretorGeral', 'TecnicoTI']
+          id: 'usuarios_perfis',
+          label: userRole === 'AdminGeral' ? 'Diretores' : 'Usuários',
+          icon: UserCog,
+          roles: ['AdminGeral', 'DiretorGeral', 'TecnicoTI', 'SecretarioEscolar']
         },
         {
           id: 'formulas_notas',
-          label: 'Fórmulas de Cálculo de Notas',
+          label: 'Fórmulas',
           icon: Calculator,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico'],
-          badge: 'Cálculo'
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico']
         },
         {
           id: 'auditoria_logs',
-          label: 'Auditoria & Segurança',
+          label: 'Auditoria',
           icon: ShieldCheck,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'ChefeSecretaria', 'Secretaria', 'Secretario', 'SecretarioEscolar', 'Professor', 'Tesoureiro', 'Bibliotecario', 'TecnicoTI', 'Estagiario', 'AuxiliarLimpeza'],
-          badge: 'Hierarquia'
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'ChefeSecretaria', 'Secretaria', 'Secretario', 'SecretarioEscolar', 'Professor', 'Tesoureiro', 'Bibliotecario', 'TecnicoTI', 'Estagiario', 'AuxiliarLimpeza']
         },
         {
           id: 'backup_restauro',
-          label: 'Backup & Sincronização',
+          label: 'Backup',
           icon: Database,
-          roles: ['AdminGeral', 'DiretorGeral', 'TecnicoTI'],
-          badge: 'Integral'
+          roles: ['AdminGeral', 'DiretorGeral', 'TecnicoTI']
         },
         {
           id: 'apoio_tecnico',
-          label: userRole === 'AdminGeral' ? 'Central de Apoio Técnico' : 'Apoio Técnico DTI',
+          label: 'Suporte',
           icon: LifeBuoy,
-          roles: ['AdminGeral', 'DiretorGeral', 'TecnicoTI'],
-          badge: 'Suporte'
-        }
-      ]
-    },
-    {
-      categoria: 'CONTA & ACESSO',
-      items: [
-        {
-          id: 'minhas_financas',
-          label: 'Minhas Finanças',
-          icon: Wallet,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'CoordenadorPedagogico', 'SubdirectorAdministrativo', 'SubdiretorAdministrativo', 'CoordenadorTurno', 'CoordenadorDisciplina', 'Professor', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar', 'Tesoureiro', 'Bibliotecario', 'Estagiario', 'TecnicoTI', 'AuxiliarLimpeza'],
-          badge: 'Pessoal'
+          roles: ['AdminGeral', 'DiretorGeral', 'TecnicoTI']
         },
         {
           id: 'meu_perfil',
-          label: 'Meu Perfil & Senha',
+          label: 'Meu Perfil',
           icon: User,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'CoordenadorPedagogico', 'SubdirectorAdministrativo', 'SubdiretorAdministrativo', 'CoordenadorTurno', 'CoordenadorDisciplina', 'Professor', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar', 'Tesoureiro', 'Bibliotecario', 'Estagiario', 'TecnicoTI', 'AuxiliarLimpeza', 'Encarregado'],
-          badge: 'Ativo'
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'CoordenadorPedagogico', 'SubdirectorAdministrativo', 'SubdiretorAdministrativo', 'CoordenadorTurno', 'CoordenadorDisciplina', 'Professor', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar', 'Tesoureiro', 'Bibliotecario', 'Estagiario', 'TecnicoTI', 'AuxiliarLimpeza', 'Encarregado']
         }
       ]
     }
@@ -572,8 +516,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const [filtroMenu, setFiltroMenu] = useState('');
   const [sidebarTick, setSidebarTick] = useState(0);
+  const [gruposRecolhidos, setGruposRecolhidos] = useState<Record<string, boolean>>({});
   const [uiDesignMode, setUiDesignMode] = useState<'classico' | 'moderno_hub'>(() => dbService.getUiDesignMode());
   const [hubCorDestaque, setHubCorDestaque] = useState<string>(() => dbService.getHubCorDestaque());
+
+  const alternarGrupo = (categoria: string) => {
+    setGruposRecolhidos((prev) => ({ ...prev, [categoria]: !prev[categoria] }));
+  };
 
   useEffect(() => {
     const refresh = () => {
@@ -605,6 +554,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const menuContext = useMemo(() => {
     const escolaAtiva = dbService.getEscolaAtiva();
+    const configSistema = dbService.getConfiguracaoSistema();
     const escId = escolaAtiva?.id || '';
     const anoAtivo = escolaAtiva?.anoLectivoActivo || '';
     const visibilidade = dbService.getVisibilidadeEfetivaUsuario(currentUser, escolaAtiva);
@@ -656,6 +606,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
     return {
       escolaAtiva,
+      configSistema,
       visibilidade,
       temSessaoApoioAtiva,
       temDelegacaoMatriculas,
@@ -776,6 +727,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="p-3 space-y-4 overflow-y-auto flex-1 custom-scrollbar">
           {(() => {
             const {
+              escolaAtiva,
+              configSistema,
               visibilidade,
               temSessaoApoioAtiva,
               temDelegacaoMatriculas,
@@ -822,6 +775,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 }
                 // Com sessão de apoio técnico autorizada pelo Diretor, o Admin Geral tem ACESSO aos demais menus
                 return true;
+              }
+
+              // Interruptores globais/escolares de módulos ativos
+              if (!dbService.isModuloAtivoNaEscola(item.id, escolaAtiva, configSistema)) {
+                return false;
               }
 
               if (item.id === 'meu_perfil' || item.id === 'minhas_financas') return true;
@@ -877,14 +835,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
             });
             if (itensPermitidos.length === 0) return null;
 
+            const temItemAtivoNoGrupo = itensPermitidos.some((it) => it.id === activeTab);
+            const grupoEstaRecolhido = Boolean(gruposRecolhidos[grupo.categoria]) && !temItemAtivoNoGrupo && !filtroMenu.trim();
+
             return (
               <div key={grupo.categoria} className="space-y-1">
-                <div className={`px-3 py-1 text-[10px] font-black uppercase tracking-[0.08em] ${
-                  isModernoHub ? 'text-slate-400/80' : 'text-slate-400 dark:text-slate-500 text-[11px] tracking-wider'
-                }`}>
-                  {grupo.categoria}
-                </div>
+                <button
+                  type="button"
+                  onClick={() => alternarGrupo(grupo.categoria)}
+                  className={`w-full flex items-center justify-between px-3 py-1 rounded-md text-left cursor-pointer transition-colors ${
+                    isModernoHub
+                      ? 'text-slate-400/90 hover:text-white hover:bg-white/5'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100/70 dark:hover:bg-slate-800/60'
+                  }`}
+                >
+                  <span className="text-[10px] font-black uppercase tracking-[0.08em]">
+                    {grupo.categoria}
+                  </span>
+                  <ChevronRight
+                    className={`w-3 h-3 shrink-0 transition-transform duration-150 ${
+                      grupoEstaRecolhido ? '' : 'rotate-90'
+                    }`}
+                  />
+                </button>
 
+                {!grupoEstaRecolhido && (
                 <div className="space-y-0.5">
                   {itensPermitidos.map((item) => {
                     const Icon = item.icon;
@@ -937,6 +912,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     );
                   })}
                 </div>
+                )}
               </div>
             );
           });

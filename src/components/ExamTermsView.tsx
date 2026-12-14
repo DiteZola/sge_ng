@@ -62,6 +62,7 @@ import { calcularNotasAdministrativasProporcionais } from '../services/administr
 import { DEFAULT_REGRAS_MAC } from '../services/storage';
 import { inferirGeneroPorNomeOuParentesco, obterSituacaoTextoPorGenero, obterTituloDiretorSimples, obterNomeDiretorGeral } from '../utils/directorHelper';
 import { calcularNotaTrimestralDinamica, calcularMediaFinal3Trimestre, isClasseFinal, obterInformacaoEscala } from '../services/macEngine';
+import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
 
 interface ExamTermsViewProps {
   escola: Escola;
@@ -790,11 +791,15 @@ export const ExamTermsView: React.FC<ExamTermsViewProps> = ({
                     type="button"
                     onClick={() => {
                       const el = document.getElementById('termo-exame-imprimir');
+                      const oriTermo = resolverOrientacaoPdfDocumento(
+                        dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'termo_exame'),
+                        'landscape'
+                      );
                       if (el) {
                         imprimirElementoDiretamente(
                           el,
                           `Termo_Exame_${termoVisualizacao.classe}_${termoVisualizacao.disciplinaNome}`,
-                          { orientation: 'landscape', format: 'a4' }
+                          { orientation: oriTermo, format: 'a4' }
                         );
                       }
                     }}
@@ -809,11 +814,15 @@ export const ExamTermsView: React.FC<ExamTermsViewProps> = ({
                     type="button"
                     onClick={async () => {
                       const el = document.getElementById('termo-exame-imprimir');
+                      const oriTermo = resolverOrientacaoPdfDocumento(
+                        dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'termo_exame'),
+                        'landscape'
+                      );
                       if (el) {
                         await downloadElementAsPdf(
                           el,
                           `Termo_Exame_${termoVisualizacao.classe}_${termoVisualizacao.disciplinaNome.replace(/\s+/g, '_')}_${termoVisualizacao.epoca}`,
-                          { orientation: 'landscape' }
+                          { orientation: oriTermo }
                         );
                       }
                     }}

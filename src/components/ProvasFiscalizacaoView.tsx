@@ -56,6 +56,7 @@ import {
   obterTituloProfessor,
   flexionarGenero
 } from '../utils/directorHelper';
+import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
 
 interface ProvasFiscalizacaoViewProps {
   escola: Escola;
@@ -126,8 +127,16 @@ export const ProvasFiscalizacaoView: React.FC<ProvasFiscalizacaoViewProps> = ({
   );
   const [configSistema, setConfigSistema] = useState(() => dbService.getConfiguracaoSistema());
   const [feedback, setFeedback] = useState<{ tipo: 'sucesso' | 'erro'; texto: string } | null>(null);
-  const [orientacaoHorarioMapa, setOrientacaoHorarioMapa] = useState<'landscape' | 'portrait'>('landscape');
-  const [orientacaoAta, setOrientacaoAta] = useState<'portrait' | 'landscape'>('portrait');
+  const [orientacaoHorarioMapa, setOrientacaoHorarioMapa] = useState<'landscape' | 'portrait'>(() =>
+    resolverOrientacaoPdfDocumento(
+      dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'mapa_fiscalizacao_provas'),
+      'landscape'
+    )
+  );
+  const [orientacaoAta, setOrientacaoAta] = useState<'portrait' | 'landscape'>(() => {
+    const cfg = dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'mapa_fiscalizacao_provas');
+    return cfg?.disposicao?.orientacao ? resolverOrientacaoPdfDocumento(cfg, 'portrait') : 'portrait';
+  });
 
   // Filtros
   const [busca, setBusca] = useState('');

@@ -18,6 +18,8 @@ import { InsigniaAngola } from '../constants/insignia';
 import { downloadElementAsPdf } from '../utils/pdfGenerator';
 import { downloadExcelFile } from '../utils/curriculoAngola';
 import { formatarDataAngolana } from '../utils/dateFormat';
+import { dbService } from '../services/storage';
+import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
 
 export interface EventoEscolar {
   id: string;
@@ -192,7 +194,14 @@ export const SchoolEventsView: React.FC<SchoolEventsViewProps> = ({
     }
     setExportandoPdf(true);
     try {
-      await downloadElementAsPdf(el, `Eventos_Escolares_${escola.sigla || 'MED'}_${escola.anoLectivoActivo}.pdf`);
+      const oriEventos = resolverOrientacaoPdfDocumento(
+        dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'despacho_ata_direcao'),
+        'portrait'
+      );
+      await downloadElementAsPdf(el, `Eventos_Escolares_${escola.sigla || 'MED'}_${escola.anoLectivoActivo}.pdf`, {
+        orientation: oriEventos,
+        format: 'a4'
+      });
       setFeedback({ tipo: 'sucesso', texto: 'PDF de Eventos Escolares gerado com sucesso.' });
     } catch {
       setFeedback({ tipo: 'erro', texto: 'Falha ao gerar o PDF dos eventos escolares.' });
