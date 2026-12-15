@@ -466,9 +466,18 @@ class FirebaseSyncEngine {
     }
 
     const mediaId = payload.id || payload.escolaId || 'global';
-    const mediaKeys = ['fotoUrl', 'foto', 'logotipo', 'logotipoUrl', 'assinaturaDiretorUrl', 'insigniaNacionalUrl'];
+    const mediaKeys = [
+      'fotoUrl',
+      'foto',
+      'logotipo',
+      'logotipoUrl',
+      'assinaturaDiretorUrl',
+      'assinaturaSubdiretorPedagogicoUrl',
+      'assinaturaSubdiretorAdministrativoUrl',
+      'insigniaNacionalUrl'
+    ];
     for (const mk of mediaKeys) {
-      if (payload[mk] === '__idb_media__' && mediaId) {
+      if ((payload[mk] === '__idb_media__' || (mk === 'insigniaNacionalUrl' && payload[mk] === '[CHUNKED]')) && mediaId) {
         const col = (colecaoHint || '').toLowerCase();
         const ordemTipos: Array<'funcionario' | 'aluno' | 'escola' | 'config'> =
           col === 'funcionarios' || col === 'users'
@@ -482,6 +491,11 @@ class FirebaseSyncEngine {
         let recuperada = '';
         for (const tipo of ordemTipos) {
           recuperada = await offlineStorage.obterMidia(tipo, mediaId, mk);
+          if (!recuperada && tipo === 'config' && mk === 'insigniaNacionalUrl') {
+            recuperada =
+              (await offlineStorage.obterMidia('config', 'global', mk)) ||
+              (await offlineStorage.obterMidia('config', 'sistema', mk));
+          }
           if (recuperada) break;
         }
         payload[mk] = recuperada || '';
@@ -490,7 +504,16 @@ class FirebaseSyncEngine {
     delete payload.fotoBlob;
 
     // Converter blob: URLs e comprimir imagens base64 pesadas para caberem com segurança no Firestore (< 150KB)
-    const imageKeys = ['fotoUrl', 'foto', 'logotipo', 'logotipoUrl', 'assinaturaDiretorUrl', 'insigniaNacionalUrl'];
+    const imageKeys = [
+      'fotoUrl',
+      'foto',
+      'logotipo',
+      'logotipoUrl',
+      'assinaturaDiretorUrl',
+      'assinaturaSubdiretorPedagogicoUrl',
+      'assinaturaSubdiretorAdministrativoUrl',
+      'insigniaNacionalUrl'
+    ];
     for (const imgKey of imageKeys) {
       const val = payload[imgKey];
       if (typeof val === 'string' && val.startsWith('blob:')) {
@@ -1043,6 +1066,7 @@ class FirebaseSyncEngine {
       let totalSyncedCount = 0;
       let hadFailures = false;
       const estavaEmSyncExterna = this.emSincronizacao;
+      const syncedDocKeysGlobal: Array<{ entidade: string; docId: string; timestampLimite?: string }> = [];
 
       try {
         await offlineStorage.hidratarArmazenamentoDoIndexedDB();
@@ -1500,6 +1524,10 @@ class FirebaseSyncEngine {
             await executarLoteEspeciais(especiaisBiblioteca, 1);
           }
 
+          if (syncedDocKeys.length > 0) {
+            syncedDocKeysGlobal.push(...syncedDocKeys);
+          }
+
           hadFailures = hadFailures || roundFailedCount > 0;
           const restantesAposRonda = offlineStorage.obterTotalPendentes();
           if (restantesAposRonda === 0) {
@@ -1513,11 +1541,55 @@ class FirebaseSyncEngine {
 
         if (totalSyncedCount > 0 && typeof window !== 'undefined') {
           this.ultimaSincronizacao = new Date().toLocaleTimeString('pt-AO');
+          let finSyncedCount = 0;
+          let finSyncedValorKz = 0;
+          let finSyncedTipos: string[] = [];
+          try {
+            const rawFin = localStorage.getItem('sge_offline_financeiro_pendente');
+            if (rawFin) {
+              const listaFin: Array<{ docId: string; entidade: string; tipo: string; descricao: string; valorKz: number }> = JSON.parse(rawFin);
+              if (Array.isArray(listaFin) && listaFin.length > 0) {
+                const syncedSet = new Set(syncedDocKeysGlobal.map(k => `${String(k.entidade).toLowerCase()}::${String(k.docId)}`));
+                const filaRestanteZero = offlineStorage.obterTotalPendentes() === 0;
+                const aindaPendentes: typeof listaFin = [];
+                const sincronizadosAgora: typeof listaFin = [];
+                for (const itemFin of listaFin) {
+                  const keyFin = `${String(itemFin.entidade).toLowerCase()}::${String(itemFin.docId)}`;
+                  if (syncedSet.has(keyFin) || filaRestanteZero) {
+                    sincronizadosAgora.push(itemFin);
+                  } else {
+                    aindaPendentes.push(itemFin);
+                  }
+                }
+                if (sincronizadosAgora.length > 0) {
+                  finSyncedCount = sincronizadosAgora.length;
+                  finSyncedValorKz = sincronizadosAgora.reduce((acc, it) => acc + (Number(it.valorKz) || 0), 0);
+                  finSyncedTipos = Array.from(new Set(sincronizadosAgora.map(it => it.tipo)));
+                  localStorage.setItem('sge_offline_financeiro_pendente', JSON.stringify(aindaPendentes));
+                  window.dispatchEvent(new CustomEvent('sge_financeiro_offline_sincronizado', {
+                    detail: {
+                      total: finSyncedCount,
+                      totalValorKz: finSyncedValorKz,
+                      tipos: finSyncedTipos,
+                      itens: sincronizadosAgora,
+                      hora: this.ultimaSincronizacao
+                    }
+                  }));
+                }
+              }
+            }
+          } catch {}
+
           window.dispatchEvent(new CustomEvent('sge_dados_atualizados_remoto'));
           window.dispatchEvent(new CustomEvent('sge_sync_notificacao', {
             detail: {
               sucesso: true,
-              mensagem: `${totalSyncedCount} alteração(ões) registada(s) sincronizada(s) com o Firebase!`,
+              financeiroSincronizado: finSyncedCount > 0,
+              finSyncedCount,
+              finSyncedValorKz,
+              mensagem: finSyncedCount > 0
+                ? `${finSyncedCount} movimento(s) financeiro(s) offline (${finSyncedTipos.join(', ')} · ${finSyncedValorKz.toLocaleString('pt-AO')} Kz) sincronizado(s) com segurança no servidor Firebase!`
+                : `${totalSyncedCount} alteração(ões) registada(s) sincronizada(s) com o Firebase!`,
               hora: this.ultimaSincronizacao
             }
           }));
@@ -2235,10 +2307,56 @@ class FirebaseSyncEngine {
 
     // Escuta em tempo real de configuração global (Insígnia Nacional + parâmetros)
     const aplicarConfigRemota = async (rawCfg: ConfiguracaoSistema) => {
-      const cfg = await this.reconstruirConfiguracaoComChunks({ ...rawCfg });
-      const serCfg = JSON.stringify(cfg);
+      const cfgReconstruida = await this.reconstruirConfiguracaoComChunks({ ...rawCfg });
+      const localAntes = safeParseJson<ConfiguracaoSistema | null>(
+        localStorage.getItem(STORAGE_KEYS.CONFIGURACAO_SISTEMA),
+        null
+      );
+      const tLocal = localAntes?.atualizadoEm ? Date.parse(String(localAntes.atualizadoEm)) : 0;
+      const tRemote = cfgReconstruida.atualizadoEm ? Date.parse(String(cfgReconstruida.atualizadoEm)) : 0;
+      if (localAntes && !isNaN(tLocal) && !isNaN(tRemote) && tLocal > tRemote + 500) {
+        return;
+      }
+
+      const isInsValida = (v?: string) =>
+        Boolean(v && v.trim() !== '' && v !== '__idb_media__' && v !== '[CHUNKED]' && !v.startsWith('blob:'));
+
+      const remoteIns = isInsValida(cfgReconstruida.insigniaNacionalUrl) ? cfgReconstruida.insigniaNacionalUrl.trim() : '';
+      const localIns = isInsValida(localAntes?.insigniaNacionalUrl)
+        ? localAntes!.insigniaNacionalUrl.trim()
+        : (
+            offlineStorage.obterMidiaEmCache('config', 'global', 'insigniaNacionalUrl') ||
+            offlineStorage.obterMidiaEmCache('config', 'sistema', 'insigniaNacionalUrl') ||
+            ''
+          );
+
+      const insigniaFinal = cfgReconstruida.insigniaExcluidaExplicitamente
+        ? ''
+        : (remoteIns || localIns || '');
+
+      const mesclada: ConfiguracaoSistema = {
+        ...(localAntes || {}),
+        ...cfgReconstruida,
+        insigniaNacionalUrl: insigniaFinal
+      };
+
+      if (insigniaFinal) {
+        offlineStorage.definirMidiaEmCache('config', 'global', insigniaFinal, 'insigniaNacionalUrl');
+        offlineStorage.definirMidiaEmCache('config', 'sistema', insigniaFinal, 'insigniaNacionalUrl');
+        offlineStorage.salvarMidia('config', 'global', insigniaFinal, mesclada.atualizadoEm, 'insigniaNacionalUrl').catch(() => {});
+        offlineStorage.salvarMidia('config', 'sistema', insigniaFinal, mesclada.atualizadoEm, 'insigniaNacionalUrl').catch(() => {});
+      }
+
+      const serCfg = JSON.stringify(mesclada);
       if (localStorage.getItem(STORAGE_KEYS.CONFIGURACAO_SISTEMA) !== serCfg) {
-        localStorage.setItem(STORAGE_KEYS.CONFIGURACAO_SISTEMA, serCfg);
+        try {
+          localStorage.setItem(STORAGE_KEYS.CONFIGURACAO_SISTEMA, serCfg);
+        } catch {}
+        invalidateLocalCache(STORAGE_KEYS.CONFIGURACAO_SISTEMA);
+        offlineStorage.gravarChaveNoIndexedDB(STORAGE_KEYS.CONFIGURACAO_SISTEMA, serCfg, mesclada.atualizadoEm).catch(() => {});
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('sge_configuracao_sistema_atualizada', { detail: mesclada }));
+        }
         this.agendarNotificacaoRemota();
       }
     };
@@ -2653,7 +2771,11 @@ class FirebaseSyncEngine {
               const tRemote = configFromFirebase.atualizadoEm ? Date.parse(String(configFromFirebase.atualizadoEm)) : 0;
               const localIns = localAntes?.insigniaNacionalUrl && localAntes.insigniaNacionalUrl !== '__idb_media__' && localAntes.insigniaNacionalUrl !== '[CHUNKED]'
                 ? localAntes.insigniaNacionalUrl
-                : '';
+                : (
+                    offlineStorage.obterMidiaEmCache('config', 'global', 'insigniaNacionalUrl') ||
+                    offlineStorage.obterMidiaEmCache('config', 'sistema', 'insigniaNacionalUrl') ||
+                    ''
+                  );
               const remoteIns = configFromFirebase.insigniaNacionalUrl && configFromFirebase.insigniaNacionalUrl !== '__idb_media__' && configFromFirebase.insigniaNacionalUrl !== '[CHUNKED]'
                 ? configFromFirebase.insigniaNacionalUrl
                 : '';
@@ -2667,11 +2789,13 @@ class FirebaseSyncEngine {
               const mesclada: ConfiguracaoSistema = {
                 ...(localAntes || {}),
                 ...configFromFirebase,
-                insigniaNacionalUrl: remoteIns || localIns || ''
+                insigniaNacionalUrl: configFromFirebase.insigniaExcluidaExplicitamente ? '' : (remoteIns || localIns || '')
               };
               if (mesclada.insigniaNacionalUrl) {
                 offlineStorage.definirMidiaEmCache('config', 'global', mesclada.insigniaNacionalUrl, 'insigniaNacionalUrl');
+                offlineStorage.definirMidiaEmCache('config', 'sistema', mesclada.insigniaNacionalUrl, 'insigniaNacionalUrl');
                 offlineStorage.salvarMidia('config', 'global', mesclada.insigniaNacionalUrl, mesclada.atualizadoEm, 'insigniaNacionalUrl').catch(() => {});
+                offlineStorage.salvarMidia('config', 'sistema', mesclada.insigniaNacionalUrl, mesclada.atualizadoEm, 'insigniaNacionalUrl').catch(() => {});
               }
               this.lastConfigFetchTs = Date.now();
               if (typeof window !== 'undefined') {
@@ -2682,7 +2806,7 @@ class FirebaseSyncEngine {
                   } catch {}
                   invalidateLocalCache(STORAGE_KEYS.CONFIGURACAO_SISTEMA);
                   offlineStorage.gravarChaveNoIndexedDB(STORAGE_KEYS.CONFIGURACAO_SISTEMA, serCfg, mesclada.atualizadoEm).catch(() => {});
-                  window.dispatchEvent(new CustomEvent('sge_configuracao_sistema_atualizada'));
+                  window.dispatchEvent(new CustomEvent('sge_configuracao_sistema_atualizada', { detail: mesclada }));
                 }
               }
               return mesclada;
@@ -2706,11 +2830,16 @@ class FirebaseSyncEngine {
   public async gravarConfiguracaoNoFirestore(config: ConfiguracaoSistema): Promise<boolean> {
     let insigniaFinal = config.insigniaNacionalUrl || '';
     if (insigniaFinal === '__idb_media__' || insigniaFinal === '[CHUNKED]') {
-      insigniaFinal = (await offlineStorage.obterMidia('config', 'global', 'insigniaNacionalUrl')) || '';
+      insigniaFinal =
+        (await offlineStorage.obterMidia('config', 'global', 'insigniaNacionalUrl')) ||
+        (await offlineStorage.obterMidia('config', 'sistema', 'insigniaNacionalUrl')) ||
+        '';
     }
     if (insigniaFinal) {
       offlineStorage.definirMidiaEmCache('config', 'global', insigniaFinal, 'insigniaNacionalUrl');
+      offlineStorage.definirMidiaEmCache('config', 'sistema', insigniaFinal, 'insigniaNacionalUrl');
       await offlineStorage.salvarMidia('config', 'global', insigniaFinal, config.atualizadoEm, 'insigniaNacionalUrl').catch(() => {});
+      await offlineStorage.salvarMidia('config', 'sistema', insigniaFinal, config.atualizadoEm, 'insigniaNacionalUrl').catch(() => {});
     }
 
     const cfgPersistida: ConfiguracaoSistema = {
@@ -2803,11 +2932,14 @@ class FirebaseSyncEngine {
 
   public async salvarConfiguracaoSistema(config: ConfiguracaoSistema): Promise<boolean> {
     const cfgAtualizada = { ...config, atualizadoEm: config.atualizadoEm || new Date().toISOString() };
-    if (cfgAtualizada.insigniaNacionalUrl && cfgAtualizada.insigniaNacionalUrl !== '__idb_media__') {
+    if (cfgAtualizada.insigniaNacionalUrl && cfgAtualizada.insigniaNacionalUrl !== '__idb_media__' && cfgAtualizada.insigniaNacionalUrl !== '[CHUNKED]') {
       offlineStorage.definirMidiaEmCache('config', 'global', cfgAtualizada.insigniaNacionalUrl, 'insigniaNacionalUrl');
+      offlineStorage.definirMidiaEmCache('config', 'sistema', cfgAtualizada.insigniaNacionalUrl, 'insigniaNacionalUrl');
       offlineStorage.salvarMidia('config', 'global', cfgAtualizada.insigniaNacionalUrl, cfgAtualizada.atualizadoEm, 'insigniaNacionalUrl').catch(() => {});
+      offlineStorage.salvarMidia('config', 'sistema', cfgAtualizada.insigniaNacionalUrl, cfgAtualizada.atualizadoEm, 'insigniaNacionalUrl').catch(() => {});
     } else if (cfgAtualizada.insigniaNacionalUrl === '') {
       offlineStorage.salvarMidia('config', 'global', '', cfgAtualizada.atualizadoEm, 'insigniaNacionalUrl').catch(() => {});
+      offlineStorage.salvarMidia('config', 'sistema', '', cfgAtualizada.atualizadoEm, 'insigniaNacionalUrl').catch(() => {});
     }
     if (typeof window !== 'undefined') {
       const ser = JSON.stringify(cfgAtualizada);
@@ -3140,8 +3272,6 @@ class FirebaseSyncEngine {
           })
         ]);
 
-        await new Promise((r) => setTimeout(r, 40));
-
         await Promise.allSettled([
           this.puxarColecaoArray<any>("anos_lectivos_configs", STORAGE_KEYS.ANOS_LECTIVOS_CONFIGS, { filterValid: (c) => Boolean(c && c.id) }),
           (async () => {
@@ -3179,7 +3309,7 @@ class FirebaseSyncEngine {
         // ============================================================
         const runSecondaryWave = async () => {
           if (!aguardarSecundarias) {
-            await new Promise((r) => setTimeout(r, 650));
+            await new Promise((r) => setTimeout(r, 150));
           }
           const secondaryTasks: Array<() => Promise<any>> = [
             () => this.puxarColecaoArray<any>("juris", STORAGE_KEYS.JURIS, { filterValid: (j) => Boolean(j && j.id), uploadLocalIfRemoteEmpty: true }),
@@ -3236,13 +3366,13 @@ class FirebaseSyncEngine {
             () => this.puxarColecaoMapa("financas_pessoais", STORAGE_KEYS.FINANCAS_PESSOAIS, (docId, d) => d.userId || docId)
           ];
 
-          const BATCH_SIZE = 5;
+          const BATCH_SIZE = 10;
           for (let i = 0; i < secondaryTasks.length; i += BATCH_SIZE) {
             if (!this.canUseFirestore()) break;
             const batch = secondaryTasks.slice(i, i + BATCH_SIZE);
             await Promise.allSettled(batch.map((task) => task()));
             if (i + BATCH_SIZE < secondaryTasks.length && !aguardarSecundarias) {
-              await new Promise((r) => setTimeout(r, 120));
+              await new Promise((r) => setTimeout(r, 20));
             }
           }
           this.ultimaSincronizacao = new Date().toLocaleTimeString('pt-AO');
@@ -3522,16 +3652,23 @@ class FirebaseSyncEngine {
       offlineStorage.salvarMidia('escola', escolaIdResolvido, logotipoResolvido, esc.atualizadoEm || existing?.atualizadoEm, 'logotipoUrl').catch(() => {});
     }
 
-    const cachedAssin = escolaIdResolvido
-      ? (offlineStorage.obterMidiaEmCache('escola', escolaIdResolvido, 'assinaturaDiretorUrl') || '')
-      : '';
-    const remoteAssin = isValidaMidia(esc.assinaturaDiretorUrl) ? esc.assinaturaDiretorUrl! : '';
-    const localAssin = isValidaMidia(existing?.assinaturaDiretorUrl) ? existing!.assinaturaDiretorUrl! : cachedAssin;
-    const assinaturaResolvida = remoteAssin ? (remotoMaisRecenteOuIgual || !localAssin ? remoteAssin : localAssin) : localAssin;
-    if (escolaIdResolvido && isValidaMidia(assinaturaResolvida)) {
-      offlineStorage.definirMidiaEmCache('escola', escolaIdResolvido, assinaturaResolvida, 'assinaturaDiretorUrl');
-      offlineStorage.salvarMidia('escola', escolaIdResolvido, assinaturaResolvida, esc.atualizadoEm || existing?.atualizadoEm, 'assinaturaDiretorUrl').catch(() => {});
-    }
+    const resolverAssinaturaMerge = (
+      campo: 'assinaturaDiretorUrl' | 'assinaturaSubdiretorPedagogicoUrl' | 'assinaturaSubdiretorAdministrativoUrl'
+    ): string => {
+      const cached = escolaIdResolvido ? (offlineStorage.obterMidiaEmCache('escola', escolaIdResolvido, campo) || '') : '';
+      const rem = isValidaMidia(esc[campo]) ? esc[campo]! : '';
+      const loc = isValidaMidia(existing?.[campo]) ? existing![campo]! : cached;
+      const res = rem ? (remotoMaisRecenteOuIgual || !loc ? rem : loc) : loc;
+      if (escolaIdResolvido && isValidaMidia(res)) {
+        offlineStorage.definirMidiaEmCache('escola', escolaIdResolvido, res, campo);
+        offlineStorage.salvarMidia('escola', escolaIdResolvido, res, esc.atualizadoEm || existing?.atualizadoEm, campo).catch(() => {});
+      }
+      return res;
+    };
+
+    const assinaturaResolvida = resolverAssinaturaMerge('assinaturaDiretorUrl');
+    const assinaturaSubPedResolvida = resolverAssinaturaMerge('assinaturaSubdiretorPedagogicoUrl');
+    const assinaturaSubAdmResolvida = resolverAssinaturaMerge('assinaturaSubdiretorAdministrativoUrl');
 
     const merged: Escola = {
       ...existing,
@@ -3545,7 +3682,9 @@ class FirebaseSyncEngine {
       diretorGeralGenero,
       logotipo: logotipoResolvido,
       logotipoUrl: logotipoResolvido,
-      assinaturaDiretorUrl: assinaturaResolvida || undefined
+      assinaturaDiretorUrl: assinaturaResolvida || undefined,
+      assinaturaSubdiretorPedagogicoUrl: assinaturaSubPedResolvida || undefined,
+      assinaturaSubdiretorAdministrativoUrl: assinaturaSubAdmResolvida || undefined
     };
     if (!esc.sessaoApoioTecnicoAtiva) {
       delete merged.sessaoApoioTecnicoAtiva;

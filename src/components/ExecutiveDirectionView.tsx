@@ -43,10 +43,12 @@ import { InsigniaAngola, DEFAULT_INSIGNIA_SVG_DATA_URL } from '../constants/insi
 import { downloadHtmlDocument } from '../utils/curriculoAngola';
 import { downloadElementAsPdf, imprimirElementoDiretamente } from '../utils/pdfGenerator';
 import { formatarDataAngolana } from '../utils/dateFormat';
+import { OfficialSignatureStamp } from './OfficialSignatureStamp';
 import { obterGeneroDiretorGeral, obterNomeDiretorGeral, obterNomeSubdiretorPedagogico } from '../utils/directorHelper';
 import { DelegationsManagementView } from './DelegationsManagementView';
 import { WorkCommissionsModule } from './WorkCommissionsModule';
 import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
+import { PeriodUnlockRequestsInbox } from './PeriodUnlockComponents';
 
 export interface DespachoDirecao {
   id: string;
@@ -748,6 +750,15 @@ export const ExecutiveDirectionView: React.FC<ExecutiveDirectionViewProps> = ({
               </span>
             </div>
           </div>
+
+          {/* Caixa de Entrada da Direção para Desbloqueio de Períodos Fechados */}
+          <PeriodUnlockRequestsInbox
+            escola={escola}
+            currentUser={currentUser}
+            onUpdated={(escAt) => {
+              if (onSalvarEscola) onSalvarEscola(escAt);
+            }}
+          />
 
           {/* Interruptores de Decisão Executiva Imediata */}
           <div className="bg-white rounded-2xl border-2 border-slate-900 shadow-xs p-6 space-y-5">
@@ -2088,22 +2099,16 @@ export const ExecutiveDirectionView: React.FC<ExecutiveDirectionViewProps> = ({
           </p>
 
           <div className="pt-8 text-center text-xs flex flex-col items-center">
-            <p className="font-bold uppercase">
-              {docParaExportar.item.cargoSignatario || (escola.diretorGeralGenero === 'F' ? 'A Directora Geral da Instituição' : 'O Director Geral da Instituição')}
-            </p>
-            {Boolean((escola.assinaturaDiretorUrl || escola.configuracaoPasses?.assinaturaDiretorUrl)?.trim()) ? (
-              <div className="h-12 flex items-center justify-center -mb-1">
-                <img
-                  src={escola.assinaturaDiretorUrl || escola.configuracaoPasses?.assinaturaDiretorUrl}
-                  alt="Assinatura do Director"
-                  className="max-h-11 object-contain"
-                />
-              </div>
-            ) : (
-              <div className="h-10" />
-            )}
-            <div className="w-64 border-b border-black my-1" />
-            <p className="font-bold uppercase">{docParaExportar.item.assinadoPor}</p>
+            <OfficialSignatureStamp
+              escola={escola}
+              cargoRole="DiretorGeral"
+              documentoTipo="despacho_ata_direcao"
+              tituloCargo={docParaExportar.item.cargoSignatario || (escola.diretorGeralGenero === 'F' ? 'A Directora Geral da Instituição' : 'O Director Geral da Instituição')}
+              nomeAssinante={docParaExportar.item.assinadoPor}
+              labelClassName="font-bold uppercase relative z-0"
+              lineWidthClassName="w-64 border-b border-black mt-6 relative z-0"
+              nameClassName="font-bold uppercase mt-1 relative z-0"
+            />
           </div>
         </div>
       )}
@@ -2173,28 +2178,28 @@ export const ExecutiveDirectionView: React.FC<ExecutiveDirectionViewProps> = ({
 
           <div className="grid grid-cols-2 gap-8 pt-8 text-center text-xs items-end">
             <div className="flex flex-col items-center">
-              <p className="font-bold uppercase">
-                {escola.diretorGeralGenero === 'F' ? 'A Directora Geral / Presidente' : 'O Director Geral / Presidente'}
-              </p>
-              {Boolean((escola.assinaturaDiretorUrl || escola.configuracaoPasses?.assinaturaDiretorUrl)?.trim()) ? (
-                <div className="h-10 flex items-center justify-center -mb-1">
-                  <img
-                    src={escola.assinaturaDiretorUrl || escola.configuracaoPasses?.assinaturaDiretorUrl}
-                    alt="Assinatura do Director"
-                    className="max-h-9 object-contain"
-                  />
-                </div>
-              ) : (
-                <div className="h-8" />
-              )}
-              <div className="w-48 border-b border-black my-1" />
-              <p className="font-bold uppercase">{obterNomeDiretorGeral(escola, funcionarios)}</p>
+              <OfficialSignatureStamp
+                escola={escola}
+                cargoRole="DiretorGeral"
+                documentoTipo="despacho_ata_direcao"
+                tituloCargo={escola.diretorGeralGenero === 'F' ? 'A Directora Geral / Presidente' : 'O Director Geral / Presidente'}
+                nomeAssinante={obterNomeDiretorGeral(escola, funcionarios)}
+                labelClassName="font-bold uppercase relative z-0"
+                lineWidthClassName="w-48 border-b border-black mt-5 relative z-0"
+                nameClassName="font-bold uppercase mt-1 relative z-0"
+              />
             </div>
             <div className="flex flex-col items-center">
-              <p className="font-bold uppercase">O Subdirector Pedagógico</p>
-              <div className="h-8" />
-              <div className="w-48 border-b border-black my-1" />
-              <p className="font-bold uppercase">{obterNomeSubdiretorPedagogico(escola, funcionarios)}</p>
+              <OfficialSignatureStamp
+                escola={escola}
+                cargoRole="SubdiretorPedagogico"
+                documentoTipo="despacho_ata_direcao"
+                tituloCargo="O Subdirector Pedagógico"
+                nomeAssinante={obterNomeSubdiretorPedagogico(escola, funcionarios)}
+                labelClassName="font-bold uppercase relative z-0"
+                lineWidthClassName="w-48 border-b border-black mt-5 relative z-0"
+                nameClassName="font-bold uppercase mt-1 relative z-0"
+              />
             </div>
           </div>
         </div>

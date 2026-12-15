@@ -19,6 +19,7 @@ import {
   Turma,
   Disciplina,
   Aluno,
+  Funcionario,
   NotaTrimestralConsolidada,
   ComissaoJuri,
   PeriodoLetivoConfig,
@@ -31,12 +32,14 @@ import {
 } from '../services/macEngine';
 import { normalizarClasse, TODAS_CLASSES_OFICIAIS_MED } from '../services/academicHierarchyService';
 import { ordenarClassesMED } from '../utils/enrollmentProgression';
+import { PeriodUnlockRequestsInbox } from './PeriodUnlockComponents';
 
 interface AcademicPeriodsManagerProps {
   escola: Escola;
   turmas: Turma[];
   disciplinas: Disciplina[];
   juris?: ComissaoJuri[];
+  currentUser?: Funcionario;
   onSalvarEscola?: (escola: Escola) => void;
   onAnoLectivoAlterado?: (ano: string) => void;
 }
@@ -46,8 +49,23 @@ export const AcademicPeriodsManager: React.FC<AcademicPeriodsManagerProps> = ({
   turmas,
   disciplinas,
   juris = [],
+  currentUser,
   onSalvarEscola,
 }) => {
+  const operadorAtual = useMemo<Funcionario>(() => {
+    if (currentUser) return currentUser;
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('sge_user') : null;
+      if (raw) return JSON.parse(raw) as Funcionario;
+    } catch {}
+    return {
+      id: 'direcao-sistema',
+      escolaId: escola.id,
+      nomeCompleto: 'Direção da Escola',
+      role: 'DiretorGeral',
+      cargo: 'Diretor Geral'
+    } as Funcionario;
+  }, [currentUser, escola.id]);
   const anosDisponiveis = useMemo(() => {
     const lista = dbService.getAnosLectivos(escola.id);
     if (escola.anoLectivoActivo && !lista.includes(escola.anoLectivoActivo)) {
@@ -366,6 +384,15 @@ export const AcademicPeriodsManager: React.FC<AcademicPeriodsManagerProps> = ({
           </button>
         </div>
       )}
+
+      <PeriodUnlockRequestsInbox
+        escola={escola}
+        currentUser={operadorAtual}
+        onUpdated={(escAt) => {
+          setRefreshTick((t) => t + 1);
+          if (onSalvarEscola) onSalvarEscola(escAt);
+        }}
+      />
 
       {/* Controlo de Regime & Opções de Segmentação */}
       <div className="bg-white rounded-2xl border border-gray-200 p-5 shadow-xs space-y-4">

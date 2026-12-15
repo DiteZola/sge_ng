@@ -157,7 +157,7 @@ if (typeof window !== 'undefined') {
     setTimeout(startHydration, 60);
   }
 
-  setTimeout(startWorkersAndUpdates, 350);
+  setTimeout(startWorkersAndUpdates, 120);
 
   setTimeout(() => {
     import('./services/periodicBackupService').then((m) => m.periodicBackupService.iniciarAgendador()).catch(() => {});

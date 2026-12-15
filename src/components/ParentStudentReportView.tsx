@@ -19,6 +19,7 @@ import { downloadElementAsPdf } from '../utils/pdfGenerator';
 import { isSegundoCiclo, normalizarClasse } from '../services/academicHierarchyService';
 import { formatarDataHoraAngolana } from '../utils/dateFormat';
 import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
+import { avaliarEstadoDocumento, getDataValidadeAluno } from '../utils/documentExpiryHelper';
 
 interface ParentStudentReportViewProps {
   aluno: Aluno;
@@ -48,6 +49,7 @@ export const ParentStudentReportView: React.FC<ParentStudentReportViewProps> = (
   const cursoNome = ehSegundoCiclo ? (turma?.curso || aluno.curso || '') : '';
   const turnoNome = turma?.turno || 'Manhã';
   const salaNome = turma?.sala || 'Sala 01';
+  const avaliacaoDocAluno = avaliarEstadoDocumento(getDataValidadeAluno(aluno));
 
   const anoRef = aluno.anoLectivo || aluno.anoMatricula || turma?.anoLectivo || escola.anoLectivoActivo || '';
 
@@ -234,6 +236,13 @@ export const ParentStudentReportView: React.FC<ParentStudentReportViewProps> = (
         <div class="meta-download">
           Informações baixadas em: <strong>${dataHoraBaixado}</strong>
         </div>
+
+        ${(avaliacaoDocAluno.estado === 'caducado' || avaliacaoDocAluno.estado === 'a_caducar') ? `
+          <div style="margin: 10px 0 14px; padding: 10px 14px; border-radius: 6px; border: 1.5px solid ${avaliacaoDocAluno.estado === 'caducado' ? '#dc2626' : '#d97706'}; background: ${avaliacaoDocAluno.estado === 'caducado' ? '#fef2f2' : '#fffbeb'}; color: ${avaliacaoDocAluno.estado === 'caducado' ? '#7f1d1d' : '#78350f'}; font-size: 9.5pt;">
+            <strong>AVISO DE DOCUMENTO (${aluno.tipoDocumento || 'BI'} ${aluno.numeroBI || aluno.numeroDocumento || ''}):</strong>
+            ${avaliacaoDocAluno.estado === 'caducado' ? 'Documento CADUCADO' : 'Documento prestes a caducar'} (${avaliacaoDocAluno.descricaoCurta}). Solicita-se a renovação e entrega de cópia atualizada na Secretaria.
+          </div>
+        ` : ''}
 
         <!-- 1. DADOS DO ESTUDANTE -->
         <div class="section">
@@ -476,6 +485,30 @@ export const ParentStudentReportView: React.FC<ParentStudentReportViewProps> = (
           )}
         </div>
       </div>
+
+      {(avaliacaoDocAluno.estado === 'caducado' || avaliacaoDocAluno.estado === 'a_caducar') && (
+        <div
+          className={`rounded-xl border p-3.5 flex items-start space-x-3 text-xs ${
+            avaliacaoDocAluno.estado === 'caducado'
+              ? 'bg-red-50 border-red-300 text-red-900'
+              : 'bg-amber-50 border-amber-300 text-amber-900'
+          }`}
+        >
+          <AlertCircle className={`h-4 w-4 shrink-0 mt-0.5 ${avaliacaoDocAluno.estado === 'caducado' ? 'text-red-600' : 'text-amber-600'}`} />
+          <div>
+            <span className="font-black uppercase tracking-wide">
+              {avaliacaoDocAluno.estado === 'caducado'
+                ? 'Documento de Identificação Caducado'
+                : 'Documento de Identificação Prestes a Caducar'}
+              {' · '}
+              {avaliacaoDocAluno.badgeLabel}
+            </span>
+            <p className="mt-0.5">
+              O documento registado ({aluno.tipoDocumento || 'BI'}: <strong>{aluno.numeroBI || aluno.numeroDocumento || '—'}</strong>) está com validade <strong>{avaliacaoDocAluno.dataFormatada}</strong>. Por favor, providencie a renovação e entregue cópia na Secretaria da escola.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* 1. Grade de Enquadramento Académico */}
       <div>

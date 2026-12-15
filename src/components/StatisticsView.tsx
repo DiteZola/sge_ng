@@ -72,6 +72,7 @@ import {
 } from '../services/macEngine';
 import { hojeAngolano, formatarDataHoraAngolana } from '../utils/dateFormat';
 import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
+import { OfficialSignatureStamp } from './OfficialSignatureStamp';
 
 type SubAbaEstatistica =
   | 'visao_geral'
@@ -3203,22 +3204,52 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
       <div className="mt-8 pt-6 border-t-2 border-slate-900 space-y-6">
         <div data-pdf-fixed-signatures="true" className="grid grid-cols-1 sm:grid-cols-2 gap-8 text-center text-xs">
           <div className="min-w-0">
-            <p className="font-bold uppercase text-slate-900 whitespace-normal break-words">
-              {docenteAlvo ? 'O(A) Docente Responsável' : 'O Subdirector Pedagógico'}
-            </p>
-            <div className="w-full max-w-[208px] h-10 mx-auto border-b border-black mt-4" />
-            <p className="text-[11px] font-semibold text-slate-700 mt-1 whitespace-normal break-words">
-              {docenteAlvo ? docenteAlvo.nomeCompleto : (escolaExibida.subdiretorPedagogicoNome || 'Assinatura & Rubrica')}
-            </p>
+            {docenteAlvo ? (
+              <>
+                <p className="font-bold uppercase text-slate-900 whitespace-normal break-words">
+                  O(A) Docente Responsável
+                </p>
+                <div className="w-full max-w-[208px] h-10 mx-auto border-b border-black mt-4" />
+                <p className="text-[11px] font-semibold text-slate-700 mt-1 whitespace-normal break-words">
+                  {docenteAlvo.nomeCompleto}
+                </p>
+              </>
+            ) : (
+              <OfficialSignatureStamp
+                escola={escolaExibida}
+                cargoRole="SubdiretorPedagogico"
+                documentoTipo="despacho_ata_direcao"
+                tituloCargo="O Subdirector Pedagógico"
+                nomeAssinante={escolaExibida.subdiretorPedagogicoNome || 'Assinatura & Rubrica'}
+                labelClassName="font-bold uppercase text-slate-900 whitespace-normal break-words relative z-0"
+                lineWidthClassName="w-full max-w-[208px] h-10 mx-auto border-b border-black mt-4 relative z-0"
+                nameClassName="text-[11px] font-semibold text-slate-700 mt-1 whitespace-normal break-words relative z-0"
+              />
+            )}
           </div>
           <div className="min-w-0">
-            <p className="font-bold uppercase text-slate-900 whitespace-normal break-words">
-              {isVisaoRedeTodas ? 'Supervisão Central da Rede Escolar' : 'O Director Geral da Instituição'}
-            </p>
-            <div className="w-full max-w-[208px] h-10 mx-auto border-b border-black mt-4" />
-            <p className="text-[11px] font-semibold text-slate-700 mt-1 whitespace-normal break-words">
-              {isVisaoRedeTodas ? 'Administrador Geral' : (escolaExibida.diretorGeralNome || 'Direcção da Escola')}
-            </p>
+            {isVisaoRedeTodas ? (
+              <>
+                <p className="font-bold uppercase text-slate-900 whitespace-normal break-words">
+                  Supervisão Central da Rede Escolar
+                </p>
+                <div className="w-full max-w-[208px] h-10 mx-auto border-b border-black mt-4" />
+                <p className="text-[11px] font-semibold text-slate-700 mt-1 whitespace-normal break-words">
+                  Administrador Geral
+                </p>
+              </>
+            ) : (
+              <OfficialSignatureStamp
+                escola={escolaExibida}
+                cargoRole="DiretorGeral"
+                documentoTipo="despacho_ata_direcao"
+                tituloCargo="O Director Geral da Instituição"
+                nomeAssinante={escolaExibida.diretorGeralNome || 'Direcção da Escola'}
+                labelClassName="font-bold uppercase text-slate-900 whitespace-normal break-words relative z-0"
+                lineWidthClassName="w-full max-w-[208px] h-10 mx-auto border-b border-black mt-4 relative z-0"
+                nameClassName="text-[11px] font-semibold text-slate-700 mt-1 whitespace-normal break-words relative z-0"
+              />
+            )}
           </div>
         </div>
 

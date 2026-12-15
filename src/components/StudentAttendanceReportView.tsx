@@ -74,6 +74,7 @@ import { QrScannerModal } from './QrScannerModal';
 import { OfficialQrCode, gerarPayloadQrDocumento } from '../utils/qrCodeUtils';
 import { AngolaDateInput } from './AngolaDateInput';
 import { formatarDataAngolana } from '../utils/dateFormat';
+import { PeriodLockedBanner } from './PeriodUnlockComponents';
 
 interface StudentAttendanceReportViewProps {
   escola: Escola;
@@ -108,6 +109,8 @@ const ROLES_CHAMADA_ALUNOS = new Set([
   'CoordenadorPedagogico',
   'CoordenadorTurno',
   'CoordenadorDisciplina',
+  'CoordenadorClasse',
+  'CoordenadorTurma',
   'Professor',
   'Secretaria',
   'ChefeSecretaria',
@@ -135,29 +138,71 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
   const [abaAtiva, setAbaAtiva] = useState<'chamada_diaria' | 'mapa_periodo' | 'lista_faltas_taxas' | 'ponto_professores'>('chamada_diaria');
   const [alunoParaJustificar, setAlunoParaJustificar] = useState<Aluno | null>(null);
   const [funcionarioParaJustificar, setFuncionarioParaJustificar] = useState<Funcionario | null>(null);
+  const [unlockRefreshTick, setUnlockRefreshTick] = useState(0);
 
   const isProfessor = currentUser.role === 'Professor';
 
-  // Turmas e disciplinas atribuídas ao professor (se aplicável)
+  const coordenacoesEscola = useMemo(
+    () => dbService.getCoordenacoes(escola.id, escola.anoLectivoActivo).filter(c => c.ativo !== false),
+    [escola.id, escola.anoLectivoActivo]
+  );
+
+  const coordenacoesUsuario = useMemo(
+    () =>
+      coordenacoesEscola.filter(
+        c =>
+          c.funcionarioId === currentUser.id ||
+          c.professorId === currentUser.id ||
+          (c.funcionarioNome &&
+            currentUser.nomeCompleto &&
+            c.funcionarioNome.trim().toLowerCase() === currentUser.nomeCompleto.trim().toLowerCase())
+      ),
+    [coordenacoesEscola, currentUser.id, currentUser.nomeCompleto]
+  );
+
+  // Turmas atribuídas ao professor (docência + coordenações de turma, classe, curso e turno)
   const atribuicoesProfessor = useMemo(() => {
     if (!isProfessor) return [];
     return atribuicoes.filter(a => a.professorId === currentUser.id);
   }, [atribuicoes, currentUser.id, isProfessor]);
 
   const turmasProfessorIds = useMemo(() => {
-    if (!isProfessor) return new Set<string>();
     const ids = new Set<string>();
     atribuicoesProfessor.forEach(a => ids.add(a.turmaId));
-    turmas
-      .filter(t => t.coordenadorId === currentUser.id)
-      .forEach(t => ids.add(t.id));
+    turmas.forEach(t => {
+      if (t.coordenadorId === currentUser.id) {
+        ids.add(t.id);
+        return;
+      }
+      const bateCoord = coordenacoesUsuario.some(c => {
+        const tipo = String(c.tipoCoordenacao || '').toLowerCase();
+        if (tipo.includes('pedagógic') || tipo.includes('pedagogic')) return true;
+        if (tipo.includes('turma') && c.turmaId === t.id) return true;
+        if (tipo.includes('classe') && c.classe && normalizarClasse(c.classe) === normalizarClasse(t.classe)) return true;
+        if (tipo.includes('turno') && (!c.turno || String(c.turno).toLowerCase() === String(t.turno || '').toLowerCase())) return true;
+        if (tipo.includes('curso') && c.curso && t.curso && c.curso.trim().toLowerCase() === t.curso.trim().toLowerCase()) return true;
+        return false;
+      });
+      if (bateCoord) ids.add(t.id);
+    });
     return ids;
-  }, [atribuicoesProfessor, turmas, currentUser.id, isProfessor]);
+  }, [atribuicoesProfessor, turmas, currentUser.id, coordenacoesUsuario]);
 
   const turmasDisponiveis = useMemo(() => {
+    // Coordenador de Turno com turno específico atribuído vê preferencialmente as turmas desse turno (ou todas se não especificado)
+    if (currentUser.role === 'CoordenadorTurno') {
+      const turnosCoord = coordenacoesUsuario
+        .filter(c => String(c.tipoCoordenacao || '').toLowerCase().includes('turno') && c.turno)
+        .map(c => String(c.turno || '').toLowerCase());
+      if (turnosCoord.length > 0) {
+        const filtradas = turmas.filter(t => turnosCoord.includes(String(t.turno || '').toLowerCase()));
+        if (filtradas.length > 0) return filtradas;
+      }
+      return turmas;
+    }
     if (!isProfessor) return turmas;
     return turmas.filter(t => turmasProfessorIds.has(t.id));
-  }, [turmas, isProfessor, turmasProfessorIds]);
+  }, [turmas, isProfessor, currentUser.role, coordenacoesUsuario, turmasProfessorIds]);
 
   const todasClasses = useMemo(() => {
     const listaBase = [
@@ -166,11 +211,12 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
       ...CLASSES_PRIMEIRO_CICLO,
       ...CLASSES_SEGUNDO_CICLO
     ];
-    if (!isProfessor) return listaBase;
+    if (!isProfessor && currentUser.role !== 'CoordenadorTurno') return listaBase;
+    if (currentUser.role === 'CoordenadorTurno' && turmasDisponiveis.length === turmas.length) return listaBase;
     const classesProf = new Set(turmasDisponiveis.map(t => normalizarClasse(t.classe)));
     const filtradas = listaBase.filter(c => classesProf.has(normalizarClasse(c)));
     return filtradas.length > 0 ? filtradas : Array.from(classesProf);
-  }, [isProfessor, turmasDisponiveis]);
+  }, [isProfessor, currentUser.role, turmas.length, turmasDisponiveis]);
 
   const turmaInicial = useMemo(() => {
     return turmasDisponiveis[0];
@@ -262,8 +308,37 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
     }
   }, [assiduidadeFuncionarios, escola.id, escola.anoLectivoActivo]);
 
-  const podeLancarAlunos = ROLES_CHAMADA_ALUNOS.has(currentUser.role);
+  const periodosLetivosEscola = useMemo(
+    () => dbService.getPeriodosLetivos(escola.id, escola.anoLectivoActivo),
+    [escola.id, escola.anoLectivoActivo]
+  );
+
+  const trimestreAtivoParaBloqueio = useMemo(() => {
+    const dataAlvo = abaAtiva === 'ponto_professores' ? dataPontoDocentes : dataChamadaManual;
+    const periodoPorData = periodosLetivosEscola.find(
+      p => p.dataInicio && p.dataFim && dataAlvo >= p.dataInicio && dataAlvo <= p.dataFim
+    );
+    if (periodoPorData) {
+      return String(periodoPorData.numero || periodoPorData.trimestre || escola.trimestreActivo || '1');
+    }
+    return String(escola.trimestreActivo || '1');
+  }, [abaAtiva, dataPontoDocentes, dataChamadaManual, periodosLetivosEscola, escola.trimestreActivo]);
+
+  const bloqueioPeriodo = useMemo(
+    () =>
+      dbService.verificarBloqueioPeriodo(
+        escola.id,
+        escola.anoLectivoActivo || '',
+        trimestreAtivoParaBloqueio,
+        currentUser.id
+      ),
+    [escola.id, escola.anoLectivoActivo, trimestreAtivoParaBloqueio, currentUser.id, unlockRefreshTick]
+  );
+
+  const podeLancarAlunos = ROLES_CHAMADA_ALUNOS.has(currentUser.role) || coordenacoesUsuario.length > 0;
+  const podeLancarAlunosEfetivo = podeLancarAlunos && !bloqueioPeriodo.bloqueado;
   const podeGerirPontoDocentes = ROLES_GESTAO_PONTO_DOCENTES.has(currentUser.role);
+  const podeGerirPontoDocentesEfetivo = podeGerirPontoDocentes && !bloqueioPeriodo.bloqueado;
 
   const emitirFeedbackChamada = (msg: string) => {
     setFeedbackChamada(msg);
@@ -275,14 +350,32 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
     setTimeout(() => setFeedbackPontoDocente(null), 4000);
   };
 
-  // Turma selecionada (respeitando escopo do professor)
+  // Turma selecionada (respeitando escopo do professor/coordenador)
   const turmaSelecionada = turmasDisponiveis.find(t => t.id === selectedTurmaId) || turmasDaClasse[0] || turmasDisponiveis[0];
+
+  const isEhTurmaPrimario = Boolean(turmaSelecionada && isEnsinoPrimario(turmaSelecionada.classe));
+
+  const ehCoordenadorNaTurmaAtual = useMemo(() => {
+    if (!turmaSelecionada) return false;
+    if (currentUser.role === 'CoordenadorTurno' || currentUser.role === 'CoordenadorPedagogico') return true;
+    if (turmaSelecionada.coordenadorId === currentUser.id) return true;
+    return coordenacoesUsuario.some(c => {
+      const tipo = String(c.tipoCoordenacao || '').toLowerCase();
+      if (tipo.includes('pedagógic') || tipo.includes('pedagogic')) return true;
+      if (tipo.includes('turma') && c.turmaId === turmaSelecionada.id) return true;
+      if (tipo.includes('classe') && c.classe && normalizarClasse(c.classe) === normalizarClasse(turmaSelecionada.classe)) return true;
+      if (tipo.includes('turno') && (!c.turno || String(c.turno).toLowerCase() === String(turmaSelecionada.turno || '').toLowerCase())) return true;
+      return false;
+    });
+  }, [turmaSelecionada, currentUser.role, currentUser.id, coordenacoesUsuario]);
+
+  const podeChamadaGeralDiaria = !isProfessor || isEhTurmaPrimario || ehCoordenadorNaTurmaAtual;
 
   // Disciplinas filtradas estritamente para a classe/curso da turma selecionada e atribuições do Professor
   const horariosEscola = useMemo(() => dbService.obterHorarios(escola.id, escola.anoLectivoActivo), [escola.id, escola.anoLectivoActivo]);
 
   const disciplinasDaClasse = useMemo(() => {
-    if (!isProfessor) {
+    if (!isProfessor || ehCoordenadorNaTurmaAtual) {
       return getDisciplinasDaTurma(disciplinas, turmaSelecionada);
     }
     if (!turmaSelecionada) return [];
@@ -293,11 +386,17 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
       currentUser.id,
       horariosEscola
     );
-  }, [disciplinas, turmaSelecionada, isProfessor, currentUser.id, atribuicoes, horariosEscola]);
+  }, [disciplinas, turmaSelecionada, isProfessor, ehCoordenadorNaTurmaAtual, currentUser.id, atribuicoes, horariosEscola]);
 
-  // Manter a disciplina selecionada coerente com as atribuições do professor
+  // Manter a disciplina selecionada coerente (Ensino Primário e Coordenadores fazem chamada diária geral com 'todas')
   useEffect(() => {
     if (!isProfessor) return;
+    if (podeChamadaGeralDiaria) {
+      if (selectedDisciplinaId !== 'todas' && !disciplinasDaClasse.some(d => d.id === selectedDisciplinaId)) {
+        setSelectedDisciplinaId('todas');
+      }
+      return;
+    }
     if (disciplinasDaClasse.length > 0) {
       if (
         selectedDisciplinaId === 'todas' ||
@@ -308,7 +407,7 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
     } else if (selectedDisciplinaId !== 'todas') {
       setSelectedDisciplinaId('todas');
     }
-  }, [isProfessor, disciplinasDaClasse, selectedDisciplinaId]);
+  }, [isProfessor, podeChamadaGeralDiaria, disciplinasDaClasse, selectedDisciplinaId]);
 
   // Alunos desta turma ordenados alfabeticamente
   const alunosDaTurma = useMemo(() => {
@@ -378,7 +477,7 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
     estado: 'Presente' | 'Falta_Injustificada' | 'Falta_Justificada',
     justificativa?: string
   ) => {
-    if (!podeLancarAlunos) return;
+    if (!podeLancarAlunosEfetivo) return;
 
     const presencaAtual = encontrarPresencaAluno(alunoId, dataStr);
     const sufixoDisc = selectedDisciplinaId !== 'todas' ? `-${selectedDisciplinaId}` : '';
@@ -400,13 +499,13 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
   };
 
   const limparPresencaAlunoDia = (alunoId: string, dataStr: string) => {
-    if (!podeLancarAlunos) return;
+    if (!podeLancarAlunosEfetivo) return;
     dbService.removerPresencaAluno(alunoId, dataStr, selectedTurmaId);
     setPresencas(dbService.obterPresencasAlunos(selectedTurmaId));
   };
 
   const handleMarcarTodosAlunos = (estado: 'Presente' | 'Falta_Injustificada', apenasNaoMarcados = false) => {
-    if (!podeLancarAlunos || alunosFiltrados.length === 0) return;
+    if (!podeLancarAlunosEfetivo || alunosFiltrados.length === 0) return;
 
     const sufixoDisc = selectedDisciplinaId !== 'todas' ? `-${selectedDisciplinaId}` : '';
     const itensLote: PresencaAlunoItem[] = [];
@@ -441,7 +540,7 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
   };
 
   const handleGuardarChamadaDia = () => {
-    if (!podeLancarAlunos) return;
+    if (!podeLancarAlunosEfetivo) return;
     const registosDia = presencas.filter(p => p.data === dataChamadaManual && p.turmaId === selectedTurmaId);
     if (registosDia.length > 0) {
       dbService.salvarPresencasAlunosLote(registosDia);
@@ -453,7 +552,7 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
   };
 
   const ciclarPresencaAluno = (alunoId: string, dataStr: string) => {
-    if (!podeLancarAlunos) return;
+    if (!podeLancarAlunosEfetivo) return;
     const reg = encontrarPresencaAluno(alunoId, dataStr);
     if (!reg) {
       marcarPresencaManualAluno(alunoId, dataStr, 'Presente');
@@ -569,7 +668,7 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
     estado: 'Presente' | 'Falta_Injustificada' | 'Falta_Justificada',
     motivo = ''
   ) => {
-    if (!podeGerirPontoDocentes) return;
+    if (!podeGerirPontoDocentesEfetivo) return;
     const existente = presencasDocentesLocal.find(a => a.funcionarioId === func.id && a.data === dataPontoDocentes);
     const registo: RegistoAssiduidade = {
       id: existente?.id || `assid-${func.id}-${dataPontoDocentes}`,
@@ -594,7 +693,7 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
   };
 
   const handleMarcarTodosDocentesPresentes = () => {
-    if (!podeGerirPontoDocentes || equipeDaEscola.length === 0) return;
+    if (!podeGerirPontoDocentesEfetivo || equipeDaEscola.length === 0) return;
     const itens: RegistoAssiduidade[] = equipeDaEscola.map(func => {
       const existente = presencasDocentesLocal.find(a => a.funcionarioId === func.id && a.data === dataPontoDocentes);
       return {
@@ -619,14 +718,14 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
   };
 
   const limparPontoDocenteDia = (funcId: string) => {
-    if (!podeGerirPontoDocentes) return;
+    if (!podeGerirPontoDocentesEfetivo) return;
     dbService.removerPresenca(funcId, dataPontoDocentes);
     setPresencasDocentesLocal(dbService.getPresencas(escola.id, escola.anoLectivoActivo));
     onAtualizarAssiduidade?.();
   };
 
   const ciclarPontoDocente = (func: Funcionario) => {
-    if (!podeGerirPontoDocentes) return;
+    if (!podeGerirPontoDocentesEfetivo) return;
     const reg = presencasDocentesLocal.find((a) => a.funcionarioId === func.id && a.data === dataPontoDocentes);
     if (!reg) {
       marcarPresencaManualDocente(func, 'Presente');
@@ -723,7 +822,7 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
 
   // Alternar presença do aluno num dia específico na matriz mensal
   const togglePresenca = (alunoId: string, dataStr: string) => {
-    if (!podeLancarAlunos) return;
+    if (!podeLancarAlunosEfetivo) return;
 
     const presencaAtual = encontrarPresencaAluno(alunoId, dataStr);
     let novoEstado: 'Presente' | 'Falta_Justificada' | 'Falta_Injustificada' = 'Presente';
@@ -752,6 +851,7 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
   };
 
   const handleRegistrarPresencaPorQr = (aluno: Aluno) => {
+    if (!podeLancarAlunosEfetivo) return;
     const dataTarget = qrScanData || hojeIso;
     const turmaAluno = turmas.find(t => t.id === aluno.turmaId);
     const turmaAlvoId = turmaAluno?.id || selectedTurmaId;
@@ -917,10 +1017,7 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
     return Array.from(setCursos).sort((a, b) => a.localeCompare(b, 'pt'));
   }, [turmasDisponiveis, alunos]);
 
-  const periodosLetivosEscola = useMemo(
-    () => dbService.getPeriodosLetivos(escola.id, escola.anoLectivoActivo),
-    [escola.id, escola.anoLectivoActivo]
-  );
+  // periodosLetivosEscola já memorizado acima para controlo de bloqueio e intervalos
 
   const intervaloTrimestreFaltas = useMemo(() => {
     const encontrado = periodosLetivosEscola.find(
@@ -1287,15 +1384,17 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowQrScannerModal(true)}
-              className="px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs transition-colors flex items-center space-x-1.5 cursor-pointer"
-              title="Opcional: Escanear QR Code do passe de estudante para marcar presença"
-            >
-              <QrCode className="h-4 w-4" />
-              <span>Ler QR Code (Opcional)</span>
-            </button>
+            {podeLancarAlunosEfetivo && (
+              <button
+                type="button"
+                onClick={() => setShowQrScannerModal(true)}
+                className="px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-xl shadow-xs transition-colors flex items-center space-x-1.5 cursor-pointer"
+                title="Opcional: Escanear QR Code do passe de estudante para marcar presença"
+              >
+                <QrCode className="h-4 w-4" />
+                <span>Ler QR Code (Opcional)</span>
+              </button>
+            )}
 
             {abaAtiva === 'mapa_periodo' && (
               <>
@@ -1466,6 +1565,14 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
         )}
       </div>
 
+      <PeriodLockedBanner
+        escola={escola}
+        currentUser={currentUser}
+        bloqueio={bloqueioPeriodo}
+        moduloOrigem="presencas"
+        onSolicitado={() => setUnlockRefreshTick((t) => t + 1)}
+      />
+
       {/* ===================================================================== */}
       {/* ABA 1: CHAMADA DIÁRIA MANUAL DE ALUNOS (CLASSE + TURMA + DIA ATUAL)   */}
       {/* ===================================================================== */}
@@ -1583,19 +1690,25 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
 
               <div>
                 <label className="block font-bold text-gray-700 mb-1">
-                  4. {isProfessor ? 'Disciplina' : 'Disciplina (Opc.)'}
+                  4. {podeChamadaGeralDiaria ? 'Disciplina (Opc.)' : 'Disciplina'}
                 </label>
                 <select
                   value={selectedDisciplinaId}
                   onChange={(e) => setSelectedDisciplinaId(e.target.value)}
                   className="w-full p-2 border border-gray-300 rounded-lg font-bold text-gray-900 bg-white focus:ring-2 focus:ring-blue-600 focus:outline-none"
                 >
-                  {(!isProfessor || disciplinasDaClasse.length === 0) && (
+                  {(podeChamadaGeralDiaria || disciplinasDaClasse.length === 0) && (
                     <option value="todas">
-                      {isProfessor ? 'Coordenação da Turma' : 'Chamada Geral'}
+                      {isProfessor
+                        ? isEhTurmaPrimario
+                          ? 'Chamada Diária Geral (Ensino Primário)'
+                          : ehCoordenadorNaTurmaAtual
+                            ? 'Chamada Diária Geral (Coordenação)'
+                            : 'Coordenação da Turma'
+                        : 'Chamada Diária Geral'}
                     </option>
                   )}
-                  {isProfessor && disciplinasDaClasse.length > 1 && (
+                  {isProfessor && !podeChamadaGeralDiaria && disciplinasDaClasse.length > 1 && (
                     <option value="todas">Todas Minhas Disciplinas</option>
                   )}
                   {disciplinasDaClasse.map(d => (
@@ -1666,7 +1779,7 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
                 </div>
               </div>
 
-              {podeLancarAlunos && (
+              {podeLancarAlunosEfetivo && (
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
@@ -1837,20 +1950,20 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
                         key={aluno.id}
                         role="button"
                         tabIndex={0}
-                        onClick={() => podeLancarAlunos && ciclarPresencaAluno(aluno.id, dataChamadaManual)}
+                        onClick={() => podeLancarAlunosEfetivo && ciclarPresencaAluno(aluno.id, dataChamadaManual)}
                         onKeyDown={(e) => {
-                          if ((e.key === 'Enter' || e.key === ' ') && podeLancarAlunos) {
+                          if ((e.key === 'Enter' || e.key === ' ') && podeLancarAlunosEfetivo) {
                             e.preventDefault();
                             ciclarPresencaAluno(aluno.id, dataChamadaManual);
                           }
                         }}
                         title={
-                          podeLancarAlunos
+                          podeLancarAlunosEfetivo
                             ? `${aluno.nomeCompleto} — Clique para marcar/alterar presença (${statusText})`
                             : `${aluno.nomeCompleto} (${statusText})`
                         }
                         className={`group relative rounded-2xl border-2 p-2.5 transition-all select-none flex flex-col ${borderClass} ${
-                          podeLancarAlunos ? 'cursor-pointer active:scale-[0.98]' : 'cursor-default'
+                          podeLancarAlunosEfetivo ? 'cursor-pointer active:scale-[0.98]' : 'cursor-default'
                         }`}
                       >
                         {/* Caixa da Fotografia / Miniatura */}
@@ -1900,7 +2013,7 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
                             >
                               {isP ? 'Presente' : isFI ? 'Falta' : isFJ ? 'Justificada' : 'Por marcar'}
                             </span>
-                            {podeLancarAlunos && (
+                            {podeLancarAlunosEfetivo && (
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -1989,7 +2102,7 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
                               )}
                             </td>
                             <td className="p-3 text-right whitespace-nowrap space-x-1.5">
-                              {podeLancarAlunos ? (
+                              {podeLancarAlunosEfetivo ? (
                                 <>
                                   <button
                                     type="button"
@@ -2030,7 +2143,7 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
                                   )}
                                 </>
                               ) : (
-                                <span className="text-gray-400 text-[11px]">Leitura</span>
+                                <span className="text-gray-400 text-[11px]">{bloqueioPeriodo.bloqueado ? 'Período Bloqueado' : 'Leitura'}</span>
                               )}
                             </td>
                           </tr>
@@ -2081,7 +2194,7 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
                 </div>
               </div>
 
-              {alunosFiltrados.length > 0 && podeLancarAlunos && (
+              {alunosFiltrados.length > 0 && podeLancarAlunosEfetivo && (
                 <button
                   type="button"
                   onClick={() => setAlunoParaJustificar(alunosFiltrados[0])}
@@ -2138,18 +2251,22 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
               </div>
 
               <div>
-                <label className="block font-bold text-gray-700 mb-1">3. {isProfessor ? 'Minha Disciplina Atribuída' : 'Disciplina Oficial'}</label>
+                <label className="block font-bold text-gray-700 mb-1">3. {podeChamadaGeralDiaria ? 'Disciplina (Opc.)' : 'Minha Disciplina Atribuída'}</label>
                 <select
                   value={selectedDisciplinaId}
                   onChange={(e) => setSelectedDisciplinaId(e.target.value)}
                   className="w-full p-2 border border-gray-300 rounded-lg font-bold text-gray-900 bg-white focus:ring-2 focus:ring-blue-600 focus:outline-none"
                 >
-                  {(!isProfessor || disciplinasDaClasse.length === 0) && (
+                  {(podeChamadaGeralDiaria || disciplinasDaClasse.length === 0) && (
                     <option value="todas">
-                      {isProfessor ? 'Coordenação Geral da Turma' : 'Todas as Disciplinas da Classe'}
+                      {isProfessor
+                        ? isEhTurmaPrimario
+                          ? 'Chamada Diária Geral (Ensino Primário)'
+                          : 'Coordenação Geral da Turma'
+                        : 'Todas as Disciplinas da Classe'}
                     </option>
                   )}
-                  {isProfessor && disciplinasDaClasse.length > 1 && (
+                  {isProfessor && !podeChamadaGeralDiaria && disciplinasDaClasse.length > 1 && (
                     <option value="todas">Todas as Minhas Disciplinas</option>
                   )}
                   {disciplinasDaClasse.map(d => (
@@ -2280,17 +2397,19 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
                         <td className="p-1 border-r border-black text-left font-bold min-w-[160px] whitespace-normal break-words uppercase">
                           <div className="flex items-center justify-between space-x-1">
                             <span className="whitespace-normal break-words">{aluno.nomeCompleto}</span>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setAlunoParaJustificar(aluno);
-                              }}
-                              className="p-0.5 rounded text-amber-700 hover:text-amber-900 hover:bg-amber-100 no-print cursor-pointer shrink-0"
-                              title={`Justificar falta formal de ${aluno.nomeCompleto}`}
-                            >
-                              <ShieldCheck className="w-3.5 h-3.5" />
-                            </button>
+                            {podeLancarAlunosEfetivo && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setAlunoParaJustificar(aluno);
+                                }}
+                                className="p-0.5 rounded text-amber-700 hover:text-amber-900 hover:bg-amber-100 no-print cursor-pointer shrink-0"
+                                title={`Justificar falta formal de ${aluno.nomeCompleto}`}
+                              >
+                                <ShieldCheck className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </div>
                         </td>
 
@@ -2835,7 +2954,7 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
                   </button>
                 </div>
               </div>
-              {podeGerirPontoDocentes && (
+              {podeGerirPontoDocentesEfetivo && (
                 <button
                   type="button"
                   onClick={handleMarcarTodosDocentesPresentes}
@@ -2948,15 +3067,15 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
                         key={func.id}
                         role="button"
                         tabIndex={0}
-                        onClick={() => podeGerirPontoDocentes && ciclarPontoDocente(func)}
+                        onClick={() => podeGerirPontoDocentesEfetivo && ciclarPontoDocente(func)}
                         onKeyDown={(e) => {
-                          if ((e.key === 'Enter' || e.key === ' ') && podeGerirPontoDocentes) {
+                          if ((e.key === 'Enter' || e.key === ' ') && podeGerirPontoDocentesEfetivo) {
                             e.preventDefault();
                             ciclarPontoDocente(func);
                           }
                         }}
                         className={`group relative rounded-2xl border-2 p-2.5 transition-all select-none flex flex-col ${borderClass} ${
-                          podeGerirPontoDocentes ? 'cursor-pointer active:scale-[0.98]' : 'cursor-default'
+                          podeGerirPontoDocentesEfetivo ? 'cursor-pointer active:scale-[0.98]' : 'cursor-default'
                         }`}
                       >
                         <div className="relative w-full aspect-square rounded-xl overflow-hidden bg-slate-100 border border-slate-200/80 mb-2">
@@ -3002,7 +3121,7 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
                             >
                               {isP ? 'Presente' : isFI ? 'Falta' : isFJ ? 'Justificada' : 'Por marcar'}
                             </span>
-                            {podeGerirPontoDocentes && (
+                            {podeGerirPontoDocentesEfetivo && (
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -3086,7 +3205,7 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
                               )}
                             </td>
                             <td className="p-3 text-right whitespace-nowrap space-x-1.5">
-                              {podeGerirPontoDocentes ? (
+                              {podeGerirPontoDocentesEfetivo ? (
                                 <>
                                   <button
                                     type="button"
@@ -3127,7 +3246,7 @@ export const StudentAttendanceReportView: React.FC<StudentAttendanceReportViewPr
                                   )}
                                 </>
                               ) : (
-                                <span className="text-gray-400 text-[11px]">Leitura</span>
+                                <span className="text-gray-400 text-[11px]">{bloqueioPeriodo.bloqueado ? 'Período Bloqueado' : 'Leitura'}</span>
                               )}
                             </td>
                           </tr>

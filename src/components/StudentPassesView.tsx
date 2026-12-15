@@ -513,6 +513,7 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
       corSecundaria: configAtualizada.corSecundaria,
       corFundoPasses: configAtualizada.corFundoFrente,
       configuracaoPasses: configAtualizada,
+      usarLogoFundoPasse: configAtualizada.tipoFundo === 'marca_dagua',
       assinaturaDiretorUrl: configAtualizada.assinaturaDiretorUrl || escola.assinaturaDiretorUrl
     };
     if (onSalvarEscola) {
@@ -546,11 +547,13 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
     const escolaAtualizada: Escola = {
       ...escola,
       configuracaoPassesFuncionarios: configAtualizada,
+      usarLogoFundoPasse: configAtualizada.tipoFundo === 'marca_dagua',
       assinaturaDiretorUrl: configAtualizada.assinaturaDiretorUrl || escola.assinaturaDiretorUrl
     };
     if (onSalvarEscola) {
       onSalvarEscola(escolaAtualizada);
     }
+    dbService.salvarEscola(escolaAtualizada);
 
     setStaffPassConfig(configAtualizada);
     setStaffConfigSalvaSucesso(true);
@@ -558,6 +561,29 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
       setStaffConfigSalvaSucesso(false);
       setShowStaffConfigModal(false);
     }, 1500);
+  };
+
+  const handleToggleWatermarkRapidoPasse = () => {
+    const atual = escola.usarLogoFundoPasse !== undefined
+      ? escola.usarLogoFundoPasse
+      : (passMode === 'funcionarios' ? staffPassConfig.tipoFundo === 'marca_dagua' : passConfig.tipoFundo === 'marca_dagua');
+    const proximo = !atual;
+    const novoTipoFundo = proximo ? 'marca_dagua' : 'solido';
+    const nextStudentCfg: ConfiguracaoPassesEscola = { ...passConfig, tipoFundo: novoTipoFundo };
+    const nextStaffCfg: ConfiguracaoPassesFuncionariosEscola = { ...staffPassConfig, tipoFundo: novoTipoFundo };
+    setPassConfig(nextStudentCfg);
+    setStaffPassConfig(nextStaffCfg);
+    dbService.salvarConfiguracaoPasses(escola.id, nextStudentCfg);
+    dbService.salvarConfiguracaoPassesFuncionarios(escola.id, nextStaffCfg);
+    const escolaAtualizada: Escola = {
+      ...escola,
+      usarLogoFundoPasse: proximo,
+      configuracaoPasses: nextStudentCfg,
+      configuracaoPassesFuncionarios: nextStaffCfg,
+      atualizadoEm: new Date().toISOString()
+    };
+    dbService.salvarEscola(escolaAtualizada);
+    if (onSalvarEscola) onSalvarEscola(escolaAtualizada);
   };
 
   // Exportar Lista de Passes para Excel (.xlsx)
@@ -736,16 +762,38 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
             </div>
 
             {['DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'AdminGeral'].includes(currentUser.role) && (
-              <button
-                type="button"
-                onClick={() => (passMode === 'funcionarios' ? setShowStaffConfigModal(true) : setShowConfigModal(true))}
-                className="px-4 py-2 text-xs font-bold text-blue-900 dark:text-blue-200 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/70 border border-blue-300 dark:border-blue-800 rounded-xl transition-colors flex items-center space-x-1.5 cursor-pointer shadow-2xs"
-              >
-                <Sliders className="h-4 w-4 text-blue-700 dark:text-blue-300" />
-                <span>
-                  {passMode === 'funcionarios' ? 'Configurar Passe & Campos' : 'Personalizar Formato & Cores'}
-                </span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={handleToggleWatermarkRapidoPasse}
+                  className={`px-3.5 py-2 text-xs font-bold border rounded-xl transition-colors flex items-center space-x-1.5 cursor-pointer shadow-2xs ${
+                    (escola.usarLogoFundoPasse !== undefined
+                      ? escola.usarLogoFundoPasse
+                      : (passMode === 'funcionarios' ? staffPassConfig.tipoFundo === 'marca_dagua' : passConfig.tipoFundo === 'marca_dagua'))
+                      ? 'bg-indigo-600 text-white border-indigo-700 hover:bg-indigo-700'
+                      : 'bg-white dark:bg-slate-800 text-gray-700 dark:text-slate-200 border-gray-300 dark:border-slate-700 hover:bg-gray-50'
+                  }`}
+                  title="Ativar ou desativar o logotipo da escola como fundo do passe"
+                >
+                  <span>
+                    {(escola.usarLogoFundoPasse !== undefined
+                      ? escola.usarLogoFundoPasse
+                      : (passMode === 'funcionarios' ? staffPassConfig.tipoFundo === 'marca_dagua' : passConfig.tipoFundo === 'marca_dagua'))
+                      ? 'Logo no Fundo: Ativo'
+                      : 'Logo no Fundo: Off'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => (passMode === 'funcionarios' ? setShowStaffConfigModal(true) : setShowConfigModal(true))}
+                  className="px-4 py-2 text-xs font-bold text-blue-900 dark:text-blue-200 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 dark:hover:bg-blue-900/70 border border-blue-300 dark:border-blue-800 rounded-xl transition-colors flex items-center space-x-1.5 cursor-pointer shadow-2xs"
+                >
+                  <Sliders className="h-4 w-4 text-blue-700 dark:text-blue-300" />
+                  <span>
+                    {passMode === 'funcionarios' ? 'Configurar Passe & Campos' : 'Personalizar Formato & Cores'}
+                  </span>
+                </button>
+              </>
             )}
 
             <button

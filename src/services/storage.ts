@@ -94,7 +94,10 @@ import {
   ReuniaoComissaoTrabalho,
   VisitaSupervisaoApoio,
   FichaAvaliacaoDesempenhoAngola,
-  NivelCoordenacaoEnsino
+  NivelCoordenacaoEnsino,
+  SenhaDespesaUsuarioConfig,
+  SolicitacaoDesbloqueioPeriodo,
+  ConfiguracaoSalarialEscola
 } from '../types';
 import { isClasseFinal } from './macEngine';
 import {
@@ -526,7 +529,13 @@ function setLocal<T>(key: string, value: T): void {
         const slimEscolas = value.map((item: any) => {
           if (!item || !item.id) return item;
           const copia = { ...item };
-          (['logotipo', 'logotipoUrl', 'assinaturaDiretorUrl'] as const).forEach((campo) => {
+          ([
+            'logotipo',
+            'logotipoUrl',
+            'assinaturaDiretorUrl',
+            'assinaturaSubdiretorPedagogicoUrl',
+            'assinaturaSubdiretorAdministrativoUrl'
+          ] as const).forEach((campo) => {
             const val = copia[campo];
             if (typeof val === 'string' && val.length > 2048 && val !== '__idb_media__') {
               offlineStorage.definirMidiaEmCache('escola', item.id, val, campo);
@@ -544,9 +553,11 @@ function setLocal<T>(key: string, value: T): void {
         } catch {}
       } else if (key === STORAGE_KEYS.CONFIGURACAO_SISTEMA && value && typeof value === 'object') {
         const cfg: any = value;
-        if (typeof cfg.insigniaNacionalUrl === 'string' && cfg.insigniaNacionalUrl.length > 2048 && cfg.insigniaNacionalUrl !== '__idb_media__') {
+        if (typeof cfg.insigniaNacionalUrl === 'string' && cfg.insigniaNacionalUrl.length > 2048 && cfg.insigniaNacionalUrl !== '__idb_media__' && cfg.insigniaNacionalUrl !== '[CHUNKED]') {
           offlineStorage.definirMidiaEmCache('config', 'sistema', cfg.insigniaNacionalUrl, 'insigniaNacionalUrl');
+          offlineStorage.definirMidiaEmCache('config', 'global', cfg.insigniaNacionalUrl, 'insigniaNacionalUrl');
           offlineStorage.salvarMidia('config', 'sistema', cfg.insigniaNacionalUrl, cfg.atualizadoEm, 'insigniaNacionalUrl');
+          offlineStorage.salvarMidia('config', 'global', cfg.insigniaNacionalUrl, cfg.atualizadoEm, 'insigniaNacionalUrl');
           try {
             const slimCfg = { ...cfg, insigniaNacionalUrl: '__idb_media__' };
             const slimSer = JSON.stringify(slimCfg);
@@ -622,7 +633,6 @@ function hidratarMidiasEscolaItem(esc: Escola): Escola {
   let alterou = false;
   let logo = esc.logotipo;
   let logoUrl = esc.logotipoUrl;
-  let assinatura = esc.assinaturaDiretorUrl;
 
   if (!logo || logo === '__idb_media__') {
     const cached = offlineStorage.obterMidiaEmCache('escola', esc.id, 'logotipo') || offlineStorage.obterMidiaEmCache('escola', esc.id, 'logotipoUrl');
@@ -655,20 +665,40 @@ function hidratarMidiasEscolaItem(esc: Escola): Escola {
     offlineStorage.definirMidiaEmCache('escola', esc.id, logo, 'logotipo');
   }
 
-  if (!assinatura || assinatura === '__idb_media__') {
-    const cachedAss = offlineStorage.obterMidiaEmCache('escola', esc.id, 'assinaturaDiretorUrl');
-    if (cachedAss && cachedAss !== '__idb_media__') {
-      assinatura = cachedAss;
-      alterou = true;
-    } else if (assinatura === '__idb_media__') {
-      assinatura = '';
-      alterou = true;
+  const hidratarCampoAssinatura = (
+    atual: string | undefined,
+    campo: 'assinaturaDiretorUrl' | 'assinaturaSubdiretorPedagogicoUrl' | 'assinaturaSubdiretorAdministrativoUrl'
+  ): string => {
+    let val = atual;
+    if (!val || val === '__idb_media__') {
+      const cachedAss = offlineStorage.obterMidiaEmCache('escola', esc.id, campo);
+      if (cachedAss && cachedAss !== '__idb_media__') {
+        val = cachedAss;
+        alterou = true;
+      } else if (val === '__idb_media__') {
+        val = '';
+        alterou = true;
+      }
+    } else if (!offlineStorage.obterMidiaEmCache('escola', esc.id, campo)) {
+      offlineStorage.definirMidiaEmCache('escola', esc.id, val, campo);
     }
-  } else if (!offlineStorage.obterMidiaEmCache('escola', esc.id, 'assinaturaDiretorUrl')) {
-    offlineStorage.definirMidiaEmCache('escola', esc.id, assinatura, 'assinaturaDiretorUrl');
-  }
+    return val || '';
+  };
 
-  return alterou ? { ...esc, logotipo: logo || '', logotipoUrl: logoUrl || logo || '', assinaturaDiretorUrl: assinatura || '' } : esc;
+  const assDir = hidratarCampoAssinatura(esc.assinaturaDiretorUrl, 'assinaturaDiretorUrl');
+  const assSubPed = hidratarCampoAssinatura(esc.assinaturaSubdiretorPedagogicoUrl, 'assinaturaSubdiretorPedagogicoUrl');
+  const assSubAdm = hidratarCampoAssinatura(esc.assinaturaSubdiretorAdministrativoUrl, 'assinaturaSubdiretorAdministrativoUrl');
+
+  return alterou
+    ? {
+        ...esc,
+        logotipo: logo || '',
+        logotipoUrl: logoUrl || logo || '',
+        assinaturaDiretorUrl: assDir,
+        assinaturaSubdiretorPedagogicoUrl: assSubPed,
+        assinaturaSubdiretorAdministrativoUrl: assSubAdm
+      }
+    : esc;
 }
 
 function hidratarMidiasEscolas(items: Escola[]): Escola[] {
@@ -685,16 +715,27 @@ function hidratarMidiasEscolas(items: Escola[]): Escola[] {
 function hidratarMidiaConfigSistema(cfg: ConfiguracaoSistema): ConfiguracaoSistema {
   if (!cfg) return cfg;
   const val = cfg.insigniaNacionalUrl;
-  if (!val || val === '__idb_media__' || val === '[CHUNKED]') {
-    const cached = offlineStorage.obterMidiaEmCache('config', 'sistema', 'insigniaNacionalUrl');
-    if (cached && cached !== '__idb_media__' && cached !== '[CHUNKED]') {
-      return { ...cfg, insigniaNacionalUrl: cached };
+  if (!val || val === '__idb_media__' || val === '[CHUNKED]' || val.startsWith('blob:')) {
+    if (!cfg.insigniaExcluidaExplicitamente) {
+      const cached =
+        offlineStorage.obterMidiaEmCache('config', 'global', 'insigniaNacionalUrl') ||
+        offlineStorage.obterMidiaEmCache('config', 'sistema', 'insigniaNacionalUrl') ||
+        offlineStorage.obterMidiaEmCache('config', 'global') ||
+        offlineStorage.obterMidiaEmCache('config', 'sistema');
+      if (cached && cached !== '__idb_media__' && cached !== '[CHUNKED]' && !cached.startsWith('blob:')) {
+        return { ...cfg, insigniaNacionalUrl: cached };
+      }
     }
-    if (val === '__idb_media__' || val === '[CHUNKED]') {
+    if (val === '__idb_media__' || val === '[CHUNKED]' || (val && val.startsWith('blob:'))) {
       return { ...cfg, insigniaNacionalUrl: '' };
     }
-  } else if (!offlineStorage.obterMidiaEmCache('config', 'sistema', 'insigniaNacionalUrl')) {
-    offlineStorage.definirMidiaEmCache('config', 'sistema', val, 'insigniaNacionalUrl');
+  } else {
+    if (!offlineStorage.obterMidiaEmCache('config', 'sistema', 'insigniaNacionalUrl')) {
+      offlineStorage.definirMidiaEmCache('config', 'sistema', val, 'insigniaNacionalUrl');
+    }
+    if (!offlineStorage.obterMidiaEmCache('config', 'global', 'insigniaNacionalUrl')) {
+      offlineStorage.definirMidiaEmCache('config', 'global', val, 'insigniaNacionalUrl');
+    }
   }
   return cfg;
 }
@@ -2123,13 +2164,23 @@ export const dbService = {
         ? ''
         : (prev?.logotipoUrl || prev?.logotipo || offlineStorage.obterMidiaEmCache('escola', escola.id, 'logotipo') || '');
 
-    const assExplicitamentePassada = Object.prototype.hasOwnProperty.call(escola, 'assinaturaDiretorUrl');
-    const assinaturaCandidata =
-      escola.assinaturaDiretorUrl && escola.assinaturaDiretorUrl !== '__idb_media__'
-        ? escola.assinaturaDiretorUrl
-        : assExplicitamentePassada && escola.assinaturaDiretorUrl === ''
-        ? ''
-        : (prev?.assinaturaDiretorUrl || offlineStorage.obterMidiaEmCache('escola', escola.id, 'assinaturaDiretorUrl') || '');
+    const resolverCampoAssinatura = (
+      campo: 'assinaturaDiretorUrl' | 'assinaturaSubdiretorPedagogicoUrl' | 'assinaturaSubdiretorAdministrativoUrl'
+    ) => {
+      const explicitamentePassada = Object.prototype.hasOwnProperty.call(escola, campo);
+      const val = escola[campo];
+      const resolvida =
+        val && val !== '__idb_media__'
+          ? val
+          : explicitamentePassada && val === ''
+          ? ''
+          : (prev?.[campo] || offlineStorage.obterMidiaEmCache('escola', escola.id, campo) || '');
+      return { explicitamentePassada, resolvida };
+    };
+
+    const assDir = resolverCampoAssinatura('assinaturaDiretorUrl');
+    const assSubPed = resolverCampoAssinatura('assinaturaSubdiretorPedagogicoUrl');
+    const assSubAdm = resolverCampoAssinatura('assinaturaSubdiretorAdministrativoUrl');
 
     const escolaFinal: Escola = idx >= 0
       ? {
@@ -2137,14 +2188,18 @@ export const dbService = {
           ...escola,
           logotipo: logoCandidato,
           logotipoUrl: logoCandidato,
-          assinaturaDiretorUrl: assinaturaCandidata,
+          assinaturaDiretorUrl: assDir.resolvida,
+          assinaturaSubdiretorPedagogicoUrl: assSubPed.resolvida,
+          assinaturaSubdiretorAdministrativoUrl: assSubAdm.resolvida,
           atualizadoEm: agora
         }
       : {
           ...escola,
           logotipo: logoCandidato,
           logotipoUrl: logoCandidato,
-          assinaturaDiretorUrl: assinaturaCandidata,
+          assinaturaDiretorUrl: assDir.resolvida,
+          assinaturaSubdiretorPedagogicoUrl: assSubPed.resolvida,
+          assinaturaSubdiretorAdministrativoUrl: assSubAdm.resolvida,
           atualizadoEm: agora
         };
 
@@ -2163,12 +2218,21 @@ export const dbService = {
       offlineStorage.salvarMidia('escola', escolaFinal.id, '', agora, 'logotipoUrl').catch(() => {});
     }
 
-    if (assinaturaCandidata) {
-      offlineStorage.definirMidiaEmCache('escola', escolaFinal.id, assinaturaCandidata, 'assinaturaDiretorUrl');
-      offlineStorage.salvarMidia('escola', escolaFinal.id, assinaturaCandidata, agora, 'assinaturaDiretorUrl').catch(() => {});
-    } else if (assExplicitamentePassada) {
-      offlineStorage.salvarMidia('escola', escolaFinal.id, '', agora, 'assinaturaDiretorUrl').catch(() => {});
-    }
+    const persistirMidiaAssinatura = (
+      campo: 'assinaturaDiretorUrl' | 'assinaturaSubdiretorPedagogicoUrl' | 'assinaturaSubdiretorAdministrativoUrl',
+      info: { explicitamentePassada: boolean; resolvida: string }
+    ) => {
+      if (info.resolvida) {
+        offlineStorage.definirMidiaEmCache('escola', escolaFinal.id, info.resolvida, campo);
+        offlineStorage.salvarMidia('escola', escolaFinal.id, info.resolvida, agora, campo).catch(() => {});
+      } else if (info.explicitamentePassada) {
+        offlineStorage.salvarMidia('escola', escolaFinal.id, '', agora, campo).catch(() => {});
+      }
+    };
+
+    persistirMidiaAssinatura('assinaturaDiretorUrl', assDir);
+    persistirMidiaAssinatura('assinaturaSubdiretorPedagogicoUrl', assSubPed);
+    persistirMidiaAssinatura('assinaturaSubdiretorAdministrativoUrl', assSubAdm);
 
     if (idx >= 0) escolas[idx] = escolaFinal;
     else escolas.push(escolaFinal);
@@ -6454,6 +6518,16 @@ export const dbService = {
     recs.unshift(recComTs);
     setLocal(STORAGE_KEYS.RECIBOS, recs);
     firebaseSyncEngine.salvarRecibo(recComTs);
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      dbService.registarFinanceiroOfflinePendente({
+        docId: recComTs.id,
+        entidade: 'recibos',
+        tipo: 'Pagamento',
+        descricao: `Recibo ${recComTs.numeroRecibo} — ${recComTs.alunoNome}`,
+        valorKz: Number(recComTs.valorPagoKz || 0),
+        criadoEm: new Date().toISOString()
+      });
+    }
     dbService.registarLog('Emissão de Recibo', `Recibo ${recComTs.numeroRecibo} emitido para ${recComTs.alunoNome} no valor de ${recComTs.valorPagoKz} Kz.`);
   },
 
@@ -9062,6 +9136,10 @@ export const dbService = {
     const agora = new Date().toISOString();
     const prev = getLocal<ConfiguracaoSistema>(STORAGE_KEYS.CONFIGURACAO_SISTEMA, DEFAULT_CONFIGURACAO_SISTEMA);
     const temPropInsignia = Object.prototype.hasOwnProperty.call(config, 'insigniaNacionalUrl');
+    const cachedIns =
+      offlineStorage.obterMidiaEmCache('config', 'global', 'insigniaNacionalUrl') ||
+      offlineStorage.obterMidiaEmCache('config', 'sistema', 'insigniaNacionalUrl') ||
+      '';
     const insigniaResolvida =
       config.insigniaNacionalUrl && config.insigniaNacionalUrl !== '__idb_media__' && config.insigniaNacionalUrl !== '[CHUNKED]'
         ? config.insigniaNacionalUrl
@@ -9069,20 +9147,28 @@ export const dbService = {
         ? ''
         : (prev?.insigniaNacionalUrl && prev.insigniaNacionalUrl !== '__idb_media__' && prev.insigniaNacionalUrl !== '[CHUNKED]'
             ? prev.insigniaNacionalUrl
-            : offlineStorage.obterMidiaEmCache('config', 'sistema', 'insigniaNacionalUrl') || '');
+            : cachedIns);
+
+    const excluidaExplicitamente =
+      config.insigniaExcluidaExplicitamente === true ||
+      (temPropInsignia && config.insigniaNacionalUrl === '');
 
     const configComTimestamp: ConfiguracaoSistema = {
       ...prev,
       ...config,
       insigniaNacionalUrl: insigniaResolvida,
+      insigniaExcluidaExplicitamente: insigniaResolvida ? false : excluidaExplicitamente,
       atualizadoEm: agora
     };
 
     if (insigniaResolvida) {
       offlineStorage.definirMidiaEmCache('config', 'sistema', insigniaResolvida, 'insigniaNacionalUrl');
+      offlineStorage.definirMidiaEmCache('config', 'global', insigniaResolvida, 'insigniaNacionalUrl');
       offlineStorage.salvarMidia('config', 'sistema', insigniaResolvida, agora, 'insigniaNacionalUrl').catch(() => {});
+      offlineStorage.salvarMidia('config', 'global', insigniaResolvida, agora, 'insigniaNacionalUrl').catch(() => {});
     } else if (temPropInsignia) {
       offlineStorage.salvarMidia('config', 'sistema', '', agora, 'insigniaNacionalUrl').catch(() => {});
+      offlineStorage.salvarMidia('config', 'global', '', agora, 'insigniaNacionalUrl').catch(() => {});
     }
 
     setLocal(STORAGE_KEYS.CONFIGURACAO_SISTEMA, configComTimestamp);
@@ -9210,6 +9296,16 @@ export const dbService = {
     else todas.unshift(transacaoComTs);
     setLocal(STORAGE_KEYS.TRANSACOES_FINANCEIRAS, todas);
     firebaseSyncEngine.salvarTransacaoFinanceira(transacaoComTs);
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      dbService.registarFinanceiroOfflinePendente({
+        docId: transacaoComTs.id,
+        entidade: 'transacoes_financeiras',
+        tipo: 'Pagamento',
+        descricao: `${transacaoComTs.tipo} (${transacaoComTs.alunoNome}) — ${transacaoComTs.numeroRecibo}`,
+        valorKz: Number(transacaoComTs.valorTotalKz || 0),
+        criadoEm: new Date().toISOString()
+      });
+    }
     dbService.registarLog('Receita Arrecadada', `Pagamento de ${transacaoComTs.tipo} (${transacaoComTs.anoLectivo}) no valor de ${transacaoComTs.valorTotalKz.toLocaleString()} Kz para o aluno ${transacaoComTs.alunoNome} (Recibo: ${transacaoComTs.numeroRecibo}).`);
   },
   editarTransacaoComAuditoria: (
@@ -9317,6 +9413,16 @@ export const dbService = {
     else todas.unshift(despesaComTs);
     setLocal(STORAGE_KEYS.DESPESAS_ESCOLARES, todas);
     firebaseSyncEngine.salvarDespesaEscolar(despesaComTs);
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      dbService.registarFinanceiroOfflinePendente({
+        docId: despesaComTs.id,
+        entidade: 'despesas_escolares',
+        tipo: 'Despesa',
+        descricao: despesaComTs.descricao,
+        valorKz: Number(despesaComTs.valorKz || 0),
+        criadoEm: new Date().toISOString()
+      });
+    }
     dbService.registarLog('Despesa Registada', `Saída de caixa (${despesaComTs.anoLectivo}): ${despesaComTs.descricao} no valor de ${despesaComTs.valorKz.toLocaleString()} Kz.`);
   },
   eliminarDespesaEscolar: (despesaId: string, operadorNome: string, motivo: string): boolean => {
@@ -12095,6 +12201,8 @@ export const dbService = {
     quantidade: number;
     data?: string;
     setorDestino?: string;
+    documentoGuia?: string;
+    custoUnitarioKz?: number;
     motivo: string;
     responsavelId: string;
     responsavelNome: string;
@@ -12129,9 +12237,14 @@ export const dbService = {
     }
 
     const agora = new Date().toISOString();
+    const custoFinal =
+      params.custoUnitarioKz !== undefined && Number.isFinite(Number(params.custoUnitarioKz))
+        ? Math.max(0, Number(params.custoUnitarioKz))
+        : mat.custoUnitarioKz;
     const matAtualizado: MaterialLimpezaItem = {
       ...mat,
       quantidadeAtual: qtdNova,
+      custoUnitarioKz: custoFinal,
       ultimoMovimentoEm: agora,
       atualizadoEm: agora
     };
@@ -12151,6 +12264,8 @@ export const dbService = {
       quantidadeNova: qtdNova,
       data: params.data || agora.split('T')[0],
       setorDestino: params.setorDestino?.trim() || undefined,
+      documentoGuia: params.documentoGuia?.trim() || undefined,
+      custoUnitarioKz: custoFinal,
       motivo: params.motivo.trim() || (params.tipo === 'Entrada' ? 'Reposição de estoque' : params.tipo === 'Saida' ? 'Consumo de limpeza' : 'Acerto de inventário'),
       responsavelId: params.responsavelId,
       responsavelNome: params.responsavelNome,
@@ -12176,6 +12291,64 @@ export const dbService = {
       mensagem: `Movimento (${params.tipo}) registado! Saldo atual de "${mat.nome}": ${qtdNova} ${mat.unidade}.`,
       material: matAtualizado,
       movimento
+    };
+  },
+
+  registarMovimentosLimpezaEmLote: (params: {
+    escolaId: string;
+    tipo: TipoMovimentoEstoqueLimpeza;
+    itens: Array<{ materialId: string; quantidade: number; custoUnitarioKz?: number }>;
+    data?: string;
+    setorDestino?: string;
+    documentoGuia?: string;
+    motivo: string;
+    responsavelId: string;
+    responsavelNome: string;
+    responsavelRole: UserRole;
+    observacoes?: string;
+  }): { sucesso: boolean; mensagem: string; processados: number; erros: string[] } => {
+    const erros: string[] = [];
+    let processados = 0;
+    for (const item of params.itens) {
+      if (!item.materialId || !Number.isFinite(Number(item.quantidade))) continue;
+      if (params.tipo !== 'Ajuste' && Number(item.quantidade) <= 0) continue;
+      const res = dbService.registarMovimentoLimpeza({
+        escolaId: params.escolaId,
+        materialId: item.materialId,
+        tipo: params.tipo,
+        quantidade: Number(item.quantidade),
+        custoUnitarioKz: item.custoUnitarioKz,
+        data: params.data,
+        setorDestino: params.setorDestino,
+        documentoGuia: params.documentoGuia,
+        motivo: params.motivo,
+        responsavelId: params.responsavelId,
+        responsavelNome: params.responsavelNome,
+        responsavelRole: params.responsavelRole,
+        observacoes: params.observacoes
+      });
+      if (res.sucesso) {
+        processados += 1;
+      } else {
+        erros.push(res.mensagem);
+      }
+    }
+    if (processados === 0) {
+      return {
+        sucesso: false,
+        mensagem: erros[0] || 'Nenhum material com quantidade válida selecionado para o lote.',
+        processados: 0,
+        erros
+      };
+    }
+    return {
+      sucesso: true,
+      mensagem:
+        erros.length > 0
+          ? `${processados} item(ns) registado(s). Avisos: ${erros.join(' | ')}`
+          : `Movimentação em lote concluída: ${processados} material(is) atualizado(s) com sucesso.`,
+      processados,
+      erros
     };
   },
 
@@ -12262,6 +12435,16 @@ export const dbService = {
     else lista.unshift(itemFinal);
     setLocal(STORAGE_KEYS.REGISTOS_SALARIOS, lista);
     firebaseSyncEngine.salvarRegistoSalario(itemFinal);
+    if (itemFinal.statusPagamento === 'Pago' && typeof navigator !== 'undefined' && !navigator.onLine) {
+      dbService.registarFinanceiroOfflinePendente({
+        docId: itemFinal.id,
+        entidade: 'registos_salarios',
+        tipo: 'Salário',
+        descricao: `Salário ${itemFinal.mesReferencia} — ${itemFinal.funcionarioNome}`,
+        valorKz: Number(itemFinal.liquidoKz || 0),
+        criadoEm: new Date().toISOString()
+      });
+    }
     dbService.registarLog('Folha Salarial', `Salário de ${itemFinal.funcionarioNome} (${itemFinal.mesReferencia}): ${itemFinal.liquidoKz.toLocaleString('pt-AO')} Kz — ${itemFinal.statusPagamento}.`, itemFinal.escolaId);
     return itemFinal;
   },
@@ -12562,13 +12745,324 @@ export const dbService = {
     return true;
   },
 
+  // ============================================================================
+  // RASTREADOR DE DADOS FINANCEIROS SENSÍVEIS CRIADOS OFFLINE
+  // ============================================================================
+  getFinanceiroOfflinePendente: (): Array<{
+    docId: string;
+    entidade: 'transacoes_financeiras' | 'despesas_escolares' | 'registos_salarios' | 'recibos';
+    tipo: 'Pagamento' | 'Despesa' | 'Salário';
+    descricao: string;
+    valorKz: number;
+    criadoEm: string;
+  }> => {
+    try {
+      if (typeof localStorage === 'undefined') return [];
+      const raw = localStorage.getItem('sge_offline_financeiro_pendente');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  },
+
+  registarFinanceiroOfflinePendente: (item: {
+    docId: string;
+    entidade: 'transacoes_financeiras' | 'despesas_escolares' | 'registos_salarios' | 'recibos';
+    tipo: 'Pagamento' | 'Despesa' | 'Salário';
+    descricao: string;
+    valorKz: number;
+    criadoEm: string;
+  }): void => {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      const atual = dbService.getFinanceiroOfflinePendente();
+      const idx = atual.findIndex(x => x.entidade === item.entidade && x.docId === item.docId);
+      if (idx >= 0) atual[idx] = item;
+      else atual.unshift(item);
+      localStorage.setItem('sge_offline_financeiro_pendente', JSON.stringify(atual.slice(0, 200)));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('sge_alerta_financeiro_offline', { detail: { total: atual.length, item } }));
+      }
+    } catch {}
+  },
+
+  // ============================================================================
+  // BLOQUEIO ESTRITO DO ANO LETIVO / TRIMESTRE & PEDIDOS À DIREÇÃO
+  // ============================================================================
+  verificarBloqueioPeriodo: (
+    escolaId: string,
+    anoLectivo?: string,
+    trimestre?: string | number,
+    usuarioId?: string
+  ): {
+    bloqueado: boolean;
+    nivel: 'ano' | 'trimestre' | null;
+    motivo: string;
+    anoLectivo: string;
+    trimestre?: string;
+    autorizacaoAtiva?: SolicitacaoDesbloqueioPeriodo;
+  } => {
+    const esc = (escolaId ? dbService.getEscolaPorId(escolaId) : null) || dbService.getEscolaAtiva();
+    const anoAlvo = (anoLectivo || esc?.anoLectivoActivo || '').trim();
+    const trimStr = trimestre !== undefined && trimestre !== null
+      ? String(trimestre).replace(/[^0-9]/g, '')
+      : '';
+    if (!esc || !anoAlvo) {
+      return { bloqueado: false, nivel: null, motivo: '', anoLectivo: anoAlvo, trimestre: trimStr || undefined };
+    }
+
+    const configs = dbService.getAnosLectivosConfigs(esc.id);
+    const cfgAno = configs.find(c => (c.rotulo || c.ano || '').trim() === anoAlvo);
+    const estadosBloqueadosAno = new Set(['Fechado', 'Encerrado', 'Arquivado']);
+    const anoFechadoCfg = Boolean(cfgAno && estadosBloqueadosAno.has(String(cfgAno.estado || '')));
+    const anoFechadoEsc = Boolean(
+      (esc.anoLectivoActivo || '').trim() === anoAlvo &&
+      estadosBloqueadosAno.has(String(esc.estadoAno || ''))
+    );
+    const anoBloqueado = anoFechadoCfg || anoFechadoEsc;
+
+    let trimBloqueado = false;
+    let nomePeriodo = trimStr ? `${trimStr}º Trimestre` : '';
+    if (trimStr) {
+      const numTrim = Number(trimStr);
+      const perFound = cfgAno?.periodos?.find(p => Number(p.numero) === numTrim)
+        || cfgAno?.trimestres?.find(t => String(t.trimestre).replace(/[^0-9]/g, '') === trimStr);
+      if (perFound) {
+        nomePeriodo = perFound.nome || nomePeriodo;
+        trimBloqueado = perFound.estado === 'Fechado';
+      }
+    }
+
+    if (!anoBloqueado && !trimBloqueado) {
+      return { bloqueado: false, nivel: null, motivo: '', anoLectivo: anoAlvo, trimestre: trimStr || undefined };
+    }
+
+    const agoraMs = Date.now();
+    const autorizacoes = (esc.solicitacoesDesbloqueioPeriodo || []).filter(s => {
+      if (s.estado !== 'Aprovado') return false;
+      if ((s.anoLectivo || '').trim() !== anoAlvo) return false;
+      if (s.validoAte && new Date(s.validoAte).getTime() <= agoraMs) return false;
+      const bateUsuario = !usuarioId || s.solicitanteId === usuarioId || Boolean(s.reabrirPeriodoNoConfig);
+      if (!bateUsuario) return false;
+      if (anoBloqueado) return s.escopo === 'ano';
+      return s.escopo === 'ano' || (s.escopo === 'trimestre' && String(s.trimestre || '') === trimStr);
+    });
+
+    if (autorizacoes.length > 0) {
+      return {
+        bloqueado: false,
+        nivel: null,
+        motivo: '',
+        anoLectivo: anoAlvo,
+        trimestre: trimStr || undefined,
+        autorizacaoAtiva: autorizacoes[0]
+      };
+    }
+
+    if (anoBloqueado) {
+      return {
+        bloqueado: true,
+        nivel: 'ano',
+        anoLectivo: anoAlvo,
+        trimestre: trimStr || undefined,
+        motivo: `O Ano Lectivo ${anoAlvo} encontra-se bloqueado/encerrado. Nenhuma alteração é permitida sem autorização expressa da Direção da Escola.`
+      };
+    }
+
+    return {
+      bloqueado: true,
+      nivel: 'trimestre',
+      anoLectivo: anoAlvo,
+      trimestre: trimStr || undefined,
+      motivo: `O ${nomePeriodo} (${anoAlvo}) encontra-se bloqueado/fechado. Solicite desbloqueio à Direção da Escola para efetuar alterações.`
+    };
+  },
+
+  getSolicitacoesDesbloqueioPeriodo: (escolaId?: string): SolicitacaoDesbloqueioPeriodo[] => {
+    const esc = (escolaId ? dbService.getEscolaPorId(escolaId) : null) || dbService.getEscolaAtiva();
+    return [...(esc?.solicitacoesDesbloqueioPeriodo || [])].sort(
+      (a, b) => new Date(b.criadoEm).getTime() - new Date(a.criadoEm).getTime()
+    );
+  },
+
+  solicitarDesbloqueioPeriodo: (dados: {
+    escolaId: string;
+    anoLectivo: string;
+    trimestre?: '1' | '2' | '3';
+    escopo: 'ano' | 'trimestre';
+    moduloOrigem: 'avaliacoes' | 'presencas' | 'alunos' | 'academico' | 'geral';
+    solicitante: Funcionario;
+    motivo: string;
+  }): SolicitacaoDesbloqueioPeriodo | null => {
+    const esc = dbService.getEscolaPorId(dados.escolaId) || dbService.getEscolaAtiva();
+    if (!esc) return null;
+    const nova: SolicitacaoDesbloqueioPeriodo = {
+      id: `desbloq-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      escolaId: esc.id,
+      anoLectivo: dados.anoLectivo.trim(),
+      trimestre: dados.escopo === 'trimestre' ? dados.trimestre : undefined,
+      escopo: dados.escopo,
+      moduloOrigem: dados.moduloOrigem,
+      solicitanteId: dados.solicitante.id,
+      solicitanteNome: dados.solicitante.nomeCompleto,
+      solicitanteCargo: dados.solicitante.cargo || dados.solicitante.role,
+      motivo: dados.motivo.trim(),
+      estado: 'Pendente',
+      criadoEm: new Date().toISOString()
+    };
+    const lista = [nova, ...(esc.solicitacoesDesbloqueioPeriodo || [])];
+    dbService.salvarEscola({ ...esc, solicitacoesDesbloqueioPeriodo: lista });
+    dbService.registarLog(
+      'Bloqueio de Período - Pedido de Desbloqueio',
+      `${dados.solicitante.nomeCompleto} solicitou desbloqueio do ${dados.escopo === 'ano' ? `Ano Lectivo ${dados.anoLectivo}` : `${dados.trimestre}º Trimestre (${dados.anoLectivo})`}: "${nova.motivo}".`,
+      esc.id
+    );
+    return nova;
+  },
+
+  responderSolicitacaoDesbloqueioPeriodo: (
+    escolaId: string,
+    solicitacaoId: string,
+    decisao: 'Aprovado' | 'Rejeitado' | 'Revogado',
+    diretor: Funcionario,
+    opcoes?: { observacao?: string; reabrirPeriodoDefinitivamente?: boolean; horasValidade?: number }
+  ): Escola | null => {
+    const esc = dbService.getEscolaPorId(escolaId) || dbService.getEscolaAtiva();
+    if (!esc) return null;
+    const agora = new Date();
+    const horas = Math.max(1, Number(opcoes?.horasValidade || 24));
+    const validoAte = decisao === 'Aprovado' && !opcoes?.reabrirPeriodoDefinitivamente
+      ? new Date(agora.getTime() + horas * 3600 * 1000).toISOString()
+      : undefined;
+
+    let alvo: SolicitacaoDesbloqueioPeriodo | undefined;
+    const atualizadas = (esc.solicitacoesDesbloqueioPeriodo || []).map(s => {
+      if (s.id !== solicitacaoId) return s;
+      alvo = {
+        ...s,
+        estado: decisao,
+        reabrirPeriodoNoConfig: Boolean(opcoes?.reabrirPeriodoDefinitivamente),
+        aprovadoPorId: diretor.id,
+        aprovadoPorNome: diretor.nomeCompleto,
+        aprovadoPorCargo: diretor.cargo || diretor.role,
+        observacaoDirecao: opcoes?.observacao?.trim() || undefined,
+        validoAte,
+        resolvidoEm: agora.toISOString()
+      };
+      return alvo;
+    });
+
+    const escAtualizada: Escola = {
+      ...esc,
+      solicitacoesDesbloqueioPeriodo: atualizadas,
+      ...(decisao === 'Aprovado' && opcoes?.reabrirPeriodoDefinitivamente && alvo?.escopo === 'ano' && (esc.anoLectivoActivo || '').trim() === alvo.anoLectivo
+        ? { estadoAno: 'Aberto' as EstadoAno }
+        : {})
+    };
+    dbService.salvarEscola(escAtualizada);
+
+    if (decisao === 'Aprovado' && opcoes?.reabrirPeriodoDefinitivamente && alvo) {
+      const configs = dbService.getAnosLectivosConfigs(esc.id);
+      const cfg = configs.find(c => (c.rotulo || c.ano || '').trim() === alvo!.anoLectivo);
+      if (cfg) {
+        if (alvo.escopo === 'ano') {
+          dbService.salvarAnoLectivoConfig({ ...cfg, estado: 'Aberto', atualizadoEm: agora.toISOString() });
+        } else if (alvo.trimestre) {
+          const trimNum = Number(alvo.trimestre);
+          const periodosAt = (cfg.periodos || dbService.getPeriodosLetivos(esc.id, alvo.anoLectivo)).map(p =>
+            Number(p.numero) === trimNum ? { ...p, estado: 'Aberto' as const } : p
+          );
+          dbService.salvarPeriodosLetivos(
+            esc.id,
+            alvo.anoLectivo,
+            cfg.regimePeriodos || 'Trimestral',
+            periodosAt,
+            cfg.calculoSegmentadoAtivo !== false
+          );
+        }
+      }
+    }
+
+    if (alvo) {
+      dbService.registarLog(
+        `Bloqueio de Período - ${decisao}`,
+        `${diretor.nomeCompleto} definiu estado "${decisao}" para o pedido de ${alvo.solicitanteNome} (${alvo.escopo === 'ano' ? alvo.anoLectivo : `${alvo.trimestre}º Trim. ${alvo.anoLectivo}`}).`,
+        esc.id
+      );
+    }
+    return escAtualizada;
+  },
+
+  // ============================================================================
+  // CONFIGURAÇÃO SALARIAL DA ESCOLA (DIRETOR / SUBDIRETOR ADMINISTRATIVO)
+  // ============================================================================
+  getConfiguracaoSalarial: (escolaId?: string): ConfiguracaoSalarialEscola => {
+    const esc = (escolaId ? dbService.getEscolaPorId(escolaId) : null) || dbService.getEscolaAtiva();
+    const cfg = esc?.configuracaoSalarial;
+    return {
+      salarioBasePorCargo: cfg?.salarioBasePorCargo || {},
+      salarioBasePorFuncionario: cfg?.salarioBasePorFuncionario || {},
+      subsidioAlimentacaoPadraoKz: Number(cfg?.subsidioAlimentacaoPadraoKz || 0),
+      subsidioTransportePadraoKz: Number(cfg?.subsidioTransportePadraoKz || 0),
+      subsidioComunicacaoPadraoKz: Number(cfg?.subsidioComunicacaoPadraoKz || 0),
+      outrosSubsidiosPadraoKz: Number(cfg?.outrosSubsidiosPadraoKz || 0),
+      subsidiosPorCargo: cfg?.subsidiosPorCargo || {},
+      subsidiosPorFuncionario: cfg?.subsidiosPorFuncionario || {},
+      modoDescontoFalta: cfg?.modoDescontoFalta === 'percentagem_base' ? 'percentagem_base' : 'valor_fixo',
+      descontoFaltaInjustificadaValorKz: Number(cfg?.descontoFaltaInjustificadaValorKz || 0),
+      descontoFaltaInjustificadaPercentual: Number(cfg?.descontoFaltaInjustificadaPercentual || 0),
+      descontoFaltaJustificadaValorKz: Number(cfg?.descontoFaltaJustificadaValorKz || 0),
+      descontoFaltaJustificadaPercentual: Number(cfg?.descontoFaltaJustificadaPercentual || 0),
+      descontoAtrasoValorKz: Number(cfg?.descontoAtrasoValorKz || 0),
+      taxaINSSPercentual: Number(cfg?.taxaINSSPercentual ?? 3),
+      taxaIRTPercentual: Number(cfg?.taxaIRTPercentual ?? 0),
+      aplicarDescontoFaltasAutomatico: cfg?.aplicarDescontoFaltasAutomatico !== false,
+      observacoesGerais: cfg?.observacoesGerais || '',
+      atualizadaEm: cfg?.atualizadaEm,
+      atualizadaPorNome: cfg?.atualizadaPorNome,
+      atualizadaPorCargo: cfg?.atualizadaPorCargo
+    };
+  },
+
+  salvarConfiguracaoSalarial: (
+    escolaId: string,
+    config: ConfiguracaoSalarialEscola,
+    operador: Funcionario
+  ): Escola | null => {
+    const esc = dbService.getEscolaPorId(escolaId) || dbService.getEscolaAtiva();
+    if (!esc) return null;
+    const agora = new Date().toISOString();
+    const cfgFinal: ConfiguracaoSalarialEscola = {
+      ...config,
+      atualizadaEm: agora,
+      atualizadaPorNome: operador.nomeCompleto,
+      atualizadaPorCargo: operador.cargo || operador.role
+    };
+    const atualizada: Escola = {
+      ...esc,
+      configuracaoSalarial: cfgFinal,
+      atualizadoEm: agora
+    };
+    dbService.salvarEscola(atualizada);
+    dbService.registarLog(
+      'Configuração Salarial',
+      `${operador.nomeCompleto} (${operador.cargo || operador.role}) atualizou as tabelas de salários, subsídios e regras de desconto por faltas.`,
+      esc.id
+    );
+    return atualizada;
+  },
+
   usuarioPodeGerirSenhaDespesas: (user?: Funcionario | null, escolaId?: string): boolean => {
     if (!user) return false;
     const rolesAutorizados = new Set<string>([
       'AdminGeral',
       'DiretorGeral',
       'SubdiretorAdministrativo',
-      'SubdirectorAdministrativo'
+      'SubdirectorAdministrativo',
+      'SubdiretorPedagogico',
+      'SubdirectorPedagogico'
     ]);
     if (rolesAutorizados.has(user.role)) return true;
     const inter = dbService.getInterinidadeAtivaUsuario(user.id, escolaId || user.escolaId);
@@ -12579,26 +13073,157 @@ export const dbService = {
     return false;
   },
 
-  escolaTemSenhaDespesas: (escolaId?: string): boolean => {
-    const esc = escolaId ? dbService.getEscolaPorId(escolaId) : dbService.getEscolaAtiva();
-    return Boolean(esc?.senhaDespesasHash && esc.senhaDespesasHash.trim().length > 0);
+  verificarSenhaLoginUsuario: async (user: Funcionario | null | undefined, senhaInformada: string): Promise<boolean> => {
+    if (!user) return false;
+    const limpa = String(senhaInformada || '').trim();
+    const stored = (user.password || '').trim();
+    if (!limpa || !stored) return false;
+    if (limpa === stored) return true;
+    if (cryptoService.isEncriptado(stored)) {
+      const partes = stored.split(':');
+      const checksum = partes[partes.length - 1];
+      if (checksum && checksum.length === 64) {
+        try {
+          const inputSha = await cryptoService.calcularSHA256(limpa);
+          if (inputSha.toLowerCase() === checksum.toLowerCase()) return true;
+        } catch {}
+      }
+      try {
+        const decifrada = await cryptoService.decriptarTexto(stored);
+        if (decifrada && decifrada.trim() === limpa) return true;
+      } catch {}
+    }
+    return false;
   },
 
-  definirSenhaDespesasEscola: async (
+  validarForcaSenhaDespesas: async (
+    novaSenha: string,
+    operador?: Funcionario | null
+  ): Promise<{
+    valida: boolean;
+    erro?: string;
+    requisitos: {
+      min10: boolean;
+      maiuscula: boolean;
+      minuscula: boolean;
+      numero: boolean;
+      especial: boolean;
+      diferenteLogin: boolean;
+    };
+  }> => {
+    const limpa = String(novaSenha || '').trim();
+    const min10 = limpa.length >= 10;
+    const maiuscula = /[A-Z]/.test(limpa);
+    const minuscula = /[a-z]/.test(limpa);
+    const numero = /[0-9]/.test(limpa);
+    const especial = /[^A-Za-z0-9\s]/.test(limpa);
+    const igualLogin = operador ? await dbService.verificarSenhaLoginUsuario(operador, limpa) : false;
+    const diferenteLogin = !igualLogin;
+
+    const requisitos = { min10, maiuscula, minuscula, numero, especial, diferenteLogin };
+    if (!min10) {
+      return { valida: false, erro: 'A senha de despesas deve ter no mínimo 10 caracteres.', requisitos };
+    }
+    if (!maiuscula || !minuscula || !numero || !especial) {
+      return {
+        valida: false,
+        erro: 'A senha deve combinar letras maiúsculas, minúsculas, números e caracteres especiais (ex: @, #, !, $).',
+        requisitos
+      };
+    }
+    if (!diferenteLogin) {
+      return {
+        valida: false,
+        erro: 'A senha de despesas não pode ser igual à sua senha de login no sistema.',
+        requisitos
+      };
+    }
+    return { valida: true, requisitos };
+  },
+
+  usuarioTemSenhaDespesas: (escolaId?: string, usuarioId?: string): boolean => {
+    const esc = (escolaId ? dbService.getEscolaPorId(escolaId) : null) || dbService.getEscolaAtiva();
+    if (!esc) return false;
+    if (usuarioId && esc.senhasDespesasPorUsuario?.[usuarioId]?.hash) {
+      return true;
+    }
+    return false;
+  },
+
+  escolaTemSenhaDespesas: (escolaId?: string, usuarioId?: string): boolean => {
+    const esc = (escolaId ? dbService.getEscolaPorId(escolaId) : null) || dbService.getEscolaAtiva();
+    if (!esc) return false;
+    if (usuarioId) {
+      if (esc.senhasDespesasPorUsuario?.[usuarioId]?.hash) return true;
+      const temMapa = Boolean(esc.senhasDespesasPorUsuario && Object.keys(esc.senhasDespesasPorUsuario).length > 0);
+      if (!temMapa && esc.senhaDespesasHash && esc.senhaDespesasHash.trim().length > 0) return true;
+      return false;
+    }
+    const temPorUsuario = Boolean(esc.senhasDespesasPorUsuario && Object.keys(esc.senhasDespesasPorUsuario).length > 0);
+    return temPorUsuario || Boolean(esc.senhaDespesasHash && esc.senhaDespesasHash.trim().length > 0);
+  },
+
+  definirSenhaDespesasUsuario: async (
     escolaId: string,
     novaSenha: string,
-    operador: Funcionario
-  ): Promise<Escola | null> => {
-    const limpa = String(novaSenha || '').trim();
-    if (!limpa || limpa.length < 4) return null;
+    operador: Funcionario,
+    opcoes?: {
+      modoEsquecimento?: boolean;
+      senhaLoginInformada?: string;
+      senhaAtualDespesas?: string;
+    }
+  ): Promise<{ sucesso: boolean; escola?: Escola | null; erro?: string }> => {
     const esc = dbService.getEscolaPorId(escolaId) || dbService.getEscolaAtiva();
-    if (!esc) return null;
-    const salt = `SGE_DESPESA_${esc.id}`;
+    if (!esc) return { sucesso: false, erro: 'Escola não encontrada.' };
+    if (!dbService.usuarioPodeGerirSenhaDespesas(operador, esc.id)) {
+      return { sucesso: false, erro: 'Apenas membros da Direção ou Interino autorizado podem criar senha de despesas.' };
+    }
+
+    const jaTemPessoal = Boolean(esc.senhasDespesasPorUsuario?.[operador.id]?.hash);
+    if (opcoes?.modoEsquecimento) {
+      if (!opcoes.senhaLoginInformada?.trim()) {
+        return { sucesso: false, erro: 'Informe a sua senha de login atual para confirmar a redefinição em caso de esquecimento total.' };
+      }
+      const loginOk = await dbService.verificarSenhaLoginUsuario(operador, opcoes.senhaLoginInformada);
+      if (!loginOk) {
+        return { sucesso: false, erro: 'A senha de login informada está incorreta. Não foi possível redefinir a senha de despesas.' };
+      }
+    } else if (jaTemPessoal) {
+      if (!opcoes?.senhaAtualDespesas?.trim()) {
+        return { sucesso: false, erro: 'Informe a sua senha de despesas atual ou utilize a opção de esquecimento com a senha de login.' };
+      }
+      const atualOk = await dbService.verificarSenhaDespesasUsuario(esc.id, opcoes.senhaAtualDespesas, operador.id);
+      if (!atualOk) {
+        return { sucesso: false, erro: 'A senha de despesas atual informada está incorreta.' };
+      }
+    }
+
+    const validacao = await dbService.validarForcaSenhaDespesas(novaSenha, operador);
+    if (!validacao.valida) {
+      return { sucesso: false, erro: validacao.erro };
+    }
+
+    const limpa = novaSenha.trim();
+    const salt = `SGE_DESPESA_USER_${esc.id}_${operador.id}`;
     const sha = await cryptoService.calcularSHA256(`${salt}:${limpa}`);
     const agora = new Date().toISOString();
+    const registroUsuario: SenhaDespesaUsuarioConfig = {
+      usuarioId: operador.id,
+      usuarioNome: operador.nomeCompleto,
+      cargo: operador.cargo || operador.role,
+      hash: `sha256:${sha}`,
+      atualizadaEm: agora,
+      criadaEm: esc.senhasDespesasPorUsuario?.[operador.id]?.criadaEm || agora
+    };
+
+    const mapaAtualizado: Record<string, SenhaDespesaUsuarioConfig> = {
+      ...(esc.senhasDespesasPorUsuario || {}),
+      [operador.id]: registroUsuario
+    };
+
     const atualizada: Escola = {
       ...esc,
-      senhaDespesasHash: `sha256:${sha}`,
+      senhasDespesasPorUsuario: mapaAtualizado,
       senhaDespesasAtualizadaEm: agora,
       senhaDespesasDefinidaPorId: operador.id,
       senhaDespesasDefinidaPorNome: operador.nomeCompleto,
@@ -12607,26 +13232,66 @@ export const dbService = {
     };
     dbService.salvarEscola(atualizada);
     dbService.registarLog(
-      'Segurança Financeira - Senha de Despesas',
-      `${operador.nomeCompleto} (${operador.cargo || operador.role}) definiu/atualizou a senha de autorização de despesas dos fundos da escola.`,
+      opcoes?.modoEsquecimento
+        ? 'Segurança Financeira - Redefinição de Senha de Despesas (Esquecimento)'
+        : 'Segurança Financeira - Senha Individual de Despesas',
+      `${operador.nomeCompleto} (${operador.cargo || operador.role}) ${jaTemPessoal ? 'atualizou/redefiniu' : 'criou'} a sua senha individual de autorização de despesas.`,
       esc.id
     );
-    return atualizada;
+    return { sucesso: true, escola: atualizada };
   },
 
-  verificarSenhaDespesasEscola: async (escolaId: string, senhaInformada: string): Promise<boolean> => {
+  verificarSenhaDespesasUsuario: async (
+    escolaId: string,
+    senhaInformada: string,
+    usuarioId?: string
+  ): Promise<boolean> => {
     const esc = dbService.getEscolaPorId(escolaId) || dbService.getEscolaAtiva();
-    const stored = esc?.senhaDespesasHash?.trim() || '';
-    if (!stored) return false;
+    if (!esc) return false;
     const limpa = String(senhaInformada || '').trim();
     if (!limpa) return false;
-    if (stored.startsWith('sha256:')) {
-      const targetHash = stored.slice('sha256:'.length).toLowerCase();
-      const salt = `SGE_DESPESA_${esc!.id}`;
-      const sha = (await cryptoService.calcularSHA256(`${salt}:${limpa}`)).toLowerCase();
-      return sha === targetHash;
+
+    const verificarHashComSalt = async (storedHash: string, salt: string): Promise<boolean> => {
+      if (!storedHash) return false;
+      if (storedHash.startsWith('sha256:')) {
+        const target = storedHash.slice('sha256:'.length).toLowerCase();
+        const sha = (await cryptoService.calcularSHA256(`${salt}:${limpa}`)).toLowerCase();
+        return sha === target;
+      }
+      return storedHash === limpa;
+    };
+
+    if (usuarioId && esc.senhasDespesasPorUsuario?.[usuarioId]) {
+      const reg = esc.senhasDespesasPorUsuario[usuarioId];
+      return verificarHashComSalt(reg.hash, `SGE_DESPESA_USER_${esc.id}_${usuarioId}`);
     }
-    return stored === limpa;
+
+    if (esc.senhasDespesasPorUsuario) {
+      for (const [uid, reg] of Object.entries(esc.senhasDespesasPorUsuario)) {
+        if (await verificarHashComSalt(reg.hash, `SGE_DESPESA_USER_${esc.id}_${uid}`)) {
+          return true;
+        }
+      }
+    }
+
+    const legacy = esc.senhaDespesasHash?.trim() || '';
+    if (legacy) {
+      return verificarHashComSalt(legacy, `SGE_DESPESA_${esc.id}`);
+    }
+    return false;
+  },
+
+  definirSenhaDespesasEscola: async (
+    escolaId: string,
+    novaSenha: string,
+    operador: Funcionario
+  ): Promise<Escola | null> => {
+    const res = await dbService.definirSenhaDespesasUsuario(escolaId, novaSenha, operador);
+    return res.escola || null;
+  },
+
+  verificarSenhaDespesasEscola: async (escolaId: string, senhaInformada: string, usuarioId?: string): Promise<boolean> => {
+    return dbService.verificarSenhaDespesasUsuario(escolaId, senhaInformada, usuarioId);
   }
 };
 

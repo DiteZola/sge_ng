@@ -17,7 +17,12 @@ import {
   CheckCircle2,
   X,
   Loader2,
-  Boxes
+  Boxes,
+  Layers,
+  FileText,
+  Filter,
+  RotateCcw,
+  Coins
 } from 'lucide-react';
 import {
   Escola,
@@ -39,6 +44,7 @@ import {
 } from '../utils/directorHelper';
 import { formatarDataAngolana, hojeAngolano } from '../utils/dateFormat';
 import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
+import { OfficialSignatureStamp } from './OfficialSignatureStamp';
 
 interface CleaningStockViewProps {
   escola: Escola;
@@ -65,6 +71,20 @@ const UNIDADES_LIMPEZA: UnidadeMedidaLimpeza[] = [
   'Quilograma'
 ];
 
+const SETORES_SUGERIDOS: string[] = [
+  'Armazém Central',
+  'Salas de Aula & Corredores',
+  'Casas de Banho',
+  'Secretaria & Direcção',
+  'Pátio & Refeitório',
+  'Laboratórios & Biblioteca'
+];
+
+function formatarKz(valor: number): string {
+  const num = Number(valor) || 0;
+  return `${new Intl.NumberFormat('pt-AO', { minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(num)} Kz`;
+}
+
 export const CleaningStockView: React.FC<CleaningStockViewProps> = ({ escola, currentUser }) => {
   const [materiais, setMateriais] = useState<MaterialLimpezaItem[]>(() => dbService.getMateriaisLimpeza(escola.id));
   const [movimentos, setMovimentos] = useState<MovimentoEstoqueLimpeza[]>(() => dbService.getMovimentosLimpeza(escola.id));
@@ -72,6 +92,13 @@ export const CleaningStockView: React.FC<CleaningStockViewProps> = ({ escola, cu
   const [busca, setBusca] = useState('');
   const [filtroCategoria, setFiltroCategoria] = useState<string>('todas');
   const [apenasBaixoStock, setApenasBaixoStock] = useState(false);
+
+  // Filtros do Histórico
+  const [filtroTipoMov, setFiltroTipoMov] = useState<'todos' | TipoMovimentoEstoqueLimpeza>('todos');
+  const [filtroSetorMov, setFiltroSetorMov] = useState<string>('todos');
+  const [filtroDataInicio, setFiltroDataInicio] = useState<string>('');
+  const [filtroDataFim, setFiltroDataFim] = useState<string>('');
+
   const [orientacaoPdf, setOrientacaoPdf] = useState<'portrait' | 'landscape'>(() =>
     resolverOrientacaoPdfDocumento(
       dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'mapa_financeiro'),
@@ -90,18 +117,33 @@ export const CleaningStockView: React.FC<CleaningStockViewProps> = ({ escola, cu
   const [matUnidade, setMatUnidade] = useState<UnidadeMedidaLimpeza>('Unidade');
   const [matQtdAtual, setMatQtdAtual] = useState<number>(0);
   const [matQtdMinima, setMatQtdMinima] = useState<number>(5);
+  const [matCustoUnitarioKz, setMatCustoUnitarioKz] = useState<string>('');
   const [matLocal, setMatLocal] = useState('Arrecadação / Armazém de Limpeza');
   const [matFornecedor, setMatFornecedor] = useState('');
   const [matObs, setMatObs] = useState('');
 
-  // Modal Movimento de Stock (Entrada / Saída / Ajuste)
+  // Modal Movimento Individual (Entrada / Saída / Ajuste)
   const [materialMovimento, setMaterialMovimento] = useState<MaterialLimpezaItem | null>(null);
   const [movTipo, setMovTipo] = useState<TipoMovimentoEstoqueLimpeza>('Saida');
   const [movQuantidade, setMovQuantidade] = useState<number>(1);
   const [movData, setMovData] = useState<string>(() => new Date().toISOString().split('T')[0]);
-  const [movSetor, setMovSetor] = useState('Pavilhões & Salas de Aula');
+  const [movSetor, setMovSetor] = useState('Salas de Aula & Corredores');
+  const [movDocumentoGuia, setMovDocumentoGuia] = useState('');
+  const [movCustoUnitarioKz, setMovCustoUnitarioKz] = useState<string>('');
   const [movMotivo, setMovMotivo] = useState('');
   const [movObs, setMovObs] = useState('');
+
+  // Modal Movimento em Lote (Multi-item Entrada / Saída)
+  const [showModalLote, setShowModalLote] = useState(false);
+  const [loteTipo, setLoteTipo] = useState<'Entrada' | 'Saida'>('Saida');
+  const [loteData, setLoteData] = useState<string>(() => new Date().toISOString().split('T')[0]);
+  const [loteSetor, setLoteSetor] = useState('Salas de Aula & Corredores');
+  const [loteDocumentoGuia, setLoteDocumentoGuia] = useState('');
+  const [loteMotivo, setLoteMotivo] = useState('Requisição em lote para limpeza diária');
+  const [loteObs, setLoteObs] = useState('');
+  const [loteBusca, setLoteBusca] = useState('');
+  const [loteQuantidades, setLoteQuantidades] = useState<Record<string, number>>({});
+  const [loteCustos, setLoteCustos] = useState<Record<string, string>>({});
 
   // Confirmação eliminação
   const [confirmarRemoverId, setConfirmarRemoverId] = useState<string | null>(null);
@@ -142,6 +184,7 @@ export const CleaningStockView: React.FC<CleaningStockViewProps> = ({ escola, cu
     setMatUnidade('Litro');
     setMatQtdAtual(0);
     setMatQtdMinima(5);
+    setMatCustoUnitarioKz('');
     setMatLocal('Arrecadação / Armazém de Limpeza');
     setMatFornecedor('');
     setMatObs('');
@@ -156,6 +199,7 @@ export const CleaningStockView: React.FC<CleaningStockViewProps> = ({ escola, cu
     setMatUnidade(item.unidade);
     setMatQtdAtual(item.quantidadeAtual);
     setMatQtdMinima(item.quantidadeMinima);
+    setMatCustoUnitarioKz(item.custoUnitarioKz !== undefined ? String(item.custoUnitarioKz) : '');
     setMatLocal(item.localArmazenamento || '');
     setMatFornecedor(item.fornecedor || '');
     setMatObs(item.observacoes || '');
@@ -169,6 +213,7 @@ export const CleaningStockView: React.FC<CleaningStockViewProps> = ({ escola, cu
       return;
     }
 
+    const custoNum = matCustoUnitarioKz.trim() !== '' ? Math.max(0, Number(matCustoUnitarioKz)) : undefined;
     const agora = new Date().toISOString();
     const novoItem: MaterialLimpezaItem = {
       id: materialEdicao?.id || `mat-limp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -179,6 +224,7 @@ export const CleaningStockView: React.FC<CleaningStockViewProps> = ({ escola, cu
       unidade: matUnidade,
       quantidadeAtual: Math.max(0, Number(matQtdAtual) || 0),
       quantidadeMinima: Math.max(0, Number(matQtdMinima) || 0),
+      custoUnitarioKz: custoNum !== undefined && Number.isFinite(custoNum) ? custoNum : undefined,
       localArmazenamento: matLocal.trim() || undefined,
       fornecedor: matFornecedor.trim() || undefined,
       observacoes: matObs.trim() || undefined,
@@ -201,6 +247,8 @@ export const CleaningStockView: React.FC<CleaningStockViewProps> = ({ escola, cu
     setMovQuantidade(tipo === 'Ajuste' ? item.quantidadeAtual : 1);
     setMovData(new Date().toISOString().split('T')[0]);
     setMovSetor(tipo === 'Entrada' ? 'Armazém Central' : 'Salas de Aula & Corredores');
+    setMovDocumentoGuia('');
+    setMovCustoUnitarioKz(item.custoUnitarioKz !== undefined ? String(item.custoUnitarioKz) : '');
     setMovMotivo(
       tipo === 'Entrada'
         ? 'Reposição / Aquisição de material'
@@ -211,9 +259,35 @@ export const CleaningStockView: React.FC<CleaningStockViewProps> = ({ escola, cu
     setMovObs('');
   };
 
+  const handleMovimentoRapido1Clique = (item: MaterialLimpezaItem, tipo: 'Entrada' | 'Saida') => {
+    const res = dbService.registarMovimentoLimpeza({
+      escolaId: escola.id,
+      materialId: item.id,
+      tipo,
+      quantidade: 1,
+      data: new Date().toISOString().split('T')[0],
+      setorDestino: tipo === 'Entrada' ? 'Armazém Central' : 'Limpeza Diária',
+      motivo: tipo === 'Entrada' ? 'Reposição rápida (+1)' : 'Requisição rápida (-1)',
+      responsavelId: currentUser.id,
+      responsavelNome: currentUser.nomeCompleto,
+      responsavelRole: currentUser.role
+    });
+    if (!res.sucesso) {
+      mostrarToast('erro', res.mensagem);
+      return;
+    }
+    recarregar();
+    mostrarToast('sucesso', res.mensagem);
+  };
+
   const handleConfirmarMovimento = (e: React.FormEvent) => {
     e.preventDefault();
     if (!materialMovimento) return;
+
+    const custoNum =
+      movTipo === 'Entrada' && movCustoUnitarioKz.trim() !== ''
+        ? Math.max(0, Number(movCustoUnitarioKz))
+        : undefined;
 
     const res = dbService.registarMovimentoLimpeza({
       escolaId: escola.id,
@@ -222,6 +296,8 @@ export const CleaningStockView: React.FC<CleaningStockViewProps> = ({ escola, cu
       quantidade: Number(movQuantidade),
       data: movData,
       setorDestino: movSetor,
+      documentoGuia: movDocumentoGuia.trim() || undefined,
+      custoUnitarioKz: custoNum !== undefined && Number.isFinite(custoNum) ? custoNum : undefined,
       motivo: movMotivo,
       responsavelId: currentUser.id,
       responsavelNome: currentUser.nomeCompleto,
@@ -239,6 +315,69 @@ export const CleaningStockView: React.FC<CleaningStockViewProps> = ({ escola, cu
     mostrarToast('sucesso', res.mensagem);
   };
 
+  const abrirModalLote = (tipo: 'Entrada' | 'Saida') => {
+    setLoteTipo(tipo);
+    setLoteData(new Date().toISOString().split('T')[0]);
+    setLoteSetor(tipo === 'Entrada' ? 'Armazém Central' : 'Salas de Aula & Corredores');
+    setLoteDocumentoGuia('');
+    setLoteMotivo(
+      tipo === 'Entrada'
+        ? 'Entrada de fornecimento / Reposição em lote'
+        : 'Requisição em lote para setores da escola'
+    );
+    setLoteObs('');
+    setLoteBusca('');
+    setLoteQuantidades({});
+    const initialCosts: Record<string, string> = {};
+    materiais.forEach(m => {
+      if (m.custoUnitarioKz !== undefined) initialCosts[m.id] = String(m.custoUnitarioKz);
+    });
+    setLoteCustos(initialCosts);
+    setShowModalLote(true);
+  };
+
+  const handleConfirmarLote = (e: React.FormEvent) => {
+    e.preventDefault();
+    const itens = Object.entries(loteQuantidades)
+      .filter(([, qtd]) => Number(qtd) > 0)
+      .map(([materialId, quantidade]) => {
+        const custoStr = (loteCustos[materialId] || '').trim();
+        const custoVal = loteTipo === 'Entrada' && custoStr !== '' ? Math.max(0, Number(custoStr)) : undefined;
+        return {
+          materialId,
+          quantidade: Number(quantidade),
+          custoUnitarioKz: custoVal !== undefined && Number.isFinite(custoVal) ? custoVal : undefined
+        };
+      });
+
+    if (itens.length === 0) {
+      mostrarToast('erro', 'Informe a quantidade de pelo menos um material para registar o movimento em lote.');
+      return;
+    }
+
+    const res = dbService.registarMovimentosLimpezaEmLote({
+      escolaId: escola.id,
+      tipo: loteTipo,
+      itens,
+      data: loteData,
+      setorDestino: loteSetor,
+      documentoGuia: loteDocumentoGuia.trim() || undefined,
+      motivo: loteMotivo,
+      responsavelId: currentUser.id,
+      responsavelNome: currentUser.nomeCompleto,
+      responsavelRole: currentUser.role,
+      observacoes: loteObs
+    });
+
+    recarregar();
+    if (!res.sucesso) {
+      mostrarToast('erro', res.mensagem);
+      return;
+    }
+    setShowModalLote(false);
+    mostrarToast('sucesso', res.mensagem);
+  };
+
   const handleConfirmarRemover = () => {
     if (!confirmarRemoverId) return;
     dbService.eliminarMaterialLimpeza(confirmarRemoverId);
@@ -247,6 +386,16 @@ export const CleaningStockView: React.FC<CleaningStockViewProps> = ({ escola, cu
     mostrarToast('sucesso', 'Material removido do catálogo.');
   };
 
+  const setoresDisponiveisHistorico = useMemo(() => {
+    const set = new Set<string>();
+    movimentos.forEach(mv => {
+      if (mv.setorDestino && mv.setorDestino.trim()) {
+        set.add(mv.setorDestino.trim());
+      }
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [movimentos]);
+
   const materiaisFiltrados = useMemo(() => {
     return materiais.filter(m => {
       const q = busca.trim().toLowerCase();
@@ -254,6 +403,7 @@ export const CleaningStockView: React.FC<CleaningStockViewProps> = ({ escola, cu
         !q ||
         m.nome.toLowerCase().includes(q) ||
         (m.codigo || '').toLowerCase().includes(q) ||
+        (m.fornecedor || '').toLowerCase().includes(q) ||
         (m.localArmazenamento || '').toLowerCase().includes(q);
       const matchCat = filtroCategoria === 'todas' || m.categoria === filtroCategoria;
       const matchBaixo = !apenasBaixoStock || m.quantidadeAtual <= m.quantidadeMinima;
@@ -264,23 +414,58 @@ export const CleaningStockView: React.FC<CleaningStockViewProps> = ({ escola, cu
   const movimentosFiltrados = useMemo(() => {
     const q = busca.trim().toLowerCase();
     return movimentos.filter(mv => {
+      if (filtroTipoMov !== 'todos' && mv.tipo !== filtroTipoMov) return false;
+      if (filtroSetorMov !== 'todos' && (mv.setorDestino || '').trim() !== filtroSetorMov) return false;
+      if (filtroDataInicio && mv.data < filtroDataInicio) return false;
+      if (filtroDataFim && mv.data > filtroDataFim) return false;
       if (!q) return true;
       return (
         mv.materialNome.toLowerCase().includes(q) ||
         mv.responsavelNome.toLowerCase().includes(q) ||
         (mv.setorDestino || '').toLowerCase().includes(q) ||
+        (mv.documentoGuia || '').toLowerCase().includes(q) ||
         mv.motivo.toLowerCase().includes(q)
       );
     });
-  }, [movimentos, busca]);
+  }, [movimentos, busca, filtroTipoMov, filtroSetorMov, filtroDataInicio, filtroDataFim]);
 
   const stats = useMemo(() => {
     const totalItens = materiais.length;
     const totalUnidades = materiais.reduce((acc, m) => acc + (Number(m.quantidadeAtual) || 0), 0);
     const criticos = materiais.filter(m => m.quantidadeAtual <= 0).length;
     const baixoStock = materiais.filter(m => m.quantidadeAtual > 0 && m.quantidadeAtual <= m.quantidadeMinima).length;
-    return { totalItens, totalUnidades, criticos, baixoStock, totalMovimentos: movimentos.length };
+    const valorEstimadoKz = materiais.reduce(
+      (acc, m) => acc + (Number(m.quantidadeAtual) || 0) * (Number(m.custoUnitarioKz) || 0),
+      0
+    );
+    return { totalItens, totalUnidades, criticos, baixoStock, totalMovimentos: movimentos.length, valorEstimadoKz };
   }, [materiais, movimentos]);
+
+  const resumoPorCategoria = useMemo(() => {
+    return CATEGORIAS_LIMPEZA.map(cat => {
+      const lista = materiais.filter(m => m.categoria === cat);
+      const unidades = lista.reduce((s, m) => s + (Number(m.quantidadeAtual) || 0), 0);
+      const alertas = lista.filter(m => m.quantidadeAtual <= m.quantidadeMinima).length;
+      return { categoria: cat, itens: lista.length, unidades, alertas };
+    }).filter(x => x.itens > 0);
+  }, [materiais]);
+
+  const materiaisLoteFiltrados = useMemo(() => {
+    const q = loteBusca.trim().toLowerCase();
+    return materiais.filter(m => {
+      if (loteTipo === 'Saida' && m.quantidadeAtual <= 0) return false;
+      if (!q) return true;
+      return (
+        m.nome.toLowerCase().includes(q) ||
+        (m.codigo || '').toLowerCase().includes(q) ||
+        m.categoria.toLowerCase().includes(q)
+      );
+    });
+  }, [materiais, loteBusca, loteTipo]);
+
+  const totalItensSelecionadosLote = useMemo(() => {
+    return Object.values(loteQuantidades).filter(q => Number(q) > 0).length;
+  }, [loteQuantidades]);
 
   const handleExportarExcel = async () => {
     try {
@@ -295,19 +480,23 @@ export const CleaningStockView: React.FC<CleaningStockViewProps> = ({ escola, cu
         'Unidade': m.unidade,
         'Quantidade Atual': m.quantidadeAtual,
         'Stock Mínimo': m.quantidadeMinima,
+        'Custo Unitário (Kz)': m.custoUnitarioKz ?? 0,
+        'Valor em Stock (Kz)': Math.round((m.quantidadeAtual * (m.custoUnitarioKz || 0)) * 100) / 100,
         'Situação': m.quantidadeAtual <= 0 ? 'Esgotado' : m.quantidadeAtual <= m.quantidadeMinima ? 'Stock Baixo' : 'Normal',
         'Local Armazenamento': m.localArmazenamento || '—',
         'Fornecedor': m.fornecedor || '—'
       }));
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rowsMat), 'Estoque_Limpeza');
 
-      const rowsMov = movimentos.map((mv, idx) => ({
+      const rowsMov = movimentosFiltrados.map((mv, idx) => ({
         'Nº': idx + 1,
         'Data': mv.data,
         'Material': mv.materialNome,
         'Tipo': mv.tipo,
         'Quantidade': mv.quantidade,
         'Unidade': mv.unidade,
+        'Guia / Documento': mv.documentoGuia || '—',
+        'Custo Unitário (Kz)': mv.custoUnitarioKz ?? 0,
         'Saldo Anterior': mv.quantidadeAnterior,
         'Saldo Novo': mv.quantidadeNova,
         'Setor / Destino': mv.setorDestino || '—',
@@ -399,7 +588,7 @@ export const CleaningStockView: React.FC<CleaningStockViewProps> = ({ escola, cu
                 </span>
               </div>
               <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-                Controlo partilhado entre a Subdirecção Administrativa e os Auxiliares de Limpeza: registo de entradas, requisições diárias e inventário em tempo real.
+                Controlo partilhado entre a Subdirecção Administrativa e os Auxiliares de Limpeza: entradas com guia, requisições em lote, custos e inventário em tempo real.
               </p>
             </div>
           </div>
@@ -467,27 +656,69 @@ export const CleaningStockView: React.FC<CleaningStockViewProps> = ({ escola, cu
           </div>
         </div>
 
-        {/* Cartões de Resumo */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-5">
+        {/* Cartões de Resumo (KPIs) */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mt-5">
           <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
             <div className="text-[11px] font-bold text-slate-500 uppercase">Tipos de Materiais</div>
-            <div className="text-2xl font-black text-slate-900 dark:text-white mt-0.5">{stats.totalItens}</div>
+            <div className="text-2xl font-black text-slate-900 dark:text-white mt-0.5 tabular-nums">{stats.totalItens}</div>
           </div>
           <div className="p-3.5 rounded-xl bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800">
             <div className="text-[11px] font-bold text-teal-700 dark:text-teal-300 uppercase">Unidades em Stock</div>
-            <div className="text-2xl font-black text-teal-900 dark:text-teal-100 mt-0.5">{stats.totalUnidades}</div>
+            <div className="text-2xl font-black text-teal-900 dark:text-teal-100 mt-0.5 tabular-nums">{stats.totalUnidades}</div>
           </div>
           <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800">
             <div className="text-[11px] font-bold text-amber-700 dark:text-amber-300 uppercase">Stock Baixo / Esgotado</div>
-            <div className="text-2xl font-black text-amber-900 dark:text-amber-100 mt-0.5">
+            <div className="text-2xl font-black text-amber-900 dark:text-amber-100 mt-0.5 tabular-nums">
               {stats.baixoStock + stats.criticos}
+              {stats.criticos > 0 && (
+                <span className="ml-1.5 text-[11px] font-bold text-red-600 dark:text-red-400">
+                  ({stats.criticos} esgot.)
+                </span>
+              )}
             </div>
           </div>
           <div className="p-3.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800">
             <div className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 uppercase">Movimentos Registados</div>
-            <div className="text-2xl font-black text-indigo-900 dark:text-indigo-100 mt-0.5">{stats.totalMovimentos}</div>
+            <div className="text-2xl font-black text-indigo-900 dark:text-indigo-100 mt-0.5 tabular-nums">{stats.totalMovimentos}</div>
+          </div>
+          <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 col-span-2 sm:col-span-1">
+            <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 uppercase flex items-center gap-1">
+              <Coins className="w-3.5 h-3.5" />
+              <span>Valor Estimado</span>
+            </div>
+            <div className="text-lg sm:text-xl font-black text-emerald-900 dark:text-emerald-100 mt-1 tabular-nums truncate">
+              {formatarKz(stats.valorEstimadoKz)}
+            </div>
           </div>
         </div>
+
+        {/* Barra de Ações Rápidas em Lote */}
+        {podeMovimentarEstoque && materiais.length > 0 && (
+          <div className="mt-4 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 font-bold">
+              <Layers className="w-4 h-4 text-teal-600 shrink-0" />
+              <span>Registo Rápido em Lote (vários materiais numa única guia):</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => abrirModalLote('Entrada')}
+                className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+              >
+                <ArrowDownCircle className="w-4 h-4" />
+                <span>Entrada em Lote (Reposição)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => abrirModalLote('Saida')}
+                className="px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+              >
+                <ArrowUpCircle className="w-4 h-4" />
+                <span>Saída em Lote (Requisição)</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Navegação interna */}
         <div className="flex flex-wrap items-center justify-between gap-3 mt-5 pt-4 border-t border-slate-200 dark:border-slate-800">
@@ -537,7 +768,7 @@ export const CleaningStockView: React.FC<CleaningStockViewProps> = ({ escola, cu
                 type="text"
                 value={busca}
                 onChange={e => setBusca(e.target.value)}
-                placeholder="Pesquisar material, setor, pessoa..."
+                placeholder="Pesquisar material, guia, setor..."
                 className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
               />
             </div>
@@ -571,205 +802,375 @@ export const CleaningStockView: React.FC<CleaningStockViewProps> = ({ escola, cu
 
       {/* ABA 1: INVENTÁRIO & MOVIMENTAÇÃO */}
       {abaAtiva === 'inventario' && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden no-print">
-          {materiaisFiltrados.length === 0 ? (
-            <div className="p-10 text-center space-y-3">
-              <Sparkles className="w-10 h-10 text-teal-500 mx-auto opacity-60" />
-              <h3 className="text-sm font-black text-slate-800 dark:text-white">
-                Nenhum material de limpeza encontrado
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-                {materiais.length === 0
-                  ? 'A Subdirecção Administrativa pode registar os materiais de limpeza (detergentes, lixívia, vassouras, sacos de lixo, etc.) para controlo conjunto com os auxiliares de limpeza.'
-                  : 'Ajuste os filtros de pesquisa ou categoria para visualizar outros itens.'}
-              </p>
-              {podeGerirCatalogo && materiais.length === 0 && (
-                <button
-                  type="button"
-                  onClick={abrirModalNovoMaterial}
-                  className="px-4 py-2 rounded-xl bg-teal-600 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Adicionar Primeiro Material</span>
-                </button>
-              )}
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 uppercase text-[10px] font-black border-b border-slate-200 dark:border-slate-700">
-                  <tr>
-                    <th className="p-3">Código / Material</th>
-                    <th className="p-3">Categoria</th>
-                    <th className="p-3">Armazenamento</th>
-                    <th className="p-3 text-center">Quantidade Atual</th>
-                    <th className="p-3 text-center">Mínimo</th>
-                    <th className="p-3 text-center">Situação</th>
-                    <th className="p-3 text-right">Movimentar / Ações</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {materiaisFiltrados.map(item => {
-                    const esgotado = item.quantidadeAtual <= 0;
-                    const baixo = !esgotado && item.quantidadeAtual <= item.quantidadeMinima;
-                    return (
-                      <tr key={item.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/50">
-                        <td className="p-3">
-                          <div className="font-black text-slate-900 dark:text-white">{item.nome}</div>
-                          <div className="text-[11px] text-slate-500 flex items-center gap-2">
-                            {item.codigo && <span className="font-mono">{item.codigo}</span>}
-                            {item.fornecedor && <span>• Forn.: {item.fornecedor}</span>}
-                          </div>
-                        </td>
-                        <td className="p-3 text-slate-700 dark:text-slate-300">{item.categoria}</td>
-                        <td className="p-3 text-slate-600 dark:text-slate-400">{item.localArmazenamento || '—'}</td>
-                        <td className="p-3 text-center">
-                          <span className="text-sm font-black text-slate-900 dark:text-white">
-                            {item.quantidadeAtual}
-                          </span>{' '}
-                          <span className="text-[11px] text-slate-500">{item.unidade}(s)</span>
-                        </td>
-                        <td className="p-3 text-center font-semibold text-slate-600 dark:text-slate-400">
-                          {item.quantidadeMinima}
-                        </td>
-                        <td className="p-3 text-center">
-                          {esgotado ? (
-                            <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-200">
-                              Esgotado
-                            </span>
-                          ) : baixo ? (
-                            <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-200">
-                              Stock Baixo
-                            </span>
-                          ) : (
-                            <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200">
-                              Disponível
-                            </span>
-                          )}
-                        </td>
-                        <td className="p-3">
-                          <div className="flex items-center justify-end gap-1.5 flex-wrap">
-                            {podeMovimentarEstoque && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => abrirModalMovimento(item, 'Entrada')}
-                                  className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                                  title="Registar entrada/reposição"
-                                >
-                                  <ArrowDownCircle className="w-3.5 h-3.5" />
-                                  <span>Entrada</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => abrirModalMovimento(item, 'Saida')}
-                                  disabled={item.quantidadeAtual <= 0}
-                                  className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-40 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                                  title="Registar saída/consumo"
-                                >
-                                  <ArrowUpCircle className="w-3.5 h-3.5" />
-                                  <span>Saída</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => abrirModalMovimento(item, 'Ajuste')}
-                                  className="px-2 py-1 rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-100 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                                  title="Ajuste de inventário"
-                                >
-                                  <SlidersHorizontal className="w-3.5 h-3.5" />
-                                </button>
-                              </>
-                            )}
-                            {podeGerirCatalogo && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => abrirModalEditarMaterial(item)}
-                                  className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300 cursor-pointer"
-                                  title="Editar ficha do material"
-                                >
-                                  <Edit3 className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmarRemoverId(item.id)}
-                                  className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300 cursor-pointer"
-                                  title="Remover material"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+        <div className="space-y-4 no-print">
+          {/* Painel Resumo por Categoria */}
+          {resumoPorCategoria.length > 0 && (
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+              {resumoPorCategoria.map(cat => {
+                const selecionada = filtroCategoria === cat.categoria;
+                return (
+                  <button
+                    key={cat.categoria}
+                    type="button"
+                    onClick={() => setFiltroCategoria(selecionada ? 'todas' : cat.categoria)}
+                    className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                      selecionada
+                        ? 'bg-teal-600 border-teal-700 text-white shadow-xs'
+                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-teal-400'
+                    }`}
+                  >
+                    <div className={`text-[10px] font-bold truncate ${selecionada ? 'text-teal-100' : 'text-slate-500 dark:text-slate-400'}`}>
+                      {cat.categoria}
+                    </div>
+                    <div className="flex items-baseline justify-between mt-1">
+                      <span className="text-sm font-black tabular-nums">{cat.unidades} un.</span>
+                      <span className={`text-[10px] font-bold tabular-nums ${
+                        selecionada ? 'text-white' : cat.alertas > 0 ? 'text-amber-600' : 'text-slate-400'
+                      }`}>
+                        {cat.itens} it.{cat.alertas > 0 ? ` • ${cat.alertas}!` : ''}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           )}
+
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden">
+            {materiaisFiltrados.length === 0 ? (
+              <div className="p-10 text-center space-y-3">
+                <Sparkles className="w-10 h-10 text-teal-500 mx-auto opacity-60" />
+                <h3 className="text-sm font-black text-slate-800 dark:text-white">
+                  Nenhum material de limpeza encontrado
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                  {materiais.length === 0
+                    ? 'A Subdirecção Administrativa pode registar os materiais de limpeza (detergentes, lixívia, vassouras, sacos de lixo, etc.) para controlo conjunto com os auxiliares de limpeza.'
+                    : 'Ajuste os filtros de pesquisa ou categoria para visualizar outros itens.'}
+                </p>
+                {podeGerirCatalogo && materiais.length === 0 && (
+                  <button
+                    type="button"
+                    onClick={abrirModalNovoMaterial}
+                    className="px-4 py-2 rounded-xl bg-teal-600 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Adicionar Primeiro Material</span>
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 uppercase text-[10px] font-black border-b border-slate-200 dark:border-slate-700">
+                    <tr>
+                      <th className="p-3">Código / Material</th>
+                      <th className="p-3">Categoria</th>
+                      <th className="p-3">Armazenamento</th>
+                      <th className="p-3 text-center">Quantidade & Nível</th>
+                      <th className="p-3 text-center">Mínimo</th>
+                      <th className="p-3 text-right">Custo / Valor</th>
+                      <th className="p-3 text-center">Situação</th>
+                      <th className="p-3 text-right">Movimentar / Ações</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {materiaisFiltrados.map(item => {
+                      const esgotado = item.quantidadeAtual <= 0;
+                      const baixo = !esgotado && item.quantidadeAtual <= item.quantidadeMinima;
+                      const refMax = Math.max((item.quantidadeMinima || 1) * 2.5, item.quantidadeAtual, 1);
+                      const pctStock = Math.min(100, Math.max(0, Math.round((item.quantidadeAtual / refMax) * 100)));
+                      const valorItem = (item.quantidadeAtual || 0) * (item.custoUnitarioKz || 0);
+
+                      return (
+                        <tr key={item.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/50">
+                          <td className="p-3">
+                            <div className="font-black text-slate-900 dark:text-white">{item.nome}</div>
+                            <div className="text-[11px] text-slate-500 flex items-center gap-2">
+                              {item.codigo && <span className="font-mono">{item.codigo}</span>}
+                              {item.fornecedor && <span>• Forn.: {item.fornecedor}</span>}
+                            </div>
+                          </td>
+                          <td className="p-3 text-slate-700 dark:text-slate-300">{item.categoria}</td>
+                          <td className="p-3 text-slate-600 dark:text-slate-400">{item.localArmazenamento || '—'}</td>
+                          <td className="p-3 min-w-[140px]">
+                            <div className="flex items-baseline justify-center gap-1">
+                              <span className="text-sm font-black text-slate-900 dark:text-white tabular-nums">
+                                {item.quantidadeAtual}
+                              </span>
+                              <span className="text-[11px] text-slate-500">{item.unidade}(s)</span>
+                            </div>
+                            <div className="w-full h-1.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden mt-1.5">
+                              <div
+                                className={`h-full rounded-full transition-all ${
+                                  esgotado ? 'bg-red-500' : baixo ? 'bg-amber-500' : 'bg-emerald-500'
+                                }`}
+                                style={{ width: `${pctStock}%` }}
+                              />
+                            </div>
+                          </td>
+                          <td className="p-3 text-center font-semibold text-slate-600 dark:text-slate-400 tabular-nums">
+                            {item.quantidadeMinima}
+                          </td>
+                          <td className="p-3 text-right tabular-nums">
+                            {item.custoUnitarioKz ? (
+                              <div>
+                                <div className="font-bold text-slate-800 dark:text-slate-200">{formatarKz(valorItem)}</div>
+                                <div className="text-[10px] text-slate-500">{formatarKz(item.custoUnitarioKz)} / un.</div>
+                              </div>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
+                          </td>
+                          <td className="p-3 text-center">
+                            {esgotado ? (
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-200">
+                                Esgotado
+                              </span>
+                            ) : baixo ? (
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-200">
+                                Stock Baixo
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200">
+                                Disponível
+                              </span>
+                            )}
+                          </td>
+                          <td className="p-3">
+                            <div className="flex items-center justify-end gap-1 flex-wrap">
+                              {podeMovimentarEstoque && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleMovimentoRapido1Clique(item, 'Entrada')}
+                                    className="px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-black cursor-pointer tabular-nums"
+                                    title="Entrada rápida de +1 unidade"
+                                  >
+                                    +1
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleMovimentoRapido1Clique(item, 'Saida')}
+                                    disabled={item.quantidadeAtual < 1}
+                                    className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 disabled:opacity-40 text-amber-800 border border-amber-200 text-[11px] font-black cursor-pointer tabular-nums"
+                                    title="Saída rápida de -1 unidade"
+                                  >
+                                    -1
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => abrirModalMovimento(item, 'Entrada')}
+                                    className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                    title="Registar entrada/reposição detalhada"
+                                  >
+                                    <ArrowDownCircle className="w-3.5 h-3.5" />
+                                    <span>Entrada</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => abrirModalMovimento(item, 'Saida')}
+                                    disabled={item.quantidadeAtual <= 0}
+                                    className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-40 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                    title="Registar saída/consumo detalhado"
+                                  >
+                                    <ArrowUpCircle className="w-3.5 h-3.5" />
+                                    <span>Saída</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => abrirModalMovimento(item, 'Ajuste')}
+                                    className="px-2 py-1 rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-100 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                    title="Ajuste de inventário"
+                                  >
+                                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                                  </button>
+                                </>
+                              )}
+                              {podeGerirCatalogo && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => abrirModalEditarMaterial(item)}
+                                    className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300 cursor-pointer"
+                                    title="Editar ficha do material"
+                                  >
+                                    <Edit3 className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmarRemoverId(item.id)}
+                                    className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300 cursor-pointer"
+                                    title="Remover material"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
       {/* ABA 2: HISTÓRICO DE MOVIMENTOS */}
       {abaAtiva === 'historico' && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden no-print">
-          {movimentosFiltrados.length === 0 ? (
-            <div className="p-10 text-center text-xs text-slate-500">
-              Ainda não existem movimentos de entrada ou saída registados no estoque de limpeza.
+        <div className="space-y-3 no-print">
+          {/* Barra de Filtros do Histórico */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 flex flex-wrap items-end gap-3">
+            <div className="flex items-center gap-1.5 text-xs font-black text-slate-700 dark:text-slate-200 pb-2">
+              <Filter className="w-4 h-4 text-teal-600" />
+              <span>Filtros:</span>
             </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 uppercase text-[10px] font-black border-b border-slate-200 dark:border-slate-700">
-                  <tr>
-                    <th className="p-3">Data</th>
-                    <th className="p-3">Material</th>
-                    <th className="p-3 text-center">Operação</th>
-                    <th className="p-3 text-center">Qtd.</th>
-                    <th className="p-3 text-center">Saldo (Antes → Depois)</th>
-                    <th className="p-3">Setor / Destino</th>
-                    <th className="p-3">Motivo</th>
-                    <th className="p-3">Responsável</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {movimentosFiltrados.map(mv => (
-                    <tr key={mv.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/50">
-                      <td className="p-3 whitespace-nowrap font-medium">{formatarDataAngolana(mv.data)}</td>
-                      <td className="p-3 font-bold text-slate-900 dark:text-white">{mv.materialNome}</td>
-                      <td className="p-3 text-center">
-                        <span
-                          className={`px-2 py-0.5 rounded-md text-[10px] font-black ${
-                            mv.tipo === 'Entrada'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : mv.tipo === 'Saida'
-                              ? 'bg-amber-100 text-amber-800'
-                              : 'bg-blue-100 text-blue-800'
-                          }`}
-                        >
-                          {mv.tipo === 'Saida' ? 'Saída' : mv.tipo}
-                        </span>
-                      </td>
-                      <td className="p-3 text-center font-black">
-                        {mv.quantidade} {mv.unidade}
-                      </td>
-                      <td className="p-3 text-center font-mono text-[11px]">
-                        {mv.quantidadeAnterior} → <strong>{mv.quantidadeNova}</strong>
-                      </td>
-                      <td className="p-3">{mv.setorDestino || '—'}</td>
-                      <td className="p-3">{mv.motivo}</td>
-                      <td className="p-3">
-                        <div className="font-semibold">{mv.responsavelNome}</div>
-                        <div className="text-[10px] text-slate-500">{mv.responsavelRole}</div>
-                      </td>
+
+            <div>
+              <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Tipo</label>
+              <select
+                value={filtroTipoMov}
+                onChange={e => setFiltroTipoMov(e.target.value as any)}
+                className="px-3 py-1.5 text-xs rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
+              >
+                <option value="todos">Todas Operações</option>
+                <option value="Entrada">Entrada (Reposição)</option>
+                <option value="Saida">Saída (Consumo)</option>
+                <option value="Ajuste">Ajuste de Inventário</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Setor / Destino</label>
+              <select
+                value={filtroSetorMov}
+                onChange={e => setFiltroSetorMov(e.target.value)}
+                className="px-3 py-1.5 text-xs rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-semibold"
+              >
+                <option value="todos">Todos os Setores</option>
+                {setoresDisponiveisHistorico.map(s => (
+                  <option key={s} value={s}>{s}</option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">De (Data)</label>
+              <input
+                type="date"
+                value={filtroDataInicio}
+                onChange={e => setFiltroDataInicio(e.target.value)}
+                className="px-3 py-1.5 text-xs rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Até (Data)</label>
+              <input
+                type="date"
+                value={filtroDataFim}
+                onChange={e => setFiltroDataFim(e.target.value)}
+                className="px-3 py-1.5 text-xs rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+              />
+            </div>
+
+            {(filtroTipoMov !== 'todos' || filtroSetorMov !== 'todos' || filtroDataInicio || filtroDataFim || busca) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFiltroTipoMov('todos');
+                  setFiltroSetorMov('todos');
+                  setFiltroDataInicio('');
+                  setFiltroDataFim('');
+                  setBusca('');
+                }}
+                className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Limpar Filtros</span>
+              </button>
+            )}
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden">
+            {movimentosFiltrados.length === 0 ? (
+              <div className="p-10 text-center text-xs text-slate-500">
+                Ainda não existem movimentos correspondentes aos filtros no estoque de limpeza.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 uppercase text-[10px] font-black border-b border-slate-200 dark:border-slate-700">
+                    <tr>
+                      <th className="p-3">Data</th>
+                      <th className="p-3">Material</th>
+                      <th className="p-3 text-center">Operação</th>
+                      <th className="p-3 text-center">Qtd.</th>
+                      <th className="p-3 text-center">Saldo (Antes → Depois)</th>
+                      <th className="p-3">Guia / Doc.</th>
+                      <th className="p-3">Setor / Destino</th>
+                      <th className="p-3">Motivo</th>
+                      <th className="p-3">Responsável</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {movimentosFiltrados.map(mv => (
+                      <tr key={mv.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/50">
+                        <td className="p-3 whitespace-nowrap font-medium">{formatarDataAngolana(mv.data)}</td>
+                        <td className="p-3">
+                          <div className="font-bold text-slate-900 dark:text-white">{mv.materialNome}</div>
+                          {mv.custoUnitarioKz ? (
+                            <div className="text-[10px] text-emerald-700 dark:text-emerald-400 tabular-nums">
+                              {formatarKz(mv.custoUnitarioKz)} / un.
+                            </div>
+                          ) : null}
+                        </td>
+                        <td className="p-3 text-center">
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-black ${
+                              mv.tipo === 'Entrada'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : mv.tipo === 'Saida'
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-blue-100 text-blue-800'
+                            }`}
+                          >
+                            {mv.tipo === 'Saida' ? 'Saída' : mv.tipo}
+                          </span>
+                        </td>
+                        <td className="p-3 text-center font-black tabular-nums">
+                          {mv.quantidade} {mv.unidade}
+                        </td>
+                        <td className="p-3 text-center font-mono text-[11px] tabular-nums">
+                          {mv.quantidadeAnterior} → <strong>{mv.quantidadeNova}</strong>
+                        </td>
+                        <td className="p-3">
+                          {mv.documentoGuia ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono text-[10px] font-bold">
+                              <FileText className="w-3 h-3 text-slate-500" />
+                              {mv.documentoGuia}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+                        <td className="p-3">{mv.setorDestino || '—'}</td>
+                        <td className="p-3">{mv.motivo}</td>
+                        <td className="p-3">
+                          <div className="font-semibold">{mv.responsavelNome}</div>
+                          <div className="text-[10px] text-slate-500">{mv.responsavelRole}</div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -789,6 +1190,7 @@ export const CleaningStockView: React.FC<CleaningStockViewProps> = ({ escola, cu
             </h2>
             <p className="text-[11px] text-slate-600 mt-0.5">
               Ano Lectivo: {escola.anoLectivoActivo} • Data de Emissão: {hojeAngolano('extenso')}
+              {stats.valorEstimadoKz > 0 ? ` • Valor Estimado em Stock: ${formatarKz(stats.valorEstimadoKz)}` : ''}
             </p>
           </div>
 
@@ -802,26 +1204,30 @@ export const CleaningStockView: React.FC<CleaningStockViewProps> = ({ escola, cu
                 <th className="border border-slate-700 p-2 text-center">Unidade</th>
                 <th className="border border-slate-700 p-2 text-center">Stock Atual</th>
                 <th className="border border-slate-700 p-2 text-center">Mínimo</th>
+                <th className="border border-slate-700 p-2 text-right">Valor Est. (Kz)</th>
                 <th className="border border-slate-700 p-2 text-center">Estado</th>
               </tr>
             </thead>
             <tbody>
               {materiaisFiltrados.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="border border-slate-700 p-4 text-center text-slate-500">
+                  <td colSpan={9} className="border border-slate-700 p-4 text-center text-slate-500">
                     Sem materiais de limpeza registados.
                   </td>
                 </tr>
               ) : (
                 materiaisFiltrados.map((m, idx) => (
                   <tr key={m.id}>
-                    <td className="border border-slate-700 p-1.5 text-center">{idx + 1}</td>
+                    <td className="border border-slate-700 p-1.5 text-center tabular-nums">{idx + 1}</td>
                     <td className="border border-slate-700 p-1.5 font-mono">{m.codigo || '—'}</td>
                     <td className="border border-slate-700 p-1.5 font-bold">{m.nome}</td>
                     <td className="border border-slate-700 p-1.5">{m.categoria}</td>
                     <td className="border border-slate-700 p-1.5 text-center">{m.unidade}</td>
-                    <td className="border border-slate-700 p-1.5 text-center font-bold">{m.quantidadeAtual}</td>
-                    <td className="border border-slate-700 p-1.5 text-center">{m.quantidadeMinima}</td>
+                    <td className="border border-slate-700 p-1.5 text-center font-bold tabular-nums">{m.quantidadeAtual}</td>
+                    <td className="border border-slate-700 p-1.5 text-center tabular-nums">{m.quantidadeMinima}</td>
+                    <td className="border border-slate-700 p-1.5 text-right tabular-nums">
+                      {m.custoUnitarioKz ? formatarKz(m.quantidadeAtual * m.custoUnitarioKz) : '—'}
+                    </td>
                     <td className="border border-slate-700 p-1.5 text-center">
                       {m.quantidadeAtual <= 0 ? 'Esgotado' : m.quantidadeAtual <= m.quantidadeMinima ? 'Stock Baixo' : 'Normal'}
                     </td>
@@ -831,7 +1237,7 @@ export const CleaningStockView: React.FC<CleaningStockViewProps> = ({ escola, cu
             </tbody>
           </table>
 
-          {movimentos.length > 0 && (
+          {movimentosFiltrados.length > 0 && (
             <>
               <h3 className="text-xs font-black uppercase mb-2">Últimos Movimentos de Stock (Entrada / Saída)</h3>
               <table className="w-full border-collapse border border-slate-700 text-[10px] mb-8">
@@ -842,18 +1248,20 @@ export const CleaningStockView: React.FC<CleaningStockViewProps> = ({ escola, cu
                     <th className="border border-slate-700 p-1.5">Tipo</th>
                     <th className="border border-slate-700 p-1.5">Qtd</th>
                     <th className="border border-slate-700 p-1.5">Saldo</th>
+                    <th className="border border-slate-700 p-1.5 text-left">Guia</th>
                     <th className="border border-slate-700 p-1.5 text-left">Destino / Motivo</th>
                     <th className="border border-slate-700 p-1.5 text-left">Responsável</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {movimentos.slice(0, 20).map(mv => (
+                  {movimentosFiltrados.slice(0, 25).map(mv => (
                     <tr key={mv.id}>
                       <td className="border border-slate-700 p-1.5 text-center">{formatarDataAngolana(mv.data)}</td>
                       <td className="border border-slate-700 p-1.5 font-semibold">{mv.materialNome}</td>
                       <td className="border border-slate-700 p-1.5 text-center">{mv.tipo === 'Saida' ? 'Saída' : mv.tipo}</td>
-                      <td className="border border-slate-700 p-1.5 text-center">{mv.quantidade} {mv.unidade}</td>
-                      <td className="border border-slate-700 p-1.5 text-center">{mv.quantidadeAnterior} → {mv.quantidadeNova}</td>
+                      <td className="border border-slate-700 p-1.5 text-center tabular-nums">{mv.quantidade} {mv.unidade}</td>
+                      <td className="border border-slate-700 p-1.5 text-center tabular-nums">{mv.quantidadeAnterior} → {mv.quantidadeNova}</td>
+                      <td className="border border-slate-700 p-1.5 font-mono">{mv.documentoGuia || '—'}</td>
                       <td className="border border-slate-700 p-1.5">{mv.setorDestino ? `${mv.setorDestino} — ` : ''}{mv.motivo}</td>
                       <td className="border border-slate-700 p-1.5">{mv.responsavelNome}</td>
                     </tr>
@@ -865,12 +1273,28 @@ export const CleaningStockView: React.FC<CleaningStockViewProps> = ({ escola, cu
 
           <div className="grid grid-cols-2 gap-8 pt-6 text-center text-xs">
             <div>
-              <div className="font-bold uppercase">{tituloSubAdmin}</div>
-              <div className="mt-10 border-t border-slate-800 pt-1 font-bold">{nomeSubAdmin}</div>
+              <OfficialSignatureStamp
+                escola={escola}
+                cargoRole="SubdiretorAdministrativo"
+                documentoTipo="estoque_limpeza"
+                tituloCargo={tituloSubAdmin}
+                nomeAssinante={nomeSubAdmin}
+                labelClassName="font-bold uppercase text-slate-900 relative z-0"
+                lineWidthClassName="w-52 mx-auto border-b border-slate-800 mt-7 relative z-0"
+                nameClassName="pt-1 font-bold text-slate-900 relative z-0"
+              />
             </div>
             <div>
-              <div className="font-bold uppercase">{tituloDiretor}</div>
-              <div className="mt-10 border-t border-slate-800 pt-1 font-bold">{nomeDiretor}</div>
+              <OfficialSignatureStamp
+                escola={escola}
+                cargoRole="DiretorGeral"
+                documentoTipo="estoque_limpeza"
+                tituloCargo={tituloDiretor}
+                nomeAssinante={nomeDiretor}
+                labelClassName="font-bold uppercase text-slate-900 relative z-0"
+                lineWidthClassName="w-52 mx-auto border-b border-slate-800 mt-7 relative z-0"
+                nameClassName="pt-1 font-bold text-slate-900 relative z-0"
+              />
             </div>
           </div>
         </div>
@@ -939,9 +1363,9 @@ export const CleaningStockView: React.FC<CleaningStockViewProps> = ({ escola, cu
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-3 gap-3">
                 <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Quantidade Inicial / Atual</label>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Qtd. Atual</label>
                   <input
                     type="number"
                     min={0}
@@ -952,13 +1376,25 @@ export const CleaningStockView: React.FC<CleaningStockViewProps> = ({ escola, cu
                   />
                 </div>
                 <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Alerta Stock Mínimo</label>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Alerta Mínimo</label>
                   <input
                     type="number"
                     min={0}
                     step="1"
                     value={matQtdMinima}
                     onChange={e => setMatQtdMinima(Number(e.target.value))}
+                    className="w-full p-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Custo Unit. (Kz)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="1"
+                    placeholder="Opcional"
+                    value={matCustoUnitarioKz}
+                    onChange={e => setMatCustoUnitarioKz(e.target.value)}
                     className="w-full p-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
                   />
                 </div>
@@ -1015,7 +1451,7 @@ export const CleaningStockView: React.FC<CleaningStockViewProps> = ({ escola, cu
         </div>
       )}
 
-      {/* MODAL MOVIMENTO DE STOCK */}
+      {/* MODAL MOVIMENTO INDIVIDUAL DE STOCK */}
       {materialMovimento && (
         <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden">
@@ -1064,15 +1500,48 @@ export const CleaningStockView: React.FC<CleaningStockViewProps> = ({ escola, cu
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Nº Guia / Factura / Req.</label>
+                  <input
+                    type="text"
+                    value={movDocumentoGuia}
+                    onChange={e => setMovDocumentoGuia(e.target.value)}
+                    placeholder="Ex: GUIA-042/2026"
+                    className="w-full p-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </div>
+                {movTipo === 'Entrada' && (
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Custo Unitário (Kz)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step="1"
+                      placeholder="Opcional"
+                      value={movCustoUnitarioKz}
+                      onChange={e => setMovCustoUnitarioKz(e.target.value)}
+                      className="w-full p-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    />
+                  </div>
+                )}
+              </div>
+
               <div>
                 <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Setor / Área de Aplicação</label>
                 <input
                   type="text"
+                  list="setores-limpeza-sugeridos"
                   value={movSetor}
                   onChange={e => setMovSetor(e.target.value)}
                   placeholder="Ex: Bloco B, Casas de Banho, Secretaria..."
                   className="w-full p-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
                 />
+                <datalist id="setores-limpeza-sugeridos">
+                  {SETORES_SUGERIDOS.map(s => (
+                    <option key={s} value={s} />
+                  ))}
+                </datalist>
               </div>
 
               <div>
@@ -1111,6 +1580,210 @@ export const CleaningStockView: React.FC<CleaningStockViewProps> = ({ escola, cu
                   <PackageCheck className="w-4 h-4" />
                   <span>Confirmar Movimento</span>
                 </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL MOVIMENTO EM LOTE (MULTI-ITEM) */}
+      {showModalLote && (
+        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-3xl w-full border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden my-6">
+            <div
+              className={`p-4 text-white flex items-center justify-between ${
+                loteTipo === 'Entrada' ? 'bg-emerald-700' : 'bg-amber-700'
+              }`}
+            >
+              <div>
+                <h3 className="text-sm font-black">
+                  {loteTipo === 'Entrada'
+                    ? 'Registo de Entrada em Lote (Vários Materiais)'
+                    : 'Requisição / Saída em Lote (Vários Materiais)'}
+                </h3>
+                <p className="text-[11px] opacity-90">
+                  Indique as quantidades apenas nos materiais que pretende movimentar nesta guia.
+                </p>
+              </div>
+              <button type="button" onClick={() => setShowModalLote(false)} className="cursor-pointer p-1 hover:bg-white/10 rounded-lg">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmarLote} className="p-5 space-y-4 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Tipo</label>
+                  <select
+                    value={loteTipo}
+                    onChange={e => setLoteTipo(e.target.value as 'Entrada' | 'Saida')}
+                    className="w-full p-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-bold"
+                  >
+                    <option value="Entrada">Entrada (Reposição)</option>
+                    <option value="Saida">Saída (Requisição)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Data</label>
+                  <input
+                    type="date"
+                    value={loteData}
+                    onChange={e => setLoteData(e.target.value)}
+                    className="w-full p-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Nº Guia / Documento</label>
+                  <input
+                    type="text"
+                    value={loteDocumentoGuia}
+                    onChange={e => setLoteDocumentoGuia(e.target.value)}
+                    placeholder="Ex: REQ-015/2026"
+                    className="w-full p-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Setor / Destino</label>
+                  <input
+                    type="text"
+                    list="setores-limpeza-sugeridos"
+                    value={loteSetor}
+                    onChange={e => setLoteSetor(e.target.value)}
+                    className="w-full p-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Motivo Geral *</label>
+                  <input
+                    type="text"
+                    required
+                    value={loteMotivo}
+                    onChange={e => setLoteMotivo(e.target.value)}
+                    className="w-full p-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Filtrar Materiais na Lista</label>
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+                    <input
+                      type="text"
+                      value={loteBusca}
+                      onChange={e => setLoteBusca(e.target.value)}
+                      placeholder="Procurar por nome ou categoria..."
+                      className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="max-h-72 overflow-y-auto border border-slate-200 dark:border-slate-700 rounded-xl">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 dark:bg-slate-800 sticky top-0 z-10 border-b border-slate-200 dark:border-slate-700">
+                    <tr>
+                      <th className="p-2.5">Material</th>
+                      <th className="p-2.5 text-center">Stock Atual</th>
+                      <th className="p-2.5 text-center w-28">Qtd. a Movimentar</th>
+                      {loteTipo === 'Entrada' && <th className="p-2.5 text-right w-28">Custo Unit. (Kz)</th>}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {materiaisLoteFiltrados.map(m => {
+                      const qtdSel = loteQuantidades[m.id] || 0;
+                      return (
+                        <tr key={m.id} className={qtdSel > 0 ? 'bg-teal-50/70 dark:bg-teal-950/30' : ''}>
+                          <td className="p-2.5">
+                            <div className="font-bold text-slate-900 dark:text-white">{m.nome}</div>
+                            <div className="text-[10px] text-slate-500">{m.categoria}</div>
+                          </td>
+                          <td className="p-2.5 text-center tabular-nums font-semibold">
+                            {m.quantidadeAtual} {m.unidade}
+                          </td>
+                          <td className="p-2.5 text-center">
+                            <input
+                              type="number"
+                              min={0}
+                              step="0.5"
+                              max={loteTipo === 'Saida' ? m.quantidadeAtual : undefined}
+                              value={qtdSel || ''}
+                              placeholder="0"
+                              onChange={e =>
+                                setLoteQuantidades(prev => ({
+                                  ...prev,
+                                  [m.id]: Math.max(0, Number(e.target.value) || 0)
+                                }))
+                              }
+                              className="w-24 p-1.5 text-center rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-black tabular-nums"
+                            />
+                          </td>
+                          {loteTipo === 'Entrada' && (
+                            <td className="p-2.5 text-right">
+                              <input
+                                type="number"
+                                min={0}
+                                step="1"
+                                placeholder="Kz"
+                                value={loteCustos[m.id] || ''}
+                                onChange={e =>
+                                  setLoteCustos(prev => ({
+                                    ...prev,
+                                    [m.id]: e.target.value
+                                  }))
+                                }
+                                className="w-24 p-1.5 text-right rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 tabular-nums"
+                              />
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
+                    {materiaisLoteFiltrados.length === 0 && (
+                      <tr>
+                        <td colSpan={loteTipo === 'Entrada' ? 4 : 3} className="p-6 text-center text-slate-500">
+                          Nenhum material disponível para esta operação.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">Observações do Lote</label>
+                <input
+                  type="text"
+                  value={loteObs}
+                  onChange={e => setLoteObs(e.target.value)}
+                  placeholder="Notas adicionais da entrega ou requisição..."
+                  className="w-full p-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800"
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <span className="text-xs font-bold text-slate-600 dark:text-slate-300 tabular-nums">
+                  {totalItensSelecionadosLote} material(is) selecionado(s)
+                </span>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowModalLote(false)}
+                    className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 font-bold cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className={`px-5 py-2 rounded-xl text-white font-black cursor-pointer flex items-center gap-1.5 ${
+                      loteTipo === 'Entrada' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-amber-600 hover:bg-amber-700'
+                    }`}
+                  >
+                    <PackageCheck className="w-4 h-4" />
+                    <span>Registar Lote</span>
+                  </button>
+                </div>
               </div>
             </form>
           </div>

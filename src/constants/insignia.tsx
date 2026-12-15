@@ -1,18 +1,40 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
+import { offlineStorage } from '../services/offlineStorage';
 
 // Insígnia da República de Angola - Vetor Oficial Heráldico
 // Símbolos: Catana e Enxada cruzadas, Sol nascente, Livro aberto, Engrenagem dourada,
 // Ramo de algodão e café, Estrela de 5 pontas vermelha e faixa "REPÚBLICA DE ANGOLA".
 
-function obterInsigniaGlobalAdminGeral(): string {
+const INVALID_INSIGNIA_TOKENS = new Set(['__idb_media__', '[CHUNKED]', 'undefined', 'null']);
+
+function isInsigniaUrlValida(val?: string | null): val is string {
+  if (typeof val !== 'string') return false;
+  const trimmed = val.trim();
+  if (!trimmed || INVALID_INSIGNIA_TOKENS.has(trimmed) || trimmed.startsWith('blob:')) return false;
+  return true;
+}
+
+export function obterInsigniaGlobalAdminGeral(): string {
   try {
     if (typeof window === 'undefined') return '';
     const raw = window.localStorage.getItem('sge_configuracao_sistema');
-    if (!raw) return '';
-    const parsed = JSON.parse(raw);
-    const url = parsed?.insigniaNacionalUrl;
-    if (typeof url === 'string' && url.trim() && url !== '[CHUNKED]') {
-      return url.trim();
+    let explicitamenteExcluida = false;
+    if (raw && raw !== 'undefined' && raw !== 'null') {
+      const parsed = JSON.parse(raw);
+      explicitamenteExcluida = Boolean(parsed?.insigniaExcluidaExplicitamente);
+      if (isInsigniaUrlValida(parsed?.insigniaNacionalUrl)) {
+        return parsed.insigniaNacionalUrl.trim();
+      }
+    }
+    if (!explicitamenteExcluida) {
+      const cached =
+        offlineStorage.obterMidiaEmCache('config', 'global', 'insigniaNacionalUrl') ||
+        offlineStorage.obterMidiaEmCache('config', 'sistema', 'insigniaNacionalUrl') ||
+        offlineStorage.obterMidiaEmCache('config', 'global') ||
+        offlineStorage.obterMidiaEmCache('config', 'sistema');
+      if (isInsigniaUrlValida(cached)) {
+        return cached.trim();
+      }
     }
   } catch {}
   return '';
@@ -29,9 +51,35 @@ export const InsigniaAngola: React.FC<{
   customUrl,
   forceVectorOnly = false
 }) => {
-  const resolvedUrl = forceVectorOnly
+  const [, setRefreshTick] = useState(0);
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || forceVectorOnly || customUrl !== undefined) return;
+    const onRefresh = () => setRefreshTick((t) => t + 1);
+    window.addEventListener('sge_configuracao_sistema_atualizada', onRefresh);
+    window.addEventListener('sge_dados_atualizados_remoto', onRefresh);
+    window.addEventListener('sge_idb_hydrated', onRefresh);
+    window.addEventListener('storage', onRefresh);
+    return () => {
+      window.removeEventListener('sge_configuracao_sistema_atualizada', onRefresh);
+      window.removeEventListener('sge_dados_atualizados_remoto', onRefresh);
+      window.removeEventListener('sge_idb_hydrated', onRefresh);
+      window.removeEventListener('storage', onRefresh);
+    };
+  }, [forceVectorOnly, customUrl]);
+
+  const rawResolved = forceVectorOnly
     ? ''
-    : ((customUrl !== undefined ? customUrl : obterInsigniaGlobalAdminGeral()) || '').trim();
+    : customUrl !== undefined
+    ? (isInsigniaUrlValida(customUrl) ? customUrl.trim() : obterInsigniaGlobalAdminGeral())
+    : obterInsigniaGlobalAdminGeral();
+
+  const resolvedUrl = !imgFailed && isInsigniaUrlValida(rawResolved) ? rawResolved : '';
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [rawResolved]);
 
   if (resolvedUrl.length > 0) {
     return (
@@ -41,6 +89,7 @@ export const InsigniaAngola: React.FC<{
         className={`object-contain inline-block ${className}`}
         style={size ? { width: size, height: size } : undefined}
         referrerPolicy="no-referrer"
+        onError={() => setImgFailed(true)}
       />
     );
   }

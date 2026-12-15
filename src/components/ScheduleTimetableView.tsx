@@ -44,8 +44,12 @@ import { filtrarDisciplinasDaClasse } from '../services/academicHierarchyService
 import {
   obterTituloCoordenadorTurno,
   obterTituloSubdiretorPedagogico,
-  obterNomeSubdiretorPedagogico
+  obterNomeSubdiretorPedagogico,
+  obterNomeDiretorGeral,
+  obterTituloDiretorSimples
 } from '../utils/directorHelper';
+import { OfficialSignatureStamp } from './OfficialSignatureStamp';
+import { verificarDiaLetivoParaNotificacoes } from '../utils/schoolDayHelper';
 import {
   gerarHorariosAutomaticosSemConflitos,
   ResultadoGeracaoHorarios,
@@ -68,12 +72,32 @@ interface ScheduleTimetableViewProps {
   onNavigateToTurma?: (turmaId: string) => void;
 }
 
-const DIAS_SEMANA: DiaSemana[] = [
+const DIAS_SEMANA_BASE: DiaSemana[] = [
   'Segunda-feira',
   'Terça-feira',
   'Quarta-feira',
   'Quinta-feira',
   'Sexta-feira'
+];
+
+const TODOS_DIAS_SEMANA: DiaSemana[] = [
+  'Segunda-feira',
+  'Terça-feira',
+  'Quarta-feira',
+  'Quinta-feira',
+  'Sexta-feira',
+  'Sábado',
+  'Domingo'
+];
+
+const PALETA_CORES_CLASSE_PROF = [
+  'bg-blue-50/90 border-blue-300 text-blue-950',
+  'bg-emerald-50/90 border-emerald-300 text-emerald-950',
+  'bg-indigo-50/90 border-indigo-300 text-indigo-950',
+  'bg-amber-50/90 border-amber-300 text-amber-950',
+  'bg-purple-50/90 border-purple-300 text-purple-950',
+  'bg-teal-50/90 border-teal-300 text-teal-950',
+  'bg-rose-50/90 border-rose-300 text-rose-950'
 ];
 
 export const ScheduleTimetableView: React.FC<ScheduleTimetableViewProps> = ({
@@ -85,16 +109,30 @@ export const ScheduleTimetableView: React.FC<ScheduleTimetableViewProps> = ({
   atribuicoes: atribuicoesProp,
   initialTurmaId
 }) => {
-  const [activeTab, setActiveTab] = useState<'turma' | 'professor' | 'novo' | 'automatico'>('turma');
+  const [escolaAtual, setEscolaAtual] = useState<Escola>(escola);
+  useEffect(() => {
+    setEscolaAtual(escola);
+  }, [escola]);
+
+  const [activeTab, setActiveTab] = useState<'turma' | 'professor' | 'novo' | 'automatico'>(
+    currentUser.ehProfessor && currentUser.role === 'Professor' ? 'professor' : 'turma'
+  );
   const [selectedTurmaId, setSelectedTurmaId] = useState<string>(initialTurmaId || turmas[0]?.id || '');
   const [selectedProfId, setSelectedProfId] = useState<string>(
     currentUser.ehProfessor ? currentUser.id : (funcionarios.find(f => f.ehProfessor)?.id || '')
   );
+  const [filtroClasseProf, setFiltroClasseProf] = useState<string>('todas');
+  const [filtroDisciplinaProf, setFiltroDisciplinaProf] = useState<string>('todas');
 
   const [horarios, setHorarios] = useState<HorarioAulaItem[]>(() => dbService.obterHorarios(escola.id, escola.anoLectivoActivo));
   const [notificacoesAtivas, setNotificacoesAtivas] = useState<NotificacaoAulaProfessor[]>([]);
   const [somHabilitado, setSomHabilitado] = useState(true);
   const [notificacaoVisual, setNotificacaoVisual] = useState<string | null>(null);
+  const [showConfigFimDeSemanaModal, setShowConfigFimDeSemanaModal] = useState(false);
+  const [novaDataEspecificaFds, setNovaDataEspecificaFds] = useState('');
+  const [descricaoFdsInput, setDescricaoFdsInput] = useState(
+    escola.diasEstudoTrabalhoFimDeSemana?.descricao || 'Estudos / Trabalhos Escolares'
+  );
 
   // Estado do Gerador Automático Anti-Conflitos
   const [filtroCicloAuto, setFiltroCicloAuto] = useState<'todos' | 'Primario' | 'ICiclo' | 'IICiclo'>('todos');
@@ -304,24 +342,17 @@ export const ScheduleTimetableView: React.FC<ScheduleTimetableViewProps> = ({
     setNotificacoesAtivas(prev => [novaNotif, ...prev.slice(0, 4)]);
   };
 
-  // Verificação contínua do relógio para notificar professores nos tempos exatos
+  // Verificação contínua do relógio para notificar professores nos tempos exatos (respeitando dias letivos e fins de semana agendados)
   useEffect(() => {
     const intervaloRelogio = setInterval(() => {
       const agora = new Date();
+      const statusDiaLetivo = verificarDiaLetivoParaNotificacoes(agora, escolaAtual, horarios);
+      if (!statusDiaLetivo.ativo) return;
+
       const horas = String(agora.getHours()).padStart(2, '0');
       const minutos = String(agora.getMinutes()).padStart(2, '0');
       const horaAtual = `${horas}:${minutos}`;
-
-      // Dias em português
-      const diasSemanaMapa: Record<number, DiaSemana> = {
-        1: 'Segunda-feira',
-        2: 'Terça-feira',
-        3: 'Quarta-feira',
-        4: 'Quinta-feira',
-        5: 'Sexta-feira'
-      };
-      const diaSemanaHoje = diasSemanaMapa[agora.getDay()];
-      if (!diaSemanaHoje) return;
+      const diaSemanaHoje = statusDiaLetivo.diaSemanaPt;
 
       horarios.forEach(h => {
         if (h.diaSemana !== diaSemanaHoje) return;
@@ -336,11 +367,56 @@ export const ScheduleTimetableView: React.FC<ScheduleTimetableViewProps> = ({
     }, 15000);
 
     return () => clearInterval(intervaloRelogio);
-  }, [horarios, currentUser]);
+  }, [horarios, currentUser, escolaAtual]);
+
+  const atualizarConfigFimDeSemana = (
+    parcial: Partial<NonNullable<Escola['diasEstudoTrabalhoFimDeSemana']>>
+  ) => {
+    const atual = escolaAtual.diasEstudoTrabalhoFimDeSemana || {};
+    const atualizado: Escola = {
+      ...escolaAtual,
+      diasEstudoTrabalhoFimDeSemana: {
+        ...atual,
+        ...parcial,
+        atualizadoEm: new Date().toISOString()
+      }
+    };
+    setEscolaAtual(atualizado);
+    dbService.salvarEscola(atualizado);
+    notificationService.sincronizarAgendaComServiceWorker(atualizado, currentUser).catch(() => {});
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('sge_dados_atualizados_remoto'));
+    }
+    setMensagemSucesso('Configuração de dias de estudos e trabalhos escolares guardada e sincronizada automaticamente.');
+    setTimeout(() => setMensagemSucesso(null), 4000);
+  };
+
+  const statusDiaLetivoHoje = useMemo(
+    () => verificarDiaLetivoParaNotificacoes(new Date(), escolaAtual, horarios),
+    [escolaAtual, horarios]
+  );
+
+  const diasSemanaTurmaVisiveis = useMemo<DiaSemana[]>(() => {
+    const lista = [...DIAS_SEMANA_BASE];
+    const cfg = escolaAtual.diasEstudoTrabalhoFimDeSemana;
+    if (cfg?.sabadoAtivo || horarios.some(h => h.diaSemana === 'Sábado')) {
+      lista.push('Sábado');
+    }
+    if (cfg?.domingoAtivo || horarios.some(h => h.diaSemana === 'Domingo')) {
+      lista.push('Domingo');
+    }
+    return lista;
+  }, [escolaAtual.diasEstudoTrabalhoFimDeSemana, horarios]);
 
   // Turma ativa para visualização
   const turmaSelecionada = turmas.find(t => t.id === selectedTurmaId) || turmas[0];
   const professorSelecionado = funcionarios.find(f => f.id === selectedProfId) || funcionarios[0];
+
+  const turmaById = useMemo(() => {
+    const map = new Map<string, Turma>();
+    turmas.forEach(t => map.set(t.id, t));
+    return map;
+  }, [turmas]);
 
   // Horários da turma selecionada
   const horariosDaTurma = useMemo(() => {
@@ -351,6 +427,130 @@ export const ScheduleTimetableView: React.FC<ScheduleTimetableViewProps> = ({
   const horariosDoProfessor = useMemo(() => {
     return horarios.filter(h => h.professorId === selectedProfId);
   }, [horarios, selectedProfId]);
+
+  const horariosDoProfessorFiltrados = useMemo(() => {
+    return horariosDoProfessor.filter(h => {
+      if (filtroClasseProf !== 'todas' && h.classe !== filtroClasseProf) return false;
+      if (filtroDisciplinaProf !== 'todas' && h.disciplinaNome !== filtroDisciplinaProf) return false;
+      return true;
+    });
+  }, [horariosDoProfessor, filtroClasseProf, filtroDisciplinaProf]);
+
+  const resumoDocente = useMemo(() => {
+    const classesSet = new Set<string>();
+    const disciplinasSet = new Set<string>();
+    const cursosSet = new Set<string>();
+    const turmasSet = new Set<string>();
+    const grupos = new Map<
+      string,
+      {
+        chave: string;
+        disciplinaNome: string;
+        classe: string;
+        turmaNome: string;
+        curso: string;
+        turno: string;
+        sala: string;
+        temposNaGrade: number;
+      }
+    >();
+
+    const atribsProf = atribuicoesEfetivas.filter(a => a.professorId === selectedProfId);
+    atribsProf.forEach(a => {
+      const t = turmaById.get(a.turmaId);
+      const classeNome = t?.classe || a.turmaNome || '—';
+      const turmaRotulo = t?.nome || a.turmaNome || '—';
+      const cursoNome = (t?.curso || '').trim();
+      const discObj = disciplinas.find(d => d.id === a.disciplinaId);
+      const discNome = a.disciplinaNome || discObj?.nome || 'Disciplina';
+      classesSet.add(classeNome);
+      disciplinasSet.add(discNome);
+      turmasSet.add(`${classeNome} · ${turmaRotulo}`);
+      if (cursoNome) cursosSet.add(cursoNome);
+      const chave = `${a.turmaId}__${discNome}`;
+      if (!grupos.has(chave)) {
+        grupos.set(chave, {
+          chave,
+          disciplinaNome: discNome,
+          classe: classeNome,
+          turmaNome: turmaRotulo,
+          curso: cursoNome,
+          turno: t?.turno || '—',
+          sala: t?.sala || '—',
+          temposNaGrade: 0
+        });
+      }
+    });
+
+    horariosDoProfessor.forEach(h => {
+      const t = turmaById.get(h.turmaId);
+      const classeNome = h.classe || t?.classe || '—';
+      const turmaRotulo = h.turmaNome || t?.nome || '—';
+      const cursoNome = (t?.curso || '').trim();
+      classesSet.add(classeNome);
+      disciplinasSet.add(h.disciplinaNome);
+      turmasSet.add(`${classeNome} · ${turmaRotulo}`);
+      if (cursoNome) cursosSet.add(cursoNome);
+      const chave = `${h.turmaId}__${h.disciplinaNome}`;
+      const existing = grupos.get(chave);
+      if (existing) {
+        existing.temposNaGrade += 1;
+        if (h.sala) existing.sala = h.sala;
+      } else {
+        grupos.set(chave, {
+          chave,
+          disciplinaNome: h.disciplinaNome,
+          classe: classeNome,
+          turmaNome: turmaRotulo,
+          curso: cursoNome,
+          turno: t?.turno || '—',
+          sala: h.sala || '—',
+          temposNaGrade: 1
+        });
+      }
+    });
+
+    const corPorClasse = new Map<string, string>();
+    Array.from(classesSet)
+      .sort()
+      .forEach((cls, idx) => {
+        corPorClasse.set(cls, PALETA_CORES_CLASSE_PROF[idx % PALETA_CORES_CLASSE_PROF.length]);
+      });
+
+    return {
+      classes: Array.from(classesSet).sort(),
+      disciplinas: Array.from(disciplinasSet).sort(),
+      cursos: Array.from(cursosSet).sort(),
+      turmas: Array.from(turmasSet).sort(),
+      grupos: Array.from(grupos.values()).sort((a, b) =>
+        `${a.classe} ${a.turmaNome} ${a.disciplinaNome}`.localeCompare(`${b.classe} ${b.turmaNome} ${b.disciplinaNome}`)
+      ),
+      corPorClasse
+    };
+  }, [horariosDoProfessor, atribuicoesEfetivas, selectedProfId, turmaById, disciplinas]);
+
+  const temposParaGradeDocente = useMemo(() => {
+    const map = new Map<number, { numero: number; inicio: string; fim: string }>();
+    temposDefinicao.forEach(t => map.set(t.numero, { numero: t.numero, inicio: t.inicio, fim: t.fim }));
+    horariosDoProfessor.forEach(h => {
+      if (!map.has(h.numeroTempo)) {
+        map.set(h.numeroTempo, { numero: h.numeroTempo, inicio: h.horaInicio, fim: h.horaFim });
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => a.numero - b.numero);
+  }, [temposDefinicao, horariosDoProfessor]);
+
+  const diasParaGradeDocente = useMemo<DiaSemana[]>(() => {
+    const lista = [...DIAS_SEMANA_BASE];
+    const cfg = escolaAtual.diasEstudoTrabalhoFimDeSemana;
+    if (cfg?.sabadoAtivo || horariosDoProfessor.some(h => h.diaSemana === 'Sábado')) {
+      lista.push('Sábado');
+    }
+    if (cfg?.domingoAtivo || horariosDoProfessor.some(h => h.diaSemana === 'Domingo')) {
+      lista.push('Domingo');
+    }
+    return lista;
+  }, [escolaAtual.diasEstudoTrabalhoFimDeSemana, horariosDoProfessor]);
 
   const turnosConfigsAtuais = useMemo(
     () => dbService.getTurnosConfigs(escola.id, escola.anoLectivoActivo),
@@ -670,22 +870,32 @@ export const ScheduleTimetableView: React.FC<ScheduleTimetableViewProps> = ({
       {/* Topo do Módulo com Identificação Oficial */}
       <div className="bg-white border-2 border-blue-600 rounded-2xl p-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4 no-print">
         <div>
-          <div className="flex items-center space-x-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="px-2.5 py-0.5 text-xs font-bold rounded-full bg-blue-100 text-blue-800 border border-blue-200">
               Sistema Anti-Choque de Aulas
             </span>
-            <span className="text-xs text-gray-500">Ano Letivo {escola.anoLectivoActivo || 'Sem Ano Ativo'}</span>
+            <span className="text-xs text-gray-500">Ano Letivo {escolaAtual.anoLectivoActivo || 'Sem Ano Ativo'}</span>
+            <span
+              className={`px-2 py-0.5 text-[11px] font-bold rounded-md border ${
+                statusDiaLetivoHoje.ativo
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                  : 'bg-slate-100 text-slate-700 border-slate-300'
+              }`}
+              title={statusDiaLetivoHoje.motivo}
+            >
+              Sino Hoje ({statusDiaLetivoHoje.diaSemanaPt}): {statusDiaLetivoHoje.ativo ? 'Ativo' : 'Pausado'}
+            </span>
           </div>
           <h1 className="text-xl sm:text-2xl font-black text-gray-900 mt-1 flex items-center space-x-2">
             <Clock className="h-6 w-6 text-blue-600" />
             <span>Horários Escolares & Notificações de Tempos</span>
           </h1>
           <p className="text-xs sm:text-sm text-gray-600 mt-0.5">
-            Criação de grelhas semanais sem sobreposição de professores ou salas, com avisos antes e durante os tempos letivos.
+            Criação de grelhas semanais sem sobreposição de professores ou salas; notificações automáticas pausam aos fins de semana e feriados salvo estudos agendados.
           </p>
         </div>
 
-        {/* Ações Rápidas: Sino, Adicionar Aula, Imprimir */}
+        {/* Ações Rápidas: Sino, Estudos FDS, Adicionar Aula, Imprimir */}
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -724,6 +934,25 @@ export const ScheduleTimetableView: React.FC<ScheduleTimetableViewProps> = ({
 
           {podeGerirHorarios && (
             <>
+              <button
+                type="button"
+                onClick={() => {
+                  setDescricaoFdsInput(
+                    escolaAtual.diasEstudoTrabalhoFimDeSemana?.descricao || 'Estudos / Trabalhos Escolares'
+                  );
+                  setShowConfigFimDeSemanaModal(true);
+                }}
+                className={`px-3.5 py-2 text-xs font-bold rounded-xl border transition-colors flex items-center space-x-1.5 whitespace-nowrap cursor-pointer ${
+                  escolaAtual.diasEstudoTrabalhoFimDeSemana?.sabadoAtivo ||
+                  escolaAtual.diasEstudoTrabalhoFimDeSemana?.domingoAtivo
+                    ? 'bg-teal-50 text-teal-900 hover:bg-teal-100 border-teal-300'
+                    : 'bg-slate-50 text-slate-700 hover:bg-slate-100 border-slate-300'
+                }`}
+                title="Permitir ou pausar estudos/trabalhos escolares no Sábado e Domingo para horários e toques"
+              >
+                <Calendar className="h-4 w-4 text-teal-600" />
+                <span>Sábado / Domingo</span>
+              </button>
               <button
                 type="button"
                 onClick={handleAbrirAuditoriaConflitos}
@@ -899,16 +1128,12 @@ export const ScheduleTimetableView: React.FC<ScheduleTimetableViewProps> = ({
             {/* Cabeçalho Oficial do Horário Escolar */}
             <div className="text-center border-b-2 border-black pb-3 mb-4">
               <div className="flex justify-center mb-1">
-                {configSistema.insigniaNacionalUrl && configSistema.insigniaNacionalUrl.trim() !== '' ? (
-                  <img src={configSistema.insigniaNacionalUrl} alt="Insígnia" className="h-12 w-12 object-contain mx-auto" />
-                ) : (
-                  <InsigniaAngola size={42} />
-                )}
+                <InsigniaAngola size={44} customUrl={configSistema.insigniaNacionalUrl} />
               </div>
               <p className="text-[10px] font-black uppercase tracking-wider">
-                República de Angola • {escola.governoProvincial || `Governo Provincial de ${escola.provincia || 'Luanda'}`}
+                República de Angola • {escolaAtual.governoProvincial || `Governo Provincial de ${escolaAtual.provincia || 'Luanda'}`}
               </p>
-              <h2 className="text-sm sm:text-base font-black uppercase text-gray-900">{escola.nomeOficial}</h2>
+              <h2 className="text-sm sm:text-base font-black uppercase text-gray-900">{escolaAtual.nomeOficial}</h2>
               <div className="inline-block bg-gray-100 border border-black px-3 py-0.5 mt-1 rounded text-xs font-black uppercase">
                 Horário Escolar Semanal • Turma: {turmaSelecionada?.nome} ({turmaSelecionada?.classe}) • {turmaSelecionada?.turno} • {turmaSelecionada?.sala}
               </div>
@@ -920,7 +1145,7 @@ export const ScheduleTimetableView: React.FC<ScheduleTimetableViewProps> = ({
                 <thead>
                   <tr className="bg-gray-100 font-bold border-b-2 border-black">
                     <th className="p-2 border-r border-black w-28">TEMPO / HORA</th>
-                    {DIAS_SEMANA.map(dia => (
+                    {diasSemanaTurmaVisiveis.map(dia => (
                       <th key={dia} className="p-2 border-r border-black font-extrabold uppercase">
                         {dia}
                       </th>
@@ -938,7 +1163,7 @@ export const ScheduleTimetableView: React.FC<ScheduleTimetableViewProps> = ({
                         </td>
 
                         {/* Colunas dos Dias da Semana */}
-                        {DIAS_SEMANA.map(dia => {
+                        {diasSemanaTurmaVisiveis.map(dia => {
                           const aula = horariosDaTurma.find(h => h.diaSemana === dia && h.numeroTempo === tempoDef.numero);
                           return (
                             <td key={dia} className="p-2 border-r border-black align-top min-w-[130px] h-16">
@@ -992,14 +1217,21 @@ export const ScheduleTimetableView: React.FC<ScheduleTimetableViewProps> = ({
             {/* Rodapé Oficial para Impressão */}
             <div data-pdf-fixed-signatures="true" className="grid grid-cols-2 gap-8 pt-6 text-center text-xs mt-4">
               <div>
-                <p className="font-bold text-gray-900 mb-8">{obterTituloCoordenadorTurno(turmaSelecionada?.turno || 'Manhã', funcionarios, escola)}</p>
+                <p className="font-bold text-gray-900 mb-8">{obterTituloCoordenadorTurno(turmaSelecionada?.turno || 'Manhã', funcionarios, escolaAtual)}</p>
                 <div className="w-48 border-b border-black mx-auto mb-1" />
                 <p className="text-gray-700 font-semibold text-[10px]">Coordenação de Turno</p>
               </div>
               <div>
-                <p className="font-bold text-gray-900 mb-8">{obterTituloSubdiretorPedagogico(escola, funcionarios)}</p>
-                <div className="w-48 border-b border-black mx-auto mb-1" />
-                <p className="text-gray-700 font-semibold text-[10px]">{obterNomeSubdiretorPedagogico(escola, funcionarios)}</p>
+                <OfficialSignatureStamp
+                  escola={escolaAtual}
+                  cargoRole="SubdiretorPedagogico"
+                  documentoTipo="pautas"
+                  tituloCargo={obterTituloSubdiretorPedagogico(escolaAtual, funcionarios)}
+                  nomeAssinante={obterNomeSubdiretorPedagogico(escolaAtual, funcionarios)}
+                  labelClassName="font-bold text-gray-900 relative z-0"
+                  lineWidthClassName="w-48 border-b border-black mx-auto mt-7 relative z-0"
+                  nameClassName="text-gray-700 font-semibold text-[10px] mt-1 relative z-0"
+                />
               </div>
             </div>
           </div>
@@ -1007,137 +1239,310 @@ export const ScheduleTimetableView: React.FC<ScheduleTimetableViewProps> = ({
       )}
 
       {/* ========================================================================= */}
-      {/* 2. MEU HORÁRIO DOCENTE (CADA PROFESSOR VÊ AS SUAS TURMAS ATRIBUÍDAS)     */}
+      {/* 2. MEU HORÁRIO DOCENTE — GRELHA SEMANAL MATRICIAL MULTI-CLASSE/CURSO      */}
       {/* ========================================================================= */}
       {activeTab === 'professor' && (
         <div className="space-y-4">
-          {/* Seletor se não for professor ou se for diretor */}
-          <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-2xs flex flex-wrap items-center justify-between gap-3 no-print">
-            <div className="flex items-center space-x-2">
-              <span className="text-xs font-bold text-gray-700">Docente Titular:</span>
-              {currentUser.ehProfessor && currentUser.role === 'Professor' ? (
-                <div className="p-2 bg-blue-50 border border-blue-200 rounded-lg text-xs font-bold text-blue-900">
-                  {currentUser.nomeCompleto} ({currentUser.cargo || 'Professor'})
-                </div>
-              ) : (
-                <select
-                  value={selectedProfId}
-                  onChange={(e) => setSelectedProfId(e.target.value)}
-                  className="p-2 border border-gray-300 rounded-lg text-xs font-bold bg-white text-gray-900 focus:ring-2 focus:ring-blue-600"
+          {/* Seletor de Docente e Filtros por Classe / Disciplina */}
+          <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-2xs space-y-3 no-print">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold text-gray-700">Docente Titular:</span>
+                {currentUser.ehProfessor && currentUser.role === 'Professor' ? (
+                  <div className="px-3 py-1.5 bg-blue-50 border border-blue-200 rounded-lg text-xs font-bold text-blue-900">
+                    {currentUser.nomeCompleto} ({currentUser.cargo || 'Professor'})
+                  </div>
+                ) : (
+                  <select
+                    value={selectedProfId}
+                    onChange={(e) => {
+                      setSelectedProfId(e.target.value);
+                      setFiltroClasseProf('todas');
+                      setFiltroDisciplinaProf('todas');
+                    }}
+                    className="p-2 border border-gray-300 rounded-lg text-xs font-bold bg-white text-gray-900 focus:ring-2 focus:ring-blue-600"
+                  >
+                    {funcionarios.filter(f => f.ehProfessor).map(p => (
+                      <option key={p.id} value={p.id}>{p.nomeCompleto} — {p.cargo}</option>
+                    ))}
+                  </select>
+                )}
+
+                {resumoDocente.classes.length > 1 && (
+                  <select
+                    value={filtroClasseProf}
+                    onChange={e => setFiltroClasseProf(e.target.value)}
+                    className="p-2 border border-gray-300 rounded-lg text-xs font-semibold bg-white text-gray-800"
+                  >
+                    <option value="todas">Todas as Classes ({resumoDocente.classes.length})</option>
+                    {resumoDocente.classes.map(c => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                )}
+
+                {resumoDocente.disciplinas.length > 1 && (
+                  <select
+                    value={filtroDisciplinaProf}
+                    onChange={e => setFiltroDisciplinaProf(e.target.value)}
+                    className="p-2 border border-gray-300 rounded-lg text-xs font-semibold bg-white text-gray-800"
+                  >
+                    <option value="todas">Todas as Disciplinas ({resumoDocente.disciplinas.length})</option>
+                    {resumoDocente.disciplinas.map(d => (
+                      <option key={d} value={d}>{d}</option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              <div className="flex items-center space-x-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    tocarSinoEscolar();
+                    if (horariosDoProfessor.length > 0) {
+                      emitirAlertaProfessor('INICIO_EXACTO', horariosDoProfessor[0]);
+                    }
+                  }}
+                  className="px-3 py-1.5 bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-300 rounded-lg font-bold flex items-center space-x-1 cursor-pointer"
                 >
-                  {funcionarios.filter(f => f.ehProfessor).map(p => (
-                    <option key={p.id} value={p.id}>{p.nomeCompleto} — {p.cargo}</option>
-                  ))}
-                </select>
-              )}
+                  <Bell className="h-3.5 w-3.5" />
+                  <span>Simular Toque</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePrint}
+                  className="px-3 py-1.5 bg-slate-800 text-white hover:bg-slate-900 rounded-lg font-bold flex items-center space-x-1 cursor-pointer"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  <span>Imprimir Grelha</span>
+                </button>
+              </div>
             </div>
 
-            <div className="flex items-center space-x-3 text-xs">
-              <span className="text-gray-600">Carga Horária Semanal: <strong>{horariosDoProfessor.length} Tempos Letivos</strong></span>
-              <button
-                type="button"
-                onClick={() => {
-                  tocarSinoEscolar();
-                  if (horariosDoProfessor.length > 0) {
-                    emitirAlertaProfessor('INICIO_EXACTO', horariosDoProfessor[0]);
-                  }
-                }}
-                className="px-3 py-1 bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-300 rounded-lg font-bold flex items-center space-x-1 cursor-pointer"
-              >
-                <Bell className="h-3.5 w-3.5" />
-                <span>Simular Toque da Minha Aula</span>
-              </button>
+            {/* KPIs Multi-Classe, Disciplinas e Cursos do Professor */}
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-2 border-t border-gray-100 text-xs">
+              <div className="p-2.5 rounded-lg bg-blue-50 border border-blue-200">
+                <div className="text-[10px] font-bold text-blue-700 uppercase">Tempos na Grelha</div>
+                <div className="text-lg font-black text-blue-950 tabular-nums">{horariosDoProfessor.length}</div>
+              </div>
+              <div className="p-2.5 rounded-lg bg-indigo-50 border border-indigo-200">
+                <div className="text-[10px] font-bold text-indigo-700 uppercase">Classes</div>
+                <div className="text-lg font-black text-indigo-950 tabular-nums">{resumoDocente.classes.length}</div>
+              </div>
+              <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200">
+                <div className="text-[10px] font-bold text-emerald-700 uppercase">Turmas</div>
+                <div className="text-lg font-black text-emerald-950 tabular-nums">{resumoDocente.turmas.length}</div>
+              </div>
+              <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200">
+                <div className="text-[10px] font-bold text-amber-800 uppercase">Disciplinas</div>
+                <div className="text-lg font-black text-amber-950 tabular-nums">{resumoDocente.disciplinas.length}</div>
+              </div>
+              <div className="p-2.5 rounded-lg bg-purple-50 border border-purple-200 col-span-2 sm:col-span-1">
+                <div className="text-[10px] font-bold text-purple-800 uppercase">Cursos</div>
+                <div className="text-lg font-black text-purple-950 tabular-nums">
+                  {resumoDocente.cursos.length || 0}
+                </div>
+              </div>
             </div>
           </div>
 
-          {/* Cartões de Aulas do Professor com Contador e Localização */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 no-print">
-            {horariosDoProfessor.map(aula => {
-              const turnoAula = turmas.find(t => t.id === aula.turmaId)?.turno;
-              return (
-                <div 
-                  key={aula.id} 
-                  className="bg-white border-2 border-indigo-200 rounded-xl p-4 shadow-xs hover:border-indigo-400 transition-colors flex flex-col justify-between"
-                >
-                  <div>
-                    <div className="flex items-center justify-between border-b pb-2 border-gray-100">
-                      <span className="px-2 py-0.5 rounded text-[10px] font-black bg-indigo-100 text-indigo-800">
-                        {aula.diaSemana}
-                      </span>
-                      <span className="text-xs font-black text-gray-900 font-mono">
-                        {aula.numeroTempo}º Tempo ({aula.horaInicio} - {aula.horaFim})
-                      </span>
-                    </div>
-                    <h3 className="font-black text-base text-gray-900 mt-2">{aula.disciplinaNome}</h3>
-                    <p className="text-xs text-gray-600 mt-0.5">
-                      Turma: <strong>{aula.classe}</strong>{turnoAula ? ` (${turnoAula})` : ''} • {aula.sala}
-                    </p>
-                  </div>
-
-                  <div className="mt-4 pt-2 border-t border-gray-100 flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold text-emerald-700 flex items-center space-x-1">
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      <span>Sem choque</span>
-                    </span>
-                    <div className="flex items-center space-x-2">
-                      {podeGerirHorarios && (
-                        <button
-                          type="button"
-                          onClick={() => handleAbrirEdicaoHorario(aula)}
-                          className="text-[11px] font-bold text-blue-700 hover:text-blue-900 hover:underline flex items-center space-x-1 cursor-pointer"
-                        >
-                          <Edit2 className="h-3 w-3" />
-                          <span>Editar</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => emitirAlertaProfessor('5_MIN_ANTES', aula)}
-                        className="text-[11px] font-bold text-amber-700 hover:text-amber-900 hover:underline flex items-center space-x-1 cursor-pointer"
-                      >
-                        <Bell className="h-3 w-3" />
-                        <span>5 min antes</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Tabela Completa do Professor para Impressão */}
-          <div className="bg-white border-2 border-black rounded-xl p-5 shadow-xs text-black print:border-none print:p-0">
-            <div className="text-center border-b-2 border-black pb-3 mb-4">
-              <h2 className="text-sm font-black uppercase">Mapa Semanal de Atribuição Docente</h2>
-              <p className="text-xs font-bold">{professorSelecionado?.nomeCompleto} • {professorSelecionado?.cargo}</p>
+          {/* GRELHA SEMANAL MATRICIAL INDIVIDUAL DO PROFESSOR (INTERATIVA E IMPRIMÍVEL A4) */}
+          <div className="bg-white border-2 border-black rounded-xl p-5 shadow-xs text-black print:border-none print:p-0 space-y-4">
+            <div className="text-center border-b-2 border-black pb-3">
+              <div className="flex justify-center mb-1">
+                <InsigniaAngola size={42} customUrl={configSistema.insigniaNacionalUrl} />
+              </div>
+              <p className="text-[10px] font-black uppercase tracking-wider">
+                República de Angola • {escolaAtual.governoProvincial || `Governo Provincial de ${escolaAtual.provincia || 'Luanda'}`}
+              </p>
+              <h2 className="text-sm sm:text-base font-black uppercase text-gray-900">{escolaAtual.nomeOficial}</h2>
+              <div className="inline-block bg-gray-100 border border-black px-3 py-0.5 mt-1 rounded text-xs font-black uppercase">
+                Horário Individual Semanal do Docente • {professorSelecionado?.nomeCompleto}
+              </div>
+              <div className="mt-1.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[10px] text-gray-700 font-semibold">
+                <span>Cargo: {professorSelecionado?.cargo || 'Professor'}</span>
+                <span>• Ano Lectivo: {escolaAtual.anoLectivoActivo}</span>
+                {resumoDocente.classes.length > 0 && (
+                  <span>• Classes: {resumoDocente.classes.join(', ')}</span>
+                )}
+                {resumoDocente.cursos.length > 0 && (
+                  <span>• Cursos: {resumoDocente.cursos.join(', ')}</span>
+                )}
+                <span>• Carga Semanal: {horariosDoProfessorFiltrados.length} Tempos</span>
+              </div>
             </div>
-            <table className="w-full border-collapse border border-black text-xs text-center">
-              <thead className="bg-gray-100 font-bold border-b border-black">
-                <tr>
-                  <th className="p-2 border-r border-black">Dia</th>
-                  <th className="p-2 border-r border-black">Tempo</th>
-                  <th className="p-2 border-r border-black">Horário</th>
-                  <th className="p-2 border-r border-black">Disciplina</th>
-                  <th className="p-2 border-r border-black">Turma / Turno</th>
-                  <th className="p-2">Sala</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-black">
-                {horariosDoProfessor.map(h => {
-                  const tTurno = turmas.find(t => t.id === h.turmaId)?.turno;
-                  return (
-                    <tr key={h.id} className="hover:bg-gray-50">
-                      <td className="p-2 border-r border-black font-bold">{h.diaSemana}</td>
-                      <td className="p-2 border-r border-black font-mono">{h.numeroTempo}º</td>
-                      <td className="p-2 border-r border-black font-mono">{h.horaInicio} - {h.horaFim}</td>
-                      <td className="p-2 border-r border-black font-bold uppercase">{h.disciplinaNome}</td>
-                      <td className="p-2 border-r border-black font-semibold">{h.classe}{tTurno ? ` (${tTurno})` : ''}</td>
-                      <td className="p-2 font-mono">{h.sala}</td>
+
+            {horariosDoProfessor.length === 0 && resumoDocente.grupos.length === 0 ? (
+              <div className="p-8 text-center text-xs text-gray-500 border border-dashed border-gray-300 rounded-xl">
+                Este docente ainda não possui aulas atribuídas na grelha horária do ano letivo ativo.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse border border-black text-xs text-center">
+                  <thead>
+                    <tr className="bg-gray-100 font-bold border-b-2 border-black">
+                      <th className="p-2 border-r border-black w-28">TEMPO / HORA</th>
+                      {diasParaGradeDocente.map(dia => (
+                        <th key={dia} className="p-2 border-r border-black font-extrabold uppercase">
+                          {dia}
+                        </th>
+                      ))}
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                  </thead>
+                  <tbody className="divide-y divide-black">
+                    {temposParaGradeDocente.map(tempoDef => (
+                      <tr key={tempoDef.numero} className="hover:bg-slate-50/40">
+                        <td className="p-2 border-r border-black font-mono font-bold bg-gray-50 text-[11px] align-middle">
+                          <div className="tabular-nums">{tempoDef.numero}º Tempo</div>
+                          <div className="text-[10px] text-gray-600 font-normal tabular-nums">
+                            {tempoDef.inicio} - {tempoDef.fim}
+                          </div>
+                        </td>
+
+                        {diasParaGradeDocente.map(dia => {
+                          const aulasSlot = horariosDoProfessorFiltrados.filter(
+                            h => h.diaSemana === dia && h.numeroTempo === tempoDef.numero
+                          );
+                          return (
+                            <td key={dia} className="p-1.5 border-r border-black align-top min-w-[140px] h-20">
+                              {aulasSlot.length > 0 ? (
+                                <div className="space-y-1.5 text-left">
+                                  {aulasSlot.map(aula => {
+                                    const turmaInfo = turmaById.get(aula.turmaId);
+                                    const corCard =
+                                      resumoDocente.corPorClasse.get(aula.classe) ||
+                                      'bg-blue-50/90 border-blue-300 text-blue-950';
+                                    const cursoRotulo = turmaInfo?.curso?.trim();
+                                    const turnoRotulo = turmaInfo?.turno;
+                                    const turmaLabel = aula.turmaNome || turmaInfo?.nome || '';
+
+                                    return (
+                                      <div
+                                        key={aula.id}
+                                        className={`border rounded p-1.5 flex flex-col justify-between ${corCard} print:bg-gray-50 print:border-gray-700`}
+                                      >
+                                        <div>
+                                          <div className="font-black uppercase text-[11px] leading-tight">
+                                            {aula.disciplinaNome}
+                                          </div>
+                                          <div className="text-[10px] font-bold mt-0.5 leading-tight">
+                                            {aula.classe}
+                                            {turmaLabel ? ` · Turma ${turmaLabel}` : ''}
+                                          </div>
+                                          {cursoRotulo && (
+                                            <div className="text-[9.5px] font-semibold opacity-90 leading-tight mt-0.5">
+                                              Curso: {cursoRotulo}
+                                            </div>
+                                          )}
+                                        </div>
+
+                                        <div className="flex items-center justify-between text-[9px] opacity-80 pt-1 mt-1 border-t border-current/20">
+                                          <span className="font-mono font-semibold">
+                                            {turnoRotulo ? `${turnoRotulo} • ` : ''}{aula.sala}
+                                          </span>
+                                          <div className="flex items-center space-x-1 no-print">
+                                            {podeGerirHorarios && (
+                                              <button
+                                                type="button"
+                                                onClick={() => handleAbrirEdicaoHorario(aula)}
+                                                className="hover:underline cursor-pointer"
+                                                title="Editar aula no horário"
+                                              >
+                                                <Edit2 className="h-3 w-3" />
+                                              </button>
+                                            )}
+                                            <button
+                                              type="button"
+                                              onClick={() => emitirAlertaProfessor('5_MIN_ANTES', aula)}
+                                              className="hover:underline cursor-pointer"
+                                              title="Testar alerta 5 min antes"
+                                            >
+                                              <Bell className="h-3 w-3" />
+                                            </button>
+                                          </div>
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              ) : (
+                                <span className="text-[10px] text-gray-300 font-mono italic block pt-4">— Livre —</span>
+                              )}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {/* Resumo Consolidado de Atribuições por Classe, Curso, Turma e Disciplina */}
+            {resumoDocente.grupos.length > 0 && (
+              <div className="pt-2">
+                <h3 className="text-[11px] font-black uppercase text-gray-800 mb-1.5">
+                  Resumo das Classes, Cursos, Turmas e Disciplinas Atribuídas ({resumoDocente.grupos.length})
+                </h3>
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse border border-black text-[11px] text-left">
+                    <thead className="bg-gray-100 font-bold">
+                      <tr>
+                        <th className="p-1.5 border border-black">Disciplina</th>
+                        <th className="p-1.5 border border-black">Classe</th>
+                        <th className="p-1.5 border border-black">Turma</th>
+                        <th className="p-1.5 border border-black">Curso</th>
+                        <th className="p-1.5 border border-black text-center">Turno</th>
+                        <th className="p-1.5 border border-black text-center">Sala</th>
+                        <th className="p-1.5 border border-black text-center">Tempos / Sem.</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {resumoDocente.grupos.map(g => (
+                        <tr key={g.chave}>
+                          <td className="p-1.5 border border-black font-bold">{g.disciplinaNome}</td>
+                          <td className="p-1.5 border border-black font-semibold">{g.classe}</td>
+                          <td className="p-1.5 border border-black">{g.turmaNome}</td>
+                          <td className="p-1.5 border border-black">{g.curso || 'Ensino Geral'}</td>
+                          <td className="p-1.5 border border-black text-center">{g.turno}</td>
+                          <td className="p-1.5 border border-black text-center font-mono">{g.sala}</td>
+                          <td className="p-1.5 border border-black text-center font-black tabular-nums">{g.temposNaGrade}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* Assinaturas Oficiais do Horário Docente */}
+            <div data-pdf-fixed-signatures="true" className="grid grid-cols-2 gap-8 pt-6 text-center text-xs">
+              <div>
+                <OfficialSignatureStamp
+                  escola={escolaAtual}
+                  cargoRole="SubdiretorPedagogico"
+                  documentoTipo="pautas"
+                  tituloCargo={obterTituloSubdiretorPedagogico(escolaAtual, funcionarios)}
+                  nomeAssinante={obterNomeSubdiretorPedagogico(escolaAtual, funcionarios)}
+                  labelClassName="font-bold text-gray-900 relative z-0"
+                  lineWidthClassName="w-48 border-b border-black mx-auto mt-7 relative z-0"
+                  nameClassName="text-gray-700 font-semibold text-[10px] mt-1 relative z-0"
+                />
+              </div>
+              <div>
+                <OfficialSignatureStamp
+                  escola={escolaAtual}
+                  cargoRole="DiretorGeral"
+                  documentoTipo="pautas"
+                  tituloCargo={obterTituloDiretorSimples(escolaAtual, funcionarios)}
+                  nomeAssinante={obterNomeDiretorGeral(escolaAtual, funcionarios)}
+                  labelClassName="font-bold text-gray-900 relative z-0"
+                  lineWidthClassName="w-48 border-b border-black mx-auto mt-7 relative z-0"
+                  nameClassName="text-gray-700 font-semibold text-[10px] mt-1 relative z-0"
+                />
+              </div>
+            </div>
           </div>
         </div>
       )}
@@ -1509,7 +1914,7 @@ export const ScheduleTimetableView: React.FC<ScheduleTimetableViewProps> = ({
                     <thead className="bg-gray-100 font-bold border-b border-gray-300">
                       <tr>
                         <th className="p-2 border-r border-gray-300 w-24">Tempo</th>
-                        {DIAS_SEMANA.map(d => (
+                        {DIAS_SEMANA_BASE.map(d => (
                           <th key={d} className="p-2 border-r border-gray-300 last:border-r-0">{d}</th>
                         ))}
                       </tr>
@@ -1520,7 +1925,7 @@ export const ScheduleTimetableView: React.FC<ScheduleTimetableViewProps> = ({
                           <td className="p-2 border-r border-gray-200 font-mono font-bold bg-gray-50">
                             {tDef.numero}º ({tDef.inicio})
                           </td>
-                          {DIAS_SEMANA.map(dia => {
+                          {DIAS_SEMANA_BASE.map(dia => {
                             const aula = previewResultadoAuto.horariosFinaisCompletos.find(
                               h => h.turmaId === previewTurmaId && h.diaSemana === dia && h.numeroTempo === tDef.numero
                             );
@@ -1664,8 +2069,14 @@ export const ScheduleTimetableView: React.FC<ScheduleTimetableViewProps> = ({
                   onChange={(e) => setDiaSemanaInput(e.target.value as DiaSemana)}
                   className="w-full p-2 border border-gray-300 rounded-lg font-bold text-gray-900 bg-white"
                 >
-                  {DIAS_SEMANA.map(d => (
-                    <option key={d} value={d}>{d}</option>
+                  {TODOS_DIAS_SEMANA.map(d => (
+                    <option key={d} value={d}>
+                      {d}
+                      {(d === 'Sábado' && !escolaAtual.diasEstudoTrabalhoFimDeSemana?.sabadoAtivo) ||
+                      (d === 'Domingo' && !escolaAtual.diasEstudoTrabalhoFimDeSemana?.domingoAtivo)
+                        ? ' (Ativa toques neste dia)'
+                        : ''}
+                    </option>
                   ))}
                 </select>
               </div>
@@ -2202,6 +2613,159 @@ export const ScheduleTimetableView: React.FC<ScheduleTimetableViewProps> = ({
                 className="px-5 py-2 text-xs font-bold text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-xl cursor-pointer"
               >
                 Fechar Verificação
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: CONFIGURAR SÁBADO / DOMINGO PARA ESTUDOS OU TRABALHOS ESCOLARES */}
+      {showConfigFimDeSemanaModal && podeGerirHorarios && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 no-print overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-gray-200 space-y-4">
+            <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-3">
+              <div>
+                <h3 className="text-base font-black text-gray-900">
+                  Sábado, Domingo &amp; Dias Específicos de Estudos
+                </h3>
+                <p className="text-xs text-gray-600 mt-0.5">
+                  Por regra oficial, os toques e notificações de tempos letivos ficam pausados aos Sábados, Domingos e Feriados, salvo quando a Direcção agenda estudos ou trabalhos escolares.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowConfigFimDeSemanaModal(false)}
+                className="text-gray-400 hover:text-gray-700 p-1 cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <label className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
+                <div>
+                  <div className="font-black text-gray-900">Activar Sábado no Horário</div>
+                  <div className="text-[11px] text-gray-600">
+                    Liberta notificações de tempos letivos aos sábados e exibe coluna Sábado nas grelhas.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={Boolean(escolaAtual.diasEstudoTrabalhoFimDeSemana?.sabadoAtivo)}
+                  onChange={e =>
+                    atualizarConfigFimDeSemana({
+                      sabadoAtivo: e.target.checked,
+                      descricao: descricaoFdsInput.trim() || undefined
+                    })
+                  }
+                  className="rounded border-gray-300 text-teal-600 w-4 h-4"
+                />
+              </label>
+
+              <label className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
+                <div>
+                  <div className="font-black text-gray-900">Activar Domingo no Horário</div>
+                  <div className="text-[11px] text-gray-600">
+                    Liberta notificações de tempos letivos aos domingos e exibe coluna Domingo nas grelhas.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={Boolean(escolaAtual.diasEstudoTrabalhoFimDeSemana?.domingoAtivo)}
+                  onChange={e =>
+                    atualizarConfigFimDeSemana({
+                      domingoAtivo: e.target.checked,
+                      descricao: descricaoFdsInput.trim() || undefined
+                    })
+                  }
+                  className="rounded border-gray-300 text-teal-600 w-4 h-4"
+                />
+              </label>
+
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">
+                  Finalidade / Designação (ex: Reforço Escolar, Trabalhos Escolares)
+                </label>
+                <input
+                  type="text"
+                  value={descricaoFdsInput}
+                  onChange={e => setDescricaoFdsInput(e.target.value)}
+                  onBlur={() =>
+                    atualizarConfigFimDeSemana({
+                      descricao: descricaoFdsInput.trim() || undefined
+                    })
+                  }
+                  className="w-full p-2 border border-gray-300 rounded-xl"
+                />
+              </div>
+
+              <div className="p-3 rounded-xl bg-teal-50/70 border border-teal-200 space-y-2">
+                <div className="font-black text-teal-950">
+                  Autorizar Data Específica Pontual (Sábado/Domingo/Feriado)
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="date"
+                    value={novaDataEspecificaFds}
+                    onChange={e => setNovaDataEspecificaFds(e.target.value)}
+                    className="flex-1 p-2 border border-teal-300 rounded-lg bg-white"
+                  />
+                  <button
+                    type="button"
+                    disabled={!novaDataEspecificaFds}
+                    onClick={() => {
+                      if (!novaDataEspecificaFds) return;
+                      const atuais = Array.isArray(escolaAtual.diasEstudoTrabalhoFimDeSemana?.datasEspecificas)
+                        ? escolaAtual.diasEstudoTrabalhoFimDeSemana!.datasEspecificas!
+                        : [];
+                      const atualizadas = Array.from(new Set([...atuais, novaDataEspecificaFds])).sort();
+                      atualizarConfigFimDeSemana({
+                        datasEspecificas: atualizadas,
+                        descricao: descricaoFdsInput.trim() || undefined
+                      });
+                      setNovaDataEspecificaFds('');
+                    }}
+                    className="px-3 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 disabled:opacity-40 text-white font-bold cursor-pointer"
+                  >
+                    Adicionar Data
+                  </button>
+                </div>
+
+                {Array.isArray(escolaAtual.diasEstudoTrabalhoFimDeSemana?.datasEspecificas) &&
+                  escolaAtual.diasEstudoTrabalhoFimDeSemana!.datasEspecificas!.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {escolaAtual.diasEstudoTrabalhoFimDeSemana!.datasEspecificas!.map(dt => (
+                        <span
+                          key={dt}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-teal-300 text-teal-900 font-mono text-[11px]"
+                        >
+                          {dt}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const atuais = escolaAtual.diasEstudoTrabalhoFimDeSemana?.datasEspecificas || [];
+                              atualizarConfigFimDeSemana({
+                                datasEspecificas: atuais.filter(x => x !== dt)
+                              });
+                            }}
+                            className="text-red-600 font-black cursor-pointer"
+                          >
+                            ✕
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+              </div>
+            </div>
+
+            <div className="flex justify-end pt-2 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => setShowConfigFimDeSemanaModal(false)}
+                className="px-5 py-2 text-xs font-bold text-white bg-blue-700 hover:bg-blue-800 rounded-xl cursor-pointer"
+              >
+                Concluir
               </button>
             </div>
           </div>

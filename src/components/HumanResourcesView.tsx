@@ -58,6 +58,11 @@ import { locationService } from '../services/locationService';
 import { formatarDataAngolana, hojeAngolano } from '../utils/dateFormat';
 import { obterNomeDiretorGeral, obterTituloDiretorGeral } from '../utils/directorHelper';
 import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
+import {
+  avaliarEstadoDocumento,
+  filtrarDocumentosEmAlertaFuncionarios,
+  getDataValidadeFuncionario
+} from '../utils/documentExpiryHelper';
 
 interface HumanResourcesViewProps {
   escola: Escola;
@@ -166,6 +171,7 @@ export const HumanResourcesView: React.FC<HumanResourcesViewProps> = ({
   const [funcParaEliminar, setFuncParaEliminar] = useState<Funcionario | null>(null);
   const [funcDetalhesModal, setFuncDetalhesModal] = useState<Funcionario | null>(null);
   const [modoListaFuncionarios, setModoListaFuncionarios] = useState<'miniaturas' | 'tabela'>('miniaturas');
+  const [apenasDocsEmAlerta, setApenasDocsEmAlerta] = useState(false);
 
   // Notificações
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -199,13 +205,21 @@ export const HumanResourcesView: React.FC<HumanResourcesViewProps> = ({
     .slice()
     .sort((a, b) => (a.nomeCompleto || '').trim().localeCompare((b.nomeCompleto || '').trim(), 'pt', { sensitivity: 'base' }));
 
-  const filteredFuncionarios = funcionariosDaEscola.filter(f => 
-    f.nomeCompleto.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    f.cargo.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    f.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    (f.numeroBI || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-    (f.numeroAgente || '').toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  const docsFuncsAlertaCount = filtrarDocumentosEmAlertaFuncionarios(funcionariosDaEscola).length;
+
+  const filteredFuncionarios = funcionariosDaEscola.filter(f => {
+    if (apenasDocsEmAlerta) {
+      const avDoc = avaliarEstadoDocumento(getDataValidadeFuncionario(f));
+      if (avDoc.estado !== 'caducado' && avDoc.estado !== 'a_caducar') return false;
+    }
+    return (
+      f.nomeCompleto.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      f.cargo.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      f.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (f.numeroBI || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (f.numeroAgente || '').toLowerCase().includes(searchTerm.toLowerCase())
+    );
+  });
 
   // Calcular estatísticas por funcionário
   const statsPorFuncionario = funcionariosDaEscola.map(func => {
@@ -904,15 +918,31 @@ export const HumanResourcesView: React.FC<HumanResourcesViewProps> = ({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={handleExportarTodosFuncionariosExcel}
-              className="w-full sm:w-auto px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-all shadow-xs flex items-center justify-center space-x-2 cursor-pointer shrink-0"
-              title="Baixar lista completa de todos os funcionários em Excel"
-            >
-              <FileSpreadsheet className="w-4 h-4" />
-              <span>Exportar Excel</span>
-            </button>
+            <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto justify-end">
+              {(docsFuncsAlertaCount > 0 || apenasDocsEmAlerta) && (
+                <button
+                  type="button"
+                  onClick={() => setApenasDocsEmAlerta((prev) => !prev)}
+                  className={`px-3 py-2 rounded-lg text-xs font-bold border transition-colors cursor-pointer flex items-center gap-1.5 shrink-0 ${
+                    apenasDocsEmAlerta
+                      ? 'bg-red-600 text-white border-red-700'
+                      : 'bg-red-50 text-red-800 border-red-200 hover:bg-red-100'
+                  }`}
+                >
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  <span>Docs. Caducados ({docsFuncsAlertaCount})</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleExportarTodosFuncionariosExcel}
+                className="w-full sm:w-auto px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-all shadow-xs flex items-center justify-center space-x-2 cursor-pointer shrink-0"
+                title="Baixar lista completa de todos os funcionários em Excel"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                <span>Exportar Excel</span>
+              </button>
+            </div>
           </div>
 
           {modoListaFuncionarios === 'miniaturas' ? (
@@ -925,6 +955,7 @@ export const HumanResourcesView: React.FC<HumanResourcesViewProps> = ({
                 <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 xl:grid-cols-10 gap-2 sm:gap-2.5">
                   {filteredFuncionarios.map((func) => {
                     const isSuspensa = func.statusConta === 'Suspensa' || func.ativo === false;
+                    const avFuncDoc = avaliarEstadoDocumento(getDataValidadeFuncionario(func));
                     const initials = (func.nomeCompleto || 'FC')
                       .split(' ')
                       .filter(Boolean)
@@ -938,7 +969,9 @@ export const HumanResourcesView: React.FC<HumanResourcesViewProps> = ({
                         key={`${func.id}-${func.escolaId || ''}-${func.numeroBI || ''}`}
                         type="button"
                         onClick={() => setFuncDetalhesModal(func)}
-                        title={`${func.nomeCompleto} — ${func.cargo || func.role}`}
+                        title={`${func.nomeCompleto} — ${func.cargo || func.role}${
+                          avFuncDoc.estado === 'caducado' || avFuncDoc.estado === 'a_caducar' ? ` · ${avFuncDoc.badgeLabel}` : ''
+                        }`}
                         className={`group rounded-xl border bg-white hover:border-blue-500 hover:shadow-md p-1.5 transition-all text-left flex flex-col cursor-pointer active:scale-[0.97] ${
                           isSuspensa ? 'border-red-300 bg-red-50/30' : 'border-slate-200'
                         }`}
@@ -961,6 +994,16 @@ export const HumanResourcesView: React.FC<HumanResourcesViewProps> = ({
                             }`}
                             title={isSuspensa ? 'Suspensa' : 'Ativa'}
                           />
+                          {(avFuncDoc.estado === 'caducado' || avFuncDoc.estado === 'a_caducar') && (
+                            <span
+                              className={`absolute bottom-1 left-1 px-1.5 py-0.5 rounded text-[9px] font-black shadow-xs ${
+                                avFuncDoc.estado === 'caducado' ? 'bg-red-600 text-white' : 'bg-amber-400 text-slate-950'
+                              }`}
+                              title={avFuncDoc.descricaoCurta}
+                            >
+                              {avFuncDoc.estado === 'caducado' ? 'BI Caduc.' : 'BI ≤30d'}
+                            </span>
+                          )}
                         </div>
                         <p className="text-[11px] font-bold text-slate-900 leading-tight line-clamp-2 text-center w-full">
                           {func.nomeCompleto}
@@ -1196,7 +1239,22 @@ export const HumanResourcesView: React.FC<HumanResourcesViewProps> = ({
                       <div>
                         <span className="text-[10px] font-bold text-slate-500 uppercase block">BI / Contacto</span>
                         <span className="text-slate-800 block">{podeVerSensiveisDe(f) ? f.numeroBI : '***'}</span>
-                        <span className="text-[10px] text-slate-500">{podeVerSensiveisDe(f) ? f.telefone : '***'}</span>
+                        <span className="text-[10px] text-slate-500 block">{podeVerSensiveisDe(f) ? f.telefone : '***'}</span>
+                        {(() => {
+                          const avF = avaliarEstadoDocumento(getDataValidadeFuncionario(f));
+                          if (avF.estado === 'caducado' || avF.estado === 'a_caducar') {
+                            return (
+                              <span
+                                className={`inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-black ${
+                                  avF.estado === 'caducado' ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-800'
+                                }`}
+                              >
+                                {avF.badgeLabel} ({avF.dataFormatada})
+                              </span>
+                            );
+                          }
+                          return null;
+                        })()}
                       </div>
                     </div>
 
@@ -1916,6 +1974,24 @@ export const HumanResourcesView: React.FC<HumanResourcesViewProps> = ({
                       onChange={setDataValidadeBI}
                       placeholder="DD/MM/AAAA"
                     />
+                    {(() => {
+                      const avFormF = avaliarEstadoDocumento(dataValidadeBI);
+                      if (avFormF.estado === 'caducado') {
+                        return (
+                          <span className="inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-red-100 text-red-800">
+                            {avFormF.badgeLabel} · Renovar documento
+                          </span>
+                        );
+                      }
+                      if (avFormF.estado === 'a_caducar') {
+                        return (
+                          <span className="inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-800">
+                            {avFormF.badgeLabel}
+                          </span>
+                        );
+                      }
+                      return null;
+                    })()}
                   </div>
 
                   <div className="sm:col-span-2">

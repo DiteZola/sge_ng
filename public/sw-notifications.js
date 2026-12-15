@@ -136,12 +136,17 @@ function getLocalDateIso(d) {
   return `${y}-${m}-${day}`;
 }
 
-function computeDueLessonReminders(state, now) {
-  if (!state || !state.prefs) return [];
-  const prefs = state.prefs;
-  if (!prefs.notificarMudancaTempo && !prefs.notificarTerminoTempo) return [];
+function normalizarTextoDiaSW(txt) {
+  return String(txt || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+}
 
+function isDiaLetivoAutorizadoSW(state, now) {
   const mapaDias = {
+    0: 'Domingo',
     1: 'Segunda-feira',
     2: 'Terça-feira',
     3: 'Quarta-feira',
@@ -149,8 +154,65 @@ function computeDueLessonReminders(state, now) {
     5: 'Sexta-feira',
     6: 'Sábado'
   };
-  const diaHoje = mapaDias[now.getDay()];
-  if (!diaHoje) return [];
+  const day = now.getDay();
+  const diaHoje = mapaDias[day];
+  if (!diaHoje) return { ativo: false, diaHoje: '' };
+
+  const dataHoje = getLocalDateIso(now);
+  const cfgFds = state.diasEstudoTrabalhoFimDeSemana || null;
+  const datasEspecificas = Array.isArray(cfgFds && cfgFds.datasEspecificas) ? cfgFds.datasEspecificas : [];
+  const dataEspecificaAutorizada = datasEspecificas.includes(dataHoje);
+  const horarios = Array.isArray(state.horarios) ? state.horarios : [];
+  const temAulaNoDia = horarios.some((h) => h && h.diaSemana === diaHoje);
+
+  if (day === 0) {
+    const ok = Boolean((cfgFds && cfgFds.domingoAtivo) || dataEspecificaAutorizada || temAulaNoDia);
+    return { ativo: ok, diaHoje };
+  }
+  if (day === 6) {
+    const ok = Boolean((cfgFds && cfgFds.sabadoAtivo) || dataEspecificaAutorizada || temAulaNoDia);
+    return { ativo: ok, diaHoje };
+  }
+
+  const eventos = Array.isArray(state.eventosCalendario) ? state.eventosCalendario : [];
+  const bloqueioHoje = eventos.find((ev) => {
+    if (!ev || !ev.dataInicio) return false;
+    const fim = ev.dataFim || ev.dataInicio;
+    if (dataHoje < ev.dataInicio || dataHoje > fim) return false;
+    const tipoNorm = normalizarTextoDiaSW(ev.tipo);
+    const tituloNorm = normalizarTextoDiaSW(ev.titulo);
+    if (
+      tituloNorm.includes('estudo') ||
+      tituloNorm.includes('trabalho escolar') ||
+      tipoNorm.includes('avaliacao') ||
+      tipoNorm.includes('exame')
+    ) {
+      return false;
+    }
+    return (
+      tipoNorm.includes('feriado') ||
+      tipoNorm.includes('pausa') ||
+      tipoNorm.includes('ferias') ||
+      tipoNorm.includes('suspens') ||
+      tipoNorm.includes('nao letivo')
+    );
+  });
+
+  if (bloqueioHoje && !dataEspecificaAutorizada) {
+    return { ativo: false, diaHoje };
+  }
+
+  return { ativo: true, diaHoje };
+}
+
+function computeDueLessonReminders(state, now) {
+  if (!state || !state.prefs) return [];
+  const prefs = state.prefs;
+  if (!prefs.notificarMudancaTempo && !prefs.notificarTerminoTempo) return [];
+
+  const statusDia = isDiaLetivoAutorizadoSW(state, now);
+  if (!statusDia.ativo || !statusDia.diaHoje) return [];
+  const diaHoje = statusDia.diaHoje;
 
   const minutosAgora = now.getHours() * 60 + now.getMinutes();
   const dataHoje = getLocalDateIso(now);

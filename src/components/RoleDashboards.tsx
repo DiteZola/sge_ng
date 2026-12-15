@@ -76,6 +76,7 @@ import {
   calcularDividaRealPropinas,
   normalizarMovimentosReceita
 } from '../utils/financialAnalytics';
+import { calcularProgressoLancamentoDocente } from '../utils/teacherProgressHelper';
 
 export interface DesempenhoDisciplinaDash {
   disciplinaId: string;
@@ -311,6 +312,16 @@ export const SubdiretorPedagogicoDashboard: React.FC<SharedRoleDashboardProps> =
     ? alunos.filter(a => (a.anoLectivo || a.anoMatricula || '') === anoActivo)
     : alunos;
 
+  const dadosCalculoProgresso = useMemo(
+    () => ({
+      avaliacoes: dbService.getAvaliacoes(escola.id, anoActivo),
+      notasEstudantes: dbService.getNotas(escola.id, anoActivo),
+      regrasMAC: dbService.obterRegrasMAC(),
+      horariosProvas: dbService.getHorariosProvas(escola.id, anoActivo)
+    }),
+    [escola.id, anoActivo, notasConsolidadas]
+  );
+
   return (
     <div className="space-y-6">
       <RoleHeaderCard
@@ -481,7 +492,9 @@ export const SubdiretorPedagogicoDashboard: React.FC<SharedRoleDashboardProps> =
               <BarChart3 className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
               <span>Cumprimento de Lançamento de Notas (Trimestre {escola.trimestreActivo})</span>
             </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400">Acompanhamento do fecho das pautas antes da homologação.</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Acompanhamento de todas as provas confirmadas ({escola.nppAtivo !== false ? 'MAC + NPP + NPT' : 'MAC + NPT (NPP desativada)'}).
+            </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -509,23 +522,18 @@ export const SubdiretorPedagogicoDashboard: React.FC<SharedRoleDashboardProps> =
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {professoresEscola.map((prof, idx) => {
-              const turmasDoProf = atribuicoes.filter(a => a.professorId === prof.id && a.escolaId === escola.id);
-              const discProfIds = new Set(turmasDoProf.map(t => t.disciplinaId));
-              const turmaProfIds = new Set(turmasDoProf.map(t => t.turmaId));
-              const notasLancadasProf = notasConsolidadas.filter(
-                n => turmaProfIds.has(n.turmaId) && discProfIds.has(n.disciplinaId)
-              );
-              const alunosEsperados = turmasDoProf.reduce((acc, at) => acc + alunos.filter(al => al.turmaId === at.turmaId).length, 0);
-              const pctLancado = alunosEsperados > 0
-                ? Math.min(100, Math.round((notasLancadasProf.length / alunosEsperados) * 100))
-                : (notasLancadasProf.length > 0 ? 100 : 0);
-              const status = turmasDoProf.length === 0
-                ? 'Sem Atribuições'
-                : pctLancado >= 100
-                  ? 'Concluído'
-                  : pctLancado > 0
-                    ? 'Em Andamento'
-                    : 'Pendente';
+              const prog = calcularProgressoLancamentoDocente({
+                professor: prof,
+                escola,
+                atribuicoes,
+                alunos,
+                turmas,
+                notasConsolidadas,
+                avaliacoes: dadosCalculoProgresso.avaliacoes,
+                notasEstudantes: dadosCalculoProgresso.notasEstudantes,
+                regrasMAC: dadosCalculoProgresso.regrasMAC,
+                horariosProvas: dadosCalculoProgresso.horariosProvas
+              });
 
               return (
                 <div key={`${prof.id}-${idx}`} className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60">
@@ -535,25 +543,37 @@ export const SubdiretorPedagogicoDashboard: React.FC<SharedRoleDashboardProps> =
                       <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{prof.cargo || 'Professor'}</p>
                     </div>
                     <span className={`px-2 py-0.5 text-[10px] font-bold rounded-md border shrink-0 ${
-                      status === 'Concluído'
+                      prog.status === 'Concluído'
                         ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
-                        : status === 'Em Andamento'
+                        : prog.status === 'Em Andamento'
                           ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
                           : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-600'
                     }`}>
-                      {status}
+                      {prog.status}
                     </span>
                   </div>
                   <div className="mt-2.5 flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
-                    <span>{turmasDoProf.length} atribuição(ões)</span>
-                    <span className="font-bold text-slate-900 dark:text-white">{pctLancado}%</span>
+                    <span>{prog.atribuicoesCount} atribuição(ões)</span>
+                    <span className="font-bold text-slate-900 dark:text-white">{prog.geralPct}%</span>
                   </div>
                   <div className="w-full bg-slate-200 dark:bg-slate-700 h-1.5 rounded-full mt-1.5 overflow-hidden">
                     <div
-                      className={`h-full rounded-full ${status === 'Concluído' ? 'bg-emerald-600' : pctLancado > 0 ? 'bg-amber-500' : 'bg-slate-300 dark:bg-slate-600'}`}
-                      style={{ width: `${pctLancado}%` }}
+                      className={`h-full rounded-full ${prog.status === 'Concluído' ? 'bg-emerald-600' : prog.geralPct > 0 ? 'bg-amber-500' : 'bg-slate-300 dark:bg-slate-600'}`}
+                      style={{ width: `${prog.geralPct}%` }}
                     />
                   </div>
+                  {prog.atribuicoesCount > 0 && (
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] font-semibold tabular-nums text-slate-600 dark:text-slate-300">
+                      <span className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">MAC {prog.macPct}%</span>
+                      {prog.nppAtivo && prog.nppPct !== null && (
+                        <span className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">NPP {prog.nppPct}%</span>
+                      )}
+                      <span className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">NPT {prog.nptPct}%</span>
+                      {prog.examePct !== null && (
+                        <span className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">Exame {prog.examePct}%</span>
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })}

@@ -59,6 +59,7 @@ import {
   resolverDisciplinaCanonicalNoContexto,
   normalizarTextoComparacaoDisciplina
 } from '../services/academicHierarchyService';
+import { OfficialSignatureStamp } from './OfficialSignatureStamp';
 import { ordenarClassesMED } from '../utils/enrollmentProgression';
 import { sanitizeSearchInput, safeSearchMatch } from '../utils/securitySanitizer';
 import { Escola, Aluno, Turma, Disciplina, NotaTrimestralConsolidada, NotaEstudante, AvaliacaoCriada, ComissaoJuri, Funcionario, ConfiguracaoPassesEscola, ConfiguracaoPassesFuncionariosEscola, RegraCalculoMAC } from '../types';
@@ -199,6 +200,28 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
   atribuicoes
 }) => {
   const isProfessor = currentUser?.role === 'Professor';
+  const podeConfigurarAssinaturaDizeresA4 = useMemo(() => {
+    if (!currentUser) return false;
+    const rolesAutorizados = new Set([
+      'AdminGeral',
+      'DiretorGeral',
+      'SubdiretorPedagogico',
+      'SubdirectorPedagogico',
+      'SubdiretorAdministrativo',
+      'SubdirectorAdministrativo',
+      'Secretaria',
+      'ChefeSecretaria',
+      'Secretario',
+      'SecretarioEscolar'
+    ]);
+    if (rolesAutorizados.has(currentUser.role)) return true;
+    const inter = dbService.getInterinidadeAtivaUsuario?.(currentUser.id, escola.id);
+    if (inter) {
+      const cargoDel = String(inter.cargoDelegadoRole || inter.delegadoPorRole || '');
+      if (rolesAutorizados.has(cargoDel)) return true;
+    }
+    return false;
+  }, [currentUser, escola.id]);
   const [selectedAnoLectivo, setSelectedAnoLectivo] = useState<string>(
     escola.anoLectivoActivo || ''
   );
@@ -692,8 +715,14 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
   const [configSistema, setConfigSistema] = useState(() => dbService.getConfiguracaoSistema());
   useEffect(() => {
     const syncConfig = () => setConfigSistema(dbService.getConfiguracaoSistema());
+    window.addEventListener('sge_configuracao_sistema_atualizada', syncConfig);
     window.addEventListener('sge_dados_atualizados_remoto', syncConfig);
-    return () => window.removeEventListener('sge_dados_atualizados_remoto', syncConfig);
+    window.addEventListener('sge_idb_hydrated', syncConfig);
+    return () => {
+      window.removeEventListener('sge_configuracao_sistema_atualizada', syncConfig);
+      window.removeEventListener('sge_dados_atualizados_remoto', syncConfig);
+      window.removeEventListener('sge_idb_hydrated', syncConfig);
+    };
   }, []);
   const [showAssinaturaModal, setShowAssinaturaModal] = useState(false);
   const [assinaturaPreview, setAssinaturaPreview] = useState(
@@ -2311,10 +2340,14 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
             <div className="flex items-center space-x-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs">
               <span className="text-[10px] font-bold text-slate-500 uppercase px-1">Página:</span>
               <select
+                disabled={!podeConfigurarAssinaturaDizeresA4}
                 value={formatoPaginaPdf}
-                onChange={(e) => setFormatoPaginaPdf(e.target.value as 'a4' | 'letter')}
-                className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-bold text-slate-800"
-                title="Formato de página para geração e impressão PDF"
+                onChange={(e) => {
+                  if (!podeConfigurarAssinaturaDizeresA4) return;
+                  setFormatoPaginaPdf(e.target.value as 'a4' | 'letter');
+                }}
+                className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-bold text-slate-800 disabled:bg-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed"
+                title={podeConfigurarAssinaturaDizeresA4 ? 'Formato de página para geração e impressão PDF' : 'Configuração reservada à Direção e Secretaria'}
               >
                 <option value="a4">A4 (210 × 297 mm)</option>
                 <option value="letter">Carta / Letter (215,9 × 279,4 mm)</option>
@@ -2322,29 +2355,35 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
             </div>
 
             {/* Seletor de Margens PDF */}
-            <div className="flex items-center space-x-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs">
-              <span className="text-[10px] font-bold text-slate-500 uppercase px-1">Margens:</span>
-              <select
-                value={margemPdfPreset}
-                onChange={(e) => handleAlterarPresetMargem(e.target.value as any)}
-                className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-bold text-slate-800"
-                title="Margens da folha PDF em milímetros"
-              >
-                <option value="estreita">Estreita (5 mm)</option>
-                <option value="padrao">Padrão (8 mm)</option>
-                <option value="larga">Larga (15 mm)</option>
-                <option value="personalizada">Personalizada ({margensPdfMm.top}/{margensPdfMm.right}/{margensPdfMm.bottom}/{margensPdfMm.left} mm)</option>
-              </select>
-            </div>
+            {podeConfigurarAssinaturaDizeresA4 && (
+              <div className="flex items-center space-x-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs">
+                <span className="text-[10px] font-bold text-slate-500 uppercase px-1">Margens:</span>
+                <select
+                  value={margemPdfPreset}
+                  onChange={(e) => handleAlterarPresetMargem(e.target.value as any)}
+                  className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-bold text-slate-800"
+                  title="Margens da folha PDF em milímetros"
+                >
+                  <option value="estreita">Estreita (5 mm)</option>
+                  <option value="padrao">Padrão (8 mm)</option>
+                  <option value="larga">Larga (15 mm)</option>
+                  <option value="personalizada">Personalizada ({margensPdfMm.top}/{margensPdfMm.right}/{margensPdfMm.bottom}/{margensPdfMm.left} mm)</option>
+                </select>
+              </div>
+            )}
 
             {/* Seletor de Orientação da Folha */}
             <div className="flex items-center space-x-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs">
               <span className="text-[10px] font-bold text-slate-500 uppercase px-1">Orientação:</span>
               <select
+                disabled={!podeConfigurarAssinaturaDizeresA4}
                 value={orientacaoPdfOverride}
-                onChange={(e) => setOrientacaoPdfOverride(e.target.value as any)}
-                className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-bold text-slate-800"
-                title="Orientação da folha para PDF"
+                onChange={(e) => {
+                  if (!podeConfigurarAssinaturaDizeresA4) return;
+                  setOrientacaoPdfOverride(e.target.value as any);
+                }}
+                className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-bold text-slate-800 disabled:bg-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed"
+                title={podeConfigurarAssinaturaDizeresA4 ? 'Orientação da folha para PDF' : 'Disposição A4 configurada pela Direção e Secretaria'}
               >
                 <option value="auto">Auto ({orientacaoRecomendada === 'landscape' ? 'Paisagem' : 'Retrato'})</option>
                 <option value="portrait">Retrato ({formatoPaginaPdf === 'letter' ? 'Carta' : 'A4'} Vertical)</option>
@@ -2408,102 +2447,108 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
               <span>HTML</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setAssinaturaPreview(escola.assinaturaDiretorUrl || escola.configuracaoPasses?.assinaturaDiretorUrl || '');
-                setShowAssinaturaModal(true);
-              }}
-              className="px-3 py-2 text-xs font-bold text-indigo-950 bg-indigo-50 hover:bg-indigo-100 border border-indigo-300 rounded-xl transition-colors inline-flex items-center space-x-1.5 cursor-pointer shadow-2xs"
-              title="Carregar ou atualizar a assinatura digitalizada do Diretor Geral para boletins e passes"
-            >
-              <PenTool className="h-4 w-4 text-indigo-700" />
-              <span>Assinatura Director</span>
-            </button>
+            {podeConfigurarAssinaturaDizeresA4 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAssinaturaPreview(escola.assinaturaDiretorUrl || escola.configuracaoPasses?.assinaturaDiretorUrl || '');
+                    setShowAssinaturaModal(true);
+                  }}
+                  className="px-3 py-2 text-xs font-bold text-indigo-950 bg-indigo-50 hover:bg-indigo-100 border border-indigo-300 rounded-xl transition-colors inline-flex items-center space-x-1.5 cursor-pointer shadow-2xs"
+                  title="Carregar ou atualizar a assinatura digitalizada do Diretor Geral para boletins e passes"
+                >
+                  <PenTool className="h-4 w-4 text-indigo-700" />
+                  <span>Assinatura Director</span>
+                </button>
 
-            <button
-              type="button"
-              onClick={() => setModalConfigDocOpen(true)}
-              className="px-3 py-2 text-xs font-bold text-amber-950 bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-xl transition-colors inline-flex items-center space-x-1.5 cursor-pointer shadow-2xs"
-              title="Configurar dizeres oficiais, cabeçalhos e disposição visual dos documentos com pré-visualização ao vivo"
-            >
-              <Settings className="h-4 w-4 text-amber-700" />
-              <span>Dizeres & Disposição {formatoPaginaPdf === 'letter' ? 'Carta' : 'A4'}</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Barra de Ajuste Fino de Margens (mm) & Área Útil com Cabeçalho Fixo */}
-        <div className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-3 text-[11px]">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-bold text-slate-700">Margens da Folha (mm):</span>
-            <label className="inline-flex items-center space-x-1 bg-white px-2 py-1 rounded border border-slate-300">
-              <span className="text-slate-500 font-semibold">Sup:</span>
-              <input
-                type="number"
-                min={2}
-                max={35}
-                step={1}
-                value={margensPdfMm.top}
-                onChange={(e) => handleAtualizarMargemLado('top', e.target.value)}
-                className="w-11 text-center font-mono font-bold text-slate-900 focus:outline-none"
-              />
-            </label>
-            <label className="inline-flex items-center space-x-1 bg-white px-2 py-1 rounded border border-slate-300">
-              <span className="text-slate-500 font-semibold">Dir:</span>
-              <input
-                type="number"
-                min={2}
-                max={35}
-                step={1}
-                value={margensPdfMm.right}
-                onChange={(e) => handleAtualizarMargemLado('right', e.target.value)}
-                className="w-11 text-center font-mono font-bold text-slate-900 focus:outline-none"
-              />
-            </label>
-            <label className="inline-flex items-center space-x-1 bg-white px-2 py-1 rounded border border-slate-300">
-              <span className="text-slate-500 font-semibold">Inf:</span>
-              <input
-                type="number"
-                min={2}
-                max={35}
-                step={1}
-                value={margensPdfMm.bottom}
-                onChange={(e) => handleAtualizarMargemLado('bottom', e.target.value)}
-                className="w-11 text-center font-mono font-bold text-slate-900 focus:outline-none"
-              />
-            </label>
-            <label className="inline-flex items-center space-x-1 bg-white px-2 py-1 rounded border border-slate-300">
-              <span className="text-slate-500 font-semibold">Esq:</span>
-              <input
-                type="number"
-                min={2}
-                max={35}
-                step={1}
-                value={margensPdfMm.left}
-                onChange={(e) => handleAtualizarMargemLado('left', e.target.value)}
-                className="w-11 text-center font-mono font-bold text-slate-900 focus:outline-none"
-              />
-            </label>
-            {margemPdfPreset !== 'padrao' && (
-              <button
-                type="button"
-                onClick={() => handleAlterarPresetMargem('padrao')}
-                className="text-[10px] font-bold text-blue-700 hover:underline px-1.5 cursor-pointer"
-              >
-                Repor Padrão (8mm)
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setModalConfigDocOpen(true)}
+                  className="px-3 py-2 text-xs font-bold text-amber-950 bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-xl transition-colors inline-flex items-center space-x-1.5 cursor-pointer shadow-2xs"
+                  title="Configurar dizeres oficiais, cabeçalhos e disposição visual dos documentos com pré-visualização ao vivo"
+                >
+                  <Settings className="h-4 w-4 text-amber-700" />
+                  <span>Dizeres &amp; Disposição {formatoPaginaPdf === 'letter' ? 'Carta' : 'A4'}</span>
+                </button>
+              </>
             )}
           </div>
-          <div className="flex items-center space-x-2 text-[11px] text-slate-600">
-            <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-900 border border-blue-200 font-bold">
-              Área Útil: {geometriaPdfAtual.printableWidthMm.toFixed(0)} × {geometriaPdfAtual.printableHeightMm.toFixed(0)} mm
-            </span>
-            <span className="hidden md:inline text-emerald-700 font-bold">
-              ✓ Insígnia e Dados do Aluno Fixos
-            </span>
-          </div>
         </div>
+
+        {/* Barra de Ajuste Fino de Margens (mm) — Restrita a Direção e Secretaria */}
+        {podeConfigurarAssinaturaDizeresA4 && (
+          <div className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-3 text-[11px]">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-bold text-slate-700">Margens da Folha (mm):</span>
+              <label className="inline-flex items-center space-x-1 bg-white px-2 py-1 rounded border border-slate-300">
+                <span className="text-slate-500 font-semibold">Sup:</span>
+                <input
+                  type="number"
+                  min={2}
+                  max={35}
+                  step={1}
+                  value={margensPdfMm.top}
+                  onChange={(e) => handleAtualizarMargemLado('top', e.target.value)}
+                  className="w-11 text-center font-mono font-bold text-slate-900 focus:outline-none"
+                />
+              </label>
+              <label className="inline-flex items-center space-x-1 bg-white px-2 py-1 rounded border border-slate-300">
+                <span className="text-slate-500 font-semibold">Dir:</span>
+                <input
+                  type="number"
+                  min={2}
+                  max={35}
+                  step={1}
+                  value={margensPdfMm.right}
+                  onChange={(e) => handleAtualizarMargemLado('right', e.target.value)}
+                  className="w-11 text-center font-mono font-bold text-slate-900 focus:outline-none"
+                />
+              </label>
+              <label className="inline-flex items-center space-x-1 bg-white px-2 py-1 rounded border border-slate-300">
+                <span className="text-slate-500 font-semibold">Inf:</span>
+                <input
+                  type="number"
+                  min={2}
+                  max={35}
+                  step={1}
+                  value={margensPdfMm.bottom}
+                  onChange={(e) => handleAtualizarMargemLado('bottom', e.target.value)}
+                  className="w-11 text-center font-mono font-bold text-slate-900 focus:outline-none"
+                />
+              </label>
+              <label className="inline-flex items-center space-x-1 bg-white px-2 py-1 rounded border border-slate-300">
+                <span className="text-slate-500 font-semibold">Esq:</span>
+                <input
+                  type="number"
+                  min={2}
+                  max={35}
+                  step={1}
+                  value={margensPdfMm.left}
+                  onChange={(e) => handleAtualizarMargemLado('left', e.target.value)}
+                  className="w-11 text-center font-mono font-bold text-slate-900 focus:outline-none"
+                />
+              </label>
+              {margemPdfPreset !== 'padrao' && (
+                <button
+                  type="button"
+                  onClick={() => handleAlterarPresetMargem('padrao')}
+                  className="text-[10px] font-bold text-blue-700 hover:underline px-1.5 cursor-pointer"
+                >
+                  Repor Padrão (8mm)
+                </button>
+              )}
+            </div>
+            <div className="flex items-center space-x-2 text-[11px] text-slate-600">
+              <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-900 border border-blue-200 font-bold">
+                Área Útil: {geometriaPdfAtual.printableWidthMm.toFixed(0)} × {geometriaPdfAtual.printableHeightMm.toFixed(0)} mm
+              </span>
+              <span className="hidden md:inline text-emerald-700 font-bold">
+                ✓ Insígnia e Dados do Aluno Fixos
+              </span>
+            </div>
+          </div>
+        )}
 
         {pdfSuccessToast && (
           <div className="p-3 bg-emerald-50 border border-emerald-300 rounded-xl text-emerald-900 text-xs font-bold flex items-center justify-between shadow-2xs animate-in fade-in">
@@ -2756,6 +2801,27 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                     title="Guardar esta disposição como padrão da escola"
                   >
                     Fixar Padrão
+                  </button>
+                )}
+                {currentUser?.role && ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico'].includes(currentUser.role) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      dbService.salvarEscola({
+                        ...escola,
+                        usarLogoFundoBoletim: !escola.usarLogoFundoBoletim,
+                        atualizadoEm: new Date().toISOString()
+                      });
+                      window.dispatchEvent(new CustomEvent('sge_dados_atualizados_remoto'));
+                    }}
+                    className={`px-2.5 py-1 rounded-md border text-[10px] font-bold cursor-pointer transition-colors ${
+                      escola.usarLogoFundoBoletim
+                        ? 'border-indigo-600 bg-indigo-600 text-white'
+                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                    title="Ativar ou desativar o logotipo da escola como fundo do boletim"
+                  >
+                    {escola.usarLogoFundoBoletim ? 'Logo no Fundo: Ativo' : 'Logo no Fundo: Off'}
                   </button>
                 )}
               </div>
@@ -3634,10 +3700,14 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
           const coordTitulo = obterTituloCoordenadorTurma(turmaAl, funcionariosEscola);
           const tabelaDensaBoletim = linhasNotas.length >= 10;
 
+          const logoBoletimRaw = (escola.logotipoUrl || escola.logotipo || '').trim();
+          const logoBoletimValido =
+            logoBoletimRaw && logoBoletimRaw !== '__idb_media__' && logoBoletimRaw !== '[CHUNKED]' ? logoBoletimRaw : '';
+
           return (
             <div
               key={alunoAlvo.id}
-              className={`bg-white border-2 border-gray-900 text-black flex flex-col justify-between box-border ${
+              className={`relative overflow-hidden bg-white border-2 border-gray-900 text-black flex flex-col justify-between box-border ${
                 isCompact4
                   ? tabelaDensaBoletim
                     ? 'p-1.5 rounded-lg text-[7.5px] leading-tight min-h-[440px]'
@@ -3649,7 +3719,17 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                   : 'p-5 sm:p-6 rounded-xl text-[11px] leading-normal'
               }`}
             >
-              <div>
+              {escola.usarLogoFundoBoletim && logoBoletimValido && (
+                <img
+                  src={logoBoletimValido}
+                  alt=""
+                  aria-hidden="true"
+                  className={`pointer-events-none select-none absolute inset-0 m-auto object-contain opacity-[0.06] z-0 ${
+                    isCompact4 ? 'h-32 w-32' : isHalf2 ? 'h-40 w-40' : 'h-56 w-56'
+                  }`}
+                />
+              )}
+              <div className="relative z-10">
                 {/* Cabeçalho Estruturado em 3 Zonas (Zero Sobreposição) */}
                 <div
                   data-pdf-fixed-header="true"
@@ -3657,35 +3737,31 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                     isCompact4 ? (tabelaDensaBoletim ? 'pb-1 mb-1' : 'pb-1.5 mb-1.5') : isHalf2 ? 'pb-1.5 mb-1.5' : 'pb-3 mb-2.5'
                   }`}
                 >
-                  {/* VISTO DO DIRECTOR GERAL (100% Centralizado no Retângulo) */}
+                  {/* VISTO DO DIRECTOR GERAL (Assinatura sobre o cargo) */}
                   {exibirAssinDiretorDoc ? (
                     <div className="flex flex-col items-center shrink-0">
                       <div
                         data-boletim-visto="true"
-                        className={`border border-black rounded bg-white text-center flex flex-col items-center justify-center ${
-                          isCompact4 ? 'w-[104px] px-1.5 py-1.5' : isHalf2 ? 'w-[128px] px-2 py-1.5' : 'w-[150px] px-2.5 py-2'
+                        className={`border border-black rounded bg-white/95 text-center flex flex-col items-center justify-center ${
+                          isCompact4 ? 'w-[108px] px-1.5 py-1' : isHalf2 ? 'w-[132px] px-2 py-1.5' : 'w-[156px] px-2.5 py-1.5'
                         }`}
                       >
-                        <div className="w-full text-center font-black uppercase text-[7.5px] tracking-wide leading-[1.25]">
+                        <div className="w-full text-center font-black uppercase text-[7.5px] tracking-wide leading-[1.2] mb-0.5">
                           VISTO
                         </div>
-                        <p className="w-full text-center text-[6.5px] font-bold text-gray-800 whitespace-normal break-words leading-[1.25] mt-0.5">
-                          {tituloDiretorGeral}
-                        </p>
-                        <div className={`w-full ${isCompact4 ? 'h-4' : 'h-5'} my-1 flex items-center justify-center border-b border-gray-600`}>
-                          {Boolean((escola.assinaturaDiretorUrl || escola.configuracaoPasses?.assinaturaDiretorUrl)?.trim()) ? (
-                            <img
-                              src={escola.assinaturaDiretorUrl || escola.configuracaoPasses?.assinaturaDiretorUrl}
-                              alt="Assinatura Director"
-                              className={`${isCompact4 ? 'max-h-3.5' : 'max-h-4'} mx-auto object-contain`}
-                            />
-                          ) : null}
-                        </div>
-                        <p className="w-full text-center text-[6.5px] font-bold text-gray-950 whitespace-normal break-words leading-[1.25]">
-                          {nomeDiretorGeral}
-                        </p>
+                        <OfficialSignatureStamp
+                          escola={escola}
+                          cargoRole="DiretorGeral"
+                          documentoTipo="boletim_oficial"
+                          tituloCargo={tituloDiretorGeral}
+                          nomeAssinante={nomeDiretorGeral}
+                          compact
+                          labelClassName="w-full text-center text-[6.5px] font-bold text-gray-800 whitespace-normal break-words leading-[1.2] relative z-0"
+                          lineWidthClassName={`${isCompact4 ? 'w-20 mt-2.5' : 'w-28 mt-3'} border-b border-gray-700 mx-auto relative z-0`}
+                          nameClassName="w-full text-center text-[6.5px] font-bold text-gray-950 whitespace-normal break-words leading-[1.2] mt-0.5 relative z-0"
+                        />
                       </div>
-                      {!isCompact4 && (
+                      {!isCompact4 && podeConfigurarAssinaturaDizeresA4 && (
                         <button
                           type="button"
                           onClick={() => {
@@ -3706,16 +3782,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                   <div data-pdf-center-insignia="true" className="text-center min-w-0 px-1">
                     {exibirInsigniaDoc && (
                       <div className="flex justify-center mb-0.5">
-                        {Boolean(configSistema.insigniaNacionalUrl?.trim()) ? (
-                          <img
-                            src={configSistema.insigniaNacionalUrl}
-                            alt="Insígnia da República de Angola"
-                            className={`${isCompact4 ? 'h-7 w-7' : isHalf2 ? 'h-9 w-9' : 'h-12 w-12'} object-contain mx-auto`}
-                            referrerPolicy="no-referrer"
-                          />
-                        ) : (
-                          <InsigniaAngola size={isCompact4 ? 26 : isHalf2 ? 34 : 46} />
-                        )}
+                        <InsigniaAngola size={isCompact4 ? 26 : isHalf2 ? 34 : 46} />
                       </div>
                     )}
                     {(() => {
@@ -4022,7 +4089,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
               </div>
 
               {/* Sumário, Data Angolana, QR e Assinaturas (Título -> Linha -> Nome) */}
-              <div className={isCompact4 ? 'pt-1.5 mt-1.5 border-t border-black' : 'pt-3 mt-3 border-t border-black'}>
+              <div className={`relative z-10 ${isCompact4 ? 'pt-1.5 mt-1.5 border-t border-black' : 'pt-3 mt-3 border-t border-black'}`}>
                 <div className="flex items-center justify-between gap-2">
                   <div className="space-y-0.5 min-w-0">
                     {camposDoc.mostrarMediaGeral && (
@@ -4081,7 +4148,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                   </p>
                 )}
 
-                {/* Assinaturas Oficiais: Título -> Traço -> Nome */}
+                {/* Assinaturas Oficiais: Assinatura sobre o Cargo -> Linha -> Nome */}
                 <div
                   data-pdf-fixed-signatures="true"
                   className={`grid grid-cols-2 gap-3 text-center ${
@@ -4095,11 +4162,18 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                     <p className="font-bold text-gray-900 uppercase whitespace-normal break-words leading-tight">{coordNome}</p>
                   </div>
                   {exibirAssinSubdiretorDoc && (
-                    <div className="min-w-0">
-                      <p className="font-bold text-gray-950 uppercase whitespace-normal break-words">{getTituloSubPedagogico(escola)}</p>
-                      <div className={isCompact4 ? (tabelaDensaBoletim ? 'h-2' : 'h-3') : isHalf2 ? (tabelaDensaBoletim ? 'h-2.5' : 'h-4') : 'h-6'} />
-                      <div className={`${isCompact4 ? 'w-28' : isHalf2 ? 'w-36' : 'w-48'} border-b border-black mx-auto my-1`} />
-                      <p className="font-bold text-gray-900 uppercase whitespace-normal break-words leading-tight">{subdirectorPedagogicoNome}</p>
+                    <div className="min-w-0 flex justify-center">
+                      <OfficialSignatureStamp
+                        escola={escola}
+                        cargoRole="SubdiretorPedagogico"
+                        documentoTipo="boletim_oficial"
+                        tituloCargo={getTituloSubPedagogico(escola)}
+                        nomeAssinante={subdirectorPedagogicoNome}
+                        compact={isCompact4 || isHalf2}
+                        labelClassName="font-bold text-gray-950 uppercase whitespace-normal break-words relative z-0"
+                        lineWidthClassName={`${isCompact4 ? 'w-28 mt-2.5' : isHalf2 ? 'w-36 mt-3.5' : 'w-48 mt-5'} border-b border-black mx-auto relative z-0`}
+                        nameClassName="font-bold text-gray-900 uppercase whitespace-normal break-words leading-tight mt-0.5 relative z-0"
+                      />
                     </div>
                   )}
                 </div>
@@ -4800,25 +4874,19 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                   </p>
                 </div>
 
-                {/* 4. Director Geral com Assinatura Digitalizada */}
+                {/* 4. Director Geral com Assinatura Sobre o Cargo */}
                 {exibirAssinDiretorDoc && (
-                  <div className="space-y-1 flex flex-col items-center justify-end min-w-0">
-                    <p className="font-black text-gray-950 uppercase text-[11px] whitespace-normal break-words">{getTituloDiretor(escola)}</p>
-                    {Boolean((escola.assinaturaDiretorUrl || escola.configuracaoPasses?.assinaturaDiretorUrl)?.trim()) ? (
-                      <div className="h-10 flex items-center justify-center -mb-1">
-                        <img 
-                          src={escola.assinaturaDiretorUrl || escola.configuracaoPasses?.assinaturaDiretorUrl} 
-                          alt="Assinatura do Director" 
-                          className="max-h-9 max-w-[140px] object-contain mix-blend-multiply" 
-                        />
-                      </div>
-                    ) : (
-                      <div className="h-6" />
-                    )}
-                    <div className="w-full max-w-[160px] border-b border-black mx-auto my-1.5" />
-                    <p className="font-bold text-gray-800 text-[11px] whitespace-normal break-words">
-                      {nomeDiretorGeral}
-                    </p>
+                  <div className="flex flex-col items-center justify-end min-w-0">
+                    <OfficialSignatureStamp
+                      escola={escola}
+                      cargoRole="DiretorGeral"
+                      documentoTipo="pautas"
+                      tituloCargo={getTituloDiretor(escola)}
+                      nomeAssinante={nomeDiretorGeral}
+                      labelClassName="font-black text-gray-950 uppercase text-[11px] whitespace-normal break-words relative z-0"
+                      lineWidthClassName="w-full max-w-[160px] border-b border-black mx-auto mt-5 relative z-0"
+                      nameClassName="font-bold text-gray-800 text-[11px] whitespace-normal break-words mt-1 relative z-0"
+                    />
                   </div>
                 )}
               </div>
@@ -4849,33 +4917,31 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                   })()}
                 </div>
                 {exibirAssinSubdiretorDoc && (
-                  <div className="space-y-1 min-w-0">
-                    <p className="font-bold text-gray-950 uppercase text-[11px] whitespace-normal break-words">{getTituloSubPedagogico(escola)}</p>
-                    <div className="h-6" />
-                    <div className="w-full max-w-[160px] border-b border-black mx-auto my-1.5" />
-                    <p className="font-bold text-gray-800 text-[11px] whitespace-normal break-words">
-                      {subdirectorPedagogicoNome}
-                    </p>
+                  <div className="flex flex-col items-center justify-end min-w-0">
+                    <OfficialSignatureStamp
+                      escola={escola}
+                      cargoRole="SubdiretorPedagogico"
+                      documentoTipo="pautas"
+                      tituloCargo={getTituloSubPedagogico(escola)}
+                      nomeAssinante={subdirectorPedagogicoNome}
+                      labelClassName="font-bold text-gray-950 uppercase text-[11px] whitespace-normal break-words relative z-0"
+                      lineWidthClassName="w-full max-w-[160px] border-b border-black mx-auto mt-5 relative z-0"
+                      nameClassName="font-bold text-gray-800 text-[11px] whitespace-normal break-words mt-1 relative z-0"
+                    />
                   </div>
                 )}
                 {exibirAssinDiretorDoc && (
-                  <div className="space-y-1 flex flex-col items-center justify-end min-w-0">
-                    <p className="font-bold text-gray-950 uppercase text-[11px] whitespace-normal break-words">{getTituloDiretor(escola)}</p>
-                    {Boolean((escola.assinaturaDiretorUrl || escola.configuracaoPasses?.assinaturaDiretorUrl)?.trim()) ? (
-                      <div className="h-10 flex items-center justify-center -mb-1">
-                        <img 
-                          src={escola.assinaturaDiretorUrl || escola.configuracaoPasses?.assinaturaDiretorUrl} 
-                          alt="Assinatura do Director" 
-                          className="max-h-9 max-w-[140px] object-contain mix-blend-multiply" 
-                        />
-                      </div>
-                    ) : (
-                      <div className="h-6" />
-                    )}
-                    <div className="w-full max-w-[160px] border-b border-black mx-auto my-1.5" />
-                    <p className="font-bold text-gray-800 text-[11px] whitespace-normal break-words">
-                      {nomeDiretorGeral}
-                    </p>
+                  <div className="flex flex-col items-center justify-end min-w-0">
+                    <OfficialSignatureStamp
+                      escola={escola}
+                      cargoRole="DiretorGeral"
+                      documentoTipo="pautas"
+                      tituloCargo={getTituloDiretor(escola)}
+                      nomeAssinante={nomeDiretorGeral}
+                      labelClassName="font-bold text-gray-950 uppercase text-[11px] whitespace-normal break-words relative z-0"
+                      lineWidthClassName="w-full max-w-[160px] border-b border-black mx-auto mt-5 relative z-0"
+                      nameClassName="font-bold text-gray-800 text-[11px] whitespace-normal break-words mt-1 relative z-0"
+                    />
                   </div>
                 )}
               </div>
@@ -5212,29 +5278,31 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
           {(exibirAssinSubdiretorDoc || exibirAssinDiretorDoc) && (
             <div className={`grid ${colsAssinDecl === 2 ? 'grid-cols-2' : 'grid-cols-1'} gap-8 pt-6 text-xs text-center`}>
               {exibirAssinSubdiretorDoc && (
-                <div className="space-y-1 flex flex-col items-center justify-end">
-                  <p className="font-bold text-black text-xs">{getTituloSubPedagogico(escola)}</p>
-                  <div className="h-8" />
-                  <div className="w-56 border-b border-black mx-auto my-1" />
-                  <p className="font-bold text-black text-xs">{subdirectorPedagogicoNome}</p>
+                <div className="flex flex-col items-center justify-end">
+                  <OfficialSignatureStamp
+                    escola={escola}
+                    cargoRole="SubdiretorPedagogico"
+                    documentoTipo="declaracao"
+                    tituloCargo={getTituloSubPedagogico(escola)}
+                    nomeAssinante={subdirectorPedagogicoNome}
+                    labelClassName="font-bold text-black text-xs relative z-0"
+                    lineWidthClassName="w-56 border-b border-black mx-auto mt-5 relative z-0"
+                    nameClassName="font-bold text-black text-xs mt-1 relative z-0"
+                  />
                 </div>
               )}
               {exibirAssinDiretorDoc && (
-                <div className="space-y-1 flex flex-col items-center justify-end">
-                  <p className="font-bold text-black text-xs">{getTituloDiretor(escola)}</p>
-                  {Boolean((escola.assinaturaDiretorUrl || escola.configuracaoPasses?.assinaturaDiretorUrl)?.trim()) ? (
-                    <div className="h-10 flex items-center justify-center -mb-1">
-                      <img 
-                        src={escola.assinaturaDiretorUrl || escola.configuracaoPasses?.assinaturaDiretorUrl} 
-                        alt="Assinatura do Director" 
-                        className="max-h-9 max-w-[140px] object-contain mix-blend-multiply" 
-                      />
-                    </div>
-                  ) : (
-                    <div className="h-8" />
-                  )}
-                  <div className="w-56 border-b border-black mx-auto my-1" />
-                  <p className="font-bold text-black text-xs">{nomeDiretorGeral}</p>
+                <div className="flex flex-col items-center justify-end">
+                  <OfficialSignatureStamp
+                    escola={escola}
+                    cargoRole="DiretorGeral"
+                    documentoTipo="declaracao"
+                    tituloCargo={getTituloDiretor(escola)}
+                    nomeAssinante={nomeDiretorGeral}
+                    labelClassName="font-bold text-black text-xs relative z-0"
+                    lineWidthClassName="w-56 border-b border-black mx-auto mt-5 relative z-0"
+                    nameClassName="font-bold text-black text-xs mt-1 relative z-0"
+                  />
                 </div>
               )}
             </div>
@@ -5645,21 +5713,17 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
             </div>
 
             {exibirAssinDiretorDoc && (
-              <div className="flex flex-col items-center justify-end text-center space-y-1">
-                <p className="font-sans font-bold text-black">{getTituloDiretor(escola)}</p>
-                {Boolean((escola.assinaturaDiretorUrl || escola.configuracaoPasses?.assinaturaDiretorUrl)?.trim()) ? (
-                  <div className="h-9 flex items-center justify-center -mb-1">
-                    <img 
-                      src={escola.assinaturaDiretorUrl || escola.configuracaoPasses?.assinaturaDiretorUrl} 
-                      alt="Assinatura do Director" 
-                      className="max-h-8 max-w-[140px] object-contain mix-blend-multiply" 
-                    />
-                  </div>
-                ) : (
-                  <div className="h-7" />
-                )}
-                <div className="w-56 border-b border-black mx-auto" />
-                <p className="font-sans font-bold text-black">{nomeDiretorGeral}</p>
+              <div className="flex flex-col items-center justify-end text-center">
+                <OfficialSignatureStamp
+                  escola={escola}
+                  cargoRole="DiretorGeral"
+                  documentoTipo="certificado"
+                  tituloCargo={getTituloDiretor(escola)}
+                  nomeAssinante={nomeDiretorGeral}
+                  labelClassName="font-sans font-bold text-black relative z-0"
+                  lineWidthClassName="w-56 border-b border-black mx-auto mt-5 relative z-0"
+                  nameClassName="font-sans font-bold text-black mt-1 relative z-0"
+                />
               </div>
             )}
           </div>
@@ -6353,21 +6417,17 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                   </div>
                 )}
                 {exibirAssinDiretorDoc && (
-                  <div className="space-y-1 flex flex-col items-center justify-end min-w-0">
-                    <p className="text-gray-900 font-bold uppercase text-[11px] whitespace-normal break-words">{getTituloDiretor(escola)}</p>
-                    {Boolean((escola.assinaturaDiretorUrl || escola.configuracaoPasses?.assinaturaDiretorUrl)?.trim()) ? (
-                      <div className="h-9 flex items-center justify-center -mb-1">
-                        <img
-                          src={escola.assinaturaDiretorUrl || escola.configuracaoPasses?.assinaturaDiretorUrl}
-                          alt="Assinatura do Director"
-                          className="max-h-8 max-w-[120px] object-contain mix-blend-multiply"
-                        />
-                      </div>
-                    ) : (
-                      <div className="h-6" />
-                    )}
-                    <div className="border-b border-black w-full max-w-[160px] mx-auto" />
-                    <p className="font-semibold text-gray-800 text-[11px] uppercase whitespace-normal break-words">{nomeDiretorGeral}</p>
+                  <div className="flex flex-col items-center justify-end min-w-0">
+                    <OfficialSignatureStamp
+                      escola={escola}
+                      cargoRole="DiretorGeral"
+                      documentoTipo="ficha_funcionario"
+                      tituloCargo={getTituloDiretor(escola)}
+                      nomeAssinante={nomeDiretorGeral}
+                      labelClassName="text-gray-900 font-bold uppercase text-[11px] whitespace-normal break-words relative z-0"
+                      lineWidthClassName="border-b border-black w-full max-w-[160px] mx-auto mt-5 relative z-0"
+                      nameClassName="font-semibold text-gray-800 text-[11px] uppercase whitespace-normal break-words mt-1 relative z-0"
+                    />
                   </div>
                 )}
               </div>
@@ -6578,29 +6638,31 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                 <p className="font-semibold text-gray-800 text-[11px] whitespace-normal break-words">{obterNomeCoordenadorTurma(turmaSelecionada, funcionariosEscola)}</p>
               </div>
               {exibirAssinSubdiretorDoc && (
-                <div className="space-y-1 min-w-0">
-                  <p className="font-bold text-gray-900 whitespace-normal break-words">{getTituloSubPedagogico(escola)}</p>
-                  <div className="h-6" />
-                  <div className="border-b border-black w-full max-w-[176px] mx-auto" />
-                  <p className="font-semibold text-gray-800 text-[11px] whitespace-normal break-words">{subdirectorPedagogicoNome}</p>
+                <div className="flex flex-col items-center justify-end min-w-0">
+                  <OfficialSignatureStamp
+                    escola={escola}
+                    cargoRole="SubdiretorPedagogico"
+                    documentoTipo="ficha_presencas"
+                    tituloCargo={getTituloSubPedagogico(escola)}
+                    nomeAssinante={subdirectorPedagogicoNome}
+                    labelClassName="font-bold text-gray-900 whitespace-normal break-words relative z-0"
+                    lineWidthClassName="border-b border-black w-full max-w-[176px] mx-auto mt-5 relative z-0"
+                    nameClassName="font-semibold text-gray-800 text-[11px] whitespace-normal break-words mt-1 relative z-0"
+                  />
                 </div>
               )}
               {exibirAssinDiretorDoc && (
-                <div className="space-y-1 flex flex-col items-center justify-end min-w-0">
-                  <p className="font-bold text-gray-900 whitespace-normal break-words">{getTituloDiretor(escola)}</p>
-                  {Boolean((escola.assinaturaDiretorUrl || escola.configuracaoPasses?.assinaturaDiretorUrl)?.trim()) ? (
-                    <div className="h-9 flex items-center justify-center -mb-1">
-                      <img
-                        src={escola.assinaturaDiretorUrl || escola.configuracaoPasses?.assinaturaDiretorUrl}
-                        alt="Assinatura do Director"
-                        className="max-h-8 max-w-[120px] object-contain mix-blend-multiply"
-                      />
-                    </div>
-                  ) : (
-                    <div className="h-6" />
-                  )}
-                  <div className="border-b border-black w-full max-w-[176px] mx-auto" />
-                  <p className="font-semibold text-gray-800 text-[11px] whitespace-normal break-words">{nomeDiretorGeral}</p>
+                <div className="flex flex-col items-center justify-end min-w-0">
+                  <OfficialSignatureStamp
+                    escola={escola}
+                    cargoRole="DiretorGeral"
+                    documentoTipo="ficha_presencas"
+                    tituloCargo={getTituloDiretor(escola)}
+                    nomeAssinante={nomeDiretorGeral}
+                    labelClassName="font-bold text-gray-900 whitespace-normal break-words relative z-0"
+                    lineWidthClassName="border-b border-black w-full max-w-[176px] mx-auto mt-5 relative z-0"
+                    nameClassName="font-semibold text-gray-800 text-[11px] whitespace-normal break-words mt-1 relative z-0"
+                  />
                 </div>
               )}
             </div>
@@ -7030,21 +7092,17 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                   <p className="font-bold text-gray-800 font-sans text-[11px] whitespace-normal break-words">{obterVogaisJuri(juriTurmaSelecionada, funcionariosEscola).segundoVogal}</p>
                 </div>
                 {exibirAssinDiretorDoc && (
-                  <div className="space-y-1 flex flex-col items-center justify-end min-w-0">
-                    <p className="text-[11px] text-gray-900 font-sans uppercase font-bold whitespace-normal break-words">{tituloDiretorGeral} (Homologação)</p>
-                    {Boolean((escola.assinaturaDiretorUrl || escola.configuracaoPasses?.assinaturaDiretorUrl)?.trim()) ? (
-                      <div className="h-9 flex items-center justify-center -mb-1">
-                        <img
-                          src={escola.assinaturaDiretorUrl || escola.configuracaoPasses?.assinaturaDiretorUrl}
-                          alt="Assinatura do Director"
-                          className="max-h-8 max-w-[120px] object-contain mix-blend-multiply"
-                        />
-                      </div>
-                    ) : (
-                      <div className="h-6" />
-                    )}
-                    <div className="border-b border-black w-full max-w-[160px] mx-auto" />
-                    <p className="font-bold text-gray-800 font-sans text-[11px] whitespace-normal break-words">{nomeDiretorGeral}</p>
+                  <div className="flex flex-col items-center justify-end min-w-0">
+                    <OfficialSignatureStamp
+                      escola={escola}
+                      cargoRole="DiretorGeral"
+                      documentoTipo="pautas"
+                      tituloCargo={`${tituloDiretorGeral} (Homologação)`}
+                      nomeAssinante={nomeDiretorGeral}
+                      labelClassName="text-[11px] text-gray-900 font-sans uppercase font-bold whitespace-normal break-words relative z-0"
+                      lineWidthClassName="border-b border-black w-full max-w-[160px] mx-auto mt-5 relative z-0"
+                      nameClassName="font-bold text-gray-800 font-sans text-[11px] whitespace-normal break-words mt-1 relative z-0"
+                    />
                   </div>
                 )}
               </div>

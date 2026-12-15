@@ -31,6 +31,7 @@ import {
   RotateCcw
 } from 'lucide-react';
 import { StudentRankingSection } from './StudentRankingSection';
+import { PeriodLockedBanner } from './PeriodUnlockComponents';
 import {
   getTurmasPorClasse,
   normalizarClasse,
@@ -89,6 +90,7 @@ import { handleStrictNumericKeyDown, handleStrictNumericPaste } from './StrictNu
 import { downloadElementAsPdf, imprimirElementoDiretamente } from '../utils/pdfGenerator';
 import { exportarPautaTrimestralComFormulasExcel } from '../utils/pautaExcelExporter';
 import { InsigniaAngola } from '../constants/insignia';
+import { OfficialSignatureStamp } from './OfficialSignatureStamp';
 import { 
   obterNomeDiretorGeral, 
   obterTituloDiretorGeral, 
@@ -101,6 +103,7 @@ import {
   obterTituloCoordenadorTurma 
 } from '../utils/directorHelper';
 import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
+import { ExcelSchoolDataImportModal } from './ExcelSchoolDataImportModal';
 
 interface EvaluationMacViewProps {
   escola: Escola;
@@ -234,12 +237,48 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
     return '1';
   });
   const [buscaAlunoTabela, setBuscaAlunoTabela] = useState<string>('');
+  const [tickDesbloqueio, setTickDesbloqueio] = useState(0);
+  const [showExcelImportModal, setShowExcelImportModal] = useState(false);
   const [pautaOrientacaoPdf, setPautaOrientacaoPdf] = useState<'landscape' | 'portrait'>(() =>
     resolverOrientacaoPdfDocumento(
       dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'pauta_trimestral'),
       'landscape'
     )
   );
+
+  const podeConfigurarLayoutPauta = useMemo(() => {
+    const rolesPermitidos = new Set([
+      'AdminGeral',
+      'DiretorGeral',
+      'SubdiretorPedagogico',
+      'SubdirectorPedagogico',
+      'SubdiretorAdministrativo',
+      'SubdirectorAdministrativo',
+      'Secretaria',
+      'ChefeSecretaria',
+      'Secretario',
+      'SecretarioEscolar'
+    ]);
+    if (rolesPermitidos.has(currentUser.role)) return true;
+    const inter = dbService.getInterinidadeAtivaUsuario?.(currentUser.id, escola.id);
+    if (inter) {
+      const cargoDel = String(inter.cargoDelegadoRole || inter.delegadoPorRole || '');
+      if (rolesPermitidos.has(cargoDel)) return true;
+    }
+    return false;
+  }, [currentUser.id, currentUser.role, escola.id]);
+
+  const bloqueioPeriodo = useMemo(
+    () =>
+      dbService.verificarBloqueioPeriodo(
+        escola.id,
+        escola.anoLectivoActivo,
+        selectedTrimestre,
+        currentUser.id
+      ),
+    [escola.id, escola.anoLectivoActivo, escola.estadoAno, escola.solicitacoesDesbloqueioPeriodo, selectedTrimestre, currentUser.id, tickDesbloqueio]
+  );
+  const periodoTravado = bloqueioPeriodo.bloqueado;
 
   const cursosDisponiveisClasse = useMemo(() => {
     if (!isSegundoCiclo(selectedClasse)) return [];
@@ -1078,6 +1117,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
   // Criar avaliação pelo professor
   const handleCriarAvaliacao = (e: React.FormEvent) => {
     e.preventDefault();
+    if (periodoTravado) return;
     if (!novoAvTitulo || !novoAvTipoId) return;
 
     const tipo = tiposAvaliacao.find(t => t.id === novoAvTipoId);
@@ -1123,6 +1163,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
   // Se o professor colocar nota fora destes intervalos, NÃO pode guardar esta nota
   // e aparece em vermelho escuro para boa visualização.
   const handleNotaChange = (avaliacaoId: string, alunoId: string, valorStr: string) => {
+    if (periodoTravado) return;
     const chave = `${avaliacaoId}-${alunoId}`;
     setValoresDigitados(prev => ({ ...prev, [chave]: valorStr }));
 
@@ -1216,6 +1257,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
 
   // Direção aprova/rejeita solicitação
   const handleDecisaoSolicitacao = (sol: SolicitacaoAlteracaoNota, estado: 'Aprovado' | 'Rejeitado', resposta: string) => {
+    if (periodoTravado) return;
     onSalvarSolicitacao({
       ...sol,
       estado,
@@ -1259,6 +1301,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
   // Retificação Executiva de Nota pela Direção Geral / Subdireção com Registo Forense e Notificação ao Professor
   const handleSalvarRetificacaoExecutiva = (e: React.FormEvent) => {
     e.preventDefault();
+    if (periodoTravado) return;
     if (!retificacaoAluno || !retificacaoMotivo.trim()) return;
 
     const notaFinalValida = Math.round(Math.min(escalaMaxima, Math.max(0, retificacaoNovaNota)) * 10) / 10;
@@ -1530,7 +1573,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
 
   // Inserção da Prova do Professor (NPP) quando ativada nas configurações escolares
   const handleNppChange = (alunoId: string, valorStr: string, resMAC: any) => {
-    if (!provaProfessorAtiva) return;
+    if (periodoTravado || !provaProfessorAtiva) return;
     setNppDigitadas(prev => ({ ...prev, [alunoId]: valorStr }));
     const chaveErro = `npp-${alunoId}`;
     if (valorStr.trim() === '') {
@@ -1563,6 +1606,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
 
   // Inserção da Prova Trimestral (PT / NPT) pelo Professor
   const handleProvaTrimestralChange = (alunoId: string, valorStr: string, resMAC: any) => {
+    if (periodoTravado) return;
     setPtDigitadas(prev => ({ ...prev, [alunoId]: valorStr }));
     const chaveErro = `pt-${alunoId}`;
     if (valorStr.trim() === '') {
@@ -1595,7 +1639,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
 
   // Inserção do Exame pela Comissão de Júri ou Direção (apenas para classes finais)
   const handleExameJuriChange = (alunoId: string, valorStr: string, resMAC: any) => {
-    if (!isMembroJuriOuDirecao || !ehClasseFinal) return;
+    if (periodoTravado || !isMembroJuriOuDirecao || !ehClasseFinal) return;
     setExameDigitados(prev => ({ ...prev, [alunoId]: valorStr }));
     const chaveErro = `exame-${alunoId}`;
     if (valorStr.trim() === '') {
@@ -1628,6 +1672,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
 
   // Atualização em tempo real do Comportamento do Aluno inserido como avaliação normal
   const handleComportamentoChange = (alunoId: string, valor?: number, conceitoDireto?: string) => {
+    if (periodoTravado) return;
     const resMac = calcularMACEstudante(
       alunoId,
       avaliacoesDaTurma,
@@ -1951,13 +1996,23 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
             </div>
 
             <button
+              type="button"
+              disabled={periodoTravado}
               onClick={() => setShowNovaAvaliacaoModal(true)}
-              className="px-3.5 py-2 text-xs font-bold text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition-colors inline-flex items-center space-x-1.5 shrink-0"
+              className="px-3.5 py-2 text-xs font-bold text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-45 disabled:cursor-not-allowed transition-colors inline-flex items-center space-x-1.5 shrink-0 cursor-pointer"
             >
               <Plus className="h-4 w-4" />
               <span>Nova Avaliação</span>
             </button>
           </div>
+
+          <PeriodLockedBanner
+            escola={escola}
+            currentUser={currentUser}
+            bloqueio={bloqueioPeriodo}
+            moduloOrigem="avaliacoes"
+            onSolicitado={() => setTickDesbloqueio((t) => t + 1)}
+          />
 
           {/* Banner de Reconhecimento Oficial de Escala (0-10 vs 0-20) e Ações */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200 rounded-xl text-xs">
@@ -1977,11 +2032,23 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {isDirecao && (
+                <button
+                  type="button"
+                  onClick={() => setShowExcelImportModal(true)}
+                  className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg transition-colors flex items-center space-x-1.5 shadow-xs cursor-pointer text-xs whitespace-nowrap shrink-0"
+                  title="Carregar notas de anos passados ou ficheiro Excel com revisão e edição antes de validar"
+                >
+                  <FileSpreadsheet className="h-4 w-4" />
+                  <span>Importar Excel (Notas)</span>
+                </button>
+              )}
               {isDirecao && turmas.length > 0 && (
                 <button
                   type="button"
+                  disabled={periodoTravado}
                   onClick={abrirModalNotasAdm}
-                  className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-lg transition-colors flex items-center space-x-1.5 shadow-xs cursor-pointer text-xs whitespace-nowrap shrink-0"
+                  className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-45 disabled:cursor-not-allowed text-white font-bold rounded-lg transition-colors flex items-center space-x-1.5 shadow-xs cursor-pointer text-xs whitespace-nowrap shrink-0"
                   title="Atribuir ou editar notas administrativas por classe, curso, turma e disciplina"
                 >
                   <ShieldCheck className="h-4 w-4" />
@@ -2291,6 +2358,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                                   step="0.5"
                                   min="0"
                                   max={escalaMaxima}
+                                  disabled={periodoTravado}
                                   value={val}
                                   onKeyDown={(e) => handleStrictNumericKeyDown(e, true)}
                                   onPaste={(e) => handleStrictNumericPaste(e, (novo) => handleNotaChange(av.id, aluno.id, novo), true)}
@@ -2298,8 +2366,8 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                                   onBlur={(e) => finalizarFocoNotaDirecao(chave, aluno, e.target.value, 'MAC', av.titulo)}
                                   onChange={(e) => handleNotaChange(av.id, aluno.id, e.target.value)}
                                   placeholder="0.0"
-                                  title={isInvalid ? erroMsg : `Escala oficial: 0 a ${escalaMaxima}`}
-                                  className={`w-full text-center text-xs font-black rounded p-1.5 focus:outline-none transition-all ${
+                                  title={periodoTravado ? bloqueioPeriodo.motivo : isInvalid ? erroMsg : `Escala oficial: 0 a ${escalaMaxima}`}
+                                  className={`w-full text-center text-xs font-black rounded p-1.5 focus:outline-none transition-all disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed ${
                                     isInvalid
                                       ? 'border-2 border-red-700 bg-red-900/20 text-red-950 font-black ring-2 ring-red-600 focus:ring-red-800'
                                       : 'text-gray-900 bg-white border border-gray-300 focus:ring-2 focus:ring-blue-600'
@@ -2336,6 +2404,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                                 <input
                                   type="text"
                                   inputMode="decimal"
+                                  disabled={periodoTravado}
                                   value={nppVal}
                                   placeholder="0.0"
                                   onKeyDown={(e) => handleStrictNumericKeyDown(e, true)}
@@ -2343,12 +2412,12 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                                   onFocus={() => registarInicioFocoNota(chaveNpp, notaConsol?.npp ?? null, 'NPP')}
                                   onBlur={(e) => finalizarFocoNotaDirecao(chaveNpp, aluno, e.target.value, 'NPP')}
                                   onChange={(e) => handleNppChange(aluno.id, e.target.value, resMAC)}
-                                  className={`w-16 text-center text-xs font-black p-1.5 rounded focus:outline-none transition-all shadow-2xs ${
+                                  className={`w-16 text-center text-xs font-black p-1.5 rounded focus:outline-none transition-all shadow-2xs disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed ${
                                     isNppInvalid
                                       ? 'border-2 border-red-700 bg-red-900/20 text-red-950 ring-2 ring-red-600'
                                       : 'text-indigo-950 bg-white border border-indigo-400 focus:ring-2 focus:ring-indigo-600'
                                   }`}
-                                  title={isNppInvalid ? nppErroMsg : `Prova do Professor (NPP). Escala: 0 a ${escalaMaxima}`}
+                                  title={periodoTravado ? bloqueioPeriodo.motivo : isNppInvalid ? nppErroMsg : `Prova do Professor (NPP). Escala: 0 a ${escalaMaxima}`}
                                 />
                                 <span className="text-[10px] text-indigo-700 font-bold">/{escalaMaxima}</span>
                               </div>
@@ -2366,6 +2435,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                               <input
                                 type="text"
                                 inputMode="decimal"
+                                disabled={periodoTravado}
                                 value={ptVal}
                                 placeholder="0.0"
                                 onKeyDown={(e) => handleStrictNumericKeyDown(e, true)}
@@ -2373,12 +2443,12 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                                 onFocus={() => registarInicioFocoNota(chavePt, ptSalvo ?? null, 'NPT')}
                                 onBlur={(e) => finalizarFocoNotaDirecao(chavePt, aluno, e.target.value, 'NPT')}
                                 onChange={(e) => handleProvaTrimestralChange(aluno.id, e.target.value, resMAC)}
-                                className={`w-16 text-center text-xs font-black p-1.5 rounded focus:outline-none transition-all shadow-2xs ${
+                                className={`w-16 text-center text-xs font-black p-1.5 rounded focus:outline-none transition-all shadow-2xs disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed ${
                                   isPtInvalid
                                     ? 'border-2 border-red-700 bg-red-900/20 text-red-950 ring-2 ring-red-600'
                                     : 'text-purple-950 bg-white border border-purple-400 focus:ring-2 focus:ring-purple-600'
                                 }`}
-                                title={isPtInvalid ? ptErroMsg : `Lançamento da Prova Trimestral (PT). Escala: 0 a ${escalaMaxima}`}
+                                title={periodoTravado ? bloqueioPeriodo.motivo : isPtInvalid ? ptErroMsg : `Lançamento da Prova Trimestral (PT). Escala: 0 a ${escalaMaxima}`}
                               />
                               <span className="text-[10px] text-purple-700 font-bold">/{escalaMaxima}</span>
                             </div>
@@ -2415,6 +2485,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                                     <input
                                       type="text"
                                       inputMode="decimal"
+                                      disabled={periodoTravado}
                                       value={exameVal}
                                       placeholder="0.0"
                                       onKeyDown={(e) => handleStrictNumericKeyDown(e, true)}
@@ -2422,12 +2493,12 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                                       onFocus={() => registarInicioFocoNota(chaveExame, notaConsol?.notaExame ?? null, 'Exame')}
                                       onBlur={(e) => finalizarFocoNotaDirecao(chaveExame, aluno, e.target.value, 'Exame')}
                                       onChange={(e) => handleExameJuriChange(aluno.id, e.target.value, resMAC)}
-                                      className={`w-16 text-center text-xs font-black p-1.5 rounded focus:outline-none transition-all shadow-2xs ${
+                                      className={`w-16 text-center text-xs font-black p-1.5 rounded focus:outline-none transition-all shadow-2xs disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed ${
                                         isExameInvalid
                                           ? 'border-2 border-red-700 bg-red-900/20 text-red-950 ring-2 ring-red-600'
                                           : 'text-amber-950 bg-white border border-amber-400 focus:ring-2 focus:ring-amber-600'
                                       }`}
-                                      title={isExameInvalid ? exameErroMsg : `Lançamento do Exame de Júri. Escala: 0 a ${escalaMaxima}`}
+                                      title={periodoTravado ? bloqueioPeriodo.motivo : isExameInvalid ? exameErroMsg : `Lançamento do Exame de Júri. Escala: 0 a ${escalaMaxima}`}
                                     />
                                   ) : (
                                     <div 
@@ -2476,6 +2547,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                                 <input
                                   type="text"
                                   inputMode="decimal"
+                                  disabled={periodoTravado}
                                   value={compNota !== undefined && compNota !== null ? compNota : ''}
                                   placeholder="—"
                                   onKeyDown={(e) => handleStrictNumericKeyDown(e, true)}
@@ -2497,13 +2569,14 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                                       }
                                     }
                                   }}
-                                  className="w-12 text-center text-xs font-black p-1 bg-white border border-green-400 rounded focus:ring-2 focus:ring-green-600 focus:outline-none text-green-950 shadow-2xs"
-                                  title={`Atribuir nota comportamental de 0 a ${escalaMaxima} valores (vazio se não registado)`}
+                                  className="w-12 text-center text-xs font-black p-1 bg-white border border-green-400 rounded focus:ring-2 focus:ring-green-600 focus:outline-none text-green-950 shadow-2xs disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
+                                  title={periodoTravado ? bloqueioPeriodo.motivo : `Atribuir nota comportamental de 0 a ${escalaMaxima} valores (vazio se não registado)`}
                                 />
                                 <span className="text-[10px] text-green-800 font-bold">/{escalaMaxima}</span>
                               </div>
 
                               <select
+                                disabled={periodoTravado}
                                 value={compConceito && compConceito !== '—' && compConceito !== '— (A Avaliar)' ? compConceito : ''}
                                 onChange={(e) => {
                                   const c = e.target.value;
@@ -2521,8 +2594,8 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                                     handleComportamentoChange(aluno.id, escalaMaxima === 10 ? 3.5 : 7, 'Mau');
                                   }
                                 }}
-                                className="text-[10px] font-bold p-0.5 bg-white border border-green-300 rounded text-green-950 max-w-[100px] cursor-pointer"
-                                title="Selecione o conceito de comportamento oficial"
+                                className="text-[10px] font-bold p-0.5 bg-white border border-green-300 rounded text-green-950 max-w-[100px] cursor-pointer disabled:bg-slate-100 disabled:cursor-not-allowed"
+                                title={periodoTravado ? bloqueioPeriodo.motivo : "Selecione o conceito de comportamento oficial"}
                               >
                                 <option value="">— A Avaliar —</option>
                                 <option value="Excelente">Excelente ({escalaMaxima === 10 ? '10v' : '19v'})</option>
@@ -2538,6 +2611,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                             {isDirecao ? (
                               <button
                                 type="button"
+                                disabled={periodoTravado}
                                 onClick={() => {
                                   setRetificacaoAluno(aluno);
                                   setRetificacaoTipoNota('MT');
@@ -2547,8 +2621,8 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                                   setRetificacaoMotivo('');
                                   setModalRetificacaoDirecaoOpen(true);
                                 }}
-                                className="inline-flex items-center space-x-1 px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded text-[10px] font-bold transition-colors cursor-pointer shadow-2xs"
-                                title="Retificação executiva imediata pela Direção Geral / Subdireção com averbamento no perfil do Professor titular"
+                                className="inline-flex items-center space-x-1 px-2.5 py-1 bg-amber-50 hover:bg-amber-100 disabled:opacity-45 disabled:cursor-not-allowed text-amber-900 border border-amber-300 rounded text-[10px] font-bold transition-colors cursor-pointer shadow-2xs"
+                                title={periodoTravado ? bloqueioPeriodo.motivo : "Retificação executiva imediata pela Direção Geral / Subdireção com averbamento no perfil do Professor titular"}
                               >
                                 <ShieldCheck className="w-3 h-3 text-amber-700" />
                                 <span>Retificar Nota</span>
@@ -3296,18 +3370,24 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center space-x-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs">
-                <span className="text-[10px] font-bold text-slate-500 uppercase px-1.5">Folha:</span>
-                <select
-                  value={pautaOrientacaoPdf}
-                  onChange={(e) => setPautaOrientacaoPdf(e.target.value as 'landscape' | 'portrait')}
-                  className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-bold text-slate-800"
-                  title="Orientação da folha A4 da Pauta"
-                >
-                  <option value="landscape">Paisagem (A4 Horizontal)</option>
-                  <option value="portrait">Retrato (A4 Vertical)</option>
-                </select>
-              </div>
+              {podeConfigurarLayoutPauta ? (
+                <div className="flex items-center space-x-1.5 bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs">
+                  <span className="text-[10px] font-bold text-slate-500 uppercase px-1.5">Folha:</span>
+                  <select
+                    value={pautaOrientacaoPdf}
+                    onChange={(e) => setPautaOrientacaoPdf(e.target.value as 'landscape' | 'portrait')}
+                    className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-bold text-slate-800"
+                    title="Orientação da folha A4 da Pauta"
+                  >
+                    <option value="landscape">Paisagem (A4 Horizontal)</option>
+                    <option value="portrait">Retrato (A4 Vertical)</option>
+                  </select>
+                </div>
+              ) : (
+                <span className="px-2.5 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-[11px] font-bold text-slate-600">
+                  A4: {pautaOrientacaoPdf === 'landscape' ? 'Paisagem' : 'Retrato'}
+                </span>
+              )}
               <button
                 type="button"
                 onClick={handleExportarPautaPdf}
@@ -3730,25 +3810,17 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                 </div>
 
                 {/* 4. Director Geral */}
-                <div className="space-y-1 flex flex-col items-center justify-end">
-                  <p className="font-black text-gray-950 uppercase text-[11px]">
-                    {obterTituloDiretorGeral(escola, funcionariosEscola)}
-                  </p>
-                  {Boolean((escola.assinaturaDiretorUrl || (escola as any).configuracaoPasses?.assinaturaDiretorUrl)?.trim()) ? (
-                    <div className="h-10 flex items-center justify-center -mb-1">
-                      <img 
-                        src={escola.assinaturaDiretorUrl || (escola as any).configuracaoPasses?.assinaturaDiretorUrl} 
-                        alt="Assinatura do Director" 
-                        className="max-h-9 max-w-[140px] object-contain mix-blend-multiply" 
-                      />
-                    </div>
-                  ) : (
-                    <div className="h-6" />
-                  )}
-                  <div className="w-40 border-b border-black mx-auto my-1.5" />
-                  <p className="font-bold text-gray-800 text-[11px]">
-                    {obterNomeDiretorGeral(escola, funcionariosEscola)}
-                  </p>
+                <div className="flex flex-col items-center justify-end">
+                  <OfficialSignatureStamp
+                    escola={escola}
+                    cargoRole="DiretorGeral"
+                    documentoTipo="pautas"
+                    tituloCargo={obterTituloDiretorGeral(escola, funcionariosEscola)}
+                    nomeAssinante={obterNomeDiretorGeral(escola, funcionariosEscola)}
+                    labelClassName="font-black text-gray-950 uppercase text-[11px] relative z-0"
+                    lineWidthClassName="w-40 border-b border-black mx-auto mt-5 relative z-0"
+                    nameClassName="font-bold text-gray-800 text-[11px] mt-1 relative z-0"
+                  />
                 </div>
               </div>
             </div>
@@ -4507,6 +4579,18 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
           <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
           <span>{retificacaoSucessoMsg}</span>
         </div>
+      )}
+
+      {showExcelImportModal && (
+        <ExcelSchoolDataImportModal
+          isOpen={showExcelImportModal}
+          onClose={() => setShowExcelImportModal(false)}
+          escola={escola}
+          onImportacaoConcluida={(msg) => {
+            setRetificacaoSucessoMsg(msg);
+            setTimeout(() => setRetificacaoSucessoMsg(null), 5000);
+          }}
+        />
       )}
     </div>
   );

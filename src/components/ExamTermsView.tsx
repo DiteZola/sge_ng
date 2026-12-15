@@ -41,6 +41,7 @@ import {
 } from '../types';
 import { dbService } from '../services/storage';
 import { InsigniaAngola } from '../constants/insignia';
+import { OfficialSignatureStamp } from './OfficialSignatureStamp';
 import { downloadHtmlDocument, downloadExcelFile, downloadElementAsPdf } from '../utils/curriculoAngola';
 import { imprimirElementoDiretamente } from '../utils/pdfGenerator';
 import { formatarDataAngolana } from '../utils/dateFormat';
@@ -985,21 +986,17 @@ export const ExamTermsView: React.FC<ExamTermsViewProps> = ({
                   </div>
 
                   {/* Director Geral da Instituição */}
-                  <div className="space-y-1 flex flex-col items-center justify-end">
-                    <p className="font-bold text-gray-900 uppercase text-[11px]">
-                      {obterTituloDiretorSimples(escola, funcionarios)}
-                    </p>
-                    <div className="h-10 flex items-center justify-center -mb-1">
-                      {Boolean((escola.assinaturaDiretorUrl || escola.configuracaoPasses?.assinaturaDiretorUrl)?.trim()) ? (
-                        <img 
-                          src={escola.assinaturaDiretorUrl || escola.configuracaoPasses?.assinaturaDiretorUrl} 
-                          alt="Assinatura Director" 
-                          className="max-h-9 object-contain mx-auto" 
-                        />
-                      ) : null}
-                    </div>
-                    <div className="w-44 border-b border-black mx-auto my-1" />
-                    <p className="font-semibold text-gray-800">{obterNomeDiretorGeral(escola, funcionarios)}</p>
+                  <div className="flex flex-col items-center justify-end">
+                    <OfficialSignatureStamp
+                      escola={escola}
+                      cargoRole="DiretorGeral"
+                      documentoTipo="pautas"
+                      tituloCargo={obterTituloDiretorSimples(escola, funcionarios)}
+                      nomeAssinante={obterNomeDiretorGeral(escola, funcionarios)}
+                      labelClassName="font-bold text-gray-900 uppercase text-[11px] relative z-0"
+                      lineWidthClassName="w-44 border-b border-black mx-auto mt-5 relative z-0"
+                      nameClassName="font-semibold text-gray-800 mt-1 relative z-0"
+                    />
                   </div>
                 </div>
 

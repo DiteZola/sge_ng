@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { RefreshCw, Sparkles, Clock, ShieldCheck, WifiOff, ArrowUpCircle, ChevronUp, Check } from 'lucide-react';
+import { RefreshCw, Sparkles, Clock, ShieldCheck, WifiOff, ArrowUpCircle, ChevronUp, Check, CheckCircle2, AlertTriangle, X } from 'lucide-react';
 import { appUpdateService, AppUpdateState } from '../services/appUpdateService';
 
 const VERSAO_ATUAL_BUILD: string =
@@ -93,6 +93,29 @@ export const VersionUpdateBanner: React.FC = () => {
     );
 
   if (!temNovaVersao) {
+    if (swState.updateValidationStatus === 'validated' && swState.updateValidationMessage) {
+      return (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-4 left-4 z-[98] max-w-md w-[calc(100vw-2rem)] bg-emerald-950/95 text-white rounded-xl shadow-2xl border border-emerald-400/70 px-3.5 py-2.5 flex items-center gap-2.5 no-print backdrop-blur-md"
+        >
+          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <div className="min-w-0 flex-1 text-xs">
+            <p className="font-bold text-emerald-200 leading-tight">Sistema Atualizado e Validado</p>
+            <p className="text-[11px] text-emerald-100/90 truncate">{swState.updateValidationMessage}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => appUpdateService.dispensarValidacaoPosAtualizacao()}
+            className="p-1 text-emerald-300 hover:text-white rounded-lg hover:bg-emerald-900/70 cursor-pointer"
+            title="Fechar aviso"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      );
+    }
     return null;
   }
 
@@ -167,6 +190,12 @@ export const VersionUpdateBanner: React.FC = () => {
             <span className="text-slate-500">•</span>
             <span>Nova: <strong className="text-emerald-300">{versaoNovaLabel}</strong></span>
           </div>
+          {swState.updateValidationStatus === 'retry_needed' && swState.updateValidationMessage && (
+            <div className="flex items-start gap-1.5 text-[11px] text-amber-200 bg-amber-950/80 border border-amber-600/70 rounded-lg px-2.5 py-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-400" />
+              <span>{swState.updateValidationMessage}</span>
+            </div>
+          )}
           {avisoOffline && (
             <div className="flex items-start gap-1.5 text-[11px] text-amber-200 bg-amber-950/70 border border-amber-700/60 rounded-lg px-2.5 py-1.5">
               <WifiOff className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-400" />

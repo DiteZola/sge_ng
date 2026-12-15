@@ -11,6 +11,7 @@ import {
 import { InsigniaAngola } from '../constants/insignia';
 import { OfficialQrCode, gerarPayloadQrFuncionario } from '../utils/qrCodeUtils';
 import { formatarDataPassPt } from '../utils/passValidity';
+import { OfficialSignatureStamp } from './OfficialSignatureStamp';
 
 export interface StaffPassCardProps {
   funcionario: Funcionario;
@@ -198,8 +199,11 @@ export const StaffPassCard: React.FC<StaffPassCardProps> = ({
   const grauLabel = (funcionario.grauAcademico || funcionario.habilitacoes || '').trim();
   const contratoLabel = (funcionario.tipoContrato || funcionario.situacaoFuncional || '').trim();
   const logoEscolaUrl = (escola.logotipoUrl || escola.logotipo || '').trim();
-  const assinaturaUrl = (passConfig.assinaturaDiretorUrl || escola.assinaturaDiretorUrl || '').trim();
-  const insigniaUrl = (configSistema?.insigniaNacionalUrl || '').trim();
+  const logoValido = logoEscolaUrl && logoEscolaUrl !== '__idb_media__' && logoEscolaUrl !== '[CHUNKED]' ? logoEscolaUrl : '';
+  const usarMarcaAguaLogo =
+    escola.usarLogoFundoPasse !== undefined
+      ? Boolean(escola.usarLogoFundoPasse)
+      : tipoFundo === 'marca_dagua';
   const periodoBadge = rotuloPeriodoValidade || escola.anoLectivoActivo || 'Válido';
   const validadeFormatada = formatarDataPassPt(dataValidade);
   const emissaoFormatada = formatarDataPassPt(dataEmissao);
@@ -287,12 +291,12 @@ export const StaffPassCard: React.FC<StaffPassCardProps> = ({
           }`}
           style={backgroundStyle}
         >
-          {tipoFundo === 'marca_dagua' && logoEscolaUrl && (
+          {usarMarcaAguaLogo && logoValido && (
             <img
-              src={logoEscolaUrl}
+              src={logoValido}
               alt=""
               aria-hidden="true"
-              className="pointer-events-none select-none absolute inset-0 m-auto h-28 w-28 object-contain opacity-[0.06]"
+              className="pointer-events-none select-none absolute inset-0 m-auto h-28 w-28 object-contain opacity-[0.07]"
             />
           )}
 
@@ -319,11 +323,7 @@ export const StaffPassCard: React.FC<StaffPassCardProps> = ({
             >
               {isAtivo('insignia') && (
                 <div className="h-7 w-7 flex items-center justify-center shrink-0 bg-white/95 rounded-full p-0.5">
-                  {insigniaUrl ? (
-                    <img src={insigniaUrl} alt="Insígnia" className="h-6 w-6 object-contain" />
-                  ) : (
-                    <InsigniaAngola size={22} />
-                  )}
+                  <InsigniaAngola size={22} />
                 </div>
               )}
 
@@ -338,8 +338,8 @@ export const StaffPassCard: React.FC<StaffPassCardProps> = ({
 
               {isAtivo('logotipo') && (
                 <div className="h-7 w-7 flex items-center justify-center shrink-0 bg-white/95 rounded p-0.5">
-                  {logoEscolaUrl ? (
-                    <img src={logoEscolaUrl} alt="Logo" className="h-6 w-6 object-contain rounded" />
+                  {logoValido ? (
+                    <img src={logoValido} alt="Logo" className="h-6 w-6 object-contain rounded" />
                   ) : (
                     <Award className="h-5 w-5" style={{ color: corPrimaria }} />
                   )}
@@ -353,11 +353,7 @@ export const StaffPassCard: React.FC<StaffPassCardProps> = ({
             >
               {isAtivo('insignia') && (
                 <div className="h-7 w-7 flex items-center justify-center shrink-0">
-                  {insigniaUrl ? (
-                    <img src={insigniaUrl} alt="Insígnia" className="h-7 w-7 object-contain" />
-                  ) : (
-                    <InsigniaAngola size={24} />
-                  )}
+                  <InsigniaAngola size={24} />
                 </div>
               )}
 
@@ -378,8 +374,8 @@ export const StaffPassCard: React.FC<StaffPassCardProps> = ({
 
               {isAtivo('logotipo') && (
                 <div className="h-7 w-7 flex items-center justify-center shrink-0">
-                  {logoEscolaUrl ? (
-                    <img src={logoEscolaUrl} alt="Logo" className="h-7 w-7 object-contain rounded" />
+                  {logoValido ? (
+                    <img src={logoValido} alt="Logo" className="h-7 w-7 object-contain rounded" />
                   ) : (
                     <Award className="h-5 w-5" style={{ color: corPrimaria }} />
                   )}
@@ -538,21 +534,20 @@ export const StaffPassCard: React.FC<StaffPassCardProps> = ({
 
             {isAtivo('assinaturaDiretor') && (
               <div className="flex-1 flex flex-col items-center justify-end text-center min-w-0">
-                <span className="text-[6.5px] font-bold uppercase leading-[1.1] mb-0.5 whitespace-normal break-words max-w-full">
-                  {tituloDiretorOficial}
-                </span>
-                {passConfig.chancelaDigitalAtiva !== false && assinaturaUrl ? (
-                  <img
-                    src={assinaturaUrl}
-                    alt="Assinatura do Director"
-                    className="h-3.5 w-auto max-w-[75px] object-contain my-0.5"
-                  />
-                ) : (
-                  <div className="border-b border-gray-500 w-24 my-1" />
-                )}
-                <span className="font-bold text-[7px] leading-[1.1] whitespace-normal break-words max-w-full">
-                  {nomeDiretorCompleto}
-                </span>
+                <OfficialSignatureStamp
+                  escola={escola}
+                  cargoRole="DiretorGeral"
+                  documentoTipo="passes_funcionario"
+                  tituloCargo={tituloDiretorOficial}
+                  nomeAssinante={nomeDiretorCompleto}
+                  assinaturaUrlOverride={passConfig.assinaturaDiretorUrl}
+                  chancelaAtiva={passConfig.chancelaDigitalAtiva !== false}
+                  compact
+                  textColor={corTextoCorpo}
+                  labelClassName="text-[6.5px] font-bold uppercase leading-[1.1] whitespace-normal break-words max-w-full relative z-0"
+                  lineWidthClassName="border-b border-gray-500 w-24 mt-2.5 relative z-0"
+                  nameClassName="font-bold text-[7px] leading-[1.1] mt-0.5 whitespace-normal break-words max-w-full relative z-0"
+                />
               </div>
             )}
           </div>

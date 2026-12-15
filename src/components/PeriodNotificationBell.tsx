@@ -17,7 +17,6 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import {
-  DiaSemana,
   Escola,
   Funcionario,
   NotificacaoSistemaItem,
@@ -26,6 +25,7 @@ import {
 } from '../types';
 import { dbService } from '../services/storage';
 import { notificationService, BackgroundCapabilityInfo } from '../services/notificationService';
+import { verificarDiaLetivoParaNotificacoes } from '../utils/schoolDayHelper';
 
 interface PeriodNotificationBellProps {
   escola: Escola;
@@ -148,7 +148,7 @@ export const PeriodNotificationBell: React.FC<PeriodNotificationBellProps> = ({
 
     const handleScheduleChanged = (e: Event) => {
       const key = (e as CustomEvent<{ key?: string }>).detail?.key;
-      if (!key || key === 'sge_horarios' || key === 'sge_escolas' || key === 'sge_turnos_configs') {
+      if (!key || key === 'sge_horarios' || key === 'sge_escolas' || key === 'sge_turnos_configs' || key.startsWith('sge_calendario_')) {
         sincronizarAgendaSW();
       }
     };
@@ -205,22 +205,15 @@ export const PeriodNotificationBell: React.FC<PeriodNotificationBellProps> = ({
 
   // Monitor contínuo de Mudança de Tempo Letivo e Término de Tempo (Horários + TemposHorarios + Turnos)
   useEffect(() => {
-    const mapaDias: Record<number, DiaSemana> = {
-      1: 'Segunda-feira',
-      2: 'Terça-feira',
-      3: 'Quarta-feira',
-      4: 'Quinta-feira',
-      5: 'Sexta-feira',
-      6: 'Sábado'
-    };
-
     const verificarTempos = () => {
       const prefsAtuais = notificationService.getPreferencias();
       if (!prefsAtuais.notificarMudancaTempo && !prefsAtuais.notificarTerminoTempo) return;
 
       const agora = new Date();
-      const diaHoje = mapaDias[agora.getDay()];
-      if (!diaHoje) return;
+      const horarios = dbService.obterHorarios(escola.id, escola.anoLectivoActivo);
+      const statusDiaLetivo = verificarDiaLetivoParaNotificacoes(agora, escola, horarios);
+      if (!statusDiaLetivo.ativo) return;
+      const diaHoje = statusDiaLetivo.diaSemanaPt;
 
       const minutosAgora = agora.getHours() * 60 + agora.getMinutes();
       const horaAtualStr = formatMinutos(minutosAgora);
@@ -228,7 +221,6 @@ export const PeriodNotificationBell: React.FC<PeriodNotificationBellProps> = ({
       const iconEscola = escola.logotipoUrl || escola.logotipo || './pwa-192x192.png';
 
       // 1. Verificar grelha horária detalhada da escola no ano letivo ativo
-      const horarios = dbService.obterHorarios(escola.id, escola.anoLectivoActivo);
       const horariosHoje = horarios.filter((h) => {
         if (h.diaSemana !== diaHoje) return false;
         if (currentUser.role === 'Professor') {
@@ -491,7 +483,15 @@ export const PeriodNotificationBell: React.FC<PeriodNotificationBellProps> = ({
     verificarTempos();
 
     return () => clearInterval(interval);
-  }, [escola.id, escola.anoLectivoActivo, escola.logotipo, escola.logotipoUrl, escola.nomeOficial, currentUser]);
+  }, [
+    escola.id,
+    escola.anoLectivoActivo,
+    escola.logotipo,
+    escola.logotipoUrl,
+    escola.nomeOficial,
+    escola.diasEstudoTrabalhoFimDeSemana,
+    currentUser
+  ]);
 
   const naoLidasCount = notificacoes.filter((n) => !n.lida).length;
 
@@ -651,6 +651,25 @@ export const PeriodNotificationBell: React.FC<PeriodNotificationBellProps> = ({
                     {bgCap.suportaTriggersNativos ? ' Triggers nativos do SO ativos.' : ''}
                     {bgCap.suportaPeriodicSync ? ' Sincronização periódica em segundo plano disponível.' : ''}
                   </p>
+                  {(() => {
+                    const statusHoje = verificarDiaLetivoParaNotificacoes(
+                      new Date(),
+                      escola,
+                      dbService.obterHorarios(escola.id, escola.anoLectivoActivo)
+                    );
+                    return (
+                      <p
+                        className={`text-[10px] font-bold px-2 py-1 rounded-lg ${
+                          statusHoje.ativo
+                            ? 'bg-emerald-100/80 text-emerald-900 dark:bg-emerald-900/40 dark:text-emerald-200'
+                            : 'bg-slate-200/80 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                        }`}
+                      >
+                        Toques de tempos hoje ({statusHoje.diaSemanaPt}):{' '}
+                        {statusHoje.ativo ? `Ativos — ${statusHoje.motivo}` : `Pausados — ${statusHoje.motivo}`}
+                      </p>
+                    );
+                  })()}
                   {bgCap.isIosSafariSemPwaInstalada && (
                     <p className="text-[10px] font-bold text-amber-800 dark:text-amber-300 bg-amber-100/80 dark:bg-amber-900/40 p-1.5 rounded-lg">
                       No iPhone/iPad (Safari), adicione a app ao Ecrã Principal (&quot;Partilhar → Adicionar ao Ecrã Principal&quot;) para alertas em segundo plano.

@@ -33,6 +33,8 @@ import { processarFotoUpload } from '../utils/imageCompressor';
 import { firebaseSyncEngine } from '../services/firebaseSyncEngine';
 import { cryptoService } from '../services/cryptoService';
 import { useTheme, ThemeMode } from '../services/themeService';
+import { DocumentExpiryBanner } from './DocumentExpiryBanner';
+import { avaliarEstadoDocumento } from '../utils/documentExpiryHelper';
 
 interface UserProfileViewProps {
   currentUser: Funcionario;
@@ -395,6 +397,12 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
         </div>
       )}
 
+      <DocumentExpiryBanner
+        escola={escola}
+        currentUser={currentUser}
+        ocultarResumoInstitucional
+      />
+
       {/* Aparência e Tema da Interface */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-xs space-y-4">
         <div className="border-b border-slate-100 dark:border-slate-800 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -528,6 +536,31 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
                 onChange={(e) => setValidadeBI(e.target.value)}
                 className="w-full text-xs font-medium px-3 py-2 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 rounded-lg"
               />
+              {(() => {
+                const avBI = avaliarEstadoDocumento(validadeBI);
+                if (avBI.estado === 'caducado') {
+                  return (
+                    <span className="inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-red-100 dark:bg-red-900/60 text-red-800 dark:text-red-200">
+                      {avBI.badgeLabel} · Renovar documento
+                    </span>
+                  );
+                }
+                if (avBI.estado === 'a_caducar') {
+                  return (
+                    <span className="inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-200">
+                      {avBI.badgeLabel}
+                    </span>
+                  );
+                }
+                if (avBI.estado === 'valido') {
+                  return (
+                    <span className="inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200">
+                      Documento válido até {avBI.dataFormatada}
+                    </span>
+                  );
+                }
+                return null;
+              })()}
             </div>
 
             <div>

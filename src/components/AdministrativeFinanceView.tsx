@@ -90,6 +90,7 @@ import {
   normalizarMovimentosReceita
 } from '../utils/financialAnalytics';
 import { FeeReceiptsA4Modal, ReciboEmolumentoA4Item } from './FeeReceiptsA4Sheet';
+import { ExpensePasswordWidget } from './ExpensePasswordWidget';
 import {
   normalizarClasse,
   isEnsinoPrimario,
@@ -280,9 +281,32 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
   const [novaSenhaDespInline, setNovaSenhaDespInline] = useState('');
   const [confSenhaDespInline, setConfSenhaDespInline] = useState('');
   const [showGerirSenhaDespesasModal, setShowGerirSenhaDespesasModal] = useState(false);
-  const [novaSenhaGerirDesp, setNovaSenhaGerirDesp] = useState('');
-  const [confSenhaGerirDesp, setConfSenhaGerirDesp] = useState('');
-  const [erroGerirSenhaDesp, setErroGerirSenhaDesp] = useState<string | null>(null);
+  const [isOnlineNet, setIsOnlineNet] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [finOfflineLista, setFinOfflineLista] = useState(() => dbService.getFinanceiroOfflinePendente());
+  const [escolaRef, setEscolaRef] = useState<Escola>(escola);
+
+  useEffect(() => {
+    setEscolaRef(escola);
+  }, [escola]);
+
+  useEffect(() => {
+    const syncNet = () => {
+      setIsOnlineNet(typeof navigator !== 'undefined' ? navigator.onLine : true);
+      setFinOfflineLista(dbService.getFinanceiroOfflinePendente());
+    };
+    window.addEventListener('online', syncNet);
+    window.addEventListener('offline', syncNet);
+    window.addEventListener('sge_alerta_financeiro_offline', syncNet);
+    window.addEventListener('sge_financeiro_offline_sincronizado', syncNet);
+    return () => {
+      window.removeEventListener('online', syncNet);
+      window.removeEventListener('offline', syncNet);
+      window.removeEventListener('sge_alerta_financeiro_offline', syncNet);
+      window.removeEventListener('sge_financeiro_offline_sincronizado', syncNet);
+    };
+  }, []);
   const [perspetivaGraficoFin, setPerspetivaGraficoFin] = useState<'mensal' | 'anual'>('mensal');
   const [emolumentoParaExcluirId, setEmolumentoParaExcluirId] = useState<string | null>(null);
   const [patrimonioParaEliminar, setPatrimonioParaEliminar] = useState<{ id: string; nome: string } | null>(null);
@@ -881,9 +905,14 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
       setErroModalEliminarDespesa('Nenhuma senha de autorização de despesas foi definida pela Direção/Administração em Configurações.');
       return;
     }
-    const senhaValida = await dbService.verificarSenhaDespesasEscola(escola.id, elimDespSenhaAutorizacao);
+    const podeGerir = dbService.usuarioPodeGerirSenhaDespesas(currentUser, escola.id);
+    const senhaValida = await dbService.verificarSenhaDespesasUsuario(
+      escola.id,
+      elimDespSenhaAutorizacao,
+      podeGerir && dbService.usuarioTemSenhaDespesas(escola.id, currentUser.id) ? currentUser.id : undefined
+    );
     if (!senhaValida) {
-      setErroModalEliminarDespesa('Senha de autorização de despesas incorreta. Verifique com o Diretor, Subdiretor Administrativo ou Interino.');
+      setErroModalEliminarDespesa('Senha de autorização de despesas incorreta. Verifique com a Direção da escola.');
       return;
     }
     const sucesso = dbService.eliminarDespesaEscolar(
@@ -1438,14 +1467,18 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
     setPagValoresPorLinha({});
     setRecibosLoteEmitidos(criadas);
     setReciboParaImprimir(criadas[0] || null);
+    setFinOfflineLista(dbService.getFinanceiroOfflinePendente());
+    const prefixoOffline = typeof navigator !== 'undefined' && !navigator.onLine
+      ? 'ATENÇÃO OFFLINE: Salvo localmente no dispositivo — ligue-se à internet e sincronize para evitar perda definitiva dos dados. '
+      : '';
     if (criadas.length > 1) {
       notificar(
-        `${criadas.length} recibos emitidos num total de ${totalGeralCobrado.toLocaleString('pt-AO')} Kz (${criadas.map(c => c.numeroRecibo).join(', ')}).`
+        `${prefixoOffline}${criadas.length} recibos emitidos num total de ${totalGeralCobrado.toLocaleString('pt-AO')} Kz (${criadas.map(c => c.numeroRecibo).join(', ')}).`
       );
     } else if (criadas[0]) {
       const c0 = criadas[0];
       notificar(
-        `Pagamento ${c0.modalidadePagamento} registado! Recibo nº ${c0.numeroRecibo} emitido${c0.saldoDevedorRestanteKz && c0.saldoDevedorRestanteKz > 0 ? ` • Saldo em dívida neste item: ${c0.saldoDevedorRestanteKz.toLocaleString('pt-AO')} Kz` : ''}.`
+        `${prefixoOffline}Pagamento ${c0.modalidadePagamento} registado! Recibo nº ${c0.numeroRecibo} emitido${c0.saldoDevedorRestanteKz && c0.saldoDevedorRestanteKz > 0 ? ` • Saldo em dívida neste item: ${c0.saldoDevedorRestanteKz.toLocaleString('pt-AO')} Kz` : ''}.`
       );
     }
   };
@@ -1566,27 +1599,33 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
       return;
     }
 
-    const temSenha = dbService.escolaTemSenhaDespesas(escola.id);
     const podeGerirSenha = dbService.usuarioPodeGerirSenhaDespesas(currentUser, escola.id);
+    const temSenhaPropria = podeGerirSenha && dbService.usuarioTemSenhaDespesas(escola.id, currentUser.id);
+    const temSenhaEscola = dbService.escolaTemSenhaDespesas(escola.id);
 
-    if (!temSenha) {
+    if ((podeGerirSenha && !temSenhaPropria) || (!podeGerirSenha && !temSenhaEscola)) {
       if (!podeGerirSenha) {
-        setErroModalDespesa('O Diretor, Subdiretor Administrativo ou Interino deve definir primeiro a senha de autorização de despesas em Configurações.');
-        return;
-      }
-      if (novaSenhaDespInline.trim().length < 4) {
-        setErroModalDespesa('Crie primeiro uma senha de autorização de despesas com pelo menos 4 caracteres.');
+        setErroModalDespesa('A Direção (Diretor, Subdiretores ou Interino) deve definir primeiro a senha de autorização de despesas em Configurações.');
         return;
       }
       if (novaSenhaDespInline !== confSenhaDespInline) {
         setErroModalDespesa('A confirmação da nova senha de despesas não coincide.');
         return;
       }
-      await dbService.definirSenhaDespesasEscola(escola.id, novaSenhaDespInline.trim(), currentUser);
+      const resCria = await dbService.definirSenhaDespesasUsuario(escola.id, novaSenhaDespInline, currentUser);
+      if (!resCria.sucesso) {
+        setErroModalDespesa(resCria.erro || 'Senha inválida. Deve ter pelo menos 10 dígitos, maiúsculas, minúsculas, números, especiais e ser diferente da senha de login.');
+        return;
+      }
+      if (resCria.escola) setEscolaRef(resCria.escola);
     } else {
-      const senhaValida = await dbService.verificarSenhaDespesasEscola(escola.id, despSenhaAutorizacao);
+      const senhaValida = await dbService.verificarSenhaDespesasUsuario(
+        escola.id,
+        despSenhaAutorizacao,
+        podeGerirSenha ? currentUser.id : undefined
+      );
       if (!senhaValida) {
-        setErroModalDespesa('Senha de autorização de despesas incorreta. Apenas Diretor, Subdiretor Administrativo ou Interino autorizado podem movimentar fundos.');
+        setErroModalDespesa('Senha de autorização de despesas incorreta. Utilize a sua senha pessoal de despesas.');
         return;
       }
     }
@@ -1609,12 +1648,16 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
 
     dbService.salvarDespesaEscolar(novaDespesa);
     setDespesas(dbService.getDespesasEscolares(escola.id, escola.anoLectivoActivo));
+    setFinOfflineLista(dbService.getFinanceiroOfflinePendente());
     setShowNovaDespesaModal(false);
     setDespDescricao('');
     setDespSenhaAutorizacao('');
     setNovaSenhaDespInline('');
     setConfSenhaDespInline('');
-    notificar(`Despesa de ${despValor.toLocaleString('pt-AO')} Kz debitada e autorizada com sucesso.`);
+    const prefixoOffline = typeof navigator !== 'undefined' && !navigator.onLine
+      ? 'ATENÇÃO OFFLINE: Despesa guardada no dispositivo — sincronize assim que tiver internet para não perder dados financeiros sensíveis! '
+      : '';
+    notificar(`${prefixoOffline}Despesa de ${despValor.toLocaleString('pt-AO')} Kz debitada e autorizada com sucesso.`);
   };
 
   // Submissão de Tombamento de Património
@@ -1782,6 +1825,23 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
           </button>
         </div>
       </div>
+
+      {/* Aviso Crítico de Pagamentos/Despesas em Modo Offline */}
+      {(!isOnlineNet || finOfflineLista.length > 0) && (
+        <div className="bg-rose-50 dark:bg-rose-950/60 border-2 border-amber-400 text-rose-950 dark:text-rose-100 p-4 rounded-2xl flex items-start gap-3 shadow-xs">
+          <AlertTriangle className="h-5 w-5 text-rose-600 dark:text-amber-300 shrink-0 mt-0.5" />
+          <div className="space-y-1 text-xs">
+            <p className="font-black text-rose-800 dark:text-amber-200">
+              {!isOnlineNet
+                ? 'Modo Offline Ativo — Cuidado com Dados Financeiros Sensíveis'
+                : `Atenção: ${finOfflineLista.length} Movimento(s) Financeiro(s) Offline Pendente(s) de Sincronização`}
+            </p>
+            <p className="leading-relaxed">
+              Pagamentos e despesas efetuados sem ligação à internet ficam guardados apenas neste dispositivo até a sincronização com o servidor. Por serem dados financeiros sensíveis, a limpeza do navegador ou perda do dispositivo antes de sincronizar pode causar constrangimentos graves e perda definitiva dos dados.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Banner de Delegação Financeira Estrita */}
       {isUsuarioDelegado && minhaDelegacao && (
@@ -2457,15 +2517,12 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
                 <button
                   type="button"
                   onClick={() => {
-                    setNovaSenhaGerirDesp('');
-                    setConfSenhaGerirDesp('');
-                    setErroGerirSenhaDesp(null);
                     setShowGerirSenhaDespesasModal(true);
                   }}
                   className="px-3 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded-lg text-xs font-bold flex items-center space-x-1.5 cursor-pointer shrink-0"
                 >
                   <KeyRound className="h-3.5 w-3.5" />
-                  <span>{dbService.escolaTemSenhaDespesas(escola.id) ? 'Alterar Senha' : 'Criar Senha'}</span>
+                  <span>{dbService.usuarioTemSenhaDespesas(escola.id, currentUser.id) ? 'Minha Senha de Despesas' : 'Criar Minha Senha'}</span>
                 </button>
               )}
               <button
@@ -5051,6 +5108,14 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
             </div>
 
             <form onSubmit={handleRegistrarPagamento} className="space-y-4 text-xs">
+              {!isOnlineNet && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-400 text-amber-950 font-semibold flex items-start gap-2">
+                  <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+                  <span>
+                    Modo Offline: este pagamento é um dado financeiro sensível e ficará retido localmente até sincronizar com o servidor.
+                  </span>
+                </div>
+              )}
               {/* Seleção do Aluno com Hierarquia de Classe e Pesquisa */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
@@ -5603,6 +5668,14 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
             </div>
 
             <form onSubmit={handleRegistrarDespesa} className="space-y-4 text-xs">
+              {!isOnlineNet && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-400 text-amber-950 font-semibold flex items-start gap-2">
+                  <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+                  <span>
+                    Modo Offline: esta despesa é um dado financeiro sensível e deverá ser sincronizada assim que houver internet.
+                  </span>
+                </div>
+              )}
               {erroModalDespesa && (
                 <div className="p-2.5 bg-red-50 border border-red-300 text-red-800 rounded-lg text-xs font-bold flex items-center justify-between">
                   <span>{erroModalDespesa}</span>
@@ -5687,42 +5760,54 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
                 />
               </div>
 
-              {/* Gate de Senha de Autorização de Despesas */}
+              {/* Gate de Senha Individual de Autorização de Despesas */}
               <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 space-y-2">
-                <div className="flex items-center gap-1.5 text-amber-900 font-bold text-xs">
-                  <Lock className="w-4 h-4 text-amber-700 shrink-0" />
-                  <span>Autorização Obrigatória (Senha de Despesas dos Fundos)</span>
+                <div className="flex items-center justify-between gap-2 text-amber-900 font-bold text-xs">
+                  <div className="flex items-center gap-1.5">
+                    <Lock className="w-4 h-4 text-amber-700 shrink-0" />
+                    <span>Autorização Obrigatória (Senha Individual de Despesas)</span>
+                  </div>
+                  {dbService.usuarioPodeGerirSenhaDespesas(currentUser, escola.id) && (
+                    <button
+                      type="button"
+                      onClick={() => setShowGerirSenhaDespesasModal(true)}
+                      className="text-[11px] font-black text-blue-700 hover:underline cursor-pointer"
+                    >
+                      Gerir / Esqueci senha
+                    </button>
+                  )}
                 </div>
-                {dbService.escolaTemSenhaDespesas(escola.id) ? (
+                {(dbService.usuarioPodeGerirSenhaDespesas(currentUser, escola.id) && dbService.usuarioTemSenhaDespesas(escola.id, currentUser.id)) ||
+                (!dbService.usuarioPodeGerirSenhaDespesas(currentUser, escola.id) && dbService.escolaTemSenhaDespesas(escola.id)) ? (
                   <div>
                     <input
                       type="password"
                       required
                       value={despSenhaAutorizacao}
                       onChange={(e) => setDespSenhaAutorizacao(e.target.value)}
-                      placeholder="Introduza a senha de despesas (Diretor / Sub. Adm / Interino)"
+                      placeholder="Introduza a sua senha de despesas (mín. 10 dígitos)"
                       className="w-full p-2 border border-amber-300 rounded-lg bg-white text-xs font-bold"
                     />
                   </div>
                 ) : dbService.usuarioPodeGerirSenhaDespesas(currentUser, escola.id) ? (
                   <div className="space-y-2">
                     <p className="text-[11px] text-amber-800">
-                      Esta escola ainda não possui senha de despesas. Defina agora para autorizar este e próximos levantamentos:
+                      Crie a sua senha individual de despesas (mín. 10 dígitos, maiúsculas, minúsculas, números, símbolos e diferente da senha de login):
                     </p>
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <input
                         type="password"
                         required
-                        minLength={4}
+                        minLength={10}
                         value={novaSenhaDespInline}
                         onChange={(e) => setNovaSenhaDespInline(e.target.value)}
-                        placeholder="Nova senha (mín. 4 dígitos)"
+                        placeholder="Nova senha forte (mín. 10 dígitos)"
                         className="w-full p-2 border border-amber-300 rounded-lg bg-white text-xs font-bold"
                       />
                       <input
                         type="password"
                         required
-                        minLength={4}
+                        minLength={10}
                         value={confSenhaDespInline}
                         onChange={(e) => setConfSenhaDespInline(e.target.value)}
                         placeholder="Confirmar senha"
@@ -5732,7 +5817,7 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
                   </div>
                 ) : (
                   <p className="text-[11px] text-rose-700 font-bold">
-                    A senha de autorização ainda não foi criada pelo Diretor, Subdiretor Administrativo ou Interino em Configurações.
+                    Nenhuma senha de autorização de despesas foi definida pela Direção em Configurações.
                   </p>
                 )}
               </div>
@@ -6832,12 +6917,12 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
 
       {showGerirSenhaDespesasModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-amber-300 space-y-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-amber-300 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
               <div className="flex items-center gap-2 text-amber-700">
                 <KeyRound className="w-5 h-5" />
                 <h3 className="text-sm font-black text-slate-900 dark:text-white">
-                  Senha de Autorização de Despesas
+                  Gestão da Senha Individual de Despesas
                 </h3>
               </div>
               <button
@@ -6848,62 +6933,18 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              A senha de despesas protege os fundos da escola ao exigir confirmação para lançar ou anular despesas e confirmar saídas de salários.
-            </p>
-            {erroGerirSenhaDesp && (
-              <div className="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg text-xs font-bold">
-                {erroGerirSenhaDesp}
-              </div>
-            )}
-            <div className="space-y-3 text-xs">
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">Nova Senha (mín. 4 caracteres)</label>
-                <input
-                  type="password"
-                  value={novaSenhaGerirDesp}
-                  onChange={(e) => setNovaSenhaGerirDesp(e.target.value)}
-                  className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 font-bold"
-                />
-              </div>
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">Confirmar Nova Senha</label>
-                <input
-                  type="password"
-                  value={confSenhaGerirDesp}
-                  onChange={(e) => setConfSenhaGerirDesp(e.target.value)}
-                  className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-800 font-bold"
-                />
-              </div>
-            </div>
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={() => setShowGerirSenhaDespesasModal(false)}
-                className="px-4 py-2 bg-slate-100 text-slate-700 rounded-xl text-xs font-bold cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  if (novaSenhaGerirDesp.trim().length < 4) {
-                    setErroGerirSenhaDesp('A senha deve ter pelo menos 4 caracteres.');
-                    return;
-                  }
-                  if (novaSenhaGerirDesp !== confSenhaGerirDesp) {
-                    setErroGerirSenhaDesp('As senhas não coincidem.');
-                    return;
-                  }
-                  await dbService.definirSenhaDespesasEscola(escola.id, novaSenhaGerirDesp.trim(), currentUser);
-                  setShowGerirSenhaDespesasModal(false);
-                  notificar('Senha de autorização de despesas guardada com sucesso.');
-                }}
-                className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold cursor-pointer"
-              >
-                Guardar Senha
-              </button>
-            </div>
+            <ExpensePasswordWidget
+              escola={escolaRef}
+              currentUser={currentUser}
+              compact
+              onUpdated={(escAtualizada) => {
+                setEscolaRef(escAtualizada);
+              }}
+              onSuccessMessage={(msg) => {
+                notificar(msg);
+                setShowGerirSenhaDespesasModal(false);
+              }}
+            />
           </div>
         </div>
       )}

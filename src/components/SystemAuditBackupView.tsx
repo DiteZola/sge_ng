@@ -42,9 +42,10 @@ import {
   Clock,
   Layers,
   RotateCcw,
-  Palette
+  Palette,
+  PenTool
 } from 'lucide-react';
-import { LogAuditoria, Escola, Funcionario, Aluno, ConfiguracaoSistema, UserRole, RegraCalculoMAC, NivelEnsino } from '../types';
+import { LogAuditoria, Escola, Funcionario, Aluno, ConfiguracaoSistema, UserRole, RegraCalculoMAC, NivelEnsino, TipoDocumentoAssinaturaEscola } from '../types';
 import {
   dbService,
   IncrementalBackupSummary,
@@ -52,7 +53,7 @@ import {
   podeVerLogAuditoriaPorHierarquia
 } from '../services/storage';
 import { locationService } from '../services/locationService';
-import { InsigniaAngola } from '../constants/insignia';
+import { InsigniaAngola, obterInsigniaGlobalAdminGeral } from '../constants/insignia';
 import { DocumentTemplateConfigModal } from './DocumentTemplateConfigModal';
 import { PDF_DOCUMENT_DEFINITIONS } from '../utils/documentTemplateResolver';
 import { avaliarExpressaoNota } from '../services/macEngine';
@@ -76,6 +77,7 @@ import {
 } from '../services/periodicBackupService';
 import { appUpdateService, AppUpdateState } from '../services/appUpdateService';
 import { offlineStorage } from '../services/offlineStorage';
+import { ExpensePasswordWidget } from './ExpensePasswordWidget';
 
 interface SystemAuditBackupViewProps {
   escola: Escola;
@@ -201,7 +203,11 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
 
   // Configuração Global do Sistema
   const [configSistema, setConfigSistema] = useState<ConfiguracaoSistema>(() => dbService.getConfiguracaoSistema());
-  const [insigniaPreview, setInsigniaPreview] = useState<string>(configSistema.insigniaNacionalUrl || '');
+  const [insigniaPreview, setInsigniaPreview] = useState<string>(() => {
+    const direto = dbService.getConfiguracaoSistema().insigniaNacionalUrl || '';
+    if (direto && direto !== '__idb_media__' && direto !== '[CHUNKED]') return direto;
+    return obterInsigniaGlobalAdminGeral();
+  });
   const [uiDesignMode, setUiDesignMode] = useState<'classico' | 'moderno_hub'>(() => dbService.getUiDesignMode());
   const [hubCorDestaque, setHubCorDestaque] = useState<string>(() => dbService.getHubCorDestaque());
 
@@ -221,12 +227,12 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
   useEffect(() => {
     setEscolaData(escola);
     const logoAtual = escola.logotipoUrl || escola.logotipo || '';
-    if (logoAtual && logoAtual !== '__idb_media__') {
+    if (logoAtual && logoAtual !== '__idb_media__' && logoAtual !== '[CHUNKED]') {
       setLogotipoPreview(logoAtual);
     } else {
       const escLocal = dbService.getEscolaPorId(escola.id);
       const logoResolvido = escLocal?.logotipoUrl || escLocal?.logotipo || '';
-      if (logoResolvido && logoResolvido !== '__idb_media__') {
+      if (logoResolvido && logoResolvido !== '__idb_media__' && logoResolvido !== '[CHUNKED]') {
         setLogotipoPreview(logoResolvido);
       }
     }
@@ -236,26 +242,30 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
     const syncMidiasERemoto = () => {
       const cfgAtual = dbService.getConfiguracaoSistema();
       setConfigSistema(cfgAtual);
-      if (cfgAtual.insigniaNacionalUrl && cfgAtual.insigniaNacionalUrl !== '__idb_media__') {
+      if (cfgAtual.insigniaExcluidaExplicitamente) {
+        setInsigniaPreview('');
+      } else if (cfgAtual.insigniaNacionalUrl && cfgAtual.insigniaNacionalUrl !== '__idb_media__' && cfgAtual.insigniaNacionalUrl !== '[CHUNKED]') {
         setInsigniaPreview(cfgAtual.insigniaNacionalUrl);
       } else {
-        setInsigniaPreview('');
+        setInsigniaPreview(obterInsigniaGlobalAdminGeral());
       }
 
       const escAtual = dbService.getEscolaPorId(escola.id) || dbService.getEscolaAtiva();
       if (escAtual && escAtual.id === escola.id) {
         setEscolaData(escAtual);
         const logoAtual = escAtual.logotipoUrl || escAtual.logotipo || '';
-        setLogotipoPreview(logoAtual && logoAtual !== '__idb_media__' ? logoAtual : '');
+        setLogotipoPreview(logoAtual && logoAtual !== '__idb_media__' && logoAtual !== '[CHUNKED]' ? logoAtual : '');
       }
     };
 
     syncMidiasERemoto();
     window.addEventListener('sge_configuracao_sistema_atualizada', syncMidiasERemoto);
     window.addEventListener('sge_dados_atualizados_remoto', syncMidiasERemoto);
+    window.addEventListener('sge_idb_hydrated', syncMidiasERemoto);
     return () => {
       window.removeEventListener('sge_configuracao_sistema_atualizada', syncMidiasERemoto);
       window.removeEventListener('sge_dados_atualizados_remoto', syncMidiasERemoto);
+      window.removeEventListener('sge_idb_hydrated', syncMidiasERemoto);
     };
   }, [escola.id]);
 
@@ -772,13 +782,14 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
     }
   };
 
-  // Upload da Insígnia Nacional a partir do dispositivo (Admin Geral)
+  // Upload da Insígnia Nacional a partir do dispositivo (Admin Geral) — Gravação e Sincronização Automática Permanente
   const handleInsigniaUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     if (!file.type.startsWith('image/')) {
       notificarErro('Por favor, selecione um ficheiro de imagem válido (PNG, JPG, SVG).');
+      e.target.value = '';
       return;
     }
 
@@ -786,34 +797,48 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
     reader.onload = async (evt) => {
       const base64 = evt.target?.result as string;
       if (base64) {
-        // Compressão automática com canvas para evitar estouro de 1MB do Firestore e acelerar o app
-        const base64Otimizado = await comprimirImagemBase64(base64, 440, 0.82);
+        const base64Otimizado = await comprimirImagemBase64(base64, 440, 0.84);
+        const agora = new Date().toISOString();
         setInsigniaPreview(base64Otimizado);
-        const novaConfig = { ...configSistema, insigniaNacionalUrl: base64Otimizado, insigniaOtimizada: true };
+        const novaConfig: ConfiguracaoSistema = {
+          ...configSistema,
+          insigniaNacionalUrl: base64Otimizado,
+          insigniaOtimizada: true,
+          insigniaExcluidaExplicitamente: false,
+          atualizadoEm: agora
+        };
         dbService.salvarConfiguracaoSistema(novaConfig);
         setConfigSistema(novaConfig);
-        notificar('Insígnia da República de Angola carregada, otimizada e sincronizada com sucesso.');
+        notificar('Insígnia carregada, gravada em permanência e sincronizada automaticamente.');
       }
     };
     reader.readAsDataURL(file);
+    e.target.value = '';
   };
 
   // Restaurar Insígnia Padrão Vetorial do MED
   const handleRestaurarInsigniaPadrao = () => {
     setInsigniaPreview('');
-    const novaConfig = { ...configSistema, insigniaNacionalUrl: '', insigniaChunksCount: 0 };
+    const novaConfig: ConfiguracaoSistema = {
+      ...configSistema,
+      insigniaNacionalUrl: '',
+      insigniaChunksCount: 0,
+      insigniaExcluidaExplicitamente: true,
+      atualizadoEm: new Date().toISOString()
+    };
     dbService.salvarConfiguracaoSistema(novaConfig);
     setConfigSistema(novaConfig);
     notificar('Restaurada a Insígnia Nacional vetorial oficial padrão.');
   };
 
-  // Upload do Logotipo Escolar a partir do dispositivo (Diretor Geral)
+  // Upload do Logotipo Escolar a partir do dispositivo (Diretor Geral) — Auto-Save Imediato
   const handleLogotipoEscolaUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     if (!file.type.startsWith('image/')) {
       notificarErro('Por favor, selecione um ficheiro de imagem válido (PNG, JPG, SVG).');
+      e.target.value = '';
       return;
     }
 
@@ -821,17 +846,143 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
     reader.onload = async (evt) => {
       const base64 = evt.target?.result as string;
       if (base64) {
-        // Compressão automática com canvas para logótipos escolares
-        const base64Otimizado = await comprimirImagemBase64(base64, 400, 0.82);
+        const base64Otimizado = await comprimirImagemBase64(base64, 400, 0.84);
         setLogotipoPreview(base64Otimizado);
-        const escolaAtualizada: Escola = { ...escolaData, logotipo: base64Otimizado, logotipoUrl: base64Otimizado };
+        const escolaAtualizada: Escola = {
+          ...escolaData,
+          logotipo: base64Otimizado,
+          logotipoUrl: base64Otimizado,
+          atualizadoEm: new Date().toISOString()
+        };
         dbService.salvarEscola(escolaAtualizada);
         setEscolaData(escolaAtualizada);
         if (onAtualizarEscola) onAtualizarEscola(escolaAtualizada);
-        notificar(`Logotipo de "${escola.nomeOficial}" otimizado e atualizado para exibição em passes e boletins.`);
+        notificar(`Logotipo de "${escola.nomeOficial}" guardado e sincronizado automaticamente.`);
       }
     };
     reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const handleRemoverLogotipoEscola = () => {
+    setLogotipoPreview('');
+    const escolaAtualizada: Escola = {
+      ...escolaData,
+      logotipo: '',
+      logotipoUrl: '',
+      atualizadoEm: new Date().toISOString()
+    };
+    dbService.salvarEscola(escolaAtualizada);
+    setEscolaData(escolaAtualizada);
+    if (onAtualizarEscola) onAtualizarEscola(escolaAtualizada);
+    notificar(`Logotipo de "${escola.nomeOficial}" removido.`);
+  };
+
+  const handleToggleMarcaAguaLogo = (alvo: 'passe' | 'boletim') => {
+    const agora = new Date().toISOString();
+    if (alvo === 'passe') {
+      const atualPasse = escolaData.usarLogoFundoPasse !== undefined
+        ? escolaData.usarLogoFundoPasse
+        : (escolaData.configuracaoPasses?.tipoFundo ? escolaData.configuracaoPasses.tipoFundo === 'marca_dagua' : true);
+      const novoValor = !atualPasse;
+      const escolaAtualizada: Escola = {
+        ...escolaData,
+        usarLogoFundoPasse: novoValor,
+        configuracaoPasses: escolaData.configuracaoPasses
+          ? { ...escolaData.configuracaoPasses, tipoFundo: novoValor ? 'marca_dagua' : 'solido', atualizadoEm: agora }
+          : undefined,
+        configuracaoPassesFuncionarios: escolaData.configuracaoPassesFuncionarios
+          ? { ...escolaData.configuracaoPassesFuncionarios, tipoFundo: novoValor ? 'marca_dagua' : 'solido', atualizadoEm: agora }
+          : undefined,
+        atualizadoEm: agora
+      };
+      dbService.salvarEscola(escolaAtualizada);
+      setEscolaData(escolaAtualizada);
+      if (onAtualizarEscola) onAtualizarEscola(escolaAtualizada);
+      notificar(`Marca d'água do logotipo nos Passes Escolares ${novoValor ? 'ativada' : 'desativada'} automaticamente.`);
+    } else {
+      const atualBoletim = escolaData.usarLogoFundoBoletim === true;
+      const novoValor = !atualBoletim;
+      const escolaAtualizada: Escola = {
+        ...escolaData,
+        usarLogoFundoBoletim: novoValor,
+        atualizadoEm: agora
+      };
+      dbService.salvarEscola(escolaAtualizada);
+      setEscolaData(escolaAtualizada);
+      if (onAtualizarEscola) onAtualizarEscola(escolaAtualizada);
+      notificar(`Marca d'água do logotipo nos Boletins de Notas ${novoValor ? 'ativada' : 'desativada'} automaticamente.`);
+    }
+  };
+
+  const handleAssinaturaCargoUpload = (
+    cargoKey: 'assinaturaDiretorUrl' | 'assinaturaSubdiretorPedagogicoUrl' | 'assinaturaSubdiretorAdministrativoUrl',
+    cargoLabel: string,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      notificarErro('Por favor, selecione uma imagem válida da assinatura (preferencialmente PNG transparente).');
+      e.target.value = '';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = async (evt) => {
+      const base64 = evt.target?.result as string;
+      if (!base64) return;
+      const base64Otimizado = await comprimirImagemBase64(base64, 420, 0.86);
+      const escolaAtualizada: Escola = {
+        ...escolaData,
+        [cargoKey]: base64Otimizado,
+        atualizadoEm: new Date().toISOString()
+      };
+      dbService.salvarEscola(escolaAtualizada);
+      setEscolaData(escolaAtualizada);
+      if (onAtualizarEscola) onAtualizarEscola(escolaAtualizada);
+      notificar(`Assinatura de ${cargoLabel} carregada, gravada e sincronizada automaticamente.`);
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const handleRemoverAssinaturaCargo = (
+    cargoKey: 'assinaturaDiretorUrl' | 'assinaturaSubdiretorPedagogicoUrl' | 'assinaturaSubdiretorAdministrativoUrl',
+    cargoLabel: string
+  ) => {
+    const escolaAtualizada: Escola = {
+      ...escolaData,
+      [cargoKey]: '',
+      atualizadoEm: new Date().toISOString()
+    };
+    dbService.salvarEscola(escolaAtualizada);
+    setEscolaData(escolaAtualizada);
+    if (onAtualizarEscola) onAtualizarEscola(escolaAtualizada);
+    notificar(`Assinatura de ${cargoLabel} removida.`);
+  };
+
+  const handleToggleAssinaturaDocumento = (
+    docTipo: TipoDocumentoAssinaturaEscola,
+    cargo: 'diretorGeral' | 'subdiretorPedagogico' | 'subdiretorAdministrativo',
+    defaultOn: boolean
+  ) => {
+    const cfgAtual = escolaData.assinaturasDocumentosConfig || {};
+    const docCfgAtual = cfgAtual[docTipo] || {};
+    const valorAtual = docCfgAtual[cargo] !== undefined ? Boolean(docCfgAtual[cargo]) : defaultOn;
+    const escolaAtualizada: Escola = {
+      ...escolaData,
+      assinaturasDocumentosConfig: {
+        ...cfgAtual,
+        [docTipo]: {
+          ...docCfgAtual,
+          [cargo]: !valorAtual
+        }
+      },
+      atualizadoEm: new Date().toISOString()
+    };
+    dbService.salvarEscola(escolaAtualizada);
+    setEscolaData(escolaAtualizada);
+    if (onAtualizarEscola) onAtualizarEscola(escolaAtualizada);
   };
 
   // Exportar Backup JSON Completo
@@ -1289,7 +1440,7 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
             }`}
           >
             <Building className="h-4 w-4" />
-            <span>Logotipo da Escola (Passes & Boletins)</span>
+            <span>Logotipo, Marca d'Água & Assinaturas</span>
           </button>
         )}
 
@@ -1712,126 +1863,17 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
               </form>
             </div>
 
-            {/* 1.5 Senha de Autorização de Despesas dos Fundos da Escola */}
+            {/* 1.5 Senha Individual de Autorização de Despesas dos Fundos da Escola */}
             {podeGerirSenhaDespesas && (
-              <div className="bg-white rounded-2xl border-2 border-amber-300 shadow-xs p-6 space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-amber-100 pb-3">
-                  <div className="flex items-start gap-2.5">
-                    <div className="p-2 rounded-xl bg-amber-100 text-amber-700 shrink-0">
-                      <Key className="h-5 w-5" />
-                    </div>
-                    <div>
-                      <h3 className="text-sm sm:text-base font-black text-gray-900">
-                        Senha de Autorização de Despesas ({escolaData.nomeOficial})
-                      </h3>
-                      <p className="text-xs text-gray-600">
-                        Exigida sempre que for registar ou anular uma despesa dos fundos escolares ou debitar pagamentos de salários. Apenas Diretor Geral, Subdiretor Administrativo ou Interino autorizado pode definir esta senha.
-                      </p>
-                    </div>
-                  </div>
-                  <span className={`px-3 py-1 rounded-full text-[11px] font-black shrink-0 self-start sm:self-center ${
-                    escolaData.senhaDespesasHash ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'
-                  }`}>
-                    {escolaData.senhaDespesasHash ? 'Senha Ativa' : 'Não Definida'}
-                  </span>
-                </div>
-
-                {escolaData.senhaDespesasHash && escolaData.senhaDespesasDefinidaPorNome && (
-                  <p className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
-                    Última definição por <strong>{escolaData.senhaDespesasDefinidaPorNome}</strong> ({escolaData.senhaDespesasDefinidaPorCargo || 'Direção'})
-                    {escolaData.senhaDespesasAtualizadaEm ? ` em ${new Date(escolaData.senhaDespesasAtualizadaEm).toLocaleString('pt-AO')}` : ''}.
-                  </p>
-                )}
-
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    if (salvandoSenhaDesp) return;
-                    if (senhaDespNovaInput.trim().length < 4) {
-                      notificarErro('A senha de autorização de despesas deve ter pelo menos 4 caracteres.');
-                      return;
-                    }
-                    if (senhaDespNovaInput.trim() !== senhaDespConfirmInput.trim()) {
-                      notificarErro('A confirmação da nova senha não coincide.');
-                      return;
-                    }
-                    if (escolaData.senhaDespesasHash && !isDiretorGeral) {
-                      const okAtual = await dbService.verificarSenhaDespesasEscola(escolaData.id, senhaDespAtualInput);
-                      if (!okAtual) {
-                        notificarErro('A senha de despesas atual informada está incorreta.');
-                        return;
-                      }
-                    }
-                    setSalvandoSenhaDesp(true);
-                    try {
-                      const escAtualizada = await dbService.definirSenhaDespesasEscola(escolaData.id, senhaDespNovaInput, currentUser);
-                      if (escAtualizada) {
-                        setEscolaData(escAtualizada);
-                        if (onAtualizarEscola) onAtualizarEscola(escAtualizada);
-                        setSenhaDespAtualInput('');
-                        setSenhaDespNovaInput('');
-                        setSenhaDespConfirmInput('');
-                        notificar('Senha de autorização de despesas gravada com sucesso! Passará a ser exigida nas saídas de caixa.');
-                      } else {
-                        notificarErro('Não foi possível gravar a senha de despesas.');
-                      }
-                    } finally {
-                      setSalvandoSenhaDesp(false);
-                    }
-                  }}
-                  className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end text-xs"
-                >
-                  {escolaData.senhaDespesasHash && !isDiretorGeral && (
-                    <div>
-                      <label className="block font-bold text-gray-700 mb-1">Senha Atual de Despesas</label>
-                      <input
-                        type="password"
-                        required
-                        value={senhaDespAtualInput}
-                        onChange={(e) => setSenhaDespAtualInput(e.target.value)}
-                        placeholder="••••••"
-                        className="w-full p-2.5 border border-gray-300 rounded-xl bg-white"
-                      />
-                    </div>
-                  )}
-                  <div>
-                    <label className="block font-bold text-gray-700 mb-1">
-                      {escolaData.senhaDespesasHash ? 'Nova Senha de Despesas' : 'Criar Senha de Despesas'} (mín. 4 caracteres)
-                    </label>
-                    <input
-                      type="password"
-                      required
-                      minLength={4}
-                      value={senhaDespNovaInput}
-                      onChange={(e) => setSenhaDespNovaInput(e.target.value)}
-                      placeholder="Introduza a senha secreta"
-                      className="w-full p-2.5 border border-gray-300 rounded-xl bg-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-bold text-gray-700 mb-1">Confirmar Nova Senha</label>
-                    <input
-                      type="password"
-                      required
-                      minLength={4}
-                      value={senhaDespConfirmInput}
-                      onChange={(e) => setSenhaDespConfirmInput(e.target.value)}
-                      placeholder="Repita a senha secreta"
-                      className="w-full p-2.5 border border-gray-300 rounded-xl bg-white"
-                    />
-                  </div>
-                  <div className={escolaData.senhaDespesasHash && !isDiretorGeral ? 'sm:col-span-3 flex justify-end' : ''}>
-                    <button
-                      type="submit"
-                      disabled={salvandoSenhaDesp}
-                      className="w-full sm:w-auto px-5 py-2.5 bg-amber-600 hover:bg-amber-700 disabled:bg-amber-400 text-white rounded-xl font-black text-xs flex items-center justify-center gap-2 shadow-sm cursor-pointer transition-colors"
-                    >
-                      <Lock className="h-4 w-4" />
-                      <span>{salvandoSenhaDesp ? 'A Guardar...' : (escolaData.senhaDespesasHash ? 'Atualizar Senha de Despesas' : 'Definir Senha de Despesas')}</span>
-                    </button>
-                  </div>
-                </form>
-              </div>
+              <ExpensePasswordWidget
+                escola={escolaData}
+                currentUser={currentUser}
+                onUpdated={(escAtualizada) => {
+                  setEscolaData(escAtualizada);
+                  if (onAtualizarEscola) onAtualizarEscola(escAtualizada);
+                }}
+                onSuccessMessage={(msg) => notificar(msg)}
+              />
             )}
 
             {/* 1.6 Estado da Versão do Aplicativo & Verificação de Atualizações */}
@@ -3281,6 +3323,70 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
                   </button>
                 </div>
 
+                {/* 9b. Marca d'Água do Logotipo nos Passes Escolares */}
+                <div className="p-4 rounded-xl border border-gray-200 bg-gray-50/60 flex items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center space-x-2">
+                      <span className="text-xs font-black text-gray-900">Logotipo como Marca d'Água nos Passes</span>
+                      <span className={`px-2 py-0.2 rounded-full text-[10px] font-bold ${
+                        (escolaData.usarLogoFundoPasse !== undefined ? escolaData.usarLogoFundoPasse : escolaData.configuracaoPasses?.tipoFundo !== 'solido')
+                          ? 'bg-indigo-100 text-indigo-800' : 'bg-gray-200 text-gray-700'
+                      }`}>
+                        {(escolaData.usarLogoFundoPasse !== undefined ? escolaData.usarLogoFundoPasse : escolaData.configuracaoPasses?.tipoFundo !== 'solido')
+                          ? 'Ativo' : 'Desativado'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-gray-600">
+                      Exibe ou oculta o logotipo institucional em marca d'água no fundo dos Passes de Estudantes e Funcionários.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleMarcaAguaLogo('passe')}
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                      (escolaData.usarLogoFundoPasse !== undefined ? escolaData.usarLogoFundoPasse : escolaData.configuracaoPasses?.tipoFundo !== 'solido')
+                        ? 'bg-indigo-600' : 'bg-gray-300'
+                    }`}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                        (escolaData.usarLogoFundoPasse !== undefined ? escolaData.usarLogoFundoPasse : escolaData.configuracaoPasses?.tipoFundo !== 'solido')
+                          ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* 9c. Marca d'Água do Logotipo nos Boletins de Notas */}
+                <div className="p-4 rounded-xl border border-gray-200 bg-gray-50/60 flex items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center space-x-2">
+                      <span className="text-xs font-black text-gray-900">Logotipo como Marca d'Água nos Boletins</span>
+                      <span className={`px-2 py-0.2 rounded-full text-[10px] font-bold ${
+                        escolaData.usarLogoFundoBoletim ? 'bg-indigo-100 text-indigo-800' : 'bg-gray-200 text-gray-700'
+                      }`}>
+                        {escolaData.usarLogoFundoBoletim ? 'Ativo' : 'Desativado'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-gray-600">
+                      Aplica o logotipo escolar centrado com transparência suave ao fundo dos boletins trimestrais e anuais.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleMarcaAguaLogo('boletim')}
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                      escolaData.usarLogoFundoBoletim ? 'bg-indigo-600' : 'bg-gray-300'
+                    }`}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                        escolaData.usarLogoFundoBoletim ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
                 {/* 10. Ativar / Desativar Funcionalidades e Módulos da Escola */}
                 <div className="md:col-span-2 pt-3 border-t border-gray-100 space-y-3">
                   <div className="flex items-center justify-between">
@@ -3486,13 +3592,19 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
       {/* ======================================================== */}
       {activeTab === 'configuracoes_globais' && isAdminGeral && (
         <div className="bg-white rounded-2xl border border-gray-200 shadow-xs p-6 space-y-6">
-          <div>
-            <h3 className="text-base font-bold text-gray-900">
-              Insígnia da República de Angola & Identidade Documental
-            </h3>
-            <p className="text-xs text-gray-500">
-              Conforme as diretrizes oficiais do Ministério da Educação, o Administrador Geral pode definir a insígnia que encabeçará todos os documentos emitidos (certificados, pautas, declarações e boletins) antes e acima da frase centralizada "REPÚBLICA DE ANGOLA".
-            </p>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 className="text-base font-bold text-gray-900">
+                Insígnia da República de Angola & Identidade Documental
+              </h3>
+              <p className="text-xs text-gray-500">
+                A insígnia carregada fica gravada permanentemente em nuvem e offline logo após a seleção (sem necessidade de clicar em guardar).
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold shrink-0">
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+              {insigniaPreview ? 'Insígnia Personalizada Permanente' : 'Insígnia Oficial Padrão'}
+            </span>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
@@ -3530,54 +3642,65 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
               </div>
 
               <p className="text-[10px] text-slate-400 italic">
-                Esta formatação é renderizada automaticamente em todos os certificados, declarações e termos de exame.
+                Renderizada automaticamente e preservada em cache local, IndexedDB e Firestore.
               </p>
             </div>
 
             {/* Controlo de Seleção da Insígnia */}
             <div className="md:col-span-7 space-y-4">
-              <div className="p-4 bg-blue-50 border border-blue-200 rounded-xl space-y-2">
-                <h4 className="text-xs font-bold text-blue-900 flex items-center space-x-1.5">
-                  <ImageIcon className="h-4 w-4 text-blue-600" />
-                  <span>Carregar Insígnia do Dispositivo</span>
-                </h4>
+              <div className="p-4 bg-blue-50 border border-blue-200 rounded-xl space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-xs font-bold text-blue-900 flex items-center space-x-1.5">
+                    <ImageIcon className="h-4 w-4 text-blue-600" />
+                    <span>Carregar Insígnia do Dispositivo</span>
+                  </h4>
+                  <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-md">
+                    Guarda e sincroniza ao carregar
+                  </span>
+                </div>
                 <p className="text-xs text-blue-800">
-                  Selecione uma imagem da insígnia no formato PNG com transparência, SVG ou JPG no seu computador ou telemóvel.
+                  Selecione a imagem (PNG, SVG ou JPG). O sistema grava permanentemente e sincroniza no mesmo instante, mantendo-a ativa até que seja substituída ou restaurada.
                 </p>
-                <label className="inline-flex items-center space-x-2 px-4 py-2.5 bg-blue-700 hover:bg-blue-800 text-white rounded-xl text-xs font-bold cursor-pointer transition-colors shadow-sm">
-                  <Upload className="h-4 w-4" />
-                  <span>Selecionar Imagem no Dispositivo</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={handleInsigniaUpload}
-                    className="hidden"
-                  />
-                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex items-center space-x-2 px-4 py-2.5 bg-blue-700 hover:bg-blue-800 text-white rounded-xl text-xs font-bold cursor-pointer transition-colors shadow-sm">
+                    <Upload className="h-4 w-4" />
+                    <span>Selecionar e Aplicar Automaticamente</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleInsigniaUpload}
+                      className="hidden"
+                    />
+                  </label>
+
+                  {insigniaPreview && (
+                    <button
+                      type="button"
+                      onClick={handleRestaurarInsigniaPadrao}
+                      className="px-4 py-2.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                    >
+                      Restaurar Insígnia Vetorial Padrão
+                    </button>
+                  )}
+                </div>
               </div>
 
-              <div className="flex items-center space-x-3 pt-2">
-                <button
-                  type="button"
-                  onClick={handleRestaurarInsigniaPadrao}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold transition-colors cursor-pointer"
-                >
-                  Restaurar Insígnia Vetorial Padrão
-                </button>
-              </div>
-
-              {/* Outros Parâmetros Gerais */}
+              {/* Outros Parâmetros Gerais (auto-saved on blur & submit) */}
               <form onSubmit={handleSalvarConfigSistema} className="pt-4 border-t border-gray-200 space-y-3">
-                <h4 className="text-xs font-bold text-gray-800 uppercase tracking-wider">
-                  Parâmetros de Identificação do Sistema
-                </h4>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-bold text-gray-800 uppercase tracking-wider">
+                    Parâmetros de Identificação do Sistema
+                  </h4>
+                  <span className="text-[10px] text-gray-500 font-semibold">Auto-gravado ao alterar</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-bold text-gray-700 mb-1">Nome do Sistema</label>
                     <input
                       type="text"
                       value={configSistema.nomeSistema}
                       onChange={(e) => setConfigSistema({ ...configSistema, nomeSistema: e.target.value })}
+                      onBlur={() => dbService.salvarConfiguracaoSistema(configSistema)}
                       className="w-full p-2 border border-gray-300 rounded-lg text-xs"
                     />
                   </div>
@@ -3587,18 +3710,10 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
                       type="text"
                       value={configSistema.ministerioNome}
                       onChange={(e) => setConfigSistema({ ...configSistema, ministerioNome: e.target.value })}
+                      onBlur={() => dbService.salvarConfiguracaoSistema(configSistema)}
                       className="w-full p-2 border border-gray-300 rounded-lg text-xs"
                     />
                   </div>
-                </div>
-
-                <div className="flex justify-end pt-2">
-                  <button
-                    type="submit"
-                    className="px-5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold cursor-pointer shadow-sm"
-                  >
-                    Guardar Configurações
-                  </button>
                 </div>
               </form>
             </div>
@@ -3606,75 +3721,295 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
         </div>
       )}
 
-      {/* ======================================================== */}
-      {/* ABA 3: LOGOTIPO DA ESCOLA (DIRETOR GERAL)                */}
-      {/* ======================================================== */}
+      {/* ==================================================================== */}
+      {/* ABA 3: LOGOTIPO, MARCA D'ÁGUA & ASSINATURAS DA DIREÇÃO (DIRETOR)     */}
+      {/* ==================================================================== */}
       {activeTab === 'logotipo_escola' && isDiretorGeral && (
-        <div className="bg-white rounded-2xl border border-gray-200 shadow-xs p-6 space-y-6">
-          <div>
-            <h3 className="text-base font-bold text-gray-900">
-              Logotipo da Escola ({escola.nomeOficial})
-            </h3>
-            <p className="text-xs text-gray-500">
-              Conforme as orientações do MED, cada diretor pode adicionar o logotipo da sua escola, que será exibido <strong>apenas nos passes dos estudantes e nos boletins de notas</strong>.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
-            {/* Visualização no Passe e Boletim */}
-            <div className="md:col-span-5 bg-slate-50 border-2 border-indigo-200 rounded-2xl p-6 text-center space-y-4">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700 block">
-                Aparência nos Cartões de Estudante & Boletins
+        <div className="space-y-6">
+          {/* Bloco A: Logotipo & Marca d'Água */}
+          <div className="bg-white rounded-2xl border border-gray-200 shadow-xs p-6 space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-bold text-gray-900">
+                  Logotipo da Escola & Marca d'Água ({escola.nomeOficial})
+                </h3>
+                <p className="text-xs text-gray-500">
+                  Carregamento com gravação automática imediata. Ative ou desative o uso do logotipo como marca d'água de fundo nos passes escolares e boletins.
+                </p>
+              </div>
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold shrink-0">
+                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                Gravação Automática Ativa
               </span>
+            </div>
 
-              <div className="flex justify-center">
-                {logotipoPreview && logotipoPreview.trim() !== '' ? (
-                  <img
-                    src={logotipoPreview}
-                    alt={`Logotipo da ${escola.nomeOficial}`}
-                    className="h-24 w-24 object-contain rounded-xl border border-gray-300 p-1 bg-white shadow-xs"
-                    referrerPolicy="no-referrer"
-                  />
-                ) : (
-                  <div className="h-24 w-24 rounded-xl border-2 border-dashed border-gray-300 flex flex-col items-center justify-center text-gray-400 bg-white">
-                    <Building2 className="h-8 w-8 text-gray-300" />
-                    <span className="text-[9px] mt-1 font-bold">Sem Logotipo</span>
-                  </div>
-                )}
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
+              {/* Preview */}
+              <div className="md:col-span-4 bg-slate-50 border-2 border-indigo-200 rounded-2xl p-5 text-center space-y-3">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700 block">
+                  Pré-visualização do Logotipo
+                </span>
+                <div className="flex justify-center">
+                  {logotipoPreview && logotipoPreview.trim() !== '' ? (
+                    <img
+                      src={logotipoPreview}
+                      alt={`Logotipo da ${escola.nomeOficial}`}
+                      className="h-24 w-24 object-contain rounded-xl border border-gray-300 p-1 bg-white shadow-xs"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <div className="h-24 w-24 rounded-xl border-2 border-dashed border-gray-300 flex flex-col items-center justify-center text-gray-400 bg-white">
+                      <Building2 className="h-8 w-8 text-gray-300" />
+                      <span className="text-[9px] mt-1 font-bold">Sem Logotipo</span>
+                    </div>
+                  )}
+                </div>
+                <div className="space-y-0.5 border-t border-slate-200 pt-2">
+                  <p className="text-xs font-bold text-gray-900">{escola.nomeOficial}</p>
+                  <p className="text-[10px] text-gray-500">Sigla: {escola.sigla || 'ESC'}</p>
+                </div>
               </div>
 
-              <div className="space-y-1 border-t border-slate-200 pt-3">
-                <p className="text-xs font-bold text-gray-900">{escola.nomeOficial}</p>
-                <p className="text-[11px] text-gray-500">Sigla: {escola.sigla || 'ESC'}</p>
-                <p className="text-[10px] text-indigo-600 font-semibold">Exibição: Passe do Aluno • Boletim de Notas</p>
+              {/* Upload & Marca d'Água Controls */}
+              <div className="md:col-span-8 space-y-4">
+                <div className="p-4 bg-indigo-50/70 border border-indigo-200 rounded-2xl space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-xs font-bold text-indigo-950 flex items-center space-x-1.5">
+                      <Upload className="h-4 w-4 text-indigo-600" />
+                      <span>Selecionar Logotipo Escolar (PNG, JPG ou SVG)</span>
+                    </h4>
+                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-md">
+                      Guarda e sincroniza ao selecionar
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center space-x-2 px-4 py-2 bg-indigo-700 hover:bg-indigo-800 text-white rounded-xl text-xs font-bold cursor-pointer transition-colors shadow-sm">
+                      <Upload className="h-4 w-4" />
+                      <span>Selecionar Logotipo</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleLogotipoEscolaUpload}
+                        className="hidden"
+                      />
+                    </label>
+                    {logotipoPreview && (
+                      <button
+                        type="button"
+                        onClick={handleRemoverLogotipoEscola}
+                        className="px-3.5 py-2 bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold cursor-pointer"
+                      >
+                        Remover Logotipo
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Toggle buttons for Watermark */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="p-3.5 rounded-xl border border-gray-200 bg-gray-50/70 flex items-start justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-black text-gray-900">Fundo nos Passes Escolares</p>
+                      <p className="text-[11px] text-gray-600">Usar logotipo em marca d'água no passe de alunos e funcionários.</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleMarcaAguaLogo('passe')}
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                        (escolaData.usarLogoFundoPasse !== undefined ? escolaData.usarLogoFundoPasse : escolaData.configuracaoPasses?.tipoFundo !== 'solido')
+                          ? 'bg-indigo-600' : 'bg-gray-300'
+                      }`}
+                    >
+                      <span className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition ${
+                        (escolaData.usarLogoFundoPasse !== undefined ? escolaData.usarLogoFundoPasse : escolaData.configuracaoPasses?.tipoFundo !== 'solido')
+                          ? 'translate-x-5' : 'translate-x-0'
+                      }`} />
+                    </button>
+                  </div>
+
+                  <div className="p-3.5 rounded-xl border border-gray-200 bg-gray-50/70 flex items-start justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-black text-gray-900">Fundo nos Boletins de Notas</p>
+                      <p className="text-[11px] text-gray-600">Usar logotipo como marca d'água centralizada no boletim.</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleMarcaAguaLogo('boletim')}
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                        escolaData.usarLogoFundoBoletim ? 'bg-indigo-600' : 'bg-gray-300'
+                      }`}
+                    >
+                      <span className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition ${
+                        escolaData.usarLogoFundoBoletim ? 'translate-x-5' : 'translate-x-0'
+                      }`} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Bloco B: Assinaturas Oficiais da Direção e Posicionamento Real Sobre o Cargo */}
+          <div className="bg-white rounded-2xl border border-gray-200 shadow-xs p-6 space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-100 pb-4">
+              <div>
+                <h3 className="text-base font-bold text-gray-900 flex items-center gap-2">
+                  <PenTool className="h-4 w-4 text-indigo-600" />
+                  <span>Assinaturas Oficiais da Direção (Sobrepostas ao Cargo)</span>
+                </h3>
+                <p className="text-xs text-gray-500">
+                  Carregue assinaturas (recomendado PNG com fundo transparente). Nos documentos habilitados, a assinatura será impressa <strong>à frente / sobre o cargo</strong> do assinante, como uma rubrica real.
+                </p>
               </div>
             </div>
 
-            {/* Ação de Upload */}
-            <div className="md:col-span-7 space-y-4">
-              <div className="p-5 bg-indigo-50/70 border border-indigo-200 rounded-2xl space-y-3">
-                <h4 className="text-xs font-bold text-indigo-950 flex items-center space-x-1.5">
-                  <Upload className="h-4 w-4 text-indigo-600" />
-                  <span>Carregar Logotipo Escolar do Dispositivo</span>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {([
+                {
+                  key: 'assinaturaDiretorUrl' as const,
+                  label: 'Diretor Geral',
+                  cargoTexto: 'O Director',
+                  nomeTexto: escolaData.diretorGeralNome || 'Diretor(a) Geral',
+                  url: escolaData.assinaturaDiretorUrl
+                },
+                {
+                  key: 'assinaturaSubdiretorPedagogicoUrl' as const,
+                  label: 'Subdiretor Pedagógico',
+                  cargoTexto: 'O Subdirector Pedagógico',
+                  nomeTexto: escolaData.subdiretorPedagogicoNome || 'Subdiretor(a) Pedagógico(a)',
+                  url: escolaData.assinaturaSubdiretorPedagogicoUrl
+                },
+                {
+                  key: 'assinaturaSubdiretorAdministrativoUrl' as const,
+                  label: 'Subdiretor Administrativo',
+                  cargoTexto: 'O Subdirector Administrativo',
+                  nomeTexto: escolaData.subdiretorAdministrativoNome || escolaData.subdirectorAdministrativoNome || 'Subdiretor(a) Administrativo(a)',
+                  url: escolaData.assinaturaSubdiretorAdministrativoUrl
+                }
+              ]).map((sig) => {
+                const urlValida = sig.url && sig.url !== '__idb_media__' && sig.url !== '[CHUNKED]' ? sig.url : '';
+                return (
+                  <div key={sig.key} className="p-4 rounded-2xl border border-gray-200 bg-slate-50/70 space-y-3 flex flex-col justify-between">
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-black text-gray-900">{sig.label}</span>
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${urlValida ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-200 text-gray-600'}`}>
+                          {urlValida ? 'Carregada' : 'Sem assinatura'}
+                        </span>
+                      </div>
+
+                      {/* Pré-visualização Real: Assinatura à frente do cargo */}
+                      <div className="bg-white border border-slate-200 rounded-xl p-4 text-center">
+                        <div className="relative inline-flex flex-col items-center justify-center min-w-[170px] py-2">
+                          <p className="text-[11px] font-bold text-gray-900 relative z-0">{sig.cargoTexto}</p>
+                          <div className="w-40 border-b border-gray-800 mt-4 relative z-0" />
+                          <p className="text-[11px] font-bold text-gray-900 mt-1 relative z-0">{sig.nomeTexto}</p>
+                          {urlValida && (
+                            <img
+                              src={urlValida}
+                              alt={`Assinatura ${sig.label}`}
+                              className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-[58%] h-12 max-w-[140px] object-contain z-10 mix-blend-multiply"
+                              referrerPolicy="no-referrer"
+                            />
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <label className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-indigo-700 hover:bg-indigo-800 text-white rounded-xl text-[11px] font-bold cursor-pointer">
+                        <Upload className="h-3.5 w-3.5" />
+                        <span>{urlValida ? 'Substituir' : 'Carregar Assinatura'}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => handleAssinaturaCargoUpload(sig.key, sig.label, e)}
+                          className="hidden"
+                        />
+                      </label>
+                      {urlValida && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoverAssinaturaCargo(sig.key, sig.label)}
+                          className="px-2.5 py-2 bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 rounded-xl text-[11px] font-bold cursor-pointer"
+                          title="Remover assinatura"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Matriz: Documentos Específicos onde entra cada assinatura */}
+            <div className="space-y-3 pt-2 border-t border-gray-100">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-black uppercase tracking-wider text-gray-800">
+                  Documentos Específicos Onde Entra Cada Assinatura
                 </h4>
-                <p className="text-xs text-indigo-900 leading-relaxed">
-                  Selecione o ficheiro do brasão ou logotipo oficial da sua instituição de ensino a partir do seu dispositivo (formato PNG, JPG ou SVG).
-                </p>
-
-                <label className="inline-flex items-center space-x-2 px-5 py-2.5 bg-indigo-700 hover:bg-indigo-800 text-white rounded-xl text-xs font-bold cursor-pointer transition-colors shadow-sm">
-                  <Upload className="h-4 w-4" />
-                  <span>Selecionar Logotipo no Dispositivo</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={handleLogotipoEscolaUpload}
-                    className="hidden"
-                  />
-                </label>
+                <span className="text-[11px] text-gray-500">Alterações gravadas automaticamente</span>
               </div>
-
-              <div className="text-xs text-gray-500 space-y-1">
-                <p><strong>Nota Institucional:</strong> Os certificados de conclusão e declarações legais mantêm sempre a Insígnia Nacional da República de Angola como cabeçalho de soberania do Estado angolano.</p>
+              <div className="overflow-x-auto border border-gray-200 rounded-xl">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 border-b border-gray-200 text-gray-700">
+                    <tr>
+                      <th className="px-3.5 py-2.5 font-bold">Tipo de Documento Oficial</th>
+                      <th className="px-3.5 py-2.5 font-bold text-center">Diretor Geral</th>
+                      <th className="px-3.5 py-2.5 font-bold text-center">Subd. Pedagógico</th>
+                      <th className="px-3.5 py-2.5 font-bold text-center">Subd. Administrativo</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {([
+                      { id: 'boletim_oficial' as TipoDocumentoAssinaturaEscola, nome: 'Boletins de Notas', defDir: true, defPed: true, defAdm: false },
+                      { id: 'passes_estudante' as TipoDocumentoAssinaturaEscola, nome: 'Passes dos Estudantes', defDir: true, defPed: false, defAdm: false },
+                      { id: 'passes_funcionario' as TipoDocumentoAssinaturaEscola, nome: 'Passes dos Funcionários', defDir: true, defPed: false, defAdm: false },
+                      { id: 'pautas' as TipoDocumentoAssinaturaEscola, nome: 'Pautas Trimestrais e Finais', defDir: true, defPed: true, defAdm: false },
+                      { id: 'certificado' as TipoDocumentoAssinaturaEscola, nome: 'Certificados Finais', defDir: true, defPed: false, defAdm: false },
+                      { id: 'declaracao' as TipoDocumentoAssinaturaEscola, nome: 'Declarações de Aproveitamento / Frequência', defDir: true, defPed: false, defAdm: false },
+                      { id: 'ficha_presencas' as TipoDocumentoAssinaturaEscola, nome: 'Mapas & Fichas de Presença / Faltas', defDir: true, defPed: true, defAdm: true },
+                      { id: 'ficha_funcionario' as TipoDocumentoAssinaturaEscola, nome: 'Fichas & Avaliação de Funcionários', defDir: true, defPed: true, defAdm: true },
+                      { id: 'estoque_limpeza' as TipoDocumentoAssinaturaEscola, nome: 'Mapas de Material de Limpeza', defDir: true, defPed: false, defAdm: true },
+                      { id: 'despacho_ata_direcao' as TipoDocumentoAssinaturaEscola, nome: 'Despachos, Atas & Comissões', defDir: true, defPed: true, defAdm: true }
+                    ]).map((docRow) => {
+                      const docCfg = escolaData.assinaturasDocumentosConfig?.[docRow.id] || {};
+                      const checkDir = docCfg.diretorGeral !== undefined ? docCfg.diretorGeral : docRow.defDir;
+                      const checkPed = docCfg.subdiretorPedagogico !== undefined ? docCfg.subdiretorPedagogico : docRow.defPed;
+                      const checkAdm = docCfg.subdiretorAdministrativo !== undefined ? docCfg.subdiretorAdministrativo : docRow.defAdm;
+                      return (
+                        <tr key={docRow.id} className="hover:bg-slate-50/70">
+                          <td className="px-3.5 py-2.5 font-semibold text-gray-800">{docRow.nome}</td>
+                          <td className="px-3.5 py-2.5 text-center">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(checkDir)}
+                              onChange={() => handleToggleAssinaturaDocumento(docRow.id, 'diretorGeral', docRow.defDir)}
+                              className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                            />
+                          </td>
+                          <td className="px-3.5 py-2.5 text-center">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(checkPed)}
+                              onChange={() => handleToggleAssinaturaDocumento(docRow.id, 'subdiretorPedagogico', docRow.defPed)}
+                              className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                            />
+                          </td>
+                          <td className="px-3.5 py-2.5 text-center">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(checkAdm)}
+                              onChange={() => handleToggleAssinaturaDocumento(docRow.id, 'subdiretorAdministrativo', docRow.defAdm)}
+                              className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                            />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             </div>
           </div>

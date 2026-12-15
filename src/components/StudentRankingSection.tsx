@@ -16,6 +16,7 @@ import {
 import { Aluno, Escola, Turma, CursoEscolar, Disciplina, Funcionario } from '../types';
 import { dbService } from '../services/storage';
 import { InsigniaAngola } from '../constants/insignia';
+import { OfficialSignatureStamp } from './OfficialSignatureStamp';
 import { downloadElementAsPdf } from '../utils/pdfGenerator';
 import { downloadExcelFile } from '../utils/curriculoAngola';
 import { normalizarClasse, TODAS_CLASSES_OFICIAIS_MED, filtrarDisciplinasDaClasse } from '../services/academicHierarchyService';
@@ -1754,26 +1755,16 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
           </div>
 
           <div className="text-center space-y-1 flex flex-col items-center">
-            <p className="text-xs font-bold uppercase tracking-wider text-slate-800">
-              {escola.diretorGeralGenero === 'F' ? 'A Directora Geral da Instituição' : 'O Director Geral da Instituição'}
-            </p>
-            
-            {escola.assinaturaDiretorUrl && escola.assinaturaDiretorUrl.trim() !== '' ? (
-              <div className="h-14 flex items-center justify-center -mb-1">
-                <img 
-                  src={escola.assinaturaDiretorUrl} 
-                  alt="Assinatura do Director" 
-                  className="max-h-12 object-contain mx-auto"
-                />
-              </div>
-            ) : (
-              <div className="h-10" />
-            )}
-            <div className="w-56 border-b-2 border-slate-900 mx-auto my-1" />
-
-            <p className="text-xs font-extrabold text-slate-900 uppercase">
-              {escola.diretorGeralNome || (escola.diretorGeralEmail ? escola.diretorGeralEmail.split('@')[0].replace(/\./g, ' ') : 'Direção Geral da Escola')}
-            </p>
+            <OfficialSignatureStamp
+              escola={escola}
+              cargoRole="DiretorGeral"
+              documentoTipo="pautas"
+              tituloCargo={escola.diretorGeralGenero === 'F' ? 'A Directora Geral da Instituição' : 'O Director Geral da Instituição'}
+              nomeAssinante={escola.diretorGeralNome || (escola.diretorGeralEmail ? escola.diretorGeralEmail.split('@')[0].replace(/\./g, ' ') : 'Direção Geral da Escola')}
+              labelClassName="text-xs font-bold uppercase tracking-wider text-slate-800 relative z-0"
+              lineWidthClassName="w-56 border-b-2 border-slate-900 mx-auto mt-6 relative z-0"
+              nameClassName="text-xs font-extrabold text-slate-900 uppercase mt-1 relative z-0"
+            />
             <p className="text-[10px] font-semibold text-slate-500 uppercase tracking-widest">
               [Carimbo Oficial da Escola]
             </p>

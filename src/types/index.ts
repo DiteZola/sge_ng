@@ -99,12 +99,15 @@ export interface Escola {
   moduloPlanoAtividadesAtivo?: boolean;
   moduloMapaFeriasAtivo?: boolean;
   moduloEstoqueLimpezaAtivo?: boolean;
-  // Senha de Autorização de Despesas (Diretor Geral / Subdiretor Adm / Interino)
+  // Senha de Autorização de Despesas (Legado + Individual por Membro da Direção)
   senhaDespesasHash?: string;
   senhaDespesasAtualizadaEm?: string;
   senhaDespesasDefinidaPorId?: string;
   senhaDespesasDefinidaPorNome?: string;
   senhaDespesasDefinidaPorCargo?: string;
+  senhasDespesasPorUsuario?: Record<string, SenhaDespesaUsuarioConfig>;
+  solicitacoesDesbloqueioPeriodo?: SolicitacaoDesbloqueioPeriodo[];
+  configuracaoSalarial?: ConfiguracaoSalarialEscola;
   // Configurações do Portal do Encarregado (Diretor Geral)
   permitirBoletimNoPortalEncarregado?: boolean;
   trimestreBoletimPortal?: '1' | '2' | '3' | 'todos';
@@ -119,7 +122,28 @@ export interface Escola {
   corFundoPasses?: string;
   configuracaoPasses?: ConfiguracaoPassesEscola;
   configuracaoPassesFuncionarios?: ConfiguracaoPassesFuncionariosEscola;
-  assinaturaDiretorUrl?: string; // Assinatura digitalizada para passes e visto de boletins
+  assinaturaDiretorUrl?: string; // Assinatura digitalizada do Diretor Geral
+  assinaturaSubdiretorPedagogicoUrl?: string; // Assinatura digitalizada do Subdiretor Pedagógico
+  assinaturaSubdiretorAdministrativoUrl?: string; // Assinatura digitalizada do Subdiretor Administrativo
+  assinaturasDocumentosConfig?: Partial<
+    Record<
+      TipoDocumentoAssinaturaEscola,
+      {
+        diretorGeral?: boolean;
+        subdiretorPedagogico?: boolean;
+        subdiretorAdministrativo?: boolean;
+      }
+    >
+  >;
+  usarLogoFundoPasse?: boolean; // Controla se o logotipo da escola aparece como marca d'água no fundo dos passes
+  usarLogoFundoBoletim?: boolean; // Controla se o logotipo da escola aparece como marca d'água no fundo dos boletins
+  diasEstudoTrabalhoFimDeSemana?: {
+    sabadoAtivo?: boolean;
+    domingoAtivo?: boolean;
+    descricao?: string;
+    datasEspecificas?: string[];
+    atualizadoEm?: string;
+  };
   // Configuração Oficial de Avaliação e Médias (Diretor / Admin Geral)
   nppAtivo?: boolean; // true = ativa (MT = MAC+NPP+NPT/3), false = desativada (MT = MAC+NPT/2)
   regrasMediaFinal?: RegraMediaFinalClasse[];
@@ -148,6 +172,18 @@ export interface Escola {
   certificadoClassesConfig?: Record<string, CertificadoClasseConfig>;
   atualizadoEm?: string;
 }
+
+export type TipoDocumentoAssinaturaEscola =
+  | 'boletim_oficial'
+  | 'passes_estudante'
+  | 'passes_funcionario'
+  | 'pautas'
+  | 'certificado'
+  | 'declaracao'
+  | 'ficha_presencas'
+  | 'ficha_funcionario'
+  | 'estoque_limpeza'
+  | 'despacho_ata_direcao';
 
 export interface CertificadoClasseConfig {
   classeFinal: string; // ex: '6ª', '9ª', '12ª', '13ª'
@@ -1337,6 +1373,7 @@ export interface ConfiguracaoSistema {
   dataInicializacao?: string;
   insigniaChunksCount?: number;
   insigniaOtimizada?: boolean;
+  insigniaExcluidaExplicitamente?: boolean;
   atualizadoEm?: string;
   // Configurações Gerais, Segurança, Privacidade & Desempenho
   forcarHTTPS?: boolean;
@@ -1695,7 +1732,8 @@ export type DiaSemana =
   | 'Quarta-feira' 
   | 'Quinta-feira' 
   | 'Sexta-feira' 
-  | 'Sábado';
+  | 'Sábado'
+  | 'Domingo';
 
 export interface TempoLectivoDefinicao {
   numeroTempo: number; // 1 a 6
@@ -2460,6 +2498,7 @@ export interface MaterialLimpezaItem {
   unidade: UnidadeMedidaLimpeza;
   quantidadeAtual: number;
   quantidadeMinima: number;
+  custoUnitarioKz?: number;
   localArmazenamento?: string;
   fornecedor?: string;
   observacoes?: string;
@@ -2484,6 +2523,8 @@ export interface MovimentoEstoqueLimpeza {
   quantidadeNova: number;
   data: string; // YYYY-MM-DD
   setorDestino?: string;
+  documentoGuia?: string;
+  custoUnitarioKz?: number;
   motivo: string;
   responsavelId: string;
   responsavelNome: string;
@@ -2691,6 +2732,62 @@ export interface FichaAvaliacaoDesempenhoAngola {
   criadoEm: string;
   atualizadoEm?: string;
 }
+
+export interface SenhaDespesaUsuarioConfig {
+  usuarioId: string;
+  usuarioNome: string;
+  cargo: string;
+  hash: string;
+  atualizadaEm: string;
+  criadaEm?: string;
+}
+
+export interface SolicitacaoDesbloqueioPeriodo {
+  id: string;
+  escolaId: string;
+  anoLectivo: string;
+  trimestre?: '1' | '2' | '3';
+  escopo: 'ano' | 'trimestre';
+  moduloOrigem: 'avaliacoes' | 'presencas' | 'alunos' | 'academico' | 'geral';
+  solicitanteId: string;
+  solicitanteNome: string;
+  solicitanteCargo: string;
+  motivo: string;
+  estado: 'Pendente' | 'Aprovado' | 'Rejeitado' | 'Revogado';
+  reabrirPeriodoNoConfig?: boolean;
+  aprovadoPorId?: string;
+  aprovadoPorNome?: string;
+  aprovadoPorCargo?: string;
+  observacaoDirecao?: string;
+  validoAte?: string;
+  criadoEm: string;
+  resolvidoEm?: string;
+}
+
+export interface ConfiguracaoSalarialEscola {
+  atualizadaEm?: string;
+  atualizadaPorNome?: string;
+  atualizadaPorCargo?: string;
+  salarioBasePorCargo?: Record<string, number>;
+  salarioBasePorFuncionario?: Record<string, number>;
+  subsidioAlimentacaoPadraoKz?: number;
+  subsidioTransportePadraoKz?: number;
+  subsidioComunicacaoPadraoKz?: number;
+  outrosSubsidiosPadraoKz?: number;
+  subsidiosPorCargo?: Record<string, number>;
+  subsidiosPorFuncionario?: Record<string, number>;
+  modoDescontoFalta: 'valor_fixo' | 'percentagem_base';
+  descontoFaltaInjustificadaValorKz?: number;
+  descontoFaltaInjustificadaPercentual?: number;
+  descontoFaltaJustificadaValorKz?: number;
+  descontoFaltaJustificadaPercentual?: number;
+  descontoAtrasoValorKz?: number;
+  taxaINSSPercentual?: number;
+  taxaIRTPercentual?: number;
+  aplicarDescontoFaltasAutomatico?: boolean;
+  observacoesGerais?: string;
+}
+
 
 
 

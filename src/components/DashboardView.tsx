@@ -101,6 +101,9 @@ import {
   isSegundoCiclo
 } from '../services/academicHierarchyService';
 import { ordenarClassesMED } from '../utils/enrollmentProgression';
+import { calcularProgressoLancamentoDocente } from '../utils/teacherProgressHelper';
+import { DocumentExpiryBanner } from './DocumentExpiryBanner';
+import { avaliarEstadoDocumento, getDataValidadeAluno } from '../utils/documentExpiryHelper';
 import {
   SharedRoleDashboardProps,
   SubdiretorPedagogicoDashboard,
@@ -564,6 +567,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const notasIndividuaisTodasDash = useMemo(
     () => isAdminGeral ? dbService.getNotas() : dbService.getNotas(escola.id, escola.anoLectivoActivo),
     [isAdminGeral, escola.id, escola.anoLectivoActivo, syncTick]
+  );
+  const horariosProvasDash = useMemo(
+    () => dbService.getHorariosProvas(escola.id, escola.anoLectivoActivo),
+    [escola.id, escola.anoLectivoActivo, syncTick]
   );
 
   const disciplinasEscolaDash = useMemo(
@@ -2001,6 +2008,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       )}
 
+      {/* Alerta Automático de Documentos Caducados / Prestes a Caducar */}
+      {!isEncarregado && (
+        <DocumentExpiryBanner
+          escola={escola}
+          currentUser={currentUser}
+          alunos={alunos}
+          funcionarios={funcionarios}
+          onNavigate={onNavigate}
+        />
+      )}
+
       {/* ========================================================================= */}
       {/* SEÇÃO OFICIAL 2: ACESSO À COMISSÃO DE JÚRI NO PAINEL PRINCIPAL           */}
       {/* ========================================================================= */}
@@ -3374,7 +3392,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <span>Estado de Cumprimento do Lançamento de Notas (Trimestre {escola.trimestreActivo})</span>
                 </h3>
                 <p className="text-xs text-gray-500 dark:text-slate-400">
-                  Acompanhamento pedagógico de cada docente antes do fecho definitivo das pautas.
+                  Contabilização completa de todas as avaliações e provas confirmadas ({escola.nppAtivo !== false ? 'MAC + NPP + NPT' : 'MAC + NPT · NPP desativada nas configurações'}).
                 </p>
               </div>
               <button
@@ -3393,25 +3411,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {professoresEscola.map((prof, idx) => {
-                  const turmasDoProf = atribuicoes.filter(a => a.professorId === prof.id && a.escolaId === escola.id);
-                  const discProfIds = new Set(turmasDoProf.map(t => t.disciplinaId));
-                  const turmaProfIds = new Set(turmasDoProf.map(t => t.turmaId));
-                  const notasLancadasProf = notasConsolidadas.filter(
-                    n => turmaProfIds.has(n.turmaId) && discProfIds.has(n.disciplinaId)
-                  );
-                  const alunosEsperados = turmasDoProf.reduce((acc, at) => {
-                    return acc + alunos.filter(al => al.turmaId === at.turmaId).length;
-                  }, 0);
-                  const pctLancado = alunosEsperados > 0
-                    ? Math.min(100, Math.round((notasLancadasProf.length / alunosEsperados) * 100))
-                    : (notasLancadasProf.length > 0 ? 100 : 0);
-                  const status = turmasDoProf.length === 0
-                    ? 'Sem Atribuições'
-                    : pctLancado >= 100
-                      ? 'Concluído'
-                      : pctLancado > 0
-                        ? 'Em Andamento'
-                        : 'Pendente';
+                  const prog = calcularProgressoLancamentoDocente({
+                    professor: prof,
+                    escola,
+                    atribuicoes,
+                    alunos,
+                    turmas,
+                    notasConsolidadas,
+                    avaliacoes: avaliacoesTodasDash,
+                    notasEstudantes: notasIndividuaisTodasDash,
+                    regrasMAC: regrasMACDash,
+                    horariosProvas: horariosProvasDash
+                  });
 
                   return (
                     <div key={`${prof.id}-${prof.escolaId || ''}-${idx}`} className="p-3.5 rounded-xl border border-gray-200 dark:border-slate-700 bg-gray-50/70 dark:bg-slate-800/60">
@@ -3421,25 +3432,37 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           <p className="text-[11px] text-gray-500 dark:text-slate-400 truncate">{prof.cargo || 'Professor'}</p>
                         </div>
                         <span className={`px-2 py-0.5 text-[10px] font-bold rounded-full border shrink-0 ${
-                          status === 'Concluído'
+                          prog.status === 'Concluído'
                             ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700'
-                            : status === 'Em Andamento'
+                            : prog.status === 'Em Andamento'
                               ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border-amber-300 dark:border-amber-700'
                               : 'bg-gray-100 dark:bg-slate-700 text-gray-600 dark:text-slate-300 border-gray-300 dark:border-slate-600'
                         }`}>
-                          {status}
+                          {prog.status}
                         </span>
                       </div>
                       <div className="mt-3 flex items-center justify-between text-[11px] text-gray-600 dark:text-slate-400 tabular-nums">
-                        <span>Atribuições: {turmasDoProf.length}</span>
-                        <span className="font-semibold text-gray-900 dark:text-white">{pctLancado}% Lançado</span>
+                        <span>Atribuições: {prog.atribuicoesCount}</span>
+                        <span className="font-semibold text-gray-900 dark:text-white">{prog.geralPct}% Lançado</span>
                       </div>
                       <div className="w-full bg-gray-200 dark:bg-slate-700 h-1.5 rounded-full mt-1.5 overflow-hidden">
                         <div
-                          className={`h-full ${status === 'Concluído' ? 'bg-emerald-600' : pctLancado > 0 ? 'bg-amber-500' : 'bg-gray-300 dark:bg-slate-600'} rounded-full`}
-                          style={{ width: `${pctLancado}%` }}
+                          className={`h-full ${prog.status === 'Concluído' ? 'bg-emerald-600' : prog.geralPct > 0 ? 'bg-amber-500' : 'bg-gray-300 dark:bg-slate-600'} rounded-full`}
+                          style={{ width: `${prog.geralPct}%` }}
                         />
                       </div>
+                      {prog.atribuicoesCount > 0 && (
+                        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] font-semibold tabular-nums text-gray-600 dark:text-slate-300">
+                          <span className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700">MAC {prog.macPct}%</span>
+                          {prog.nppAtivo && prog.nppPct !== null && (
+                            <span className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700">NPP {prog.nppPct}%</span>
+                          )}
+                          <span className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700">NPT {prog.nptPct}%</span>
+                          {prog.examePct !== null && (
+                            <span className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700">Exame {prog.examePct}%</span>
+                          )}
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -4460,6 +4483,55 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     )}
                   </div>
                 </div>
+
+                {(() => {
+                  const educandosEmAlerta = listaFinal
+                    .map((ed) => ({
+                      ed,
+                      av: avaliarEstadoDocumento(getDataValidadeAluno(ed))
+                    }))
+                    .filter((item) => item.av.estado === 'caducado' || item.av.estado === 'a_caducar');
+
+                  if (educandosEmAlerta.length === 0) return null;
+                  const temCaducado = educandosEmAlerta.some((i) => i.av.estado === 'caducado');
+                  return (
+                    <div
+                      className={`rounded-2xl border p-4 shadow-xs space-y-2 ${
+                        temCaducado
+                          ? 'bg-red-50 dark:bg-red-950/40 border-red-300 dark:border-red-800 text-red-950 dark:text-red-100'
+                          : 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-950 dark:text-amber-100'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <AlertTriangle className={`w-5 h-5 shrink-0 ${temCaducado ? 'text-red-600' : 'text-amber-600'}`} />
+                        <h3 className="text-xs sm:text-sm font-black uppercase tracking-wide">
+                          Aviso de Documento de Identificação ({educandosEmAlerta.length})
+                        </h3>
+                      </div>
+                      <div className="space-y-1.5 text-xs">
+                        {educandosEmAlerta.map(({ ed, av }) => (
+                          <div key={`enc-doc-${ed.id}`} className="flex flex-wrap items-center justify-between gap-2 bg-white/70 dark:bg-slate-900/60 px-3 py-2 rounded-xl border border-black/5">
+                            <div>
+                              <strong>{ed.nomeCompleto}</strong> · {ed.tipoDocumento || 'BI'}:{' '}
+                              <span className="font-mono">{ed.numeroBI || ed.numeroDocumento || '—'}</span> · Validade:{' '}
+                              <strong>{av.dataFormatada}</strong>
+                            </div>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                                av.estado === 'caducado' ? 'bg-red-600 text-white' : 'bg-amber-400 text-slate-950'
+                              }`}
+                            >
+                              {av.badgeLabel}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                      <p className="text-[11px] opacity-90">
+                        Solicita-se a renovação do documento junto do Balcão Único/Arquivo de Identificação e entrega de cópia atualizada na Secretaria da escola.
+                      </p>
+                    </div>
+                  );
+                })()}
 
                 <React.Suspense
                   fallback={

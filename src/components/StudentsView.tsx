@@ -84,6 +84,12 @@ import { OfficialQrCode, gerarPayloadQrDocumento, gerarPayloadQrEstudante } from
 import { downloadElementAsPdf as downloadExactPdf } from '../utils/pdfGenerator';
 import { StudentClassListPdfDocument } from './StudentClassListPdfDocument';
 import {
+  avaliarEstadoDocumento,
+  filtrarDocumentosEmAlertaAlunos,
+  getDataValidadeAluno
+} from '../utils/documentExpiryHelper';
+import { ExcelSchoolDataImportModal } from './ExcelSchoolDataImportModal';
+import {
   EnrollmentReceiptSheetModal,
   ReciboMatriculaSlot,
   converterAlunoParaSlot
@@ -115,6 +121,7 @@ import {
   getDisciplinasMatrizOficial,
   resolverNomesDisciplinasPorClasseECurso
 } from '../services/academicHierarchyService';
+import { PeriodLockedBanner } from './PeriodUnlockComponents';
 
 interface StudentsViewProps {
   escola?: Escola;
@@ -370,6 +377,9 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
 
   const [alunoParaEliminar, setAlunoParaEliminar] = useState<Aluno | null>(null);
   const [feedbackAlunoGeral, setFeedbackAlunoGeral] = useState<string | null>(null);
+  const [unlockRefreshTick, setUnlockRefreshTick] = useState(0);
+
+  const effectiveUser = currentUser || dbService.getCurrentUser();
 
   const anosLectivosConfigs = useMemo(() => dbService.getAnosLectivosConfigs(escola.id), [escola.id]);
   const anosLectivosDisponiveis = useMemo(() => {
@@ -384,17 +394,25 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   }, [anosLectivosConfigs, escola.anoLectivoActivo, escola.id]);
 
   const [selectedAnoLectivoFilter, setSelectedAnoLectivoFilter] = useState<string>(escola.anoLectivoActivo || 'TODOS');
+
+  const anoBloqueioAlvo = selectedAnoLectivoFilter !== 'TODOS' ? selectedAnoLectivoFilter : (escola.anoLectivoActivo || '');
+  const bloqueioAnoStudents = useMemo(
+    () => dbService.verificarBloqueioPeriodo(escola.id, anoBloqueioAlvo, undefined, effectiveUser?.id),
+    [escola.id, anoBloqueioAlvo, effectiveUser?.id, unlockRefreshTick]
+  );
   const [selectedClasseFilter, setSelectedClasseFilter] = useState('TODAS');
   const [selectedTurmaFilter, setSelectedTurmaFilter] = useState('TODAS');
   const [selectedSalaFilter, setSelectedSalaFilter] = useState('TODAS');
   const [selectedCursoFilter, setSelectedCursoFilter] = useState('TODOS');
   const [selectedEstadoFilter, setSelectedEstadoFilter] = useState('TODOS');
+  const [apenasDocsEmAlerta, setApenasDocsEmAlerta] = useState(false);
   const [abaAtiva, setAbaAtiva] = useState<'lista' | 'ranking' | 'historico' | 'consultas' | 'arquivo'>(
     initialSubTab === 'historico' && isProfessor ? 'lista' : (initialSubTab || 'lista')
   );
   const [showListaNominalModal, setShowListaNominalModal] = useState(false);
   const [perfilAluno360, setPerfilAluno360] = useState<Aluno | null>(null);
   const [alunoDetalhesModal, setAlunoDetalhesModal] = useState<Aluno | null>(null);
+  const [showExcelImportModal, setShowExcelImportModal] = useState(false);
   const [modoListaAlunos, setModoListaAlunos] = useState<'miniaturas' | 'detalhado'>('miniaturas');
   const [consultasLista, setConsultasLista] = useState<ConsultaAdmissao[]>(() =>
     dbService.getConsultasAdmissao(escola.id, escola.anoLectivoActivo)
@@ -1172,6 +1190,12 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
       if (a.estado !== selectedEstadoFilter) return false;
     }
 
+    // 5b. Filtro Documentos Caducados / A Caducar
+    if (apenasDocsEmAlerta) {
+      const avDoc = avaliarEstadoDocumento(getDataValidadeAluno(a));
+      if (avDoc.estado !== 'caducado' && avDoc.estado !== 'a_caducar') return false;
+    }
+
     // 6. Pesquisa sanitizada e imune a ReDoS (Catastrophic Backtracking)
     if (debouncedSearch.trim()) {
       const doc = a.numeroDocumento || a.numeroBI || '';
@@ -1189,6 +1213,11 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     return true;
   }).sort((a, b) =>
     (a.nomeCompleto || '').trim().localeCompare((b.nomeCompleto || '').trim(), 'pt', { sensitivity: 'base' })
+  );
+
+  const alunosDocsAlertaCount = useMemo(
+    () => filtrarDocumentosEmAlertaAlunos(alunos).length,
+    [alunos]
   );
 
   // Carregar histórico ao abrir modal com ocorrências, faltas e dívidas por ano letivo
@@ -1481,6 +1510,12 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     const escolaAtiva = dbService.getEscolaAtiva();
     const escolaIdFinal = escola?.id || escolaAtiva?.id || editingAluno?.escolaId || '';
     const turmaIdFinal = turmaId || turmaSelecionada?.id || turmas[0]?.id || '';
+    const anoAlvoLock = modalAnoLectivo || turmaSelecionada?.anoLectivo || escola.anoLectivoActivo || '';
+    const bloqueioSalvar = dbService.verificarBloqueioPeriodo(escolaIdFinal, anoAlvoLock, undefined, effectiveUser?.id);
+    if (bloqueioSalvar.bloqueado) {
+      setErroModalAluno(`${bloqueioSalvar.motivo} Solicite o desbloqueio à Direção antes de alterar matrículas.`);
+      return;
+    }
 
     // 1. Prevenir duplicação de cadastro de estudantes (BI, Matrícula, Processo ou Nome + Data Nascimento)
     const normTxt = (v?: string) =>
@@ -1804,6 +1839,11 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     if (!al) return;
 
     const anoAlvo = confirmAnoLectivo || escola.anoLectivoActivo || '';
+    const bloqueioConfirm = dbService.verificarBloqueioPeriodo(escola.id, anoAlvo, undefined, effectiveUser?.id);
+    if (bloqueioConfirm.bloqueado) {
+      setErroConfirmacaoModal(`${bloqueioConfirm.motivo} Solicite o desbloqueio à Direção para confirmar matrículas neste ano.`);
+      return;
+    }
     const turmaNova = turmas.find(t => t.id === confirmTurmaId);
 
     if (turmaNova) {
@@ -1913,6 +1953,11 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   const handleExecutarConfirmacaoAutomatica = () => {
     setErroConfirmacaoModal(null);
     const anoDestinoEfetivo = autoAnoDestino || escola.anoLectivoActivo || '';
+    const bloqueioAuto = dbService.verificarBloqueioPeriodo(escola.id, anoDestinoEfetivo, undefined, effectiveUser?.id);
+    if (bloqueioAuto.bloqueado) {
+      setErroConfirmacaoModal(`${bloqueioAuto.motivo} Solicite o desbloqueio à Direção antes da confirmação automática.`);
+      return;
+    }
     const itensValidos = planoConfirmacaoAutomatica.filter(
       item => !item.finalistaConcluinte && item.turmaDestino
     );
@@ -3260,6 +3305,15 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
 
   return (
     <div className="space-y-6">
+      {effectiveUser && (
+        <PeriodLockedBanner
+          escola={escola}
+          currentUser={effectiveUser}
+          bloqueio={bloqueioAnoStudents}
+          moduloOrigem="alunos"
+          onSolicitado={() => setUnlockRefreshTick((t) => t + 1)}
+        />
+      )}
       {erroAlunoGeral && (
         <div className="p-3 bg-red-50 border border-red-300 text-red-800 rounded-xl text-xs font-bold flex items-center justify-between">
           <span>{erroAlunoGeral}</span>
@@ -3335,6 +3389,18 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                 <Plus className="h-4 w-4" />
                 <span>Matricular Novo Aluno</span>
               </button>
+
+              {podeHomologarSubPed && (
+                <button
+                  type="button"
+                  onClick={() => setShowExcelImportModal(true)}
+                  className="px-3.5 py-2 text-xs font-bold text-indigo-900 bg-indigo-50 border border-indigo-300 rounded-lg hover:bg-indigo-100 transition-colors inline-flex items-center space-x-1.5 cursor-pointer shadow-2xs"
+                  title="Carregar alunos e notas de anos anteriores via Excel com validação interativa"
+                >
+                  <Upload className="h-4 w-4 text-indigo-700" />
+                  <span>Importar Excel (Rever &amp; Validar)</span>
+                </button>
+              )}
             </>
           )}
         </div>
@@ -4931,7 +4997,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
           )}
 
           {/* Seletor de Estado */}
-          <div>
+          <div className="flex items-center gap-2">
             <select
               value={selectedEstadoFilter}
               onChange={(e) => setSelectedEstadoFilter(e.target.value)}
@@ -4942,6 +5008,21 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
               <option value="Desistente">Apenas Desistentes</option>
               <option value="Transferido">Apenas Transferidos</option>
             </select>
+            {(alunosDocsAlertaCount > 0 || apenasDocsEmAlerta) && (
+              <button
+                type="button"
+                onClick={() => setApenasDocsEmAlerta((prev) => !prev)}
+                className={`px-3 py-2 rounded-md text-xs font-bold whitespace-nowrap border transition-colors cursor-pointer shrink-0 flex items-center gap-1.5 ${
+                  apenasDocsEmAlerta
+                    ? 'bg-red-600 text-white border-red-700'
+                    : 'bg-red-50 text-red-800 border-red-200 hover:bg-red-100'
+                }`}
+                title="Filtrar estudantes com BI/Cédula caducado ou prestes a caducar"
+              >
+                <AlertTriangle className="w-3.5 h-3.5" />
+                <span>Docs. Caducados ({alunosDocsAlertaCount})</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -4964,13 +5045,16 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
               : aluno.estado === 'Desistente'
                 ? 'bg-red-500'
                 : 'bg-amber-500';
+            const avDoc = avaliarEstadoDocumento(getDataValidadeAluno(aluno));
 
             return (
               <button
                 key={aluno.id}
                 type="button"
                 onClick={() => setAlunoDetalhesModal(aluno)}
-                title={`${aluno.nomeCompleto} — ${aluno.classeId || turma?.classe || ''} · ${turma?.nome || ''}`}
+                title={`${aluno.nomeCompleto} — ${aluno.classeId || turma?.classe || ''} · ${turma?.nome || ''}${
+                  avDoc.estado === 'caducado' || avDoc.estado === 'a_caducar' ? ` · ${avDoc.badgeLabel}` : ''
+                }`}
                 className={`group rounded-xl border bg-white hover:border-blue-500 hover:shadow-md p-1.5 transition-all text-left flex flex-col cursor-pointer active:scale-[0.97] ${
                   isAtivo ? 'border-slate-200' : 'border-amber-300 bg-amber-50/30'
                 }`}
@@ -4991,6 +5075,16 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                     className={`absolute top-1 right-1 w-2.5 h-2.5 rounded-full ring-2 ring-white ${dotColor}`}
                     title={aluno.estado}
                   />
+                  {(avDoc.estado === 'caducado' || avDoc.estado === 'a_caducar') && (
+                    <span
+                      className={`absolute bottom-1 left-1 px-1.5 py-0.5 rounded text-[9px] font-black shadow-xs ${
+                        avDoc.estado === 'caducado' ? 'bg-red-600 text-white' : 'bg-amber-400 text-slate-950'
+                      }`}
+                      title={avDoc.descricaoCurta}
+                    >
+                      {avDoc.estado === 'caducado' ? 'BI Caduc.' : 'BI ≤30d'}
+                    </span>
+                  )}
                 </div>
                 <p className="text-[11px] font-bold text-slate-900 leading-tight line-clamp-2 text-center w-full">
                   {aluno.nomeCompleto}
@@ -5344,7 +5438,22 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                   </div>
                   <div>
                     <span className="text-[10px] font-bold text-slate-500 uppercase block">Documento</span>
-                    <span className="font-mono text-slate-800">{podeVerDocIdentAluno ? `${al.tipoDocumento} nº ${al.numeroDocumento}` : '*** Protegido ***'}</span>
+                    <span className="font-mono text-slate-800 block">{podeVerDocIdentAluno ? `${al.tipoDocumento} nº ${al.numeroDocumento}` : '*** Protegido ***'}</span>
+                    {(() => {
+                      const avDocAl = avaliarEstadoDocumento(getDataValidadeAluno(al));
+                      if (avDocAl.estado === 'caducado' || avDocAl.estado === 'a_caducar') {
+                        return (
+                          <span
+                            className={`inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-black ${
+                              avDocAl.estado === 'caducado' ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {avDocAl.badgeLabel} ({avDocAl.dataFormatada})
+                          </span>
+                        );
+                      }
+                      return null;
+                    })()}
                   </div>
                   <div>
                     <span className="text-[10px] font-bold text-slate-500 uppercase block">Encarregado</span>
@@ -5669,6 +5778,24 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                       onChange={setDataValidadeBI}
                       placeholder="DD/MM/AAAA"
                     />
+                    {(() => {
+                      const avForm = avaliarEstadoDocumento(dataValidadeBI);
+                      if (avForm.estado === 'caducado') {
+                        return (
+                          <span className="inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-red-100 text-red-800">
+                            {avForm.badgeLabel} · Solicitar renovação
+                          </span>
+                        );
+                      }
+                      if (avForm.estado === 'a_caducar') {
+                        return (
+                          <span className="inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-800">
+                            {avForm.badgeLabel}
+                          </span>
+                        );
+                      }
+                      return null;
+                    })()}
                   </div>
 
                   <div>
@@ -8786,6 +8913,13 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                 type="button"
                 onClick={() => {
                   const alvo = alunoParaEliminar;
+                  const anoAl = alvo.anoLectivo || alvo.anoMatricula || escola.anoLectivoActivo || '';
+                  const blkDel = dbService.verificarBloqueioPeriodo(escola.id, anoAl, undefined, effectiveUser?.id);
+                  if (blkDel.bloqueado) {
+                    setAlunoParaEliminar(null);
+                    setErroAlunoGeral(`${blkDel.motivo} Solicite o desbloqueio à Direção antes de eliminar registos deste ano.`);
+                    return;
+                  }
                   setAlunoParaEliminar(null);
                   if (perfilAluno360?.id === alvo.id) {
                     setPerfilAluno360(null);
@@ -8801,6 +8935,17 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {showExcelImportModal && (
+        <ExcelSchoolDataImportModal
+          isOpen={showExcelImportModal}
+          onClose={() => setShowExcelImportModal(false)}
+          escola={escola}
+          onImportacaoConcluida={(msg) => {
+            setFeedbackAlunoGeral(msg);
+          }}
+        />
       )}
     </div>
   );

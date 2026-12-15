@@ -46,6 +46,8 @@ import {
   obterNomeChefeSecretaria,
   obterGeneroDiretorGeral
 } from '../utils/directorHelper';
+import { OfficialSignatureStamp } from './OfficialSignatureStamp';
+import { TipoDocumentoAssinaturaEscola } from '../types';
 
 interface DocumentTemplateConfigModalProps {
   escola: Escola;
@@ -1154,63 +1156,92 @@ export const DocumentTemplateConfigModal: React.FC<DocumentTemplateConfigModalPr
                       )}
 
                       {configAtual.disposicao.exibirAssinaturaDiretor && (
-                        <div className="flex-1 max-w-[210px] space-y-1">
-                          <p className="font-sans font-bold text-[9px] uppercase text-gray-900">
-                            {obterGeneroDiretorGeral(escola) === 'F' ? 'A Directora Geral' : 'O Director Geral'}
-                          </p>
-                          <div className="h-5" />
-                          <div className="border-b border-black w-full" />
-                          <p className="text-[9px] font-sans font-bold text-gray-800 uppercase">
-                            {obterNomeDiretorGeral(escola)}
-                          </p>
-                        </div>
+                        <OfficialSignatureStamp
+                          escola={escola}
+                          cargoRole="DiretorGeral"
+                          documentoTipo="certificado"
+                          tituloCargo={obterGeneroDiretorGeral(escola) === 'F' ? 'A Directora Geral' : 'O Director Geral'}
+                          nomeAssinante={obterNomeDiretorGeral(escola)}
+                          compact
+                          className="flex-1 max-w-[210px]"
+                          labelClassName="font-sans font-bold text-[9px] uppercase text-gray-900 relative z-0"
+                          lineWidthClassName="border-b border-black w-full mt-5 relative z-0"
+                          nameClassName="text-[9px] font-sans font-bold text-gray-800 uppercase mt-1 relative z-0"
+                        />
                       )}
                     </div>
                   ) : (
                     <div className="flex items-end justify-around text-center text-[10px] gap-2">
-                      {configAtual.disposicao.exibirAssinaturaProfessor && (
-                        <div className="flex-1 space-y-1">
-                          <p className="font-sans font-bold text-[9px] uppercase text-gray-900">O Professor Titular</p>
-                          <div className="h-5" />
-                          <div className="border-b border-black w-full" />
-                          <span className="text-[9px] font-sans font-semibold text-gray-800">[Nome do Docente]</span>
-                        </div>
-                      )}
+                      {(() => {
+                        const docTipoAssinatura: TipoDocumentoAssinaturaEscola =
+                          docSelecionado === 'boletim_oficial'
+                            ? 'boletim_oficial'
+                            : docSelecionado === 'declaracao_notas' || docSelecionado === 'declaracao_matricula'
+                            ? 'declaracao'
+                            : docSelecionado === 'cartao_estudante'
+                            ? 'passes_estudante'
+                            : docSelecionado === 'ficha_individual_funcionario'
+                            ? 'ficha_funcionario'
+                            : docSelecionado === 'ficha_presencas' || docSelecionado === 'mapa_faltas'
+                            ? 'ficha_presencas'
+                            : docSelecionado === 'pauta_trimestral' || docSelecionado === 'termo_exame' || docSelecionado === 'ata_juri'
+                            ? 'pautas'
+                            : 'despacho_ata_direcao';
 
-                      {configAtual.disposicao.exibirAssinaturaSecretaria && (
-                        <div className="flex-1 space-y-1">
-                          <p className="font-sans font-bold text-[9px] uppercase text-gray-900">A Chefia de Secretaria</p>
-                          <div className="h-5" />
-                          <div className="border-b border-black w-full" />
-                          <span className="text-[9px] font-sans font-semibold text-gray-800">
-                            {obterNomeChefeSecretaria(escola)}
-                          </span>
-                        </div>
-                      )}
+                        return (
+                          <>
+                            {configAtual.disposicao.exibirAssinaturaProfessor && (
+                              <div className="flex-1 space-y-1">
+                                <p className="font-sans font-bold text-[9px] uppercase text-gray-900">O Professor Titular</p>
+                                <div className="h-5" />
+                                <div className="border-b border-black w-full" />
+                                <span className="text-[9px] font-sans font-semibold text-gray-800">[Nome do Docente]</span>
+                              </div>
+                            )}
 
-                      {configAtual.disposicao.exibirAssinaturaSubdiretor && (
-                        <div className="flex-1 space-y-1">
-                          <p className="font-sans font-bold text-[9px] uppercase text-gray-900">O Subdirector Pedagógico</p>
-                          <div className="h-5" />
-                          <div className="border-b border-black w-full" />
-                          <span className="text-[9px] font-sans font-semibold text-gray-800">
-                            {obterNomeSubdiretorPedagogico(escola)}
-                          </span>
-                        </div>
-                      )}
+                            {configAtual.disposicao.exibirAssinaturaSecretaria && (
+                              <div className="flex-1 space-y-1">
+                                <p className="font-sans font-bold text-[9px] uppercase text-gray-900">A Chefia de Secretaria</p>
+                                <div className="h-5" />
+                                <div className="border-b border-black w-full" />
+                                <span className="text-[9px] font-sans font-semibold text-gray-800">
+                                  {obterNomeChefeSecretaria(escola)}
+                                </span>
+                              </div>
+                            )}
 
-                      {configAtual.disposicao.exibirAssinaturaDiretor && (
-                        <div className="flex-1 space-y-1">
-                          <p className="font-sans font-bold text-[9px] uppercase text-gray-900">
-                            {obterGeneroDiretorGeral(escola) === 'F' ? 'A Directora Geral' : 'O Director Geral'}
-                          </p>
-                          <div className="h-5" />
-                          <div className="border-b border-black w-full" />
-                          <span className="text-[9px] font-sans font-semibold text-gray-800">
-                            {obterNomeDiretorGeral(escola)}
-                          </span>
-                        </div>
-                      )}
+                            {configAtual.disposicao.exibirAssinaturaSubdiretor && (
+                              <OfficialSignatureStamp
+                                escola={escola}
+                                cargoRole="SubdiretorPedagogico"
+                                documentoTipo={docTipoAssinatura}
+                                tituloCargo="O Subdirector Pedagógico"
+                                nomeAssinante={obterNomeSubdiretorPedagogico(escola)}
+                                compact
+                                className="flex-1"
+                                labelClassName="font-sans font-bold text-[9px] uppercase text-gray-900 relative z-0"
+                                lineWidthClassName="border-b border-black w-full mt-5 relative z-0"
+                                nameClassName="text-[9px] font-sans font-semibold text-gray-800 mt-1 relative z-0"
+                              />
+                            )}
+
+                            {configAtual.disposicao.exibirAssinaturaDiretor && (
+                              <OfficialSignatureStamp
+                                escola={escola}
+                                cargoRole="DiretorGeral"
+                                documentoTipo={docTipoAssinatura}
+                                tituloCargo={obterGeneroDiretorGeral(escola) === 'F' ? 'A Directora Geral' : 'O Director Geral'}
+                                nomeAssinante={obterNomeDiretorGeral(escola)}
+                                compact
+                                className="flex-1"
+                                labelClassName="font-sans font-bold text-[9px] uppercase text-gray-900 relative z-0"
+                                lineWidthClassName="border-b border-black w-full mt-5 relative z-0"
+                                nameClassName="text-[9px] font-sans font-semibold text-gray-800 mt-1 relative z-0"
+                              />
+                            )}
+                          </>
+                        );
+                      })()}
 
                       {configAtual.disposicao.exibirCarimboBranco && (
                         <div className="w-16 h-16 rounded-full border-2 border-dashed border-gray-400 flex items-center justify-center text-[8px] font-sans font-bold text-gray-500 text-center leading-tight">

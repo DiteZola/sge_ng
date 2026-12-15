@@ -739,7 +739,7 @@ export default function App() {
       }
 
       preloadEmCurso = true;
-      const BATCH_SIZE = 3;
+      const BATCH_SIZE = 5;
 
       const runBatch = () => {
         if (!ativo || (typeof navigator !== 'undefined' && !navigator.onLine)) {
@@ -755,21 +755,21 @@ export default function App() {
         nextIdx += slice.length;
         Promise.allSettled(slice.map((fn) => (fn ? fn().catch(() => null) : Promise.resolve(null)))).finally(() => {
           if (!ativo) return;
-          if (nextIdx % 9 === 0 || nextIdx >= PRELOAD_MODULE_IMPORTERS.length) {
+          if (nextIdx % 10 === 0 || nextIdx >= PRELOAD_MODULE_IMPORTERS.length) {
             notificationService.warmOfflineCache();
           }
-          setTimeout(runBatch, 180);
+          setTimeout(runBatch, 60);
         });
       };
 
       if (typeof (window as any).requestIdleCallback === 'function') {
-        (window as any).requestIdleCallback(() => runBatch(), { timeout: 2000 });
+        (window as any).requestIdleCallback(() => runBatch(), { timeout: 1000 });
       } else {
-        setTimeout(runBatch, 120);
+        setTimeout(runBatch, 60);
       }
     };
 
-    const delayMs = isAuthenticated ? 1200 : 1800;
+    const delayMs = isAuthenticated ? 500 : 900;
     const startTimer = setTimeout(precarregarModulosOffline, delayMs);
     window.addEventListener('online', precarregarModulosOffline);
     window.addEventListener('sge_rede_status_changed', precarregarModulosOffline);
@@ -1037,6 +1037,7 @@ export default function App() {
       'boletins',
       'passes_escolares',
       'termos_exame',
+      'salarios',
       'minhas_financas',
       'biblioteca',
       'auditoria_logs',
@@ -1079,6 +1080,7 @@ export default function App() {
       'boletins',
       'passes_escolares',
       'termos_exame',
+      'salarios',
       'minhas_financas',
       'biblioteca',
       'auditoria_logs',
@@ -1192,6 +1194,7 @@ export default function App() {
       'direcao',
       'pautas',
       'boletins',
+      'salarios',
       'minhas_financas',
       'biblioteca',
       'auditoria_logs',
@@ -1229,6 +1232,7 @@ export default function App() {
       'termos_exame',
       'pagamentos',
       'cobranca_rapida',
+      'salarios',
       'minhas_financas',
       'biblioteca',
       'mapa_ferias',
@@ -1314,6 +1318,7 @@ export default function App() {
       'termos_exame',
       'pagamentos',
       'cobranca_rapida',
+      'salarios',
       'minhas_financas',
       'biblioteca',
       'mapa_ferias',
@@ -1350,6 +1355,7 @@ export default function App() {
       'direcao',
       'pautas',
       'boletins',
+      'salarios',
       'minhas_financas',
       'biblioteca',
       'auditoria_logs',
@@ -1420,6 +1426,7 @@ export default function App() {
       'direcao',
       'pautas',
       'boletins',
+      'salarios',
       'minhas_financas',
       'biblioteca',
       'auditoria_logs',
@@ -1451,6 +1458,7 @@ export default function App() {
     Bibliotecario: [
       'dashboard',
       'calendario_escolar',
+      'salarios',
       'minhas_financas',
       'biblioteca',
       'horarios',
@@ -1464,6 +1472,7 @@ export default function App() {
       'calendario_escolar',
       'horarios',
       'presencas',
+      'salarios',
       'minhas_financas',
       'biblioteca',
       'mapa_ferias',
@@ -1479,6 +1488,7 @@ export default function App() {
       'auditoria_logs',
       'backup_restauro',
       'apoio_tecnico',
+      'salarios',
       'minhas_financas',
       'biblioteca',
       'patrimonio',
@@ -1494,6 +1504,7 @@ export default function App() {
       'mapa_ferias',
       'calendario_escolar',
       'comunicacao',
+      'salarios',
       'minhas_financas',
       'auditoria_logs',
       'meu_perfil'
@@ -1615,17 +1626,20 @@ export default function App() {
     setTurmas(dbService.obterTurmas());
     setDisciplinas(dbService.obterDisciplinas());
     setAlunos(dbService.obterAlunos());
-    setAtribuicoes(dbService.obterAtribuicoes());
     setNotasConsolidadas(dbService.obterNotasConsolidadas());
-    setTiposAvaliacao(dbService.obterTiposAvaliacao());
-    setRegrasMAC(dbService.obterRegrasMAC());
-    setAvaliacoes(dbService.obterAvaliacoes());
-    setNotas(dbService.obterNotas());
-    setSolicitacoes(dbService.obterSolicitacoes());
-    setAssiduidade(dbService.obterAssiduidade());
-    setMensagens(dbService.obterMensagens());
-    setLivros(dbService.obterLivros());
-    setJuris(dbService.obterJuris());
+    startTransition(() => {
+      setAtribuicoes(dbService.obterAtribuicoes());
+      setTiposAvaliacao(dbService.obterTiposAvaliacao());
+      setRegrasMAC(dbService.obterRegrasMAC());
+      setAvaliacoes(dbService.obterAvaliacoes());
+      setNotas(dbService.obterNotas());
+      setSolicitacoes(dbService.obterSolicitacoes());
+      setAssiduidade(dbService.obterAssiduidade());
+      setMensagens(dbService.obterMensagens());
+      setLivros(dbService.obterLivros());
+      setJuris(dbService.obterJuris());
+      setLogs(dbService.obterLogs());
+    });
     const pathNorm = typeof window !== 'undefined' ? (window.location.pathname || '') : '';
     const entryRoute = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('sge_entry_route') : null;
     const querDocumentos = /\/documentos\/?$/i.test(pathNorm) || entryRoute === 'documentos';
@@ -1635,7 +1649,6 @@ export default function App() {
     } else {
       setActiveTab('dashboard');
     }
-    setLogs(dbService.obterLogs());
 
     if (typeof navigator !== 'undefined' && navigator.onLine) {
       firebaseSyncEngine.iniciarCicloInicialOnline().then(() => {
@@ -1948,48 +1961,75 @@ export default function App() {
   const isGlobalNetworkScope = escolaIdAtiva === 'todas';
   const anoActivo = escola?.anoLectivoActivo || '';
 
-  const isMembroJuriAtivo = juris.some(j =>
-    j.escolaId === escola?.id &&
-    (!anoActivo || j.anoLectivo === anoActivo) &&
-    j.estado !== 'Encerrada' &&
-    (j.membros?.some(m => m.usuarioId === currentUser?.id) || j.presidenteId === currentUser?.id || j.secretarioId === currentUser?.id)
+  const isMembroJuriAtivo = useMemo(
+    () =>
+      juris.some(j =>
+        j.escolaId === escola?.id &&
+        (!anoActivo || j.anoLectivo === anoActivo) &&
+        j.estado !== 'Encerrada' &&
+        (j.membros?.some(m => m.usuarioId === currentUser?.id) || j.presidenteId === currentUser?.id || j.secretarioId === currentUser?.id)
+      ),
+    [juris, escola?.id, anoActivo, currentUser?.id]
   );
 
   const temSessaoApoioAdminGeral = Boolean(modoApoioAtivo);
-  const poderesDelegados = dbService.verificarPoderesDelegados(currentUser?.id || '', escola?.id || '');
+  const poderesDelegados = useMemo(
+    () => dbService.verificarPoderesDelegados(currentUser?.id || '', escola?.id || ''),
+    [currentUser?.id, escola?.id, logs]
+  );
   const temDelegacaoMatriculas = poderesDelegados.podeMatricular;
-  const temDelegacaoCobranca = poderesDelegados.podeCobrarEmolumentos || (poderesDelegados as any).podeCobrar || dbService.getDelegacoesCobranca(escola?.id || '').some(d => d.funcionarioId === currentUser?.id && d.ativo);
+  const temDelegacaoCobranca = useMemo(
+    () =>
+      poderesDelegados.podeCobrarEmolumentos ||
+      (poderesDelegados as any).podeCobrar ||
+      dbService.getDelegacoesCobranca(escola?.id || '').some(d => d.funcionarioId === currentUser?.id && d.ativo),
+    [poderesDelegados, escola?.id, currentUser?.id]
+  );
 
-  const visibilidadeEfetivaUsuario = dbService.getVisibilidadeEfetivaUsuario(effectiveUser, escola);
-  const ehCoordenadorTurmaAtiva =
-    turmas.some(
-      t =>
-        (!escola?.id || escola.id === 'todas' || t.escolaId === escola.id) &&
-        (!anoActivo || t.anoLectivo === anoActivo) &&
-        t.coordenadorId === effectiveUser.id
-    ) ||
-    atribuicoes.some(
-      a =>
-        (!escola?.id || escola.id === 'todas' || a.escolaId === escola.id) &&
-        (!anoActivo || a.anoLectivo === anoActivo) &&
-        a.professorId === effectiveUser.id &&
-        Boolean(a.ehCoordenadorTurma)
-    );
-  const ehCoordenadorEscolarAtivo = dbService
-    .getCoordenacoes(escola?.id, anoActivo)
-    .some(c => (c.funcionarioId === effectiveUser.id || c.professorId === effectiveUser.id) && c.ativo !== false);
-  const ehMembroComissaoTrabalhoAtiva = dbService
-    .getComissoesTrabalho(escola?.id, anoActivo)
-    .some(
-      c =>
-        c.estado === 'Ativa' &&
-        c.membros?.some(
-          m =>
-            m.funcionarioId === effectiveUser.id ||
-            (effectiveUser.nomeCompleto &&
-              m.nome.trim().toLowerCase() === effectiveUser.nomeCompleto.trim().toLowerCase())
-        )
-    );
+  const visibilidadeEfetivaUsuario = useMemo(
+    () => dbService.getVisibilidadeEfetivaUsuario(effectiveUser, escola),
+    [effectiveUser, escola]
+  );
+  const ehCoordenadorTurmaAtiva = useMemo(
+    () =>
+      turmas.some(
+        t =>
+          (!escola?.id || escola.id === 'todas' || t.escolaId === escola.id) &&
+          (!anoActivo || t.anoLectivo === anoActivo) &&
+          t.coordenadorId === effectiveUser.id
+      ) ||
+      atribuicoes.some(
+        a =>
+          (!escola?.id || escola.id === 'todas' || a.escolaId === escola.id) &&
+          (!anoActivo || a.anoLectivo === anoActivo) &&
+          a.professorId === effectiveUser.id &&
+          Boolean(a.ehCoordenadorTurma)
+      ),
+    [turmas, atribuicoes, escola?.id, anoActivo, effectiveUser.id]
+  );
+  const ehCoordenadorEscolarAtivo = useMemo(
+    () =>
+      dbService
+        .getCoordenacoes(escola?.id, anoActivo)
+        .some(c => (c.funcionarioId === effectiveUser.id || c.professorId === effectiveUser.id) && c.ativo !== false),
+    [escola?.id, anoActivo, effectiveUser.id, logs]
+  );
+  const ehMembroComissaoTrabalhoAtiva = useMemo(
+    () =>
+      dbService
+        .getComissoesTrabalho(escola?.id, anoActivo)
+        .some(
+          c =>
+            c.estado === 'Ativa' &&
+            c.membros?.some(
+              m =>
+                m.funcionarioId === effectiveUser.id ||
+                (effectiveUser.nomeCompleto &&
+                  m.nome.trim().toLowerCase() === effectiveUser.nomeCompleto.trim().toLowerCase())
+            )
+        ),
+    [escola?.id, anoActivo, effectiveUser.id, effectiveUser.nomeCompleto, logs]
+  );
   const podeAcederDelegacoesDirecao =
     ['DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'ChefeSecretaria', 'Secretaria', 'Secretario', 'SecretarioEscolar', 'AdminGeral'].includes(effectiveUser.role) ||
     ehCoordenadorTurmaAtiva ||

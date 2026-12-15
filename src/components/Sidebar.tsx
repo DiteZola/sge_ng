@@ -394,9 +394,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         },
         {
           id: 'salarios',
-          label: 'Salários',
+          label: ['AdminGeral', 'DiretorGeral', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'ChefeSecretaria', 'Tesoureiro', 'SecretarioEscolar'].includes(userRole) ? 'Salários' : 'Meu Salário',
           icon: Banknote,
-          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'ChefeSecretaria', 'Tesoureiro', 'SecretarioEscolar']
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'CoordenadorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorTurno', 'CoordenadorDisciplina', 'Professor', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar', 'Tesoureiro', 'Bibliotecario', 'Estagiario', 'TecnicoTI', 'AuxiliarLimpeza']
         },
         {
           id: 'relatorio_salarial',

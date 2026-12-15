@@ -135,6 +135,7 @@ class OfflineStorageEngine {
   private mediaCache = new Map<string, string>();
   private hydrationPromise: Promise<boolean> | null = null;
   private pendingQueueMemory: PendingSyncItem[] | null = null;
+  private pendingQueueRawCache: string | null = null;
 
   constructor() {
     this.dbReadyPromise = this.initIndexedDB();
@@ -801,11 +802,13 @@ class OfflineStorageEngine {
               updated.logotipo = logoFinal;
               escChanged = true;
             }
-            const cachedAssin = this.obterMidiaEmCache('escola', e.id, 'assinaturaDiretorUrl');
-            if ((!updated.assinaturaDiretorUrl || updated.assinaturaDiretorUrl === '__idb_media__' || updated.assinaturaDiretorUrl.startsWith('blob:')) && cachedAssin) {
-              updated.assinaturaDiretorUrl = cachedAssin;
-              escChanged = true;
-            }
+            (['assinaturaDiretorUrl', 'assinaturaSubdiretorPedagogicoUrl', 'assinaturaSubdiretorAdministrativoUrl'] as const).forEach((campoAss) => {
+              const cachedAssin = this.obterMidiaEmCache('escola', e.id, campoAss);
+              if ((!updated[campoAss] || updated[campoAss] === '__idb_media__' || updated[campoAss].startsWith('blob:')) && cachedAssin) {
+                updated[campoAss] = cachedAssin;
+                escChanged = true;
+              }
+            });
             return updated;
           });
           if (escChanged) {
@@ -824,9 +827,18 @@ class OfflineStorageEngine {
         const cfg = JSON.parse(cfgRaw);
         const cachedIns =
           this.obterMidiaEmCache('config', 'global', 'insigniaNacionalUrl') ||
-          this.obterMidiaEmCache('config', 'global');
-        if (cfg && (!cfg.insigniaNacionalUrl || cfg.insigniaNacionalUrl === '__idb_media__' || cfg.insigniaNacionalUrl === '[CHUNKED]' || cfg.insigniaNacionalUrl.startsWith('blob:')) && cachedIns) {
+          this.obterMidiaEmCache('config', 'sistema', 'insigniaNacionalUrl') ||
+          this.obterMidiaEmCache('config', 'global') ||
+          this.obterMidiaEmCache('config', 'sistema');
+        if (
+          cfg &&
+          !cfg.insigniaExcluidaExplicitamente &&
+          (!cfg.insigniaNacionalUrl || cfg.insigniaNacionalUrl === '__idb_media__' || cfg.insigniaNacionalUrl === '[CHUNKED]' || cfg.insigniaNacionalUrl.startsWith('blob:')) &&
+          cachedIns
+        ) {
           cfg.insigniaNacionalUrl = cachedIns;
+          this.definirMidiaEmCache('config', 'global', cachedIns, 'insigniaNacionalUrl');
+          this.definirMidiaEmCache('config', 'sistema', cachedIns, 'insigniaNacionalUrl');
           try {
             localStorage.setItem('sge_configuracao_sistema', JSON.stringify(cfg));
             invalidateLocalCache('sge_configuracao_sistema');
@@ -1540,7 +1552,16 @@ class OfflineStorageEngine {
         ? 'escola'
         : 'config';
     const mediaEntityId = docId || dados.id || 'global';
-    const imageKeys = ['fotoUrl', 'foto', 'logotipo', 'logotipoUrl', 'assinaturaDiretorUrl', 'insigniaNacionalUrl'];
+    const imageKeys = [
+      'fotoUrl',
+      'foto',
+      'logotipo',
+      'logotipoUrl',
+      'assinaturaDiretorUrl',
+      'assinaturaSubdiretorPedagogicoUrl',
+      'assinaturaSubdiretorAdministrativoUrl',
+      'insigniaNacionalUrl'
+    ];
     let cloned: Record<string, any> | null = null;
 
     if (entNorm === 'biblioteca') {
@@ -1590,6 +1611,7 @@ class OfflineStorageEngine {
     this.pendingQueueMemory = cleanList;
     const nowIso = new Date().toISOString();
     const serialized = JSON.stringify(cleanList);
+    this.pendingQueueRawCache = serialized;
     this.mirrorQueue.delete('sge_pending_sync_queue');
     this.marcarTimestampLocalStorage('sge_pending_sync_queue', nowIso);
     if (typeof localStorage !== 'undefined') {
@@ -1615,6 +1637,7 @@ class OfflineStorageEngine {
         }));
         this.pendingQueueMemory = ultraSlim;
         const slimJson = JSON.stringify(ultraSlim);
+        this.pendingQueueRawCache = slimJson;
         this.gravarChaveNoIndexedDB('sge_pending_sync_queue', slimJson, nowIso).catch(() => {});
         if (typeof localStorage !== 'undefined') {
           localStorage.setItem('sge_pending_sync_queue', slimJson);
@@ -1634,16 +1657,26 @@ class OfflineStorageEngine {
       if (typeof localStorage !== 'undefined') {
         const raw = localStorage.getItem('sge_pending_sync_queue');
         if (raw && raw !== 'undefined' && raw !== 'null') {
+          if (this.pendingQueueMemory && this.pendingQueueRawCache === raw) {
+            return [...this.pendingQueueMemory];
+          }
           const list = JSON.parse(raw);
           if (Array.isArray(list)) {
             const clean = this.sanitizarListaPendencias(list);
             this.pendingQueueMemory = clean;
-            return clean;
+            this.pendingQueueRawCache = raw;
+            return [...clean];
+          }
+        } else {
+          this.pendingQueueRawCache = raw;
+          if (!raw) {
+            this.pendingQueueMemory = [];
+            return [];
           }
         }
       }
     } catch {}
-    return this.pendingQueueMemory ? this.sanitizarListaPendencias(this.pendingQueueMemory) : [];
+    return this.pendingQueueMemory ? [...this.pendingQueueMemory] : [];
   }
 
   public obterPendenciasVisiveis(isAdminGeral: boolean): PendingSyncItem[] {

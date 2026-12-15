@@ -2,6 +2,8 @@ import { periodicBackupService } from './periodicBackupService';
 import { firebaseSyncEngine } from './firebaseSyncEngine';
 import { offlineStorage } from './offlineStorage';
 
+export type UpdateValidationStatus = 'idle' | 'validated' | 'retry_needed';
+
 export interface AppUpdateState {
   currentVersion: string;
   latestVersion: string | null;
@@ -11,11 +13,15 @@ export interface AppUpdateState {
   lastCheckedAt: string | null;
   checkSource: 'sw' | 'version_json' | null;
   offlineNotice?: string | null;
+  updateValidationStatus?: UpdateValidationStatus;
+  validatedVersion?: string | null;
+  updateValidationMessage?: string | null;
 }
 
 const RELOAD_GUARD_KEY = 'sge_last_update_reload_ts';
 const DISMISSED_VERSION_KEY = 'sge_update_dismissed_version';
 const STORAGE_BROADCAST_KEY = 'sge_update_broadcast_signal';
+const PENDING_UPDATE_VALIDATION_KEY = 'sge_pending_update_validation';
 
 function getCurrentBuildVersion(): string {
   try {
@@ -56,7 +62,10 @@ class AppUpdateService {
     updatingNow: false,
     lastCheckedAt: null,
     checkSource: null,
-    offlineNotice: null
+    offlineNotice: null,
+    updateValidationStatus: 'idle',
+    validatedVersion: null,
+    updateValidationMessage: null
   };
 
   public getState(): AppUpdateState {
@@ -105,6 +114,73 @@ class AppUpdateService {
       }
     } catch {}
     this.emit();
+  }
+
+  public dispensarValidacaoPosAtualizacao(): void {
+    this.setState({
+      updateValidationStatus: 'idle',
+      validatedVersion: null,
+      updateValidationMessage: null
+    });
+  }
+
+  private validarAplicacaoPosReload(): void {
+    if (typeof window === 'undefined' || typeof localStorage === 'undefined') return;
+    try {
+      const raw = localStorage.getItem(PENDING_UPDATE_VALIDATION_KEY);
+      if (!raw) return;
+      const intent = JSON.parse(raw) as {
+        fromVersion?: string;
+        expectedVersion?: string;
+        attemptedAt?: number;
+      };
+      if (!intent || typeof intent.attemptedAt !== 'number') {
+        localStorage.removeItem(PENDING_UPDATE_VALIDATION_KEY);
+        return;
+      }
+      // Ignorar pedidos expirados (> 15 minutos)
+      if (Date.now() - intent.attemptedAt > 15 * 60 * 1000) {
+        localStorage.removeItem(PENDING_UPDATE_VALIDATION_KEY);
+        return;
+      }
+
+      const atual = this.state.currentVersion;
+      const esperada = intent.expectedVersion || '';
+      const anterior = intent.fromVersion || '';
+      const mudouDeVersao = Boolean(atual && anterior && atual !== anterior);
+      const bateComEsperada = Boolean(esperada && !esperada.startsWith('Nova versão') && atual === esperada);
+
+      if (bateComEsperada || mudouDeVersao) {
+        localStorage.removeItem(PENDING_UPDATE_VALIDATION_KEY);
+        this.setState({
+          updateValidationStatus: 'validated',
+          validatedVersion: atual,
+          updateValidationMessage: `Atualização ${atual} aplicada, validada e pronta a utilizar.`
+        });
+        setTimeout(() => {
+          if (this.state.updateValidationStatus === 'validated') {
+            this.dispensarValidacaoPosAtualizacao();
+          }
+        }, 14000);
+      } else if (atual && anterior && atual === anterior && atual !== 'dev-local') {
+        // Browser ou SW serviu bundle antigo após o reload — sinalizar e limpar caches
+        localStorage.removeItem(PENDING_UPDATE_VALIDATION_KEY);
+        this.limparCachesStaleEPreCaches(true).catch(() => {});
+        this.setState({
+          updateAvailable: true,
+          latestVersion: esperada || 'Nova versão disponível',
+          checkSource: 'version_json',
+          updateValidationStatus: 'retry_needed',
+          validatedVersion: null,
+          updateValidationMessage:
+            'O navegador manteve a versão anterior em cache. Clique em "Aceitar e Atualizar Agora" para concluir a aplicação da nova versão.'
+        });
+      }
+    } catch {
+      try {
+        localStorage.removeItem(PENDING_UPDATE_VALIDATION_KEY);
+      } catch {}
+    }
   }
 
   private obterCandidatosBaseUrl(): string[] {
@@ -169,6 +245,8 @@ class AppUpdateService {
   public inicializar(): void {
     if (this.initialized || typeof window === 'undefined') return;
     this.initialized = true;
+
+    this.validarAplicacaoPosReload();
 
     const isDev = Boolean((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV);
 
@@ -394,83 +472,84 @@ class AppUpdateService {
       return { hasUpdate: this.state.updateAvailable, state: this.getState() };
     }
 
-    // 1. Verificar manifesto version.json em todos os caminhos candidatos (raiz, GitHub root, /docs, /documentos)
+    const fetchWithTimeout = async (url: string, timeoutMs: number): Promise<Response | null> => {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+      try {
+        const resp = await fetch(url, {
+          method: 'GET',
+          cache: 'no-store',
+          signal: controller?.signal,
+          headers: {
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+            Pragma: 'no-cache'
+          }
+        });
+        if (timer) clearTimeout(timer);
+        return resp;
+      } catch {
+        if (timer) clearTimeout(timer);
+        return null;
+      }
+    };
+
+    // 1. Verificar manifesto version.json em paralelo nos caminhos candidatos (raiz, GitHub root, /docs, /documentos)
     let versionConfirmadaViaJson = false;
     try {
       const candidatos = this.obterCandidatosVersionUrl();
-      for (const versionUrl of candidatos) {
-        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const timer = controller ? setTimeout(() => controller.abort(), 4500) : null;
-        try {
-          const resp = await fetch(versionUrl, {
-            method: 'GET',
-            cache: 'no-store',
-            signal: controller?.signal,
-            headers: {
-              'Cache-Control': 'no-cache, no-store, must-revalidate',
-              Pragma: 'no-cache'
-            }
-          });
-          if (timer) clearTimeout(timer);
-          if (!resp.ok) continue;
+      const resultados = await Promise.allSettled(
+        candidatos.map(async (versionUrl) => {
+          const resp = await fetchWithTimeout(versionUrl, 3200);
+          if (!resp || !resp.ok) return null;
           const rawText = await resp.text().catch(() => '');
-          if (!rawText || rawText.trim().startsWith('<')) continue;
+          if (!rawText || rawText.trim().startsWith('<')) return null;
           const data = JSON.parse(rawText);
-          const serverVersion = typeof data?.version === 'string' ? data.version.trim() : '';
-          const localVersion = this.state.currentVersion;
-          if (serverVersion) {
-            versionConfirmadaViaJson = true;
-            if (localVersion && localVersion !== 'dev-local' && serverVersion !== localVersion) {
-              hasUpdate = true;
-              this.marcarAtualizacaoDisponivel(serverVersion, 'version_json');
-              break;
-            }
+          return typeof data?.version === 'string' ? data.version.trim() : '';
+        })
+      );
+      const localVersion = this.state.currentVersion;
+      for (const r of resultados) {
+        if (r.status === 'fulfilled' && r.value) {
+          versionConfirmadaViaJson = true;
+          if (localVersion && localVersion !== 'dev-local' && r.value !== localVersion) {
+            hasUpdate = true;
+            this.marcarAtualizacaoDisponivel(r.value, 'version_json');
+            break;
           }
-        } catch {
-          if (timer) clearTimeout(timer);
         }
       }
     } catch {}
 
-    // 2. Verificar diretamente o meta sge-build-version E o hash do script principal no index.html remoto
+    // 2. Verificar diretamente o meta sge-build-version E o hash do script principal no index.html remoto em paralelo
     if (!hasUpdate && this.state.currentVersion !== 'dev-local') {
       try {
         const localMainScript = this.extrairScriptPrincipalAtual();
         const htmlCandidatos = this.obterCandidatosHtmlUrl();
-        for (const htmlUrl of htmlCandidatos) {
-          const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-          const timer = controller ? setTimeout(() => controller.abort(), 4500) : null;
-          try {
-            const resp = await fetch(htmlUrl, {
-              method: 'GET',
-              cache: 'no-store',
-              signal: controller?.signal,
-              headers: {
-                'Cache-Control': 'no-cache, no-store, must-revalidate',
-                Pragma: 'no-cache'
-              }
-            });
-            if (timer) clearTimeout(timer);
-            if (!resp.ok) continue;
-            const htmlTxt = await resp.text();
-            const match = htmlTxt.match(/<meta\s+name=["']sge-build-version["']\s+content=["']([^"']+)["']/i);
-            const htmlVersion = match?.[1]?.trim() || '';
-            if (htmlVersion && htmlVersion !== this.state.currentVersion) {
+        const htmlResultados = await Promise.allSettled(
+          htmlCandidatos.map(async (htmlUrl) => {
+            const resp = await fetchWithTimeout(htmlUrl, 3200);
+            if (!resp || !resp.ok) return '';
+            return await resp.text().catch(() => '');
+          })
+        );
+        for (const r of htmlResultados) {
+          if (r.status !== 'fulfilled' || !r.value) continue;
+          const htmlTxt = r.value;
+          const match = htmlTxt.match(/<meta\s+name=["']sge-build-version["']\s+content=["']([^"']+)["']/i);
+          const htmlVersion = match?.[1]?.trim() || '';
+          if (htmlVersion && htmlVersion !== this.state.currentVersion) {
+            hasUpdate = true;
+            this.marcarAtualizacaoDisponivel(htmlVersion, 'version_json');
+            break;
+          }
+          if (localMainScript) {
+            const scriptMatch = htmlTxt.match(/assets\/index-[^"'?\s]+\.js/i);
+            const remoteScript = scriptMatch?.[0] || '';
+            if (remoteScript && remoteScript !== localMainScript) {
               hasUpdate = true;
-              this.marcarAtualizacaoDisponivel(htmlVersion, 'version_json');
+              this.marcarAtualizacaoDisponivel(htmlVersion || `Nova versão (${remoteScript.slice(-10, -3)})`, 'version_json');
               break;
             }
-            if (localMainScript) {
-              const scriptMatch = htmlTxt.match(/assets\/index-[^"'?\s]+\.js/i);
-              const remoteScript = scriptMatch?.[0] || '';
-              if (remoteScript && remoteScript !== localMainScript) {
-                hasUpdate = true;
-                this.marcarAtualizacaoDisponivel(htmlVersion || `Nova versão (${remoteScript.slice(-10, -3)})`, 'version_json');
-                break;
-              }
-            }
-          } catch {
-            if (timer) clearTimeout(timer);
           }
         }
       } catch {}
@@ -503,27 +582,30 @@ class AppUpdateService {
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       return false;
     }
-    const urls = [...this.obterCandidatosVersionUrl(), ...this.obterCandidatosHtmlUrl()];
-    for (const url of urls) {
-      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timeoutId = controller ? setTimeout(() => controller.abort(), 3500) : null;
-      try {
-        const resp = await fetch(url, {
-          method: 'GET',
-          cache: 'no-store',
-          signal: controller?.signal,
-          headers: {
-            'Cache-Control': 'no-cache, no-store, must-revalidate',
-            Pragma: 'no-cache'
-          }
-        });
-        if (timeoutId) clearTimeout(timeoutId);
-        if (resp.ok || resp.status < 500) return true;
-      } catch {
-        if (timeoutId) clearTimeout(timeoutId);
-      }
-    }
-    return false;
+    const urls = [...this.obterCandidatosVersionUrl(), ...this.obterCandidatosHtmlUrl()].slice(0, 4);
+    const checks = await Promise.allSettled(
+      urls.map(async (url) => {
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timeoutId = controller ? setTimeout(() => controller.abort(), 3000) : null;
+        try {
+          const resp = await fetch(url, {
+            method: 'GET',
+            cache: 'no-store',
+            signal: controller?.signal,
+            headers: {
+              'Cache-Control': 'no-cache, no-store, must-revalidate',
+              Pragma: 'no-cache'
+            }
+          });
+          if (timeoutId) clearTimeout(timeoutId);
+          return resp.ok || resp.status < 500;
+        } catch {
+          if (timeoutId) clearTimeout(timeoutId);
+          return false;
+        }
+      })
+    );
+    return checks.some((c) => c.status === 'fulfilled' && c.value === true);
   }
 
   private async limparCachesStaleEPreCaches(incluirWorkboxPrecache: boolean): Promise<void> {
@@ -556,6 +638,16 @@ class AppUpdateService {
       sessionStorage.setItem(RELOAD_GUARD_KEY, String(Date.now()));
       if (this.state.latestVersion && !this.state.latestVersion.startsWith('Nova versão')) {
         sessionStorage.removeItem(DISMISSED_VERSION_KEY);
+      }
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(
+          PENDING_UPDATE_VALIDATION_KEY,
+          JSON.stringify({
+            fromVersion: this.state.currentVersion,
+            expectedVersion: this.state.latestVersion || 'Nova versão',
+            attemptedAt: Date.now()
+          })
+        );
       }
     } catch {}
     try {

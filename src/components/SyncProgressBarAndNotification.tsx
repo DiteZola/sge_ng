@@ -7,9 +7,12 @@ import {
   UploadCloud,
   X,
   Sparkles,
-  Move
+  Move,
+  AlertTriangle,
+  ShieldCheck
 } from 'lucide-react';
 import { firebaseSyncEngine, SyncStatus } from '../services/firebaseSyncEngine';
+import { dbService } from '../services/storage';
 
 interface SyncProgressBarAndNotificationProps {
   onSyncComplete?: () => void;
@@ -60,6 +63,9 @@ export const SyncProgressBarAndNotification: React.FC<SyncProgressBarAndNotifica
   const [notificacaoVisivel, setNotificacaoVisivel] = useState(false);
   const [mensagemNotificacao, setMensagemNotificacao] = useState('');
   const [horaNotificacao, setHoraNotificacao] = useState('');
+  const [notifEhFinanceiro, setNotifEhFinanceiro] = useState(false);
+  const [finOfflineLista, setFinOfflineLista] = useState(() => dbService.getFinanceiroOfflinePendente());
+  const [alertaFinBannerVisivel, setAlertaFinBannerVisivel] = useState(false);
   const [modalDetalhesAberto, setModalDetalhesAberto] = useState(false);
   const notifTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -212,9 +218,15 @@ export const SyncProgressBarAndNotification: React.FC<SyncProgressBarAndNotifica
     const handleNotificacao = (e: any) => {
       const msg = e.detail?.mensagem || 'Dados sincronizados com sucesso entre o dispositivo e o Firebase!';
       const hora = e.detail?.hora || new Date().toLocaleTimeString('pt-AO');
+      const ehFin = Boolean(e.detail?.financeiroSincronizado);
       setMensagemNotificacao(msg);
       setHoraNotificacao(hora);
+      setNotifEhFinanceiro(ehFin);
       setNotificacaoVisivel(true);
+      setFinOfflineLista(dbService.getFinanceiroOfflinePendente());
+      if (ehFin) {
+        setAlertaFinBannerVisivel(false);
+      }
 
       if (onSyncComplete) {
         onSyncComplete();
@@ -223,19 +235,50 @@ export const SyncProgressBarAndNotification: React.FC<SyncProgressBarAndNotifica
       if (notifTimerRef.current) {
         clearTimeout(notifTimerRef.current);
       }
-      // Auto-ocultar após 7 segundos mantendo o badge acessível
+      // Para movimentos financeiros sensíveis mantém 14s para leitura tranquila; normal 7s
       notifTimerRef.current = setTimeout(() => {
         setNotificacaoVisivel(false);
+        setNotifEhFinanceiro(false);
         notifTimerRef.current = null;
-      }, 7000);
+      }, ehFin ? 14000 : 7000);
+    };
+
+    const handleAlertaFinanceiroOffline = () => {
+      setFinOfflineLista(dbService.getFinanceiroOfflinePendente());
+      setAlertaFinBannerVisivel(true);
+    };
+
+    const handleFinanceiroSincronizado = (e: any) => {
+      setFinOfflineLista(dbService.getFinanceiroOfflinePendente());
+      setAlertaFinBannerVisivel(false);
+      const total = Number(e.detail?.total || 0);
+      const valor = Number(e.detail?.totalValorKz || 0);
+      const tipos = Array.isArray(e.detail?.tipos) ? e.detail.tipos.join(', ') : 'Pagamentos/Despesas';
+      if (total > 0) {
+        setMensagemNotificacao(
+          `Confirmação de Segurança Financeira: ${total} movimento(s) offline (${tipos} · ${valor.toLocaleString('pt-AO')} Kz) já foi/foram sincronizado(s) e guardado(s) com segurança no servidor!`
+        );
+        setHoraNotificacao(e.detail?.hora || new Date().toLocaleTimeString('pt-AO'));
+        setNotifEhFinanceiro(true);
+        setNotificacaoVisivel(true);
+        if (notifTimerRef.current) clearTimeout(notifTimerRef.current);
+        notifTimerRef.current = setTimeout(() => {
+          setNotificacaoVisivel(false);
+          setNotifEhFinanceiro(false);
+          notifTimerRef.current = null;
+        }, 15000);
+      }
     };
 
     const atualizarStatusSnapshot = () => {
       setStatus(firebaseSyncEngine.getStatus());
+      setFinOfflineLista(dbService.getFinanceiroOfflinePendente());
     };
 
     window.addEventListener('sge_sync_progresso', handleProgresso);
     window.addEventListener('sge_sync_notificacao', handleNotificacao);
+    window.addEventListener('sge_alerta_financeiro_offline', handleAlertaFinanceiroOffline);
+    window.addEventListener('sge_financeiro_offline_sincronizado', handleFinanceiroSincronizado);
     window.addEventListener('sge_pending_sync_changed', atualizarStatusSnapshot);
     window.addEventListener('sge_rede_status_changed', atualizarStatusSnapshot);
     window.addEventListener('online', atualizarStatusSnapshot);
@@ -249,6 +292,8 @@ export const SyncProgressBarAndNotification: React.FC<SyncProgressBarAndNotifica
       }
       window.removeEventListener('sge_sync_progresso', handleProgresso);
       window.removeEventListener('sge_sync_notificacao', handleNotificacao);
+      window.removeEventListener('sge_alerta_financeiro_offline', handleAlertaFinanceiroOffline);
+      window.removeEventListener('sge_financeiro_offline_sincronizado', handleFinanceiroSincronizado);
       window.removeEventListener('sge_pending_sync_changed', atualizarStatusSnapshot);
       window.removeEventListener('sge_rede_status_changed', atualizarStatusSnapshot);
       window.removeEventListener('online', atualizarStatusSnapshot);
@@ -297,9 +342,10 @@ export const SyncProgressBarAndNotification: React.FC<SyncProgressBarAndNotifica
   // Indicador compacto ao reconectar quando há fila offline a ser escoada
   const deveExibirEscoamentoFila = dispositivoJaConfigurado && status.emSincronizacao && status.totalPendentes > 0;
   // Pill compacto e NÃO-BLOQUEANTE quando offline com alterações na fila local
-  const deveExibirPillOfflinePendente = !status.isOnline && status.totalPendentes > 0 && !deveExibirCardProgresso && !notificacaoVisivel;
+  const deveExibirPillOfflinePendente = !status.isOnline && (status.totalPendentes > 0 || finOfflineLista.length > 0) && !deveExibirCardProgresso && !notificacaoVisivel;
+  const deveExibirAlertaFinBanner = (finOfflineLista.length > 0 && (!status.isOnline || alertaFinBannerVisivel));
 
-  const temFloatingVisivel = deveExibirCardProgresso || notificacaoVisivel || deveExibirEscoamentoFila || deveExibirPillOfflinePendente;
+  const temFloatingVisivel = deveExibirCardProgresso || notificacaoVisivel || deveExibirEscoamentoFila || deveExibirPillOfflinePendente || deveExibirAlertaFinBanner;
 
   const cornerClassMap: Record<SyncWidgetCorner, string> = {
     'bottom-right': 'bottom-5 right-5',
@@ -402,13 +448,13 @@ export const SyncProgressBarAndNotification: React.FC<SyncProgressBarAndNotifica
             >
               <div className="flex items-start space-x-3">
                 <div className="w-9 h-9 rounded-xl bg-emerald-100 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-700 flex items-center justify-center text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5">
-                  <CheckCircle2 className="w-5 h-5" />
+                  {notifEhFinanceiro ? <ShieldCheck className="w-5 h-5" /> : <CheckCircle2 className="w-5 h-5" />}
                 </div>
 
                 <div className="flex-1 min-w-0 space-y-1">
                   <div className="flex items-center justify-between gap-2">
                     <h4 className="text-xs font-black text-emerald-800 dark:text-emerald-300 flex items-center space-x-1.5">
-                      <span>Dispositivo Sincronizado</span>
+                      <span>{notifEhFinanceiro ? 'Financeiro Offline Sincronizado!' : 'Dispositivo Sincronizado'}</span>
                     </h4>
                     <div className="flex items-center space-x-1 shrink-0">
                       <span
@@ -475,6 +521,50 @@ export const SyncProgressBarAndNotification: React.FC<SyncProgressBarAndNotifica
                   className="h-full rounded-full bg-gradient-to-r from-blue-500 to-emerald-400 transition-all duration-300"
                   style={{ width: `${Math.max(status.progressoPercentual, 10)}%` }}
                 />
+              </div>
+            </aside>
+          )}
+
+          {deveExibirAlertaFinBanner && !deveExibirEscoamentoFila && (
+            <aside
+              aria-label="Aviso de dados financeiros sensíveis offline"
+              onPointerDown={(e) => handleDragStart(e, false)}
+              className={`mb-2 max-w-md w-[calc(100vw-2rem)] sm:w-96 bg-rose-950 text-rose-50 border-2 border-amber-400 rounded-2xl p-3.5 shadow-2xl space-y-2 touch-none ${
+                isDragging ? 'cursor-grabbing' : 'cursor-grab'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="w-5 h-5 text-amber-300 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <h4 className="text-xs font-black text-amber-200">
+                      Dados Financeiros Sensíveis em Modo Offline ({finOfflineLista.length})
+                    </h4>
+                    <p className="text-[11px] text-rose-100 leading-snug">
+                      Foram registados pagamentos/despesas sem ligação à internet. A perda ou limpeza deste dispositivo antes de sincronizar pode causar <strong>constrangimentos financeiros e perda definitiva dos dados</strong>. Ligue-se à internet e sincronize assim que possível.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAlertaFinBannerVisivel(false)}
+                  className="text-rose-200 hover:text-white p-1 cursor-pointer shrink-0"
+                  title="Minimizar aviso"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="flex items-center justify-between pt-1 border-t border-rose-800/80 text-[10px]">
+                <span className="font-bold text-amber-200 tabular-nums">
+                  Total pendente: {finOfflineLista.reduce((acc, i) => acc + (Number(i.valorKz) || 0), 0).toLocaleString('pt-AO')} Kz
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setModalDetalhesAberto(true)}
+                  className="font-bold underline text-white cursor-pointer"
+                >
+                  Ver Detalhes & Sincronizar
+                </button>
               </div>
             </aside>
           )}
@@ -555,6 +645,26 @@ export const SyncProgressBarAndNotification: React.FC<SyncProgressBarAndNotifica
                   {status.totalPendentes} pendente{status.totalPendentes === 1 ? '' : 's'}
                 </strong>
               </div>
+
+              {finOfflineLista.length > 0 && (
+                <div className="p-3 bg-rose-50 dark:bg-rose-950/50 border border-rose-300 dark:border-rose-700 rounded-xl space-y-1.5">
+                  <div className="flex items-center gap-1.5 text-rose-800 dark:text-rose-200 font-black">
+                    <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                    <span>Registos Financeiros Pendentes de Sync ({finOfflineLista.length})</span>
+                  </div>
+                  <p className="text-[11px] text-rose-700 dark:text-rose-300 leading-snug">
+                    Estes movimentos financeiros contêm dados sensíveis e ainda só estão no dispositivo local:
+                  </p>
+                  <ul className="space-y-1 max-h-24 overflow-y-auto text-[11px]">
+                    {finOfflineLista.slice(0, 6).map(item => (
+                      <li key={`${item.entidade}-${item.docId}`} className="flex justify-between gap-2 text-rose-900 dark:text-rose-100">
+                        <span className="truncate">{item.tipo}: {item.descricao}</span>
+                        <strong className="font-mono shrink-0">{Number(item.valorKz || 0).toLocaleString('pt-AO')} Kz</strong>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
               <div className="flex items-center justify-between p-2.5 bg-gray-50 dark:bg-slate-800 rounded-xl">
                 <span className="text-gray-600 dark:text-slate-300">Última Sincronização:</span>

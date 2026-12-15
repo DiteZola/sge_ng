@@ -15,6 +15,11 @@ import { dbService } from './storage';
 import { appUpdateService } from './appUpdateService';
 import { normalizarClasse } from './academicHierarchyService';
 import { usuarioPodeVerMensagem } from '../utils/messageVisibility';
+import {
+  lerEventosCalendarioEscolaLocal,
+  verificarDiaLetivoParaNotificacoes,
+  EventoCalendarioResumo
+} from '../utils/schoolDayHelper';
 
 const STORAGE_NOTIF_LIST = 'sge_notificacoes_sistema_v1';
 const STORAGE_NOTIF_PREFS = 'sge_notificacoes_sw_prefs_v1';
@@ -297,6 +302,7 @@ class NotificationService {
     const horarios = dbService.obterHorarios(escola.id);
     const temposHorarios = dbService.getTemposHorarios(escola.id);
     const turnos = dbService.getTurnosConfigs(escola.id).filter((t) => t.ativo !== false);
+    const eventosCalendario = lerEventosCalendarioEscolaLocal(escola.id);
     const icon = this.resolveAppAsset(escola.logotipoUrl || escola.logotipo || './pwa-192x192.png');
 
     const statePayload = {
@@ -308,6 +314,8 @@ class NotificationService {
       userRole: currentUser.role,
       userNome: currentUser.nomeCompleto,
       prefs,
+      diasEstudoTrabalhoFimDeSemana: escola.diasEstudoTrabalhoFimDeSemana || null,
+      eventosCalendario,
       horarios: horarios.map((h) => ({
         id: h.id,
         diaSemana: h.diaSemana,
@@ -364,12 +372,15 @@ class NotificationService {
   private async agendarTriggersNativosNoSistema(
     reg: ServiceWorkerRegistration,
     state: {
+      escolaId?: string;
       escolaIcon: string;
       escolaNome: string;
       userId: string;
       userRole: string;
       userNome: string;
       prefs: PreferenciasNotificacaoSW;
+      diasEstudoTrabalhoFimDeSemana?: Escola['diasEstudoTrabalhoFimDeSemana'] | null;
+      eventosCalendario?: EventoCalendarioResumo[];
       horarios: any[];
       temposHorarios: any[];
       turnos: any[];
@@ -378,6 +389,7 @@ class NotificationService {
     const prefs = state.prefs;
     const agora = new Date();
     const mapaDias: Record<number, DiaSemana> = {
+      0: 'Domingo',
       1: 'Segunda-feira',
       2: 'Terça-feira',
       3: 'Quarta-feira',
@@ -386,7 +398,29 @@ class NotificationService {
       6: 'Sábado'
     };
     const diaHoje = mapaDias[agora.getDay()];
-    if (!diaHoje || (!prefs.notificarMudancaTempo && !prefs.notificarTerminoTempo)) {
+    const diaLetivoHoje = verificarDiaLetivoParaNotificacoes(
+      agora,
+      {
+        id: state.escolaId || '',
+        diasEstudoTrabalhoFimDeSemana: state.diasEstudoTrabalhoFimDeSemana || undefined
+      },
+      state.horarios,
+      state.eventosCalendario
+    );
+
+    if (!diaHoje || !diaLetivoHoje.ativo || (!prefs.notificarMudancaTempo && !prefs.notificarTerminoTempo)) {
+      try {
+        if ('getNotifications' in reg) {
+          const existing = await (reg as any).getNotifications({ includeTriggered: true });
+          if (Array.isArray(existing)) {
+            existing.forEach((n: Notification) => {
+              if (n.tag && (n.tag.startsWith('sge-trig-') || n.tag.startsWith('sge-tempo-') || n.tag.startsWith('sge-geral-'))) {
+                n.close();
+              }
+            });
+          }
+        }
+      } catch {}
       return 0;
     }
 
