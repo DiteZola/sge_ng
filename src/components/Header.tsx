@@ -111,6 +111,16 @@ export const Header: React.FC<HeaderProps> = ({
     return appUpdateService.subscrever((st) => setUpdateState(st));
   }, []);
 
+  const versaoAtualBuild = updateState.currentVersion || 'dev-local';
+  const temNovaVersao =
+    updateState.updateAvailable ||
+    Boolean(
+      updateState.latestVersion &&
+        versaoAtualBuild &&
+        versaoAtualBuild !== 'dev-local' &&
+        updateState.latestVersion !== versaoAtualBuild
+    );
+
   const handleSwitchDesign = (mode: 'classico' | 'moderno_hub', cor?: string) => {
     const nextCor = cor || hubCorDestaque;
     dbService.setUiDesignMode(mode, nextCor);
@@ -387,12 +397,12 @@ export const Header: React.FC<HeaderProps> = ({
             )}
 
             {/* Aviso Rápido de Nova Versão no Cabeçalho */}
-            {updateState.updateAvailable && (
+            {temNovaVersao && (
               <button
                 type="button"
                 disabled={updateState.updatingNow}
                 onClick={() => appUpdateService.aplicarAtualizacaoESincronizar()}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:bg-amber-700 text-slate-950 font-black text-xs shadow-sm transition-colors cursor-pointer shrink-0 animate-pulse"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:bg-emerald-700 text-white font-bold text-xs shadow-xs transition-colors cursor-pointer shrink-0 whitespace-nowrap"
                 title={`Nova versão disponível (${updateState.latestVersion || 'Atualização'}). Clique para aplicar agora.`}
               >
                 {updateState.updatingNow ? (
@@ -401,7 +411,7 @@ export const Header: React.FC<HeaderProps> = ({
                   <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" />
                 )}
                 <span className="hidden sm:inline whitespace-nowrap">
-                  {updateState.updatingNow ? 'A Atualizar...' : 'Nova Versão'}
+                  {updateState.updatingNow ? 'A Atualizar...' : 'Nova versão'}
                 </span>
               </button>
             )}
@@ -453,7 +463,13 @@ export const Header: React.FC<HeaderProps> = ({
             <div className="relative" ref={profileDropdownRef}>
               <button
                 type="button"
-                onClick={() => setProfileMenuOpen((v) => !v)}
+                onClick={() => {
+                  const nextOpen = !profileMenuOpen;
+                  setProfileMenuOpen(nextOpen);
+                  if (nextOpen) {
+                    appUpdateService.verificarAtualizacaoAgora().catch(() => {});
+                  }
+                }}
                 className={`flex items-center gap-2 p-1 sm:px-2 sm:py-1 rounded-xl border transition-all text-left cursor-pointer shrink-0 ${
                   profileMenuOpen
                     ? 'border-blue-500 bg-blue-50/70 dark:bg-slate-800 dark:border-blue-400'
@@ -500,7 +516,7 @@ export const Header: React.FC<HeaderProps> = ({
               {profileMenuOpen && (
                 <div
                   role="menu"
-                  className="absolute right-0 mt-2 w-72 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-50 overflow-hidden"
+                  className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-1.5rem)] rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-50 overflow-hidden"
                 >
                   {/* Identidade no topo do menu */}
                   <div className="p-3.5 bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700 flex items-center gap-3">
@@ -663,20 +679,68 @@ export const Header: React.FC<HeaderProps> = ({
                       </div>
                     )}
 
-                    {!parentReadOnly && onOpenTour && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setProfileMenuOpen(false);
-                          onOpenTour();
-                        }}
-                        className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer text-left"
+                    <div className="pt-1 space-y-1">
+                      <div className={!parentReadOnly && onOpenTour ? 'grid grid-cols-2 gap-1.5' : 'grid grid-cols-1'}>
+                        {!parentReadOnly && onOpenTour && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setProfileMenuOpen(false);
+                              onOpenTour();
+                            }}
+                            className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            <Compass className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                            <span>Tour (Guia)</span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          disabled={!temNovaVersao || updateState.updatingNow}
+                          onClick={() => {
+                            if (!temNovaVersao || updateState.updatingNow) return;
+                            setProfileMenuOpen(false);
+                            appUpdateService.aplicarAtualizacaoESincronizar();
+                          }}
+                          title={
+                            temNovaVersao
+                              ? `Nova versão disponível (${updateState.latestVersion || 'Atualização'}). Clique para atualizar e sincronizar.`
+                              : `Aplicativo atualizado na versão ${versaoAtualBuild}.`
+                          }
+                          className={`flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl border text-xs font-bold transition-colors whitespace-nowrap ${
+                            temNovaVersao
+                              ? 'bg-emerald-600 hover:bg-emerald-500 disabled:bg-emerald-700 text-white border-emerald-500 shadow-xs cursor-pointer'
+                              : 'bg-slate-100 dark:bg-slate-800/70 text-slate-400 dark:text-slate-500 border-slate-200 dark:border-slate-700 cursor-not-allowed'
+                          }`}
+                        >
+                          {updateState.updatingNow ? (
+                            <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+                          ) : (
+                            <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" />
+                          )}
+                          <span>{updateState.updatingNow ? 'A atualizar...' : 'Nova versão'}</span>
+                        </button>
+                      </div>
+
+                      <p
+                        className={`px-2 text-[10px] truncate tabular-nums ${
+                          updateState.offlineNotice
+                            ? 'font-medium text-amber-700 dark:text-amber-400'
+                            : temNovaVersao
+                              ? 'font-semibold text-emerald-700 dark:text-emerald-400'
+                              : 'text-slate-500 dark:text-slate-400'
+                        }`}
                       >
-                        <Compass className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-                        <span>Guia do Sistema (Tour)</span>
-                      </button>
-                    )}
+                        {updateState.offlineNotice
+                          ? updateState.offlineNotice
+                          : temNovaVersao
+                            ? `Nova versão disponível: ${updateState.latestVersion || 'Pronta a aplicar'}`
+                            : `Aplicativo atualizado · ${versaoAtualBuild}`}
+                      </p>
+                    </div>
 
                     {isAdminGeral && onOpenSecurityEngine && (
                       <button

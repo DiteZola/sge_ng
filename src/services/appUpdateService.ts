@@ -58,6 +58,7 @@ function normalizarBaseUrl(rawHref: string): string | null {
 
 class AppUpdateService {
   private initialized = false;
+  private handlingManualUpdate = false;
   private swRegistration: ServiceWorkerRegistration | null = null;
   private broadcastChannel: BroadcastChannel | null = null;
   private checkInFlightPromise: Promise<{ hasUpdate: boolean; state: AppUpdateState }> | null = null;
@@ -360,7 +361,7 @@ class AppUpdateService {
         // Quando um novo SW assume controlo (Chrome/Edge/Firefox/Safari), recarregar de forma segura
         let refreshing = false;
         navigator.serviceWorker.addEventListener('controllerchange', () => {
-          if (refreshing) return;
+          if (refreshing || this.handlingManualUpdate) return;
           refreshing = true;
           if (this.state.updatingNow) {
             this.executarReloadSeguro(true);
@@ -572,9 +573,15 @@ class AppUpdateService {
       );
       for (const r of resultados) {
         if (r.status === 'fulfilled' && r.value) {
-          versionConfirmadaViaJson = true;
           const remoteVersion = r.value.version;
           const remoteBuildMs = r.value.buildTime ? Date.parse(r.value.buildTime) || 0 : 0;
+          const versaoMaisAntigaEmCache = Boolean(
+            remoteBuildMs > 0 && localBuildTimeMs > 0 && remoteBuildMs < localBuildTimeMs - 1000
+          );
+          if (versaoMaisAntigaEmCache) {
+            continue;
+          }
+          versionConfirmadaViaJson = true;
           const mudouVersao = Boolean(remoteVersion && localVersion && localVersion !== 'dev-local' && remoteVersion !== localVersion);
           const buildMaisRecente = Boolean(remoteBuildMs && localBuildTimeMs && localVersion !== 'dev-local' && remoteBuildMs > localBuildTimeMs + 1000);
           if (mudouVersao || buildMaisRecente) {
@@ -607,6 +614,9 @@ class AppUpdateService {
           const scriptMatch = htmlTxt.match(/assets\/index-[^"'?\s]+\.js/i);
           const remoteScript = scriptMatch?.[0] || '';
           if (!htmlVersion && !remoteScript && !htmlBuildMs) continue;
+          if (htmlBuildMs > 0 && localBuildTimeMs > 0 && htmlBuildMs < localBuildTimeMs - 1000) {
+            continue;
+          }
 
           if (htmlVersion && htmlVersion !== localVersion) {
             hasUpdate = true;
@@ -735,6 +745,7 @@ class AppUpdateService {
 
   public async aplicarAtualizacaoESincronizar(): Promise<void> {
     if (this.state.updatingNow) return;
+    this.handlingManualUpdate = true;
     this.setState({ updatingNow: true, offlineNotice: null });
 
     let podeRecarregar = false;
@@ -827,6 +838,7 @@ class AppUpdateService {
       if (podeRecarregar) {
         this.executarReloadSeguro(true);
       } else {
+        this.handlingManualUpdate = false;
         this.setState({ updatingNow: false });
       }
     }

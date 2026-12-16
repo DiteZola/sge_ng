@@ -4,21 +4,21 @@
     <meta charset="utf-8">
     <title>SGE-NG - A carregar...</title>
     <script>
-      // Redirecionamento SPA seguro para raiz (/), raiz do GitHub (/repo/), /docs/ e /documentos
+      // Redirecionamento SPA seguro para raiz (/), raiz do GitHub (/repo/), /docs/ e /documentos sem loop
       (function () {
         var l = window.location;
         var host = (l.hostname || '').toLowerCase();
         var path = l.pathname || '/';
-        var base = path;
+        var base = '/';
         try {
-          if (/\/documentos\/?$/i.test(path)) {
+          if (/\/documentos(?:\/|$)/i.test(path)) {
             sessionStorage.setItem('sge_entry_route', 'documentos');
           }
         } catch (e) {}
-        if (path.indexOf('/documentos/') !== -1) {
-          base = path.slice(0, path.indexOf('/documentos/') + 12);
-        } else if (/\/documentos$/i.test(path)) {
-          base = path + '/';
+        if (/\/docs\/documentos(?:\/|$)/i.test(path)) {
+          base = path.replace(/\/documentos.*$/i, '/');
+        } else if (/\/documentos(?:\/|$)/i.test(path)) {
+          base = path.replace(/\/documentos.*$/i, '/');
         } else if (path.indexOf('/docs/') !== -1) {
           base = path.slice(0, path.indexOf('/docs/') + 6);
         } else if (/\/docs$/i.test(path)) {
@@ -26,10 +26,11 @@
         } else if (host.endsWith('.github.io')) {
           var segs = path.split('/').filter(Boolean);
           base = segs.length > 0 ? '/' + segs[0] + '/' : '/';
-        } else {
-          base = '/';
         }
-        l.replace(l.protocol + '//' + l.hostname + (l.port ? ':' + l.port : '') + (base || '/') + l.search + l.hash);
+        var target = l.protocol + '//' + l.hostname + (l.port ? ':' + l.port : '') + (base || '/') + l.search + l.hash;
+        if (target !== l.href) {
+          l.replace(target);
+        }
       })();
     </script>
   </head>
