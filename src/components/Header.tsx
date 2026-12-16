@@ -14,7 +14,9 @@ import {
   Sun,
   Moon,
   ChevronDown,
-  Palette
+  Palette,
+  ArrowUpCircle,
+  RefreshCw
 } from 'lucide-react';
 import { Escola, Funcionario } from '../types';
 import { SystemIntegrityStatus } from '../services/firebaseClient';
@@ -22,6 +24,7 @@ import { OfflineStatusWidget } from './OfflineStatusWidget';
 import { PWAInstallButton } from './PWAInstallButton';
 import { PeriodNotificationBell } from './PeriodNotificationBell';
 import { dbService } from '../services/storage';
+import { appUpdateService, AppUpdateState } from '../services/appUpdateService';
 import { InsigniaAngola } from '../constants/insignia';
 import { useTheme } from '../services/themeService';
 import { usuarioPodeVerMensagem } from '../utils/messageVisibility';
@@ -100,8 +103,13 @@ export const Header: React.FC<HeaderProps> = ({
     .toUpperCase() || 'SG';
 
   const [refreshTick, setRefreshTick] = useState(0);
+  const [updateState, setUpdateState] = useState<AppUpdateState>(() => appUpdateService.getState());
   const [uiDesignMode, setUiDesignMode] = useState<'classico' | 'moderno_hub'>(() => dbService.getUiDesignMode());
   const [hubCorDestaque, setHubCorDestaque] = useState<string>(() => dbService.getHubCorDestaque());
+
+  useEffect(() => {
+    return appUpdateService.subscrever((st) => setUpdateState(st));
+  }, []);
 
   const handleSwitchDesign = (mode: 'classico' | 'moderno_hub', cor?: string) => {
     const nextCor = cor || hubCorDestaque;
@@ -375,6 +383,26 @@ export const Header: React.FC<HeaderProps> = ({
                   </div>
                 )}
               </div>
+            )}
+
+            {/* Aviso Rápido de Nova Versão no Cabeçalho */}
+            {updateState.updateAvailable && (
+              <button
+                type="button"
+                disabled={updateState.updatingNow}
+                onClick={() => appUpdateService.aplicarAtualizacaoESincronizar()}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:bg-amber-700 text-slate-950 font-black text-xs shadow-sm transition-colors cursor-pointer shrink-0 animate-pulse"
+                title={`Nova versão disponível (${updateState.latestVersion || 'Atualização'}). Clique para aplicar agora.`}
+              >
+                {updateState.updatingNow ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+                ) : (
+                  <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span className="hidden sm:inline whitespace-nowrap">
+                  {updateState.updatingNow ? 'A Atualizar...' : 'Nova Versão'}
+                </span>
+              </button>
             )}
 
             {/* Botão de Instalação PWA (compacto em ecrãs pequenos) */}

@@ -98,7 +98,7 @@ export const VersionUpdateBanner: React.FC = () => {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-4 left-4 z-[98] max-w-md w-[calc(100vw-2rem)] bg-emerald-950/95 text-white rounded-xl shadow-2xl border border-emerald-400/70 px-3.5 py-2.5 flex items-center gap-2.5 no-print backdrop-blur-md"
+          className="fixed bottom-4 left-4 z-[200] max-w-md w-[calc(100vw-2rem)] bg-emerald-950/95 text-white rounded-xl shadow-2xl border border-emerald-400/70 px-3.5 py-2.5 flex items-center gap-2.5 no-print backdrop-blur-md"
         >
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           <div className="min-w-0 flex-1 text-xs">
@@ -126,7 +126,7 @@ export const VersionUpdateBanner: React.FC = () => {
       <div
         role="status"
         aria-live="polite"
-        className="fixed bottom-4 left-4 z-[98] max-w-[calc(100vw-2rem)] bg-slate-900/95 dark:bg-slate-950/95 text-white rounded-xl shadow-2xl border border-amber-400/70 px-3.5 py-2.5 flex flex-wrap items-center gap-2.5 no-print backdrop-blur-md"
+        className="fixed bottom-4 left-4 z-[200] max-w-[calc(100vw-2rem)] bg-slate-900/95 dark:bg-slate-950/95 text-white rounded-xl shadow-2xl border border-amber-400/70 px-3.5 py-2.5 flex flex-wrap items-center gap-2.5 no-print backdrop-blur-md"
       >
         <div className="flex items-center gap-2 min-w-0">
           <ArrowUpCircle className="h-4 w-4 text-amber-400 shrink-0" />
@@ -165,7 +165,7 @@ export const VersionUpdateBanner: React.FC = () => {
       role="dialog"
       aria-modal="false"
       aria-label="Nova versão do sistema disponível para atualização"
-      className="fixed bottom-4 left-4 z-[98] max-w-md w-[calc(100vw-2rem)] bg-slate-900 dark:bg-slate-950 text-white rounded-2xl shadow-2xl border-2 border-amber-400/80 p-4 no-print"
+      className="fixed bottom-4 left-4 z-[200] max-w-md w-[calc(100vw-2rem)] bg-slate-900 dark:bg-slate-950 text-white rounded-2xl shadow-2xl border-2 border-amber-400/80 p-4 no-print"
     >
       <div className="flex items-start gap-3">
         <div className="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-400/50 flex items-center justify-center text-amber-300 shrink-0 mt-0.5">

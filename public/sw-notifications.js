@@ -43,8 +43,10 @@ function isViteDevRequest(url) {
     p.startsWith('/api/') ||
     p.endsWith('/version.json') ||
     p.endsWith('/sw.js') ||
+    p.endsWith('/sw-notifications.js') ||
     url.searchParams.has('sge_check') ||
     url.searchParams.has('_sge_v') ||
+    url.searchParams.has('ping') ||
     url.searchParams.has('v') ||
     url.searchParams.has('t')
   );
@@ -630,8 +632,41 @@ if (!IS_WORKBOX) {
     );
   });
 } else {
+  self.addEventListener('install', (event) => {
+    event.waitUntil(
+      caches
+        .open('sge-html-navigation-cache')
+        .then((cache) =>
+          Promise.allSettled(
+            ['', 'index.html'].map((rel) => {
+              const target = scopeUrl(rel);
+              return fetch(new Request(target, { cache: 'reload' }))
+                .then((res) => {
+                  if (res && res.ok) return cache.put(target, res);
+                })
+                .catch(() => {});
+            })
+          )
+        )
+        .catch(() => {})
+    );
+  });
+
   self.addEventListener('activate', (event) => {
-    event.waitUntil(checkAndDispatchDueReminders());
+    event.waitUntil(
+      Promise.allSettled([
+        caches
+          .keys()
+          .then((keys) =>
+            Promise.all(
+              keys
+                .filter((k) => k.startsWith('sge-ng-app-shell-'))
+                .map((k) => caches.delete(k).catch(() => {}))
+            )
+          ),
+        checkAndDispatchDueReminders()
+      ])
+    );
   });
 }
 

@@ -1,11 +1,38 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import fs from 'fs';
 import path from 'path';
 import {defineConfig, Plugin} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 const BUILD_TIMESTAMP = new Date().toISOString();
 const APP_BUILD_VERSION = `sge-${BUILD_TIMESTAMP.replace(/[:.TZ-]/g, '').slice(0, 14)}`;
+
+function sgeSyncDocsPlugin(): Plugin {
+  return {
+    name: 'sge-sync-docs-plugin',
+    apply: 'build',
+    closeBundle() {
+      try {
+        const rootDir = process.cwd();
+        const distDir = path.resolve(rootDir, 'dist');
+        const docsDir = path.resolve(rootDir, 'docs');
+        if (!fs.existsSync(distDir)) return;
+
+        fs.rmSync(docsDir, { recursive: true, force: true });
+        fs.cpSync(distDir, docsDir, { recursive: true });
+        fs.writeFileSync(path.join(docsDir, '.nojekyll'), '');
+
+        const dist404 = path.join(distDir, '404.html');
+        if (fs.existsSync(dist404)) {
+          fs.copyFileSync(dist404, path.resolve(rootDir, '404.html'));
+        }
+      } catch (err) {
+        console.warn('[sge-sync-docs-plugin] Aviso ao sincronizar docs/:', err);
+      }
+    }
+  };
+}
 
 function sgeBuildVersionPlugin(version: string, buildTime: string): Plugin {
   const payload = JSON.stringify({ version, buildTime }, null, 2);
@@ -81,6 +108,7 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       sgeBuildVersionPlugin(APP_BUILD_VERSION, BUILD_TIMESTAMP),
+      sgeSyncDocsPlugin(),
       VitePWA({
         registerType: 'prompt',
         injectRegister: false,
@@ -89,10 +117,8 @@ export default defineConfig(() => {
         workbox: {
           maximumFileSizeToCacheInBytes: 24 * 1024 * 1024,
           importScripts: ['./sw-notifications.js'],
-          // Pre-cache integral do shell, todos os módulos da aplicação e bibliotecas de PDF/Excel para uso 100% offline sem consentimento prévio
+          // Pre-cache dos módulos JS/CSS imutáveis e ícones; HTML fica fora do precache para usar NetworkFirst (atualizações imediatas no GitHub)
           globPatterns: [
-            'index.html',
-            '404.html',
             'manifest.json',
             'sw-notifications.js',
             'robots.txt',
@@ -102,20 +128,11 @@ export default defineConfig(() => {
             'assets/**/*.{js,css,woff2}'
           ],
           globIgnores: [
-            '**/version.json'
+            '**/version.json',
+            '**/index.html',
+            '**/404.html'
           ],
-          navigateFallback: 'index.html',
-          navigateFallbackDenylist: [
-            /robots\.txt$/i,
-            /sitemap\.xml$/i,
-            /version\.json/i,
-            /\.json(\?.*)?$/i,
-            /sw\.js(\?.*)?$/i,
-            /sw-notifications\.js(\?.*)?$/i,
-            /workbox-.*\.js(\?.*)?$/i,
-            /[?&]sge_check=/i,
-            /[?&]_sge_v=/i
-          ],
+          navigateFallback: null,
           cleanupOutdatedCaches: true,
           skipWaiting: false,
           clientsClaim: true,
@@ -125,15 +142,30 @@ export default defineConfig(() => {
               handler: 'NetworkOnly',
             },
             {
+              urlPattern: /\/(sw\.js|sw-notifications\.js|workbox-.*\.js)(\?.*)?$/i,
+              handler: 'NetworkOnly',
+            },
+            {
               urlPattern: /index\.html\?.*sge_check=/i,
               handler: 'NetworkOnly',
+            },
+            {
+              urlPattern: ({ request }: { request: Request }) => request.mode === 'navigate',
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'sge-html-navigation-cache',
+                networkTimeoutSeconds: 3,
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
             },
             {
               urlPattern: /[?&]_sge_v=/i,
               handler: 'NetworkFirst',
               options: {
                 cacheName: 'sge-html-refresh-cache',
-                networkTimeoutSeconds: 4,
+                networkTimeoutSeconds: 3,
               },
             },
             {
