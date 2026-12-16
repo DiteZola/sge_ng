@@ -52,6 +52,7 @@ import {
 } from 'lucide-react';
 import { UserRole, Funcionario } from '../types';
 import { dbService } from '../services/storage';
+import { resolverPermissoesDelegacaoEComissao } from '../utils/delegationAndCommissionHelper';
 
 export type NavTab = 
   // PRINCIPAL
@@ -77,6 +78,8 @@ export type NavTab =
   | 'professores'
   | 'coordenacao'
   | 'comissao_juri'
+  | 'comissoes_trabalho'
+  | 'delegacao_poderes'
   | 'direcao'
   // DOCUMENTOS
   | 'declaracoes'
@@ -246,10 +249,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
           roles: ['DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'Professor']
         },
         {
+          id: 'comissoes_trabalho',
+          label: 'Comissões',
+          icon: ClipboardCheck,
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'ChefeSecretaria', 'Secretaria', 'Secretario', 'SecretarioEscolar', 'Professor', 'Tesoureiro', 'Bibliotecario', 'TecnicoTI', 'Estagiario', 'AuxiliarLimpeza']
+        },
+        {
+          id: 'delegacao_poderes',
+          label: 'Delegações',
+          icon: Award,
+          roles: ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'ChefeSecretaria', 'Secretaria', 'Secretario', 'SecretarioEscolar', 'Professor', 'Tesoureiro', 'Bibliotecario', 'TecnicoTI', 'Estagiario', 'AuxiliarLimpeza']
+        },
+        {
           id: 'direcao',
           label: 'Direção',
           icon: ShieldAlert,
-          roles: ['DiretorGeral', 'SubdirectorAdministrativo', 'SubdiretorAdministrativo', 'SubdiretorPedagogico', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'ChefeSecretaria', 'Secretaria', 'Secretario', 'SecretarioEscolar', 'Professor', 'Tesoureiro', 'Bibliotecario', 'TecnicoTI', 'Estagiario']
+          roles: ['DiretorGeral', 'SubdirectorAdministrativo', 'SubdiretorAdministrativo', 'SubdiretorPedagogico', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'ChefeSecretaria', 'Secretaria', 'Secretario', 'SecretarioEscolar', 'Professor', 'Tesoureiro', 'Bibliotecario', 'TecnicoTI', 'Estagiario', 'AuxiliarLimpeza']
         },
         {
           id: 'mapa_ferias',
@@ -559,14 +574,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
     const anoAtivo = escolaAtiva?.anoLectivoActivo || '';
     const visibilidade = dbService.getVisibilidadeEfetivaUsuario(currentUser, escolaAtiva);
     const temSessaoApoioAtiva = Boolean(escolaAtiva?.sessaoApoioTecnicoAtiva);
-    const delegacoesEscola = currentUser ? dbService.getDelegacoesCobranca(escId) : [];
-    const poderesDelegados = currentUser
-      ? dbService.verificarPoderesDelegados(currentUser.id, escId)
-      : { podeMatricular: false, podeCobrarEmolumentos: false, delegacoesAtivas: [] };
-    const temDelegacaoMatriculas = poderesDelegados.podeMatricular;
-    const temDelegacaoCobranca =
-      poderesDelegados.podeCobrarEmolumentos ||
-      (currentUser ? delegacoesEscola.some(d => d.funcionarioId === currentUser.id && d.ativo) : false);
+    const permissoesDC = resolverPermissoesDelegacaoEComissao(currentUser, escId, anoAtivo);
+    const temDelegacaoMatriculas = permissoesDC.temDelegacaoMatriculas;
+    const temDelegacaoCobranca = permissoesDC.temDelegacaoCobranca;
+    const temInterinidade = permissoesDC.temInterinidade;
 
     const isProf = userRole === 'Professor' && Boolean(currentUser);
     const jurisProf = isProf && currentUser
@@ -591,29 +602,36 @@ export const Sidebar: React.FC<SidebarProps> = ({
       ? dbService.getAtribuicoes(escId, anoAtivo).filter(a => a.professorId === currentUser.id && Boolean(a.ehCoordenadorTurma))
       : [];
 
-    const ehMembroComissaoTrabalho = currentUser
-      ? dbService.getComissoesTrabalho(escId, anoAtivo).some(
-          c =>
-            c.estado === 'Ativa' &&
-            c.membros?.some(
-              m =>
-                m.funcionarioId === currentUser.id ||
-                (currentUser.nomeCompleto &&
-                  m.nome.trim().toLowerCase() === currentUser.nomeCompleto.trim().toLowerCase())
-            )
-        )
-      : false;
+    const ehMembroComissaoTrabalho = permissoesDC.ehMembroComissaoTrabalho;
+    const ehExecutivoComissoes = ['DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico'].includes(userRole);
+    const ehExecutivoDelegacoes = [
+      'DiretorGeral',
+      'SubdiretorPedagogico',
+      'SubdiretorAdministrativo',
+      'SubdirectorAdministrativo',
+      'CoordenadorPedagogico',
+      'CoordenadorTurno',
+      'ChefeSecretaria',
+      'Secretaria',
+      'Secretario',
+      'SecretarioEscolar'
+    ].includes(userRole);
 
     return {
       escolaAtiva,
       configSistema,
       visibilidade,
       temSessaoApoioAtiva,
+      permissoesDC,
+      temInterinidade,
       temDelegacaoMatriculas,
       temDelegacaoCobranca,
+      temAlgumaDelegacao: permissoesDC.temAlgumaDelegacao,
       estaEmComissaoJuri: jurisProf.length > 0,
       ehCoordenadorTurma: turmasCoordProf.length > 0,
       ehMembroComissaoTrabalho,
+      ehExecutivoComissoes,
+      ehExecutivoDelegacoes,
       podeAcederPlanoAtividadesProf: turmasCoordProf.length > 0 || coordsProf.length > 0 || atribsCoordProf.length > 0
     };
   }, [userRole, currentUser?.id, currentUser?.nomeCompleto, sidebarTick]);
@@ -731,11 +749,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
               configSistema,
               visibilidade,
               temSessaoApoioAtiva,
+              permissoesDC,
+              temInterinidade,
               temDelegacaoMatriculas,
               temDelegacaoCobranca,
+              temAlgumaDelegacao,
               estaEmComissaoJuri,
               ehCoordenadorTurma,
               ehMembroComissaoTrabalho,
+              ehExecutivoComissoes,
+              ehExecutivoDelegacoes,
               podeAcederPlanoAtividadesProf
             } = menuContext;
             return menuGrupos.map((grupo) => {
@@ -777,14 +800,33 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 return true;
               }
 
-              // Interruptores globais/escolares de módulos ativos
-              if (!dbService.isModuloAtivoNaEscola(item.id, escolaAtiva, configSistema)) {
+              // Interruptores globais/escolares de módulos ativos (comissões/delegações permanecem acessíveis)
+              if (
+                !['meu_perfil', 'minhas_financas', 'comissoes_trabalho', 'delegacao_poderes', 'direcao', 'auditoria_logs'].includes(item.id) &&
+                !dbService.isModuloAtivoNaEscola(item.id, escolaAtiva, configSistema)
+              ) {
                 return false;
               }
 
               if (item.id === 'meu_perfil' || item.id === 'minhas_financas') return true;
 
-              // 2. Controlo de Visibilidade configurado pela Direcção Geral
+              // 2. Prioridade Máxima: Poderes Delegados, Interinidade e Comissões de Trabalho Ativas
+              // Desbloqueiam os menus de trabalho correspondentes mesmo que o cargo base tenha restrições de visibilidade
+              if (permissoesDC.menusDesbloqueados.has(item.id)) {
+                return true;
+              }
+              if (item.id === 'comissao_juri' && userRole === 'Professor' && estaEmComissaoJuri) {
+                return true;
+              }
+
+              if (item.id === 'comissoes_trabalho') {
+                return ehExecutivoComissoes || ehMembroComissaoTrabalho;
+              }
+              if (item.id === 'delegacao_poderes') {
+                return ehExecutivoDelegacoes || ehCoordenadorTurma || temAlgumaDelegacao;
+              }
+
+              // 3. Controlo de Visibilidade configurado pela Direcção Geral para o cargo base
               if (!visibilidade.irrestrito) {
                 if ((item.id === 'auditoria_logs' || item.id === 'auditoria') && !visibilidade.dadosSensiveis.verLogsAuditoriaSistema) {
                   return false;
@@ -800,7 +842,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 }
               }
 
-              // 3. Delegações de Poderes pelo Diretor Geral / Subdiretor Administrativo
+              // Compatibilidade direta para delegações clássicas
               if (item.id === 'alunos' && temDelegacaoMatriculas) {
                 return true;
               }
@@ -810,7 +852,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
               if (!item.roles.includes(userRole)) return false;
 
-              // Norma Estrita do MED: Administrador Geral não vê comissão de júri; apenas Diretor, Subdiretores ou no Professor da comissão
+              // Norma Estrita do MED: Administrador Geral não vê comissão de júri; apenas Diretor, Subdiretores ou Professor da comissão
               if (item.id === 'comissao_juri') {
                 if (['DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo'].includes(userRole)) {
                   return true;
@@ -822,13 +864,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
               }
 
               if (item.id === 'direcao' && currentUser) {
-                if (['Professor', 'Tesoureiro', 'Bibliotecario', 'Estagiario'].includes(userRole)) {
-                  return ehCoordenadorTurma || ehMembroComissaoTrabalho;
+                if (['Professor', 'Tesoureiro', 'Bibliotecario', 'Estagiario', 'AuxiliarLimpeza', 'TecnicoTI'].includes(userRole)) {
+                  return ehCoordenadorTurma || ehMembroComissaoTrabalho || temAlgumaDelegacao;
                 }
               }
 
               if (item.id === 'plano_atividades' && userRole === 'Professor' && currentUser) {
-                return podeAcederPlanoAtividadesProf;
+                return podeAcederPlanoAtividadesProf || permissoesDC.ehMembroAvaliacaoDesempenho || permissoesDC.ehMembroPersonalizada;
               }
 
               return true;
@@ -864,11 +906,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   {itensPermitidos.map((item) => {
                     const Icon = item.icon;
                     const isActive = activeTab === item.id;
-                    const badgeExibido = (item.id === 'alunos' && temDelegacaoMatriculas && !item.roles.includes(userRole))
-                      ? 'Delegado'
-                      : ((item.id === 'pagamentos' || item.id === 'cobranca_rapida') && temDelegacaoCobranca && !item.roles.includes(userRole))
-                        ? 'Delegado Caixa'
-                        : item.badge;
+                    const badgeExibido = (item.id === 'comissoes_trabalho' && ehMembroComissaoTrabalho && !ehExecutivoComissoes)
+                      ? 'Membro'
+                      : (item.id === 'delegacao_poderes' && temInterinidade)
+                        ? 'Interino'
+                        : (item.id === 'delegacao_poderes' && temAlgumaDelegacao && !ehExecutivoDelegacoes)
+                          ? 'Ativo'
+                          : (['alunos', 'consultas_admissao', 'historico_escolar', 'arquivo_finalistas'].includes(item.id) && temDelegacaoMatriculas && !item.roles.includes(userRole))
+                            ? 'Delegado'
+                            : (['pagamentos', 'cobranca_rapida', 'lembrete_whatsapp', 'registo_anulacoes'].includes(item.id) && temDelegacaoCobranca && !item.roles.includes(userRole))
+                              ? 'Delegado Caixa'
+                              : (permissoesDC.menusDesbloqueados.has(item.id) && !item.roles.includes(userRole) && !['comissoes_trabalho', 'delegacao_poderes', 'direcao', 'auditoria_logs'].includes(item.id))
+                                ? 'Comissão'
+                                : item.badge;
 
                     return (
                       <button

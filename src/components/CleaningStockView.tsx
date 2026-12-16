@@ -45,6 +45,7 @@ import {
 import { formatarDataAngolana, hojeAngolano } from '../utils/dateFormat';
 import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
 import { OfficialSignatureStamp } from './OfficialSignatureStamp';
+import { resolverPermissoesDelegacaoEComissao } from '../utils/delegationAndCommissionHelper';
 
 interface CleaningStockViewProps {
   escola: Escola;
@@ -148,16 +149,25 @@ export const CleaningStockView: React.FC<CleaningStockViewProps> = ({ escola, cu
   // Confirmação eliminação
   const [confirmarRemoverId, setConfirmarRemoverId] = useState<string | null>(null);
 
-  const podeGerirCatalogo = ['AdminGeral', 'DiretorGeral', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo'].includes(
-    currentUser.role
+  const permissoesDC = useMemo(
+    () => resolverPermissoesDelegacaoEComissao(currentUser, escola.id, escola.anoLectivoActivo),
+    [currentUser, escola.id, escola.anoLectivoActivo]
   );
-  const podeMovimentarEstoque = [
-    'AdminGeral',
-    'DiretorGeral',
-    'SubdiretorAdministrativo',
-    'SubdirectorAdministrativo',
-    'AuxiliarLimpeza'
-  ].includes(currentUser.role);
+  const ehComissaoMaterialLimpeza =
+    permissoesDC.ehMembroPatrimonioFinancas || permissoesDC.ehMembroSaudeSeguranca;
+
+  const podeGerirCatalogo =
+    ['AdminGeral', 'DiretorGeral', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo'].includes(
+      currentUser.role
+    ) || ehComissaoMaterialLimpeza;
+  const podeMovimentarEstoque =
+    [
+      'AdminGeral',
+      'DiretorGeral',
+      'SubdiretorAdministrativo',
+      'SubdirectorAdministrativo',
+      'AuxiliarLimpeza'
+    ].includes(currentUser.role) || ehComissaoMaterialLimpeza;
 
   const recarregar = () => {
     setMateriais(dbService.getMateriaisLimpeza(escola.id));

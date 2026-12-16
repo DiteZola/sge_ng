@@ -12,7 +12,9 @@ import {
   UserCheck,
   Receipt,
   Crown,
-  X
+  X,
+  ArrowUpRight,
+  Search
 } from 'lucide-react';
 import { 
   Escola, 
@@ -27,12 +29,15 @@ import {
 import { dbService } from '../services/storage';
 import { isProfessorCoordenadorTurma } from '../services/academicHierarchyService';
 import { InsigniaAngola } from '../constants/insignia';
+import { resolverPermissoesDelegacaoEComissao } from '../utils/delegationAndCommissionHelper';
+import type { NavTab } from './Sidebar';
 
 interface DelegationsManagementViewProps {
   escola: Escola;
   currentUser: Funcionario;
   funcionarios: Funcionario[];
   alunos: Aluno[];
+  onNavigate?: (tab: NavTab) => void;
 }
 
 const ROLE_TITLES: Record<string, string> = {
@@ -53,7 +58,8 @@ const ROLE_TITLES: Record<string, string> = {
 export const DelegationsManagementView: React.FC<DelegationsManagementViewProps> = ({
   escola,
   currentUser,
-  funcionarios
+  funcionarios,
+  onNavigate
 }) => {
   const turmasEscola = useMemo(
     () => dbService.getTurmas(escola.id, escola.anoLectivoActivo),
@@ -87,6 +93,8 @@ export const DelegationsManagementView: React.FC<DelegationsManagementViewProps>
   const [feedback, setFeedback] = useState<{ tipo: 'sucesso' | 'erro'; texto: string } | null>(null);
   const [confirmarRevogacaoId, setConfirmarRevogacaoId] = useState<string | null>(null);
   const [relatorioModal, setRelatorioModal] = useState<RelatorioFinalInterinidade | null>(null);
+  const [buscaAuditoria, setBuscaAuditoria] = useState('');
+  const [filtroTipoAuditoria, setFiltroTipoAuditoria] = useState<'TODOS' | 'Interinidade' | 'Matriculas' | 'CobrancaEmolumentos'>('TODOS');
 
   // Form State
   const [selFuncionarioId, setSelFuncionarioId] = useState('');
@@ -100,17 +108,37 @@ export const DelegationsManagementView: React.FC<DelegationsManagementViewProps>
     return dbService.getDelegacoesPoderes(escola.id);
   });
 
+  const [delegacoesCaixaExtras, setDelegacoesCaixaExtras] = useState(() =>
+    dbService.getDelegacoesCobranca(escola.id)
+  );
+
   const [logs, setLogs] = useState<AcaoDelegadaLog[]>(() => {
     return dbService.getLogsAcoesDelegadas(escola.id);
   });
 
   React.useEffect(() => {
-    setDelegacoes(dbService.getDelegacoesPoderes(escola.id));
-    setLogs(dbService.getLogsAcoesDelegadas(escola.id));
+    const sync = () => {
+      setDelegacoes(dbService.getDelegacoesPoderes(escola.id));
+      setDelegacoesCaixaExtras(dbService.getDelegacoesCobranca(escola.id));
+      setLogs(dbService.getLogsAcoesDelegadas(escola.id));
+    };
+    sync();
+    window.addEventListener('sge_dados_atualizados_remoto', sync);
+    window.addEventListener('sge_local_write', sync);
+    return () => {
+      window.removeEventListener('sge_dados_atualizados_remoto', sync);
+      window.removeEventListener('sge_local_write', sync);
+    };
   }, [escola.id]);
+
+  const permissoesDC = useMemo(
+    () => resolverPermissoesDelegacaoEComissao(currentUser, escola.id, escola.anoLectivoActivo),
+    [currentUser, escola.id, escola.anoLectivoActivo, delegacoes, delegacoesCaixaExtras]
+  );
 
   const recarregarDados = () => {
     setDelegacoes(dbService.getDelegacoesPoderes(escola.id));
+    setDelegacoesCaixaExtras(dbService.getDelegacoesCobranca(escola.id));
     setLogs(dbService.getLogsAcoesDelegadas(escola.id));
     window.dispatchEvent(new CustomEvent('sge_dados_atualizados_remoto'));
   };
@@ -130,8 +158,27 @@ export const DelegationsManagementView: React.FC<DelegationsManagementViewProps>
   }, [delegacoes]);
 
   const delegacoesCobranca = useMemo(() => {
-    return delegacoes.filter(d => d.tipo === 'CobrancaEmolumentos');
-  }, [delegacoes]);
+    const diretas = delegacoes.filter(d => d.tipo === 'CobrancaEmolumentos');
+    const idsPresentes = new Set(diretas.map(d => d.funcionarioId));
+    const extrasConvertidas: DelegacaoPoderes[] = delegacoesCaixaExtras
+      .filter(dc => !idsPresentes.has(dc.funcionarioId))
+      .map(dc => ({
+        id: dc.id,
+        escolaId: dc.escolaId,
+        delegadoPorId: 'direcao',
+        delegadoPorNome: dc.delegadoPorNome || 'Subdireção Administrativa',
+        delegadoPorCargo: 'Subdiretor Administrativo',
+        funcionarioId: dc.funcionarioId,
+        funcionarioNome: dc.funcionarioNome,
+        funcionarioCargo: dc.cargo || 'Funcionário',
+        tipo: 'CobrancaEmolumentos' as TipoDelegacao,
+        dataInicio: (dc.dataDelegacao || '').slice(0, 10) || new Date().toISOString().split('T')[0],
+        ativo: Boolean(dc.ativo),
+        motivo: dc.observacoes || 'Delegação financeira de cobrança de propinas e emolumentos.',
+        criadoEm: dc.dataDelegacao || new Date().toISOString()
+      }));
+    return [...diretas, ...extrasConvertidas];
+  }, [delegacoes, delegacoesCaixaExtras]);
 
   // Estatísticas
   const statsInterinidade = useMemo(() => {
@@ -388,6 +435,51 @@ export const DelegationsManagementView: React.FC<DelegationsManagementViewProps>
           </button>
         </div>
       </div>
+
+      {/* PAINEL OPERACIONAL DO COLABORADOR DELEGADO / INTERINO */}
+      {permissoesDC.temAlgumaDelegacao && (
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border-2 border-indigo-200 dark:border-indigo-800 p-5 space-y-4 shadow-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <p className="text-[11px] font-black uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+                Os Meus Poderes Delegados &amp; Integridade Operacional
+              </p>
+              <h3 className="text-sm font-black text-slate-900 dark:text-white">
+                {permissoesDC.temInterinidade && permissoesDC.interinidadeAtiva
+                  ? `Interinidade Plena ativa como ${permissoesDC.interinidadeAtiva.cargoDelegadoTitulo || permissoesDC.interinidadeAtiva.delegadoPorCargo} (desde ${permissoesDC.interinidadeAtiva.dataInicio})`
+                  : [
+                      permissoesDC.temDelegacaoMatriculas ? 'Matrículas & Confirmações' : '',
+                      permissoesDC.temDelegacaoCobranca ? 'Cobrança de Emolumentos & Caixa' : ''
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+              </h3>
+            </div>
+            <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 shrink-0">
+              Acesso ativo sem restrições · Auditoria contínua
+            </span>
+          </div>
+
+          {onNavigate && (
+            <div className="flex flex-wrap gap-2">
+              {permissoesDC.menusDetalhados
+                .filter(m => m.categoria !== 'Comissão' && !['delegacao_poderes', 'direcao'].includes(m.tab))
+                .map(menuItem => (
+                  <button
+                    key={menuItem.tab}
+                    type="button"
+                    onClick={() => onNavigate(menuItem.tab as NavTab)}
+                    className="px-3 py-1.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/70 border border-indigo-200 dark:border-indigo-700 text-xs font-bold text-indigo-900 dark:text-indigo-200 inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    title={menuItem.motivo}
+                  >
+                    <span>{menuItem.label}</span>
+                    <ArrowUpRight className="h-3.5 w-3.5" />
+                  </button>
+                ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* ========================================================================= */}
       {/* ABA 1: INTERINIDADE TOTAL (ATÉ REVOGAÇÃO EXPRESSA DO TITULAR)            */}
@@ -879,84 +971,117 @@ export const DelegationsManagementView: React.FC<DelegationsManagementViewProps>
       )}
 
       {/* ========================================================================= */}
-      {/* ABA 4: LIVRO DE AUDITORIA DE AÇÕES DELEGADAS                              */}
+      {/* ABA 4: LIVRO DE AUDITORIA DE AÇÕES DELEGADAS & INTEGRIDADE                */}
       {/* ========================================================================= */}
-      {activeTab === 'auditoria' && (
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-gray-200 dark:border-slate-800 shadow-xs overflow-hidden space-y-4 p-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-gray-100 dark:border-slate-800 gap-3">
-            <div>
-              <h3 className="text-sm font-black text-gray-900 dark:text-white">Livro de Auditoria de Ações Executadas por Delegados &amp; Interinos</h3>
-              <p className="text-xs text-gray-500 dark:text-slate-400">Histórico cronológico imutável com carimbo de tempo, operador e resumo de atos.</p>
+      {activeTab === 'auditoria' && (() => {
+        const termo = buscaAuditoria.trim().toLowerCase();
+        const logsFiltrados = logs.filter(l => {
+          if (filtroTipoAuditoria !== 'TODOS' && l.tipo !== filtroTipoAuditoria) return false;
+          if (!termo) return true;
+          return (
+            (l.funcionarioNome || '').toLowerCase().includes(termo) ||
+            (l.acao || '').toLowerCase().includes(termo) ||
+            (l.alunoNome || '').toLowerCase().includes(termo) ||
+            (l.numeroRecibo || '').toLowerCase().includes(termo) ||
+            (l.detalhes || '').toLowerCase().includes(termo)
+          );
+        });
+        return (
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-gray-200 dark:border-slate-800 shadow-xs overflow-hidden space-y-4 p-5">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between pb-4 border-b border-gray-100 dark:border-slate-800 gap-3">
+              <div>
+                <h3 className="text-sm font-black text-gray-900 dark:text-white">Livro de Auditoria de Ações Executadas por Delegados &amp; Interinos</h3>
+                <p className="text-xs text-gray-500 dark:text-slate-400">Histórico cronológico imutável com carimbo de tempo, operador e resumo de atos.</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="h-3.5 w-3.5 absolute left-3 top-2.5 text-slate-400" />
+                  <input
+                    type="text"
+                    value={buscaAuditoria}
+                    onChange={e => setBuscaAuditoria(e.target.value)}
+                    placeholder="Pesquisar operador, aluno, recibo..."
+                    className="pl-8 pr-3 py-1.5 border border-slate-300 dark:border-slate-700 rounded-xl text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                  />
+                </div>
+                <select
+                  value={filtroTipoAuditoria}
+                  onChange={e => setFiltroTipoAuditoria(e.target.value as any)}
+                  className="px-3 py-1.5 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-semibold bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                >
+                  <option value="TODOS">Todas as Competências ({logs.length})</option>
+                  <option value="Interinidade">Interinidade</option>
+                  <option value="Matriculas">Matrículas</option>
+                  <option value="CobrancaEmolumentos">Cobrança &amp; Caixa</option>
+                </select>
+              </div>
             </div>
-            <span className="px-3 py-1 rounded-full text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 self-start sm:self-auto">
-              {logs.length} atos registados
-            </span>
-          </div>
 
-          {logs.length === 0 ? (
-            <div className="p-8 text-center space-y-2">
-              <ShieldCheck className="h-10 w-10 text-gray-300 mx-auto" />
-              <p className="text-xs font-bold text-gray-500 dark:text-slate-400">Nenhuma ação executada sob poder delegado registada ainda.</p>
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-gray-50 dark:bg-slate-800 text-gray-700 dark:text-slate-200 font-black border-b border-gray-200 dark:border-slate-700">
-                  <tr>
-                    <th className="py-3 px-3">Data &amp; Hora</th>
-                    <th className="py-3 px-3">Colaborador / Operador</th>
-                    <th className="py-3 px-3">Competência</th>
-                    <th className="py-3 px-3">Ação</th>
-                    <th className="py-3 px-3">Discente / Processo</th>
-                    <th className="py-3 px-3">Valor / Recibo</th>
-                    <th className="py-3 px-3">Detalhes</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100 dark:divide-slate-800 font-sans">
-                  {logs.map((log) => (
-                    <tr key={log.id} className="hover:bg-gray-50/70 dark:hover:bg-slate-800/40">
-                      <td className="py-2.5 px-3 font-mono text-[11px] text-gray-600 dark:text-slate-400 whitespace-nowrap">
-                        {new Date(log.dataHora).toLocaleString('pt-AO')}
-                      </td>
-                      <td className="py-2.5 px-3 font-bold text-gray-900 dark:text-white whitespace-nowrap">
-                        {log.funcionarioNome}
-                      </td>
-                      <td className="py-2.5 px-3 whitespace-nowrap">
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                          log.tipo === 'Interinidade'
-                            ? 'bg-amber-100 text-amber-800'
-                            : log.tipo === 'Matriculas'
-                              ? 'bg-blue-100 text-blue-800'
-                              : 'bg-emerald-100 text-emerald-800'
-                        }`}>
-                          {log.tipo === 'Interinidade' ? 'Interinidade' : log.tipo === 'Matriculas' ? 'Matrículas' : 'Cobrança'}
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-3 font-semibold text-gray-800 dark:text-slate-200">
-                        {log.acao}
-                      </td>
-                      <td className="py-2.5 px-3 text-gray-900 dark:text-slate-200 font-medium">
-                        {log.alunoNome || '—'}
-                      </td>
-                      <td className="py-2.5 px-3 whitespace-nowrap">
-                        {log.valorCobrado ? (
-                          <div>
-                            <span className="font-black text-emerald-700">{log.valorCobrado.toLocaleString('pt-AO')} Kz</span>
-                            {log.numeroRecibo && <span className="text-[10px] text-gray-500 block font-mono">Recibo: {log.numeroRecibo}</span>}
-                          </div>
-                        ) : '—'}
-                      </td>
-                      <td className="py-2.5 px-3 text-gray-600 dark:text-slate-400 max-w-xs truncate" title={log.detalhes}>
-                        {log.detalhes}
-                      </td>
+            {logsFiltrados.length === 0 ? (
+              <div className="p-8 text-center space-y-2">
+                <ShieldCheck className="h-10 w-10 text-gray-300 mx-auto" />
+                <p className="text-xs font-bold text-gray-500 dark:text-slate-400">Nenhuma ação executada sob poder delegado registada para os filtros atuais.</p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-gray-50 dark:bg-slate-800 text-gray-700 dark:text-slate-200 font-black border-b border-gray-200 dark:border-slate-700">
+                    <tr>
+                      <th className="py-3 px-3">Data &amp; Hora</th>
+                      <th className="py-3 px-3">Colaborador / Operador</th>
+                      <th className="py-3 px-3">Competência</th>
+                      <th className="py-3 px-3">Ação</th>
+                      <th className="py-3 px-3">Discente / Processo</th>
+                      <th className="py-3 px-3">Valor / Recibo</th>
+                      <th className="py-3 px-3">Detalhes</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      )}
+                  </thead>
+                  <tbody className="divide-y divide-gray-100 dark:divide-slate-800 font-sans">
+                    {logsFiltrados.map((log) => (
+                      <tr key={log.id} className="hover:bg-gray-50/70 dark:hover:bg-slate-800/40">
+                        <td className="py-2.5 px-3 font-mono text-[11px] text-gray-600 dark:text-slate-400 whitespace-nowrap tabular-nums">
+                          {new Date(log.dataHora).toLocaleString('pt-AO')}
+                        </td>
+                        <td className="py-2.5 px-3 font-bold text-gray-900 dark:text-white whitespace-nowrap">
+                          {log.funcionarioNome}
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            log.tipo === 'Interinidade'
+                              ? 'bg-amber-100 text-amber-800'
+                              : log.tipo === 'Matriculas'
+                                ? 'bg-blue-100 text-blue-800'
+                                : 'bg-emerald-100 text-emerald-800'
+                          }`}>
+                            {log.tipo === 'Interinidade' ? 'Interinidade' : log.tipo === 'Matriculas' ? 'Matrículas' : 'Cobrança'}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 font-semibold text-gray-800 dark:text-slate-200">
+                          {log.acao}
+                        </td>
+                        <td className="py-2.5 px-3 text-gray-900 dark:text-slate-200 font-medium">
+                          {log.alunoNome || '—'}
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap tabular-nums">
+                          {log.valorCobrado ? (
+                            <div>
+                              <span className="font-black text-emerald-700">{log.valorCobrado.toLocaleString('pt-AO')} Kz</span>
+                              {log.numeroRecibo && <span className="text-[10px] text-gray-500 block font-mono">Recibo: {log.numeroRecibo}</span>}
+                            </div>
+                          ) : '—'}
+                        </td>
+                        <td className="py-2.5 px-3 text-gray-600 dark:text-slate-400 max-w-xs truncate" title={log.detalhes}>
+                          {log.detalhes}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* ========================================================================= */}
       {/* MODAL: NOVA DELEGAÇÃO DE PODERES / INTERINIDADE                           */}

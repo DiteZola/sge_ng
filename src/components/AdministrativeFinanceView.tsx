@@ -104,6 +104,7 @@ import { sanitizeSearchInput, safeSearchMatch } from '../utils/securitySanitizer
 import { obterNomeDiretorGeral, obterTituloDiretorGeral } from '../utils/directorHelper';
 import { formatarDataAngolana, formatarDataHoraAngolana } from '../utils/dateFormat';
 import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
+import { resolverPermissoesDelegacaoEComissao } from '../utils/delegationAndCommissionHelper';
 
 interface AdministrativeFinanceViewProps {
   escola: Escola;
@@ -133,15 +134,72 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
   onSalvarAluno,
   initialSubTab
 }) => {
-  // Delegações Financeiras
+  // Delegações Financeiras & Comissões
   const [delegacoesLista, setDelegacoesLista] = useState<DelegacaoCobrancaFinanceira[]>(() =>
     dbService.getDelegacoesCobranca(escola.id)
   );
-  const minhaDelegacao = delegacoesLista.find(d => d.funcionarioId === currentUser.id && d.ativo);
-  const isDirecao = ['DiretorGeral', 'AdminGeral', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo'].includes(currentUser.role);
-  const isUsuarioDelegado = Boolean(minhaDelegacao && !isDirecao);
+  const [permissoesRefreshTick, setPermissoesRefreshTick] = useState(0);
 
-  // Abas do Módulo do Subdirector Administrativo e Delegações
+  useEffect(() => {
+    const syncPermissoes = (e?: Event) => {
+      if (e && e instanceof CustomEvent && e.detail?.key) {
+        const k = String(e.detail.key);
+        if (
+          k !== 'sge_delegacoes_cobranca' &&
+          k !== 'sge_delegacoes_poderes' &&
+          k !== 'sge_comissoes_trabalho'
+        ) {
+          return;
+        }
+      }
+      setDelegacoesLista(dbService.getDelegacoesCobranca(escola.id));
+      setPermissoesRefreshTick(t => t + 1);
+    };
+    window.addEventListener('sge_local_write', syncPermissoes as EventListener);
+    window.addEventListener('sge_dados_atualizados_remoto', syncPermissoes);
+    return () => {
+      window.removeEventListener('sge_local_write', syncPermissoes as EventListener);
+      window.removeEventListener('sge_dados_atualizados_remoto', syncPermissoes);
+    };
+  }, [escola.id]);
+
+  const permissoesDC = useMemo(
+    () => resolverPermissoesDelegacaoEComissao(currentUser, escola.id, escola.anoLectivoActivo),
+    [currentUser, escola.id, escola.anoLectivoActivo, delegacoesLista, permissoesRefreshTick]
+  );
+
+  const minhaDelegacao = delegacoesLista.find(d => d.funcionarioId === currentUser.id && d.ativo);
+  const minhaDelegacaoPoderes = permissoesDC.delegacoesAtivas.find(d => d.tipo === 'CobrancaEmolumentos');
+  const isDirecao = ['DiretorGeral', 'AdminGeral', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo'].includes(currentUser.role);
+  const isUsuarioDelegado = Boolean((minhaDelegacao || permissoesDC.temDelegacaoCobranca) && !isDirecao);
+  const ehComissaoPatrimonioFinancas = Boolean(permissoesDC.ehMembroPatrimonioFinancas && !isDirecao);
+  const podeAnularRecibo = isDirecao || Boolean(minhaDelegacao?.permitirAnulacao);
+
+  const abasPermitidasConjunto = useMemo(() => {
+    const set = new Set<string>();
+    if (isDirecao) {
+      [
+        'visao_geral', 'pagamentos', 'despesas', 'devedores', 'patrimonio',
+        'configuracao', 'relatorios', 'delegacoes', 'emolumentos', 'cobranca_rapida',
+        'lembrete_whatsapp', 'registo_anulacoes', 'receitas_despesas'
+      ].forEach(a => set.add(a));
+      return set;
+    }
+    if (isUsuarioDelegado) {
+      ['pagamentos', 'cobranca_rapida', 'devedores', 'lembrete_whatsapp', 'registo_anulacoes'].forEach(a => set.add(a));
+    }
+    if (ehComissaoPatrimonioFinancas) {
+      ['visao_geral', 'patrimonio', 'receitas_despesas', 'relatorios', 'registo_anulacoes', 'devedores', 'despesas'].forEach(a => set.add(a));
+    }
+    if (set.size === 0) {
+      set.add('visao_geral');
+    }
+    return set;
+  }, [isDirecao, isUsuarioDelegado, ehComissaoPatrimonioFinancas]);
+
+  const podeVerAba = (aba: string): boolean => isDirecao || abasPermitidasConjunto.has(aba);
+
+  // Abas do Módulo do Subdirector Administrativo, Comissões e Delegações
   const [activeSubTab, setActiveSubTab] = useState<
     | 'visao_geral'
     | 'pagamentos'
@@ -156,21 +214,26 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
     | 'lembrete_whatsapp'
     | 'registo_anulacoes'
     | 'receitas_despesas'
-  >(isUsuarioDelegado ? (initialSubTab === 'cobranca_rapida' ? 'cobranca_rapida' : 'pagamentos') : (initialSubTab || 'visao_geral'));
+  >(() => {
+    if (initialSubTab && (isDirecao || abasPermitidasConjunto.has(initialSubTab))) {
+      return initialSubTab;
+    }
+    if (isUsuarioDelegado) return initialSubTab === 'cobranca_rapida' ? 'cobranca_rapida' : 'pagamentos';
+    return initialSubTab || 'visao_geral';
+  });
 
   useEffect(() => {
-    if (isUsuarioDelegado && activeSubTab !== 'pagamentos' && activeSubTab !== 'cobranca_rapida') {
-      setActiveSubTab('pagamentos');
+    if (!isDirecao && !abasPermitidasConjunto.has(activeSubTab)) {
+      const primeira = Array.from(abasPermitidasConjunto)[0] as typeof activeSubTab | undefined;
+      if (primeira) setActiveSubTab(primeira);
     }
-  }, [isUsuarioDelegado]);
+  }, [isDirecao, abasPermitidasConjunto, activeSubTab]);
 
   useEffect(() => {
-    if (initialSubTab) {
-      if (!isUsuarioDelegado || initialSubTab === 'pagamentos' || initialSubTab === 'cobranca_rapida') {
-        setActiveSubTab(initialSubTab);
-      }
+    if (initialSubTab && (isDirecao || abasPermitidasConjunto.has(initialSubTab))) {
+      setActiveSubTab(initialSubTab);
     }
-  }, [initialSubTab, isUsuarioDelegado]);
+  }, [initialSubTab, isDirecao, abasPermitidasConjunto]);
 
   // Dados carregados da persistência por escola e ano lectivo
   const [transacoes, setTransacoes] = useState<TransacaoFinanceira[]>(() => 
@@ -499,7 +562,7 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
   const [delObservacoes, setDelObservacoes] = useState('');
 
   const emolumentosPermitidosFormulario = useMemo(() => {
-    if (isUsuarioDelegado && minhaDelegacao) {
+    if (isUsuarioDelegado && minhaDelegacao && minhaDelegacao.emolumentosPermitidos?.length > 0) {
       return todosEmolumentosDisponiveis.filter(nome =>
         minhaDelegacao.emolumentosPermitidos.some(p => p.toLowerCase() === nome.toLowerCase())
       );
@@ -546,7 +609,7 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
 
   const emolumentosAplicaveisAoAluno = useMemo(() => {
     const base = emolumentosAtivosRegistrados.filter(em => {
-      if (isUsuarioDelegado && minhaDelegacao) {
+      if (isUsuarioDelegado && minhaDelegacao && minhaDelegacao.emolumentosPermitidos?.length > 0) {
         const permitido = minhaDelegacao.emolumentosPermitidos.some(
           p => p.toLowerCase() === em.nome.trim().toLowerCase()
         );
@@ -874,6 +937,23 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
       motivoEliminarPagamento.trim()
     );
     if (sucesso) {
+      if (isUsuarioDelegado) {
+        try {
+          dbService.registarAcaoDelegada({
+            escolaId: escola.id,
+            funcionarioId: currentUser.id,
+            funcionarioNome: currentUser.nomeCompleto,
+            tipo: 'CobrancaEmolumentos',
+            acao: 'Anulacao',
+            alunoNome: transacaoParaEliminar.alunoNome || 'Discente',
+            alunoId: transacaoParaEliminar.alunoId,
+            valorCobrado: transacaoParaEliminar.valorTotalKz,
+            numeroRecibo: transacaoParaEliminar.numeroRecibo,
+            formaPagamento: transacaoParaEliminar.metodoPagamento,
+            detalhes: `Anulação/Eliminação de recibo nº ${transacaoParaEliminar.numeroRecibo} (${transacaoParaEliminar.tipo} · ${transacaoParaEliminar.valorTotalKz.toLocaleString('pt-AO')} Kz). Motivo: ${motivoEliminarPagamento.trim()}`
+          });
+        } catch {}
+      }
       const atualizadas = dbService.getTransacoesFinanceiras(escola.id, escola.anoLectivoActivo);
       setTransacoes(atualizadas);
       sincronizarStatusDividaAluno(alunoIdAfetado, atualizadas);
@@ -1444,7 +1524,7 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
 
     try {
       const poderes = dbService.verificarPoderesDelegados(currentUser.id, escola.id);
-      if (poderes.podeCobrarEmolumentos) {
+      if (poderes.podeCobrarEmolumentos || isUsuarioDelegado) {
         criadas.forEach(tr => {
           dbService.registarAcaoDelegada({
             escolaId: escola.id,
@@ -1843,8 +1923,8 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
         </div>
       )}
 
-      {/* Banner de Delegação Financeira Estrita */}
-      {isUsuarioDelegado && minhaDelegacao && (
+      {/* Banner de Delegação Financeira ou Comissão de Património & Finanças */}
+      {(isUsuarioDelegado || ehComissaoPatrimonioFinancas) && (
         <div className="bg-gradient-to-r from-blue-900 to-indigo-900 text-white p-4 rounded-2xl shadow-sm border border-blue-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center space-x-3">
             <div className="p-2.5 bg-blue-500/20 text-blue-200 rounded-xl border border-blue-400/30">
@@ -1852,23 +1932,48 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
             </div>
             <div>
               <span className="text-xs font-black uppercase tracking-wider text-blue-300 block">
-                Módulo Financeiro sob Delegação Executiva da Direção Geral
+                {isUsuarioDelegado
+                  ? 'Módulo Financeiro sob Delegação Executiva da Direção Geral'
+                  : 'Comissão de Património & Finanças · Supervisão Operacional'}
               </span>
               <p className="text-xs text-white">
-                Autorizado a efetuar cobranças estritas de: <strong>{minhaDelegacao.emolumentosPermitidos.join(', ')}</strong>
-                {minhaDelegacao.valorMaximoPorCobrancaKz ? ` · Limite: ${minhaDelegacao.valorMaximoPorCobrancaKz.toLocaleString('pt-AO')} Kz por recibo` : ''}
+                {minhaDelegacao ? (
+                  <>
+                    Autorizado a efetuar cobranças de:{' '}
+                    <strong>
+                      {minhaDelegacao.emolumentosPermitidos?.length > 0
+                        ? minhaDelegacao.emolumentosPermitidos.join(', ')
+                        : 'Todos os emolumentos ativos'}
+                    </strong>
+                    {minhaDelegacao.valorMaximoPorCobrancaKz
+                      ? ` · Limite: ${minhaDelegacao.valorMaximoPorCobrancaKz.toLocaleString('pt-AO')} Kz por recibo`
+                      : ''}
+                  </>
+                ) : minhaDelegacaoPoderes ? (
+                  <>
+                    Delegação ativa de cobrança de emolumentos escolares com registo automático em auditoria.
+                  </>
+                ) : (
+                  <>
+                    Acesso desbloqueado às áreas de Património, Receitas vs Despesas, Registo de Anulações e Relatórios Financeiros com auditoria contínua.
+                  </>
+                )}
               </p>
             </div>
           </div>
-          <span className="px-3 py-1 rounded-full text-[11px] font-bold bg-blue-500/30 border border-blue-300/40 text-blue-100 self-start sm:self-auto">
-            Delegado por: {minhaDelegacao.delegadoPorNome || 'Diretor Geral'}
+          <span className="px-3 py-1 rounded-full text-[11px] font-bold bg-blue-500/30 border border-blue-300/40 text-blue-100 self-start sm:self-auto whitespace-nowrap">
+            {minhaDelegacao?.delegadoPorNome
+              ? `Delegado por: ${minhaDelegacao.delegadoPorNome}`
+              : minhaDelegacaoPoderes?.delegadoPorNome
+              ? `Delegado por: ${minhaDelegacaoPoderes.delegadoPorNome}`
+              : 'Auditoria Ativa'}
           </span>
         </div>
       )}
 
       {/* Navegação de Sub-Abas */}
       <div className="flex flex-wrap gap-1.5 border-b border-gray-200 bg-gray-50/80 p-1.5 rounded-xl">
-        {!isUsuarioDelegado && (
+        {podeVerAba('visao_geral') && (
           <button
             onClick={() => setActiveSubTab('visao_geral')}
             className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
@@ -1880,137 +1985,153 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
           </button>
         )}
 
-        <button
-          onClick={() => setActiveSubTab('pagamentos')}
-          className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
-            activeSubTab === 'pagamentos' ? 'bg-white text-blue-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
-          }`}
-        >
-          <Receipt className="h-4 w-4" />
-          <span>Pagamentos & Recibos ({transacoes.length})</span>
-          {isUsuarioDelegado && (
-            <span className="text-[10px] px-1.5 py-0.2 rounded-full font-bold bg-amber-100 text-amber-800 ml-1">
-              Delegado
-            </span>
-          )}
-        </button>
-
-        <button
-          onClick={() => setActiveSubTab('cobranca_rapida')}
-          className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
-            activeSubTab === 'cobranca_rapida' ? 'bg-white text-emerald-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
-          }`}
-        >
-          <Zap className="h-4 w-4 text-emerald-600" />
-          <span>Cobrança Rápida</span>
-        </button>
-
-        {!isUsuarioDelegado && (
-          <>
-            <button
-              onClick={() => setActiveSubTab('despesas')}
-              className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
-                activeSubTab === 'despesas' ? 'bg-white text-rose-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
-              }`}
-            >
-              <TrendingDown className="h-4 w-4" />
-              <span>Despesas & Caixa ({despesas.length})</span>
-            </button>
-
-            <button
-              onClick={() => setActiveSubTab('devedores')}
-              className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
-                activeSubTab === 'devedores' ? 'bg-white text-amber-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
-              }`}
-            >
-              <AlertTriangle className="h-4 w-4" />
-              <span>Alunos Devedores ({devedores.length})</span>
-            </button>
-
-            <button
-              onClick={() => setActiveSubTab('lembrete_whatsapp')}
-              className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
-                activeSubTab === 'lembrete_whatsapp' ? 'bg-white text-emerald-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
-              }`}
-            >
-              <MessageCircle className="h-4 w-4 text-emerald-600" />
-              <span>Lembrete WhatsApp</span>
-            </button>
-
-            <button
-              onClick={() => setActiveSubTab('registo_anulacoes')}
-              className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
-                activeSubTab === 'registo_anulacoes' ? 'bg-white text-rose-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
-              }`}
-            >
-              <History className="h-4 w-4 text-rose-600" />
-              <span>Registo de Anulações ({transacoes.filter(t => t.status === 'Anulado').length})</span>
-            </button>
-
-            <button
-              onClick={() => setActiveSubTab('receitas_despesas')}
-              className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
-                activeSubTab === 'receitas_despesas' ? 'bg-white text-indigo-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
-              }`}
-            >
-              <Scale className="h-4 w-4 text-indigo-600" />
-              <span>Receitas vs Despesas</span>
-            </button>
-
-            <button
-              onClick={() => setActiveSubTab('patrimonio')}
-              className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
-                activeSubTab === 'patrimonio' ? 'bg-white text-indigo-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
-              }`}
-            >
-              <Package className="h-4 w-4" />
-              <span>Património & Inventário ({patrimonio.length})</span>
-            </button>
-
-            <button
-              onClick={() => setActiveSubTab('configuracao')}
-              className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
-                activeSubTab === 'configuracao' ? 'bg-white text-gray-900 shadow-xs' : 'text-gray-600 hover:text-gray-900'
-              }`}
-            >
-              <Settings className="h-4 w-4" />
-              <span>Tabela de Propinas & Taxas</span>
-            </button>
-
-            {isDirecao && (
-              <button
-                onClick={() => setActiveSubTab('emolumentos')}
-                className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
-                  activeSubTab === 'emolumentos' ? 'bg-white text-emerald-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
-                }`}
-              >
-                <Coins className="h-4 w-4 text-emerald-600" />
-                <span>Emolumentos & Serviços ({todosEmolumentosDisponiveis.length})</span>
-              </button>
+        {podeVerAba('pagamentos') && (
+          <button
+            onClick={() => setActiveSubTab('pagamentos')}
+            className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
+              activeSubTab === 'pagamentos' ? 'bg-white text-blue-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+            }`}
+          >
+            <Receipt className="h-4 w-4" />
+            <span>Pagamentos & Recibos ({transacoes.length})</span>
+            {isUsuarioDelegado && (
+              <span className="text-[10px] px-1.5 py-0.2 rounded-full font-bold bg-amber-100 text-amber-800 ml-1">
+                Delegado
+              </span>
             )}
+          </button>
+        )}
 
-            {isDirecao && (
-              <button
-                onClick={() => setActiveSubTab('delegacoes')}
-                className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
-                  activeSubTab === 'delegacoes' ? 'bg-white text-indigo-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
-                }`}
-              >
-                <UserCheck className="h-4 w-4" />
-                <span>Delegações de Cobrança ({delegacoesLista.length})</span>
-              </button>
-            )}
+        {podeVerAba('cobranca_rapida') && (
+          <button
+            onClick={() => setActiveSubTab('cobranca_rapida')}
+            className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
+              activeSubTab === 'cobranca_rapida' ? 'bg-white text-emerald-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+            }`}
+          >
+            <Zap className="h-4 w-4 text-emerald-600" />
+            <span>Cobrança Rápida</span>
+          </button>
+        )}
 
-            <button
-              onClick={() => setActiveSubTab('relatorios')}
-              className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
-                activeSubTab === 'relatorios' ? 'bg-white text-emerald-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
-              }`}
-            >
-              <FileText className="h-4 w-4" />
-              <span>Balanço & Estatísticas</span>
-            </button>
-          </>
+        {podeVerAba('despesas') && (
+          <button
+            onClick={() => setActiveSubTab('despesas')}
+            className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
+              activeSubTab === 'despesas' ? 'bg-white text-rose-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+            }`}
+          >
+            <TrendingDown className="h-4 w-4" />
+            <span>Despesas & Caixa ({despesas.length})</span>
+          </button>
+        )}
+
+        {podeVerAba('devedores') && (
+          <button
+            onClick={() => setActiveSubTab('devedores')}
+            className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
+              activeSubTab === 'devedores' ? 'bg-white text-amber-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+            }`}
+          >
+            <AlertTriangle className="h-4 w-4" />
+            <span>Alunos Devedores ({devedores.length})</span>
+          </button>
+        )}
+
+        {podeVerAba('lembrete_whatsapp') && (
+          <button
+            onClick={() => setActiveSubTab('lembrete_whatsapp')}
+            className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
+              activeSubTab === 'lembrete_whatsapp' ? 'bg-white text-emerald-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+            }`}
+          >
+            <MessageCircle className="h-4 w-4 text-emerald-600" />
+            <span>Lembrete WhatsApp</span>
+          </button>
+        )}
+
+        {podeVerAba('registo_anulacoes') && (
+          <button
+            onClick={() => setActiveSubTab('registo_anulacoes')}
+            className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
+              activeSubTab === 'registo_anulacoes' ? 'bg-white text-rose-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+            }`}
+          >
+            <History className="h-4 w-4 text-rose-600" />
+            <span>Registo de Anulações ({transacoes.filter(t => t.status === 'Anulado').length})</span>
+          </button>
+        )}
+
+        {podeVerAba('receitas_despesas') && (
+          <button
+            onClick={() => setActiveSubTab('receitas_despesas')}
+            className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
+              activeSubTab === 'receitas_despesas' ? 'bg-white text-indigo-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+            }`}
+          >
+            <Scale className="h-4 w-4 text-indigo-600" />
+            <span>Receitas vs Despesas</span>
+          </button>
+        )}
+
+        {podeVerAba('patrimonio') && (
+          <button
+            onClick={() => setActiveSubTab('patrimonio')}
+            className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
+              activeSubTab === 'patrimonio' ? 'bg-white text-indigo-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+            }`}
+          >
+            <Package className="h-4 w-4" />
+            <span>Património & Inventário ({patrimonio.length})</span>
+          </button>
+        )}
+
+        {podeVerAba('configuracao') && (
+          <button
+            onClick={() => setActiveSubTab('configuracao')}
+            className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
+              activeSubTab === 'configuracao' ? 'bg-white text-gray-900 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+            }`}
+          >
+            <Settings className="h-4 w-4" />
+            <span>Tabela de Propinas & Taxas</span>
+          </button>
+        )}
+
+        {isDirecao && (
+          <button
+            onClick={() => setActiveSubTab('emolumentos')}
+            className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
+              activeSubTab === 'emolumentos' ? 'bg-white text-emerald-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+            }`}
+          >
+            <Coins className="h-4 w-4 text-emerald-600" />
+            <span>Emolumentos & Serviços ({todosEmolumentosDisponiveis.length})</span>
+          </button>
+        )}
+
+        {isDirecao && (
+          <button
+            onClick={() => setActiveSubTab('delegacoes')}
+            className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
+              activeSubTab === 'delegacoes' ? 'bg-white text-indigo-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+            }`}
+          >
+            <UserCheck className="h-4 w-4" />
+            <span>Delegações de Cobrança ({delegacoesLista.length})</span>
+          </button>
+        )}
+
+        {podeVerAba('relatorios') && (
+          <button
+            onClick={() => setActiveSubTab('relatorios')}
+            className={`px-3.5 py-2 text-xs font-bold rounded-lg flex items-center space-x-2 transition-all cursor-pointer ${
+              activeSubTab === 'relatorios' ? 'bg-white text-emerald-700 shadow-xs' : 'text-gray-600 hover:text-gray-900'
+            }`}
+          >
+            <FileText className="h-4 w-4" />
+            <span>Balanço & Estatísticas</span>
+          </button>
         )}
       </div>
 
@@ -2459,26 +2580,26 @@ export const AdministrativeFinanceView: React.FC<AdministrativeFinanceViewProps>
                             <span>Ver Recibo</span>
                           </button>
                           {isDirecao && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => handleAbrirEditarPagamento(t)}
-                                className="px-2.5 py-1 text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-lg inline-flex items-center space-x-1 cursor-pointer"
-                                title="Retificar Pagamento com Registo de Auditoria"
-                              >
-                                <Edit className="h-3 w-3" />
-                                <span>Editar</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleAbrirEliminarPagamento(t)}
-                                className="px-2.5 py-1 text-[11px] font-bold text-red-700 bg-red-50 border border-red-200 hover:bg-red-100 rounded-lg inline-flex items-center space-x-1 cursor-pointer"
-                                title="Apagar ou anular registo de pagamento feito por descuido"
-                              >
-                                <Trash2 className="h-3 w-3" />
-                                <span>Apagar</span>
-                              </button>
-                            </>
+                            <button
+                              type="button"
+                              onClick={() => handleAbrirEditarPagamento(t)}
+                              className="px-2.5 py-1 text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-lg inline-flex items-center space-x-1 cursor-pointer"
+                              title="Retificar Pagamento com Registo de Auditoria"
+                            >
+                              <Edit className="h-3 w-3" />
+                              <span>Editar</span>
+                            </button>
+                          )}
+                          {podeAnularRecibo && (
+                            <button
+                              type="button"
+                              onClick={() => handleAbrirEliminarPagamento(t)}
+                              className="px-2.5 py-1 text-[11px] font-bold text-red-700 bg-red-50 border border-red-200 hover:bg-red-100 rounded-lg inline-flex items-center space-x-1 cursor-pointer"
+                              title="Apagar ou anular registo de pagamento feito por descuido"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              <span>Apagar</span>
+                            </button>
                           )}
                         </div>
                       </td>

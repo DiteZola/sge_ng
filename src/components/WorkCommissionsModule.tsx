@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowUpRight,
   Award,
   Calendar,
   CheckCircle2,
@@ -14,6 +15,7 @@ import {
   Printer,
   Save,
   Search,
+  ShieldCheck,
   Sparkles,
   Trash2,
   UserCheck,
@@ -40,6 +42,8 @@ import { InsigniaAngola } from '../constants/insignia';
 import { downloadElementAsPdf, imprimirElementoDiretamente } from '../utils/pdfGenerator';
 import { formatarDataAngolana } from '../utils/dateFormat';
 import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
+import { resolverPermissoesDelegacaoEComissao } from '../utils/delegationAndCommissionHelper';
+import type { NavTab } from './Sidebar';
 
 interface WorkCommissionsModuleProps {
   escola: Escola;
@@ -47,6 +51,7 @@ interface WorkCommissionsModuleProps {
   funcionarios: Funcionario[];
   turmas: Turma[];
   onNotify?: (msg: string) => void;
+  onNavigate?: (tab: NavTab) => void;
 }
 
 const TIPOS_COMISSAO_LABELS: Record<TipoComissaoTrabalho, string> = {
@@ -132,7 +137,8 @@ export const WorkCommissionsModule: React.FC<WorkCommissionsModuleProps> = ({
   currentUser,
   funcionarios,
   turmas,
-  onNotify
+  onNotify,
+  onNavigate
 }) => {
   const anoLectivo = escola.anoLectivoActivo || '';
   const ehDirecaoExecutiva = [
@@ -146,7 +152,8 @@ export const WorkCommissionsModule: React.FC<WorkCommissionsModuleProps> = ({
   const ehDiretorOuAdmin = ['DiretorGeral', 'AdminGeral'].includes(currentUser.role);
   const ehSubPedagogico = ['SubdiretorPedagogico', 'DiretorGeral', 'AdminGeral'].includes(currentUser.role);
 
-  const [subSecao, setSubSecao] = useState<'comissoes' | 'reunioes' | 'visitas' | 'fichas'>('comissoes');
+  const [subSecao, setSubSecao] = useState<'comissoes' | 'reunioes' | 'visitas' | 'fichas' | 'auditoria'>('comissoes');
+  const [filtroAuditComissao, setFiltroAuditComissao] = useState('');
   const [tick, setTick] = useState(0);
 
   const comissoes = useMemo(
@@ -205,14 +212,38 @@ export const WorkCommissionsModule: React.FC<WorkCommissionsModuleProps> = ({
     [comissoes, currentUser.id, currentUser.nomeCompleto]
   );
 
-  const ehMembroComissaoAvaliacao = useMemo(
-    () => minComissoesAtivas.some(c => c.tipo === 'Avaliacao_Desempenho'),
-    [minComissoesAtivas]
+  const permissoesDC = useMemo(
+    () => resolverPermissoesDelegacaoEComissao(currentUser, escola.id, anoLectivo),
+    [currentUser, escola.id, anoLectivo, tick]
   );
 
+  const ehMembroComissaoAvaliacao = permissoesDC.ehMembroAvaliacaoDesempenho;
   const podeGerirComissoes = ehDirecaoExecutiva;
   const podeAgendarReunioesEVisitas = ehDirecaoExecutiva || minComissoesAtivas.length > 0;
-  const podeGerirFichasDesempenho = ehSubPedagogico || ehMembroComissaoAvaliacao;
+  const podeGerirFichasDesempenho =
+    ehDirecaoExecutiva || ehSubPedagogico || ehMembroComissaoAvaliacao || permissoesDC.ehPresidenteOuSecretarioComissao;
+
+  const logsAuditoriaComissoes = useMemo(() => {
+    const membrosIds = new Set<string>();
+    minComissoesAtivas.forEach(c => c.membros?.forEach(m => membrosIds.add(m.funcionarioId)));
+    const todos = dbService.getAuditoria(escola.id);
+    return todos.filter(l => {
+      const acaoLow = (l.acao || '').toLowerCase();
+      const detLow = (l.detalhe || l.detalhes || '').toLowerCase();
+      const ehTemaComissao =
+        acaoLow.includes('comiss') ||
+        acaoLow.includes('supervis') ||
+        acaoLow.includes('desempenho') ||
+        acaoLow.includes('reuni') ||
+        acaoLow.includes('prova') ||
+        acaoLow.includes('disciplina') ||
+        acaoLow.includes('patrim');
+      const ehMeuOuColegaComissao =
+        l.utilizadorId === currentUser.id ||
+        (minComissoesAtivas.length > 0 && l.utilizadorId ? membrosIds.has(l.utilizadorId) : false);
+      return ehTemaComissao || (ehDirecaoExecutiva ? false : ehMeuOuColegaComissao);
+    });
+  }, [escola.id, minComissoesAtivas, currentUser.id, ehDirecaoExecutiva, tick]);
 
   const avisar = (msg: string) => {
     if (onNotify) onNotify(msg);
@@ -342,7 +373,7 @@ export const WorkCommissionsModule: React.FC<WorkCommissionsModuleProps> = ({
 
   const abrirNovaReuniao = (comIdPadrao?: string) => {
     setReuniaoEditId(null);
-    const primeira = comIdPadrao || comissoes[0]?.id || '';
+    const primeira = comIdPadrao || minComissoesAtivas[0]?.id || comissoes[0]?.id || '';
     setReunComissaoId(primeira);
     const comObj = comissoes.find(c => c.id === primeira);
     setReunTitulo(`Sessão de Trabalho — ${comObj?.nome || 'Comissão'}`);
@@ -471,7 +502,11 @@ export const WorkCommissionsModule: React.FC<WorkCommissionsModuleProps> = ({
 
   const abrirNovaVisita = () => {
     setVisitaEditId(null);
-    const comAval = comissoes.find(c => c.tipo === 'Avaliacao_Desempenho') || comissoes[0];
+    const comAval =
+      minComissoesAtivas.find(c => c.tipo === 'Avaliacao_Desempenho') ||
+      minComissoesAtivas[0] ||
+      comissoes.find(c => c.tipo === 'Avaliacao_Desempenho') ||
+      comissoes[0];
     setVisComissaoId(comAval?.id || '');
     const primeiroAvaliado = funcionariosAvaliaveis[0];
     setVisAvaliadoId(primeiroAvaliado?.id || '');
@@ -1025,7 +1060,8 @@ export const WorkCommissionsModule: React.FC<WorkCommissionsModuleProps> = ({
             { id: 'comissoes' as const, label: `Comissões (${comissoes.length})`, icon: Users },
             { id: 'reunioes' as const, label: `Reuniões & Atas (${reunioes.length})`, icon: Calendar },
             { id: 'visitas' as const, label: `Visitas de Supervisão (${visitas.length})`, icon: ClipboardList },
-            { id: 'fichas' as const, label: `Fichas de Desempenho (${fichasVisiveis.length})`, icon: Award }
+            { id: 'fichas' as const, label: `Fichas de Desempenho (${fichasVisiveis.length})`, icon: Award },
+            { id: 'auditoria' as const, label: `Auditoria (${logsAuditoriaComissoes.length})`, icon: ShieldCheck }
           ].map(tab => {
             const Icon = tab.icon;
             const ativo = subSecao === tab.id;
@@ -1047,6 +1083,47 @@ export const WorkCommissionsModule: React.FC<WorkCommissionsModuleProps> = ({
           })}
         </div>
       </div>
+
+      {/* PAINEL OPERACIONAL DO MEMBRO DA COMISSÃO: MENUS DESBLOQUEADOS & MANDATO ATIVO */}
+      {minComissoesAtivas.length > 0 && (
+        <div className="bg-slate-900 dark:bg-slate-950 text-white rounded-2xl border border-slate-800 p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                Acesso Operacional Ativo · Auditoria Contínua
+              </p>
+              <h3 className="text-sm font-bold text-white">
+                Participa em {minComissoesAtivas.length} comissão(ões):{' '}
+                {minComissoesAtivas
+                  .map(c => `${c.nome} (${permissoesDC.papeisPorComissaoId[c.id] || 'Membro'})`)
+                  .join(' · ')}
+              </h3>
+            </div>
+            <span className="text-[11px] font-semibold text-slate-300 shrink-0">
+              Menus desbloqueados sem restrições
+            </span>
+          </div>
+
+          {onNavigate && (
+            <div className="flex flex-wrap gap-2">
+              {permissoesDC.menusDetalhados
+                .filter(m => m.categoria === 'Comissão' && !['comissoes_trabalho', 'direcao'].includes(m.tab))
+                .map(menuItem => (
+                  <button
+                    key={menuItem.tab}
+                    type="button"
+                    onClick={() => onNavigate(menuItem.tab as NavTab)}
+                    className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold text-white inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    title={menuItem.motivo}
+                  >
+                    <span>{menuItem.label}</span>
+                    <ArrowUpRight className="h-3.5 w-3.5 text-emerald-300" />
+                  </button>
+                ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* =================================================================== */}
       {/* SECÇÃO 1: COMISSÕES DE TRABALHO */}
@@ -1646,6 +1723,91 @@ export const WorkCommissionsModule: React.FC<WorkCommissionsModuleProps> = ({
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* SECÇÃO 5: AUDITORIA & INTEGRIDADE DAS COMISSÕES E SUPERVISÃO */}
+      {/* =================================================================== */}
+      {subSecao === 'auditoria' && (
+        <div className="space-y-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Registo de Auditoria Contínua — Comissões, Supervisão &amp; Desempenho
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Rastreabilidade completa das ações executadas pelas comissões de trabalho e órgãos de supervisão escolar.
+              </p>
+            </div>
+            <div className="relative w-full sm:w-72">
+              <Search className="h-4 w-4 absolute left-3 top-2.5 text-slate-400" />
+              <input
+                type="text"
+                value={filtroAuditComissao}
+                onChange={e => setFiltroAuditComissao(e.target.value)}
+                placeholder="Filtrar por operador ou ação..."
+                className="w-full pl-9 pr-3 py-2 border border-slate-300 dark:border-slate-700 rounded-xl text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+              />
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+            {(() => {
+              const termo = filtroAuditComissao.trim().toLowerCase();
+              const filtrados = logsAuditoriaComissoes.filter(l => {
+                if (!termo) return true;
+                return (
+                  (l.utilizadorNome || '').toLowerCase().includes(termo) ||
+                  (l.acao || '').toLowerCase().includes(termo) ||
+                  (l.detalhe || l.detalhes || '').toLowerCase().includes(termo)
+                );
+              });
+              if (filtrados.length === 0) {
+                return (
+                  <div className="p-10 text-center text-xs text-slate-500 dark:text-slate-400 space-y-2">
+                    <ShieldCheck className="h-8 w-8 mx-auto text-slate-400" />
+                    <p className="font-bold text-slate-700 dark:text-slate-300">
+                      Nenhum registo de auditoria encontrado para os critérios selecionados.
+                    </p>
+                  </div>
+                );
+              }
+              return (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300">
+                        <th className="py-3 px-4 font-bold">Data &amp; Hora</th>
+                        <th className="py-3 px-4 font-bold">Operador</th>
+                        <th className="py-3 px-4 font-bold">Módulo / Ação</th>
+                        <th className="py-3 px-4 font-bold">Detalhe Auditado</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {filtrados.slice(0, 120).map(l => (
+                        <tr key={l.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                          <td className="py-2.5 px-4 font-mono text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap tabular-nums">
+                            {l.dataHora}
+                          </td>
+                          <td className="py-2.5 px-4 whitespace-nowrap">
+                            <p className="font-bold text-slate-900 dark:text-white">{l.utilizadorNome}</p>
+                            <p className="text-[10px] text-slate-500 dark:text-slate-400">{l.papel}</p>
+                          </td>
+                          <td className="py-2.5 px-4 font-semibold text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                            {l.acao}
+                          </td>
+                          <td className="py-2.5 px-4 text-slate-600 dark:text-slate-300">
+                            {l.detalhe || l.detalhes}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })()}
+          </div>
         </div>
       )}
 

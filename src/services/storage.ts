@@ -6337,7 +6337,14 @@ export const dbService = {
       if (l.escolaId === 'ADMIN_GLOBAL' || l.escolaId === 'SISTEMA') return false;
       if (targetEscolaId && l.escolaId !== targetEscolaId) return false;
       if (user) {
-        return podeVerLogAuditoriaPorHierarquia(l, { ...user, escolaId: targetEscolaId || user.escolaId }, funcionariosEscola);
+        const escolaCheckId = targetEscolaId || user.escolaId;
+        const interinidade = dbService.getInterinidadeAtivaUsuario(user.id, escolaCheckId);
+        const roleEfetivaAudit = interinidade?.cargoDelegadoRole || interinidade?.delegadoPorRole || user.role;
+        return podeVerLogAuditoriaPorHierarquia(
+          l,
+          { ...user, role: roleEfetivaAudit, escolaId: escolaCheckId },
+          funcionariosEscola
+        );
       }
       return true;
     });

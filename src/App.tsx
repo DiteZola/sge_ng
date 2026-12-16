@@ -36,6 +36,7 @@ import { notificationService } from './services/notificationService';
 import { useTheme } from './services/themeService';
 import { VersionUpdateBanner } from './components/VersionUpdateBanner';
 import { onModuleProfilerRender } from './services/renderProfiler';
+import { resolverPermissoesDelegacaoEComissao } from './utils/delegationAndCommissionHelper';
 
 const EmptyWidgetFallback: React.FC<any> = () => null;
 
@@ -214,6 +215,8 @@ const CleaningStockView = lazyResilient(() => import('./components/CleaningStock
 const VacationMapView = lazyResilient(() => import('./components/VacationMapView').then(m => ({ default: m.VacationMapView })), 'Mapa de Férias', true);
 const SalaryPayrollView = lazyResilient(() => import('./components/SalaryPayrollView').then(m => ({ default: m.SalaryPayrollView })), 'Folha Salarial', true);
 const SystemInitialSetupView = lazyResilient(() => import('./components/SystemInitialSetupView').then(m => ({ default: m.SystemInitialSetupView })), 'Setup Inicial do Sistema', true);
+const WorkCommissionsModule = lazyResilient(() => import('./components/WorkCommissionsModule').then(m => ({ default: m.WorkCommissionsModule })), 'Comissões e Supervisão', true);
+const DelegationsManagementView = lazyResilient(() => import('./components/DelegationsManagementView').then(m => ({ default: m.DelegationsManagementView })), 'Delegação de Poderes', true);
 
 // Pré-carregar também utilitários dinâmicos pesados (PDF, Excel e Leitor QR) após todos os módulos
 PRELOAD_MODULE_IMPORTERS.push(
@@ -328,6 +331,7 @@ export default function App() {
   const [logs, setLogs] = useState<LogAuditoria[]>(() => carregarTodosNoInit ? dbService.obterLogs() : []);
   const [juris, setJuris] = useState<ComissaoJuri[]>(() => carregarTodosNoInit ? dbService.obterJuris() : []);
   const [atribuicoes, setAtribuicoes] = useState(() => carregarTodosNoInit ? dbService.obterAtribuicoes() : []);
+  const [permissoesSyncTick, setPermissoesSyncTick] = useState(0);
 
   // Utilizador Ativo
   const [authenticatedUser, setAuthenticatedUser] = useState<Funcionario | null>(() => {
@@ -370,7 +374,7 @@ export default function App() {
   const interinidadeAtiva = useMemo(() => {
     if (modoApoioAtivo || !currentUser?.id) return null;
     return dbService.getInterinidadeAtivaUsuario(currentUser.id, escola?.id);
-  }, [modoApoioAtivo, currentUser?.id, escola?.id, logs, alunos, turmas, funcionarios]);
+  }, [modoApoioAtivo, currentUser?.id, escola?.id, permissoesSyncTick, logs, alunos, turmas, funcionarios]);
 
   const effectiveUser: Funcionario = useMemo(() => {
     if (modoApoioAtivo) {
@@ -472,6 +476,20 @@ export default function App() {
       if (hasChanged(STORAGE_KEYS.AUDITORIA)) setLogs(dbService.obterLogs());
       if (hasChanged(STORAGE_KEYS.TIPOS_AVALIACAO)) setTiposAvaliacao(dbService.obterTiposAvaliacao());
       if (hasChanged(STORAGE_KEYS.REGRAS_MAC)) setRegrasMAC(dbService.obterRegrasMAC());
+
+      const permissoesMudaram = [
+        STORAGE_KEYS.DELEGACOES_PODERES,
+        STORAGE_KEYS.DELEGACOES_COBRANCA,
+        STORAGE_KEYS.COMISSOES_TRABALHO,
+        STORAGE_KEYS.REUNIOES_COMISSOES,
+        STORAGE_KEYS.VISITAS_SUPERVISAO,
+        STORAGE_KEYS.FICHAS_AVALIACAO_DESEMPENHO,
+        STORAGE_KEYS.COORDENACOES,
+        STORAGE_KEYS.PLANOS_ATIVIDADES
+      ].some(k => hasChanged(k));
+      if (permissoesMudaram) {
+        setPermissoesSyncTick(v => v + 1);
+      }
 
       // Garantir que a sessão e perfil do utilizador autenticado refletem imediatamente alterações remotas
       if (funcsMudou || hasChanged(STORAGE_KEYS.CURRENT_USER)) {
@@ -970,6 +988,8 @@ export default function App() {
       'professores',
       'coordenacao',
       'comissao_juri',
+      'comissoes_trabalho',
+      'delegacao_poderes',
       'direcao',
       'declaracoes',
       'certificados',
@@ -1030,6 +1050,8 @@ export default function App() {
       'professores',
       'coordenacao',
       'comissao_juri',
+      'comissoes_trabalho',
+      'delegacao_poderes',
       'direcao',
       'declaracoes',
       'certificados',
@@ -1073,6 +1095,8 @@ export default function App() {
       'professores',
       'coordenacao',
       'comissao_juri',
+      'comissoes_trabalho',
+      'delegacao_poderes',
       'direcao',
       'declaracoes',
       'certificados',
@@ -1107,6 +1131,8 @@ export default function App() {
       'consultas_admissao',
       'historico_escolar',
       'arquivo_finalistas',
+      'comissoes_trabalho',
+      'delegacao_poderes',
       'direcao',
       'declaracoes',
       'boletins',
@@ -1150,6 +1176,8 @@ export default function App() {
       'consultas_admissao',
       'historico_escolar',
       'arquivo_finalistas',
+      'comissoes_trabalho',
+      'delegacao_poderes',
       'direcao',
       'declaracoes',
       'boletins',
@@ -1388,6 +1416,7 @@ export default function App() {
       'consultas_admissao',
       'historico_escolar',
       'arquivo_finalistas',
+      'delegacao_poderes',
       'direcao',
       'declaracoes',
       'certificados',
@@ -1975,18 +2004,16 @@ export default function App() {
   );
 
   const temSessaoApoioAdminGeral = Boolean(modoApoioAtivo);
+  const permissoesDelegacaoComissao = useMemo(
+    () => resolverPermissoesDelegacaoEComissao(effectiveUser, escola?.id || '', anoActivo),
+    [effectiveUser, escola?.id, anoActivo, permissoesSyncTick, logs]
+  );
   const poderesDelegados = useMemo(
     () => dbService.verificarPoderesDelegados(currentUser?.id || '', escola?.id || ''),
-    [currentUser?.id, escola?.id, logs]
+    [currentUser?.id, escola?.id, permissoesSyncTick, logs]
   );
-  const temDelegacaoMatriculas = poderesDelegados.podeMatricular;
-  const temDelegacaoCobranca = useMemo(
-    () =>
-      poderesDelegados.podeCobrarEmolumentos ||
-      (poderesDelegados as any).podeCobrar ||
-      dbService.getDelegacoesCobranca(escola?.id || '').some(d => d.funcionarioId === currentUser?.id && d.ativo),
-    [poderesDelegados, escola?.id, currentUser?.id]
-  );
+  const temDelegacaoMatriculas = permissoesDelegacaoComissao.temDelegacaoMatriculas || poderesDelegados.podeMatricular;
+  const temDelegacaoCobranca = permissoesDelegacaoComissao.temDelegacaoCobranca;
 
   const visibilidadeEfetivaUsuario = useMemo(
     () => dbService.getVisibilidadeEfetivaUsuario(effectiveUser, escola),
@@ -2014,35 +2041,27 @@ export default function App() {
       dbService
         .getCoordenacoes(escola?.id, anoActivo)
         .some(c => (c.funcionarioId === effectiveUser.id || c.professorId === effectiveUser.id) && c.ativo !== false),
-    [escola?.id, anoActivo, effectiveUser.id, logs]
+    [escola?.id, anoActivo, effectiveUser.id, permissoesSyncTick, logs]
   );
-  const ehMembroComissaoTrabalhoAtiva = useMemo(
-    () =>
-      dbService
-        .getComissoesTrabalho(escola?.id, anoActivo)
-        .some(
-          c =>
-            c.estado === 'Ativa' &&
-            c.membros?.some(
-              m =>
-                m.funcionarioId === effectiveUser.id ||
-                (effectiveUser.nomeCompleto &&
-                  m.nome.trim().toLowerCase() === effectiveUser.nomeCompleto.trim().toLowerCase())
-            )
-        ),
-    [escola?.id, anoActivo, effectiveUser.id, effectiveUser.nomeCompleto, logs]
-  );
+  const ehMembroComissaoTrabalhoAtiva = permissoesDelegacaoComissao.ehMembroComissaoTrabalho;
   const podeAcederDelegacoesDirecao =
     ['DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'ChefeSecretaria', 'Secretaria', 'Secretario', 'SecretarioEscolar', 'AdminGeral'].includes(effectiveUser.role) ||
     ehCoordenadorTurmaAtiva ||
+    ehMembroComissaoTrabalhoAtiva ||
+    permissoesDelegacaoComissao.temAlgumaDelegacao;
+  const podeAcederComissoesTrabalho =
+    ['DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'AdminGeral'].includes(effectiveUser.role) ||
     ehMembroComissaoTrabalhoAtiva;
   const podeAcederPlanoAtividades =
     ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico', 'SubdiretorAdministrativo', 'SubdirectorAdministrativo', 'CoordenadorPedagogico', 'CoordenadorTurno', 'CoordenadorDisciplina', 'Secretaria', 'ChefeSecretaria', 'Secretario', 'SecretarioEscolar', 'Tesoureiro'].includes(effectiveUser.role) ||
     ehCoordenadorTurmaAtiva ||
-    ehCoordenadorEscolarAtivo;
+    ehCoordenadorEscolarAtivo ||
+    permissoesDelegacaoComissao.ehMembroAvaliacaoDesempenho ||
+    permissoesDelegacaoComissao.ehMembroPersonalizada;
 
   const isEncarregadoPortal = effectiveUser.role === 'Encarregado' && !modoApoioAtivo;
   const activeTabEfetiva: NavTab = isEncarregadoPortal ? 'dashboard' : activeTab;
+  const desbloqueadoPorDelegacaoOuComissao = permissoesDelegacaoComissao.menusDesbloqueados.has(activeTabEfetiva);
 
   const isAbaPermitidaBase =
     isEncarregadoPortal
@@ -2052,13 +2071,16 @@ export default function App() {
         : (currentUser.role === 'AdminGeral' && activeTabEfetiva === 'comissao_juri'
           ? false // Administrador geral não precisa ver comissões de júri
           : (temSessaoApoioAdminGeral // Admin Geral em apoio técnico tem acesso aos outros módulos
+            || desbloqueadoPorDelegacaoOuComissao
+            || (activeTabEfetiva === 'comissoes_trabalho' && podeAcederComissoesTrabalho)
+            || (activeTabEfetiva === 'delegacao_poderes' && podeAcederDelegacoesDirecao)
             || (activeTabEfetiva === 'direcao' && podeAcederDelegacoesDirecao)
             || (activeTabEfetiva === 'plano_atividades' && podeAcederPlanoAtividades)
-            || ((activeTabEfetiva === 'pagamentos' || activeTabEfetiva === 'cobranca_rapida') && temDelegacaoCobranca) // Acesso por delegação financeira do Diretor
-            || (activeTabEfetiva === 'alunos' && temDelegacaoMatriculas) // Acesso por delegação de matrículas do Diretor
+            || ((activeTabEfetiva === 'pagamentos' || activeTabEfetiva === 'cobranca_rapida' || activeTabEfetiva === 'lembrete_whatsapp' || activeTabEfetiva === 'registo_anulacoes') && temDelegacaoCobranca)
+            || ((activeTabEfetiva === 'alunos' || activeTabEfetiva === 'consultas_admissao' || activeTabEfetiva === 'historico_escolar' || activeTabEfetiva === 'arquivo_finalistas') && temDelegacaoMatriculas)
             || (activeTabEfetiva === 'comissao_juri' && isMembroJuriAtivo)
             || activeTabEfetiva === 'minhas_financas'
-            || (activeTabEfetiva === 'relatorios' || activeTabEfetiva === 'estatisticas') // Acesso oficial para Direção, Professores, Coordenadores e Secretaria (sujeito às regras de visibilidade)
+            || (activeTabEfetiva === 'relatorios' || activeTabEfetiva === 'estatisticas')
             || allowedTabsPorRole[effectiveUser.role]?.includes(activeTabEfetiva)));
 
   const moduloAtivoNaEscola = useMemo(
@@ -2067,11 +2089,13 @@ export default function App() {
   );
 
   const isAbaPermitida =
-    !moduloAtivoNaEscola && currentUser.role !== 'AdminGeral'
+    !moduloAtivoNaEscola &&
+    currentUser.role !== 'AdminGeral' &&
+    !['comissoes_trabalho', 'delegacao_poderes', 'direcao', 'auditoria_logs', 'meu_perfil', 'minhas_financas'].includes(activeTabEfetiva)
       ? false
       : isEncarregadoPortal
       ? true
-      : Boolean(modoApoioAtivo) || visibilidadeEfetivaUsuario.irrestrito || activeTabEfetiva === 'meu_perfil' || activeTabEfetiva === 'minhas_financas'
+      : Boolean(modoApoioAtivo) || visibilidadeEfetivaUsuario.irrestrito || activeTabEfetiva === 'meu_perfil' || activeTabEfetiva === 'minhas_financas' || desbloqueadoPorDelegacaoOuComissao
         ? isAbaPermitidaBase
         : (activeTabEfetiva === 'auditoria_logs' || activeTabEfetiva === 'auditoria') && !visibilidadeEfetivaUsuario.dadosSensiveis.verLogsAuditoriaSistema
         ? false
@@ -2742,6 +2766,28 @@ export default function App() {
                   turmas={turmasDoAnoActivo}
                   alunos={alunosDoAnoActivo}
                   onSalvarEscola={handleSalvarEscola}
+                  onNavigate={(tab) => setActiveTab(tab)}
+                />
+              )}
+
+              {/* 3.0.1 COMISSÕES DE TRABALHO, SUPERVISÃO & AVALIAÇÃO DE DESEMPENHO (DIRETO) */}
+              {activeTab === 'comissoes_trabalho' && (
+                <WorkCommissionsModule
+                  escola={escola}
+                  currentUser={effectiveUser}
+                  funcionarios={funcionariosDaEscola}
+                  turmas={turmasDoAnoActivo}
+                  onNavigate={(tab) => setActiveTab(tab)}
+                />
+              )}
+
+              {/* 3.0.2 DELEGAÇÃO DE PODERES, INTERINIDADE & INTEGRIDADE (DIRETO) */}
+              {activeTab === 'delegacao_poderes' && (
+                <DelegationsManagementView
+                  escola={escola}
+                  currentUser={effectiveUser}
+                  funcionarios={funcionariosDaEscola}
+                  alunos={alunosDoAnoActivo}
                   onNavigate={(tab) => setActiveTab(tab)}
                 />
               )}

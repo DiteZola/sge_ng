@@ -1192,6 +1192,7 @@ export const ExecutiveDirectionView: React.FC<ExecutiveDirectionViewProps> = ({
           funcionarios={funcionarios}
           turmas={turmas}
           onNotify={notificar}
+          onNavigate={onNavigate}
         />
       )}
 
@@ -1202,6 +1203,7 @@ export const ExecutiveDirectionView: React.FC<ExecutiveDirectionViewProps> = ({
           currentUser={currentUser}
           funcionarios={funcionarios}
           alunos={alunos}
+          onNavigate={onNavigate}
         />
       )}
 

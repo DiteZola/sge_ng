@@ -57,6 +57,7 @@ import {
   flexionarGenero
 } from '../utils/directorHelper';
 import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
+import { resolverPermissoesDelegacaoEComissao } from '../utils/delegationAndCommissionHelper';
 
 interface ProvasFiscalizacaoViewProps {
   escola: Escola;
@@ -112,8 +113,14 @@ export const ProvasFiscalizacaoView: React.FC<ProvasFiscalizacaoViewProps> = ({
   atribuicoes
 }) => {
   const anoActivo = escola.anoLectivoActivo || '';
-  const podeGerirProvas = ['DiretorGeral', 'SubdiretorPedagogico', 'AdminGeral'].includes(currentUser.role);
-  const isProfessor = currentUser.role === 'Professor';
+  const permissoesDC = useMemo(
+    () => resolverPermissoesDelegacaoEComissao(currentUser, escola.id, anoActivo),
+    [currentUser, escola.id, anoActivo]
+  );
+  const podeGerirProvas =
+    ['DiretorGeral', 'SubdiretorPedagogico', 'AdminGeral'].includes(currentUser.role) ||
+    permissoesDC.ehMembroExamesQualidade;
+  const isProfessor = currentUser.role === 'Professor' && !permissoesDC.ehMembroExamesQualidade;
 
   const [abaAtiva, setAbaAtiva] = useState<AbaProvas>('horarios');
   const [horarios, setHorarios] = useState<HorarioProvaItem[]>(() =>

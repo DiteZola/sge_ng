@@ -106,6 +106,9 @@ import {
   safeSearchMatch, 
   useDebouncedSearch 
 } from '../utils/securitySanitizer';
+import {
+  resolverPermissoesDelegacaoEComissao
+} from '../utils/delegationAndCommissionHelper';
 import { 
   CLASSES_ENSINO_PRIMARIO,
   CLASSES_PRIMEIRO_CICLO,
@@ -273,7 +276,21 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   const podeVerContactoAluno = visibilidadeUsuario.dadosSensiveis.verContactosAlunosEncarregados;
   const podeVerPropinaAluno = visibilidadeUsuario.dadosSensiveis.verSituacaoFinanceiraPropinasAlunos;
 
-  const isProfessor = currentUser?.role === 'Professor';
+  const [alunoParaEliminar, setAlunoParaEliminar] = useState<Aluno | null>(null);
+  const [feedbackAlunoGeral, setFeedbackAlunoGeral] = useState<string | null>(null);
+  const [unlockRefreshTick, setUnlockRefreshTick] = useState(0);
+
+  const effectiveUser = currentUser || dbService.getCurrentUser();
+  const permissoesDC = useMemo(
+    () => resolverPermissoesDelegacaoEComissao(effectiveUser, escola.id, escola.anoLectivoActivo),
+    [effectiveUser, escola.id, escola.anoLectivoActivo, unlockRefreshTick]
+  );
+  const temDelegacaoMatriculas = permissoesDC.temDelegacaoMatriculas;
+  const ehComissaoDisciplina = permissoesDC.ehMembroDisciplinaEtica;
+
+  const isProfessor = effectiveUser?.role === 'Professor';
+  const ehProfessorRestrito = isProfessor && !temDelegacaoMatriculas && !ehComissaoDisciplina;
+
   const podeEditarHistoricoNotas = [
     'AdminGeral',
     'DiretorGeral',
@@ -284,19 +301,19 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     'ChefeSecretaria',
     'Secretario',
     'SecretarioEscolar'
-  ].includes(currentUser?.role || '');
+  ].includes(effectiveUser?.role || '') || temDelegacaoMatriculas;
 
-  const podeHomologarSubPed = ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico'].includes(currentUser?.role || '');
-  const isCoordenadorPerfilGeral = currentUser?.role === 'CoordenadorPedagogico' || currentUser?.role === 'CoordenadorTurno';
+  const podeHomologarSubPed = ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico'].includes(effectiveUser?.role || '');
+  const isCoordenadorPerfilGeral = effectiveUser?.role === 'CoordenadorPedagogico' || effectiveUser?.role === 'CoordenadorTurno';
 
   const podeAprovarComoCoordenador = (al?: Aluno | null): boolean => {
-    if (podeHomologarSubPed || isCoordenadorPerfilGeral) return true;
-    if (!al || !currentUser?.id) return false;
+    if (podeHomologarSubPed || isCoordenadorPerfilGeral || ehComissaoDisciplina) return true;
+    if (!al || !effectiveUser?.id) return false;
     const t = turmasOriginais.find(tm => tm.id === al.turmaId);
-    if (t && isProfessorCoordenadorTurma(t, currentUser.id)) return true;
+    if (t && isProfessorCoordenadorTurma(t, effectiveUser.id)) return true;
 
     const coords = dbService.getCoordenacoes(escola.id, escola.anoLectivoActivo || 'todos').filter(
-      c => c.ativo !== false && (c.funcionarioId === currentUser.id || c.professorId === currentUser.id)
+      c => c.ativo !== false && (c.funcionarioId === effectiveUser.id || c.professorId === effectiveUser.id)
     );
     const normStr = (v?: string) =>
       String(v || '')
@@ -333,26 +350,26 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   }, [escola.id, escola.anoLectivoActivo]);
 
   const atribuicoesDoProfessor = useMemo(() => {
-    if (!isProfessor) return [];
-    return atribuicoesTodas.filter((a: any) => a.professorId === currentUser?.id);
-  }, [isProfessor, currentUser?.id, atribuicoesTodas]);
+    if (!ehProfessorRestrito) return [];
+    return atribuicoesTodas.filter((a: any) => a.professorId === effectiveUser?.id);
+  }, [ehProfessorRestrito, effectiveUser?.id, atribuicoesTodas]);
 
   const turmas = useMemo(() => {
-    if (!isProfessor) return turmasOriginais;
+    if (!ehProfessorRestrito) return turmasOriginais;
     const ids = new Set<string>(atribuicoesDoProfessor.map((a: any) => a.turmaId));
     horariosTodos.forEach((h: any) => {
-      if (h.professorId === currentUser?.id && h.turmaId) ids.add(h.turmaId);
+      if (h.professorId === effectiveUser?.id && h.turmaId) ids.add(h.turmaId);
     });
     turmasOriginais.forEach((t) => {
-      if (isProfessorCoordenadorTurma(t, currentUser?.id)) {
+      if (isProfessorCoordenadorTurma(t, effectiveUser?.id)) {
         ids.add(t.id);
       }
     });
     return turmasOriginais.filter(t => ids.has(t.id));
-  }, [turmasOriginais, isProfessor, atribuicoesDoProfessor, horariosTodos, currentUser?.id]);
+  }, [turmasOriginais, ehProfessorRestrito, atribuicoesDoProfessor, horariosTodos, effectiveUser?.id]);
 
   const alunos = useMemo(() => {
-    const base = !isProfessor
+    const base = !ehProfessorRestrito
       ? alunosOriginais
       : alunosOriginais.filter(a => {
           const ids = new Set(turmas.map(t => t.id));
@@ -361,7 +378,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     return [...base].sort((a, b) =>
       (a.nomeCompleto || '').trim().localeCompare((b.nomeCompleto || '').trim(), 'pt', { sensitivity: 'base' })
     );
-  }, [alunosOriginais, isProfessor, turmas]);
+  }, [alunosOriginais, ehProfessorRestrito, turmas]);
 
   const podeEliminarAluno = [
     'AdminGeral',
@@ -373,13 +390,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     'Secretario',
     'Secretaria',
     'SecretarioEscolar'
-  ].includes(currentUser?.role || '');
-
-  const [alunoParaEliminar, setAlunoParaEliminar] = useState<Aluno | null>(null);
-  const [feedbackAlunoGeral, setFeedbackAlunoGeral] = useState<string | null>(null);
-  const [unlockRefreshTick, setUnlockRefreshTick] = useState(0);
-
-  const effectiveUser = currentUser || dbService.getCurrentUser();
+  ].includes(effectiveUser?.role || '');
 
   const anosLectivosConfigs = useMemo(() => dbService.getAnosLectivosConfigs(escola.id), [escola.id]);
   const anosLectivosDisponiveis = useMemo(() => {
@@ -407,7 +418,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   const [selectedEstadoFilter, setSelectedEstadoFilter] = useState('TODOS');
   const [apenasDocsEmAlerta, setApenasDocsEmAlerta] = useState(false);
   const [abaAtiva, setAbaAtiva] = useState<'lista' | 'ranking' | 'historico' | 'consultas' | 'arquivo'>(
-    initialSubTab === 'historico' && isProfessor ? 'lista' : (initialSubTab || 'lista')
+    initialSubTab === 'historico' && ehProfessorRestrito ? 'lista' : (initialSubTab || 'lista')
   );
   const [showListaNominalModal, setShowListaNominalModal] = useState(false);
   const [perfilAluno360, setPerfilAluno360] = useState<Aluno | null>(null);
@@ -448,10 +459,10 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
 
   useEffect(() => {
     if (initialSubTab) {
-      setAbaAtiva(initialSubTab === 'historico' && isProfessor ? 'lista' : initialSubTab);
+      setAbaAtiva(initialSubTab === 'historico' && ehProfessorRestrito ? 'lista' : initialSubTab);
       setPerfilAluno360(null);
     }
-  }, [initialSubTab, isProfessor]);
+  }, [initialSubTab, ehProfessorRestrito]);
 
   // Aluno selecionado para navegação direta na aba Histórico Escolar
   const [alunoHistoricoId, setAlunoHistoricoId] = useState<string>(() => alunos[0]?.id || '');
@@ -3191,7 +3202,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     const classeAtual = historicoCompleto.classes[classeAtivaIdx];
     if (!classeAtual) return;
     const target = (classeAtual.ocorrencias || []).find(o => o.id === idOcorr);
-    if (isProfessor && !podeAprovarComoCoordenador(historicoAluno) && target?.criadoPorId !== currentUser?.id) return;
+    if (ehProfessorRestrito && !podeAprovarComoCoordenador(historicoAluno) && target?.criadoPorId !== currentUser?.id) return;
 
     const ocorrenciasAtualizadas = (classeAtual.ocorrencias || []).filter(o => o.id !== idOcorr);
     const classesAtualizadas = [...historicoCompleto.classes];
@@ -3348,7 +3359,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
             <span>Lista Nominal Oficial (PDF)</span>
           </button>
 
-          {!isProfessor && (
+          {!ehProfessorRestrito && (
             <>
               <button
                 type="button"
@@ -3406,7 +3417,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
         </div>
       </div>
 
-      {isProfessor && turmas.length === 0 && (
+      {ehProfessorRestrito && turmas.length === 0 && (
         <div className="p-4 bg-amber-50 border border-amber-300 rounded-xl text-amber-900 text-xs flex items-center space-x-3 mb-4">
           <BookOpen className="w-5 h-5 text-amber-600 shrink-0" />
           <div>
@@ -3444,7 +3455,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
           <span>Ranking de Desempenho (Top 5 & Menor Rendimento)</span>
         </button>
 
-        {!isProfessor && (
+        {!ehProfessorRestrito && (
           <button
             type="button"
             onClick={() => {
@@ -3465,7 +3476,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
           </button>
         )}
 
-        {!isProfessor && (
+        {(!ehProfessorRestrito || temDelegacaoMatriculas) && (
           <button
             type="button"
             onClick={() => {
@@ -3483,7 +3494,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
           </button>
         )}
 
-        {!isProfessor && (
+        {(!ehProfessorRestrito || temDelegacaoMatriculas) && (
           <button
             type="button"
             onClick={() => {
@@ -4714,7 +4725,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                                               </button>
                                             </div>
                                           )}
-                                          {(!isProfessor || podeCoord || o.criadoPorId === currentUser?.id) && (
+                                          {(!ehProfessorRestrito || podeCoord || o.criadoPorId === currentUser?.id) && (
                                             <button
                                               type="button"
                                               onClick={() => handleRemoverOcorrencia(o.id)}
@@ -5139,7 +5150,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                 </div>
 
                 <div className="flex flex-col items-end space-y-1">
-                  {isProfessor ? (
+                  {ehProfessorRestrito ? (
                     <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
                       aluno.estado === 'Ativo'
                         ? 'bg-green-100 text-green-800 border-green-300'
@@ -5226,7 +5237,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                   <p className="mt-0.5 text-[10px] leading-tight">
                     {elegivelCertificado.mensagem}
                   </p>
-                  {!isProfessor && (
+                  {!ehProfessorRestrito && (
                     <button
                       onClick={() => handleOpenHistoricoModal(aluno)}
                       className="mt-2 w-full py-1 text-center font-bold text-xs text-blue-700 bg-white border border-blue-400 rounded hover:bg-blue-50 inline-flex items-center justify-center space-x-1"
@@ -5260,7 +5271,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                   <FileText className="h-3 w-3 text-indigo-600" />
                   <span>Dossiê</span>
                 </button>
-                {isProfessor ? (
+                {ehProfessorRestrito ? (
                   <button
                     type="button"
                     onClick={() => {
@@ -5422,7 +5433,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                   </div>
                   <div>
                     <span className="text-[10px] font-bold text-slate-500 uppercase block">Estado</span>
-                    {isProfessor ? (
+                    {ehProfessorRestrito ? (
                       <span className="font-bold text-slate-900">{al.estado}</span>
                     ) : (
                       <select
@@ -5502,7 +5513,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                     <FileText className="w-3.5 h-3.5" />
                     <span>Dossiê</span>
                   </button>
-                  {isProfessor ? (
+                  {ehProfessorRestrito ? (
                     <button
                       type="button"
                       onClick={() => {
@@ -7764,7 +7775,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                                   </div>
                                   <div className="flex items-center space-x-2 text-[11px] text-gray-500">
                                     <span>Registado por: <strong>{ocorr.registadoPor}</strong> ({ocorr.cargo})</span>
-                                    {(!isProfessor || podeCoord || ocorr.criadoPorId === currentUser?.id) && (
+                                    {(!ehProfessorRestrito || podeCoord || ocorr.criadoPorId === currentUser?.id) && (
                                       <button
                                         type="button"
                                         onClick={() => handleRemoverOcorrencia(ocorr.id)}

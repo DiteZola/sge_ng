@@ -63,6 +63,7 @@ import {
   filtrarDocumentosEmAlertaFuncionarios,
   getDataValidadeFuncionario
 } from '../utils/documentExpiryHelper';
+import { resolverPermissoesDelegacaoEComissao } from '../utils/delegationAndCommissionHelper';
 
 interface HumanResourcesViewProps {
   escola: Escola;
@@ -187,6 +188,10 @@ export const HumanResourcesView: React.FC<HumanResourcesViewProps> = ({
   const podeVerSensiveisDe = (func: Funcionario) =>
     visibilidadeUsuario.dadosSensiveis.verDadosSensiveisFuncionarios || func.id === currentUser.id;
   const podeCadastrarFuncionarios = ehDiretor || (currentUser.role === 'SubdiretorPedagogico' && Boolean(escola.permitirSubdiretorCadastrarFuncionarios));
+  const permissoesDC = React.useMemo(
+    () => resolverPermissoesDelegacaoEComissao(currentUser, escola.id, escola.anoLectivoActivo),
+    [currentUser, escola.id, escola.anoLectivoActivo]
+  );
   const temPermissaoAssiduidade = [
     'DiretorGeral',
     'SubdiretorPedagogico',
@@ -194,7 +199,7 @@ export const HumanResourcesView: React.FC<HumanResourcesViewProps> = ({
     'CoordenadorPedagogico',
     'CoordenadorTurno',
     'ChefeSecretaria'
-  ].includes(currentUser.role);
+  ].includes(currentUser.role) || permissoesDC.ehMembroAvaliacaoDesempenho;
 
   // Apenas funcionários estritamente pertencentes a esta escola (ordenados alfabeticamente)
   const funcionariosDaEscola = funcionarios
