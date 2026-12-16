@@ -31,12 +31,20 @@ function getCurrentBuildVersion(): string {
   }
 }
 
+function getCurrentBuildTime(): string {
+  try {
+    return typeof __SGE_BUILD_TIME__ !== 'undefined' ? __SGE_BUILD_TIME__ : '';
+  } catch {
+    return '';
+  }
+}
+
 function normalizarBaseUrl(rawHref: string): string | null {
   try {
     const u = new URL(rawHref);
     let p = u.pathname || '/';
-    if (/\/documentos\/?$/i.test(p)) {
-      p = p.replace(/\/documentos\/?$/i, '/');
+    if (/\/documentos$/i.test(p)) {
+      p = `${p}/`;
     } else if (/\/docs$/i.test(p)) {
       p = `${p}/`;
     } else if (!p.endsWith('/')) {
@@ -206,16 +214,27 @@ class AppUpdateService {
         bases.add(`${origin}${path}/`);
       }
 
+      const idxDocumentos = path.indexOf('/documentos/');
+      if (idxDocumentos !== -1) {
+        bases.add(`${origin}${path.slice(0, idxDocumentos + 12)}`);
+      } else if (/\/documentos$/i.test(path)) {
+        bases.add(`${origin}${path}/`);
+      }
+
       if (window.location.hostname.toLowerCase().endsWith('.github.io')) {
         const segs = path.split('/').filter(Boolean);
         if (segs.length > 0 && segs[0].toLowerCase() !== 'docs' && segs[0].toLowerCase() !== 'documentos') {
           bases.add(`${origin}/${segs[0]}/`);
           bases.add(`${origin}/${segs[0]}/docs/`);
+          bases.add(`${origin}/${segs[0]}/documentos/`);
         }
       }
 
       if (path.startsWith('/docs')) {
         bases.add(`${origin}/docs/`);
+      }
+      if (path.startsWith('/documentos')) {
+        bases.add(`${origin}/documentos/`);
       }
       bases.add(`${origin}/`);
     } catch {}
@@ -441,6 +460,9 @@ class AppUpdateService {
     try {
       localStorage.setItem(STORAGE_BROADCAST_KEY, JSON.stringify(payload));
     } catch {}
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('sge_nova_versao_disponivel', { detail: { version: nextVersion, source } }));
+    }
   }
 
   private obterCandidatosVersionUrl(): string[] {
@@ -470,6 +492,14 @@ class AppUpdateService {
   private extrairVersaoDeHtml(htmlTxt: string): string {
     if (!htmlTxt) return '';
     const metaTagMatch = htmlTxt.match(/<meta\b[^>]*name=["']sge-build-version["'][^>]*>/i);
+    if (!metaTagMatch?.[0]) return '';
+    const contentMatch = metaTagMatch[0].match(/content=["']([^"']+)["']/i);
+    return contentMatch?.[1]?.trim() || '';
+  }
+
+  private extrairBuildTimeDeHtml(htmlTxt: string): string {
+    if (!htmlTxt) return '';
+    const metaTagMatch = htmlTxt.match(/<meta\b[^>]*name=["']sge-build-time["'][^>]*>/i);
     if (!metaTagMatch?.[0]) return '';
     const contentMatch = metaTagMatch[0].match(/content=["']([^"']+)["']/i);
     return contentMatch?.[1]?.trim() || '';
@@ -505,7 +535,11 @@ class AppUpdateService {
         const resp = await fetch(url, {
           method: 'GET',
           cache: 'no-store',
-          signal: controller?.signal
+          signal: controller?.signal,
+          headers: {
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+            Pragma: 'no-cache'
+          }
         });
         if (timer) clearTimeout(timer);
         return resp;
@@ -515,7 +549,11 @@ class AppUpdateService {
       }
     };
 
-    // 1. Verificar manifesto version.json em paralelo nos caminhos candidatos (priorizando a URL principal de origem)
+    const localVersion = this.state.currentVersion;
+    const localBuildTimeStr = getCurrentBuildTime();
+    const localBuildTimeMs = localBuildTimeStr ? Date.parse(localBuildTimeStr) || 0 : 0;
+
+    // 1. Verificar manifesto version.json nos caminhos candidatos (priorizando o subpath ativo)
     let versionConfirmadaViaJson = false;
     try {
       const candidatos = this.obterCandidatosVersionUrl();
@@ -526,25 +564,30 @@ class AppUpdateService {
           const rawText = await resp.text().catch(() => '');
           if (!rawText || rawText.trim().startsWith('<')) return null;
           const data = JSON.parse(rawText);
-          return typeof data?.version === 'string' ? data.version.trim() : '';
+          const version = typeof data?.version === 'string' ? data.version.trim() : '';
+          const buildTime = typeof data?.buildTime === 'string' ? data.buildTime.trim() : '';
+          if (!version && !buildTime) return null;
+          return { version, buildTime };
         })
       );
-      const localVersion = this.state.currentVersion;
       for (const r of resultados) {
         if (r.status === 'fulfilled' && r.value) {
           versionConfirmadaViaJson = true;
-          if (localVersion && localVersion !== 'dev-local' && r.value !== localVersion) {
+          const remoteVersion = r.value.version;
+          const remoteBuildMs = r.value.buildTime ? Date.parse(r.value.buildTime) || 0 : 0;
+          const mudouVersao = Boolean(remoteVersion && localVersion && localVersion !== 'dev-local' && remoteVersion !== localVersion);
+          const buildMaisRecente = Boolean(remoteBuildMs && localBuildTimeMs && localVersion !== 'dev-local' && remoteBuildMs > localBuildTimeMs + 1000);
+          if (mudouVersao || buildMaisRecente) {
             hasUpdate = true;
-            this.marcarAtualizacaoDisponivel(r.value, 'version_json');
+            this.marcarAtualizacaoDisponivel(remoteVersion || 'Nova versão disponível', 'version_json');
           }
-          // Usar apenas a primeira origem válida (evita falsos positivos/negativos entre /repo/ e /repo/docs/)
           break;
         }
       }
     } catch {}
 
-    // 2. Verificar diretamente o meta sge-build-version E o hash do script principal no index.html remoto
-    if (!hasUpdate && this.state.currentVersion !== 'dev-local') {
+    // 2. Verificar diretamente o meta sge-build-version, sge-build-time E o hash do script principal no index.html remoto
+    if (!hasUpdate && localVersion !== 'dev-local') {
       try {
         const localMainScript = this.extrairScriptPrincipalAtual();
         const htmlCandidatos = this.obterCandidatosHtmlUrl();
@@ -559,13 +602,20 @@ class AppUpdateService {
           if (r.status !== 'fulfilled' || !r.value) continue;
           const htmlTxt = r.value;
           const htmlVersion = this.extrairVersaoDeHtml(htmlTxt);
+          const htmlBuildTime = this.extrairBuildTimeDeHtml(htmlTxt);
+          const htmlBuildMs = htmlBuildTime ? Date.parse(htmlBuildTime) || 0 : 0;
           const scriptMatch = htmlTxt.match(/assets\/index-[^"'?\s]+\.js/i);
           const remoteScript = scriptMatch?.[0] || '';
-          if (!htmlVersion && !remoteScript) continue;
+          if (!htmlVersion && !remoteScript && !htmlBuildMs) continue;
 
-          if (htmlVersion && htmlVersion !== this.state.currentVersion) {
+          if (htmlVersion && htmlVersion !== localVersion) {
             hasUpdate = true;
             this.marcarAtualizacaoDisponivel(htmlVersion, 'version_json');
+            break;
+          }
+          if (htmlBuildMs && localBuildTimeMs && htmlBuildMs > localBuildTimeMs + 1000) {
+            hasUpdate = true;
+            this.marcarAtualizacaoDisponivel(htmlVersion || 'Nova versão disponível', 'version_json');
             break;
           }
           if (localMainScript && remoteScript && remoteScript !== localMainScript) {
@@ -573,7 +623,6 @@ class AppUpdateService {
             this.marcarAtualizacaoDisponivel(htmlVersion || `Nova versão (${remoteScript.slice(-10, -3)})`, 'version_json');
             break;
           }
-          // Se o HTML principal da origem já respondeu e coincidiu, parar aqui
           break;
         }
       } catch {}
@@ -677,6 +726,7 @@ class AppUpdateService {
     try {
       const url = new URL(window.location.href);
       url.searchParams.set('_sge_v', this.state.latestVersion && !this.state.latestVersion.startsWith('Nova versão') ? this.state.latestVersion : String(Date.now()));
+      url.searchParams.set('_t', String(Date.now()));
       window.location.replace(url.toString());
     } catch {
       window.location.reload();

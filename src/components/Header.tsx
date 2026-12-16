@@ -162,6 +162,7 @@ export const Header: React.FC<HeaderProps> = ({
     const alunosEscolaHdr = dbService.getAlunos(escola?.id, anoAtivo);
     return dbService.getMensagens(escola?.id, anoAtivo).filter(m =>
       !m.lida &&
+      !(currentUser?.id && m.lidaPorUsuarios?.[currentUser.id]) &&
       m.remetenteId !== currentUser?.id &&
       usuarioPodeVerMensagem(m, currentUser, {
         atribuicoes: atribuicoesEscolaHdr,

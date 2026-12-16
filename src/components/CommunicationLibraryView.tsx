@@ -163,8 +163,11 @@ export const CommunicationLibraryView: React.FC<CommunicationLibraryViewProps> =
     [mensagens, currentUser, atribuicoesEscola, turmas, alunos]
   );
 
-  const totalNaoLidas = mensagensVisiveis.filter(m => !m.lida && m.remetenteId !== currentUser.id).length;
-  const totalLidas = mensagensVisiveis.filter(m => !!m.lida).length;
+  const ehMensagemLida = (m: Mensagem) =>
+    Boolean(m.lida || (currentUser?.id && m.lidaPorUsuarios?.[currentUser.id]));
+
+  const totalNaoLidas = mensagensVisiveis.filter(m => !ehMensagemLida(m) && m.remetenteId !== currentUser.id).length;
+  const totalLidas = mensagensVisiveis.filter(m => ehMensagemLida(m)).length;
 
   const roleNorm = (currentUser.role || '').toLowerCase();
 
@@ -222,12 +225,13 @@ export const CommunicationLibraryView: React.FC<CommunicationLibraryViewProps> =
   const itensExibidos = useMemo(() => {
     const base = activeTab === 'comunicados' ? comunicadosLista : mensagensDiretasLista;
     const filtrados = base.filter(m => {
-      if (filtroMensagens === 'nao_lidas') return !m.lida;
-      if (filtroMensagens === 'lidas') return !!m.lida;
+      const lidaUser = Boolean(m.lida || (currentUser?.id && m.lidaPorUsuarios?.[currentUser.id]));
+      if (filtroMensagens === 'nao_lidas') return !lidaUser;
+      if (filtroMensagens === 'lidas') return lidaUser;
       return true;
     });
     return ordenarMensagensMaisRecentesPrimeiro(filtrados);
-  }, [activeTab, comunicadosLista, mensagensDiretasLista, filtroMensagens]);
+  }, [activeTab, comunicadosLista, mensagensDiretasLista, filtroMensagens, currentUser?.id]);
 
   // Estado envio de mensagem / comunicado
   const [tipoDestino, setTipoDestino] = useState<'Todos' | 'Encarregados' | 'Docentes' | 'Funcionarios' | 'Area' | 'Secretaria' | 'Individual'>('Todos');
@@ -950,7 +954,7 @@ export const CommunicationLibraryView: React.FC<CommunicationLibraryViewProps> =
                 }`}
               >
                 <Mail className="w-3.5 h-3.5 text-amber-500" />
-                <span>Não Lidas ({(activeTab === 'comunicados' ? comunicadosLista : mensagensDiretasLista).filter(m => !m.lida).length})</span>
+                <span>Não Lidas ({(activeTab === 'comunicados' ? comunicadosLista : mensagensDiretasLista).filter(m => !ehMensagemLida(m)).length})</span>
               </button>
 
               <button
@@ -979,7 +983,7 @@ export const CommunicationLibraryView: React.FC<CommunicationLibraryViewProps> =
                 </div>
               ) : (
                 itensExibidos.map((msg) => {
-                  const naoLida = !msg.lida;
+                  const naoLida = !ehMensagemLida(msg);
 
                   return (
                     <div

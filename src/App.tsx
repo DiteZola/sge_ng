@@ -1947,12 +1947,14 @@ export default function App() {
   };
 
   const handleMarcarMensagemLida = (id: string) => {
-    dbService.marcarMensagemLida(id);
+    dbService.marcarMensagemLida(id, currentUser?.id);
+    notificationService.marcarPorEntidadeComoLida(id);
     setMensagens(dbService.obterMensagens());
   };
 
   const handleMarcarTodasMensagensLidas = () => {
-    if (escola?.id) dbService.marcarTodasMensagensLidas(escola.id);
+    if (escola?.id) dbService.marcarTodasMensagensLidas(escola.id, currentUser?.id);
+    notificationService.marcarTodasLidas(escola?.id, currentUser?.id);
     setMensagens(dbService.obterMensagens());
   };
 

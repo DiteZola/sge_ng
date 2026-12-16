@@ -36,13 +36,22 @@ jobs:
       - name: Compilar Aplicação Vite (Produção)
         run: npm run build
 
+      - name: Preparar Publicação Dupla (Página Principal + /docs + /documentos)
+        run: |
+          rm -rf ./_gh_pages_publish
+          mkdir -p ./_gh_pages_publish/docs ./_gh_pages_publish/documentos
+          cp -r ./dist/. ./_gh_pages_publish/
+          cp -r ./dist/. ./_gh_pages_publish/docs/
+          cp -r ./dist/. ./_gh_pages_publish/documentos/
+          touch ./_gh_pages_publish/.nojekyll ./_gh_pages_publish/docs/.nojekyll ./_gh_pages_publish/documentos/.nojekyll
+
       - name: Configurar GitHub Pages
         uses: actions/configure-pages@v4
 
       - name: Carregar Artefacto do Build
         uses: actions/upload-pages-artifact@v3
         with:
-          path: './dist'
+          path: './_gh_pages_publish'
 
       - name: Publicar no GitHub Pages
         id: deployment

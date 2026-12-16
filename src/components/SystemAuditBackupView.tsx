@@ -985,9 +985,10 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
     if (onAtualizarEscola) onAtualizarEscola(escolaAtualizada);
   };
 
-  // Exportar Backup JSON Completo
-  const handleExportBackup = () => {
-    dbService.gerarBackupJSON(escola.id);
+  // Exportar Backup JSON Completo (100% dados + mídias + PDFs embutidos + preferências)
+  const handleExportBackup = async () => {
+    notificar('A preparar cópia de segurança completa da instituição (dados, fotos, insígnias e documentos)...');
+    await dbService.gerarBackupJSONCompletoAsync(escola.id);
     setResumoIncremental(dbService.obterResumoBackupIncremental(escola.id));
     notificar('Ficheiro de backup JSON completo gerado e ponto de verificação incremental atualizado.');
   };
@@ -1037,9 +1038,10 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
     notificar(`Livro Excel completo da instituição (${escola.nomeOficial}) transferido com sucesso.`);
   };
 
-  const handleExportEscolaJSON = () => {
-    dbService.exportarEscolaCompletaJSON(escola.id);
-    notificar(`Ficheiro JSON da instituição (${escola.nomeOficial}) transferido com sucesso.`);
+  const handleExportEscolaJSON = async () => {
+    notificar(`A empacotar cópia integral de ${escola.sigla || escola.nomeOficial} (dados e mídias)...`);
+    await dbService.exportarEscolaCompletaJSONAsync(escola.id);
+    notificar(`Ficheiro JSON completo da instituição (${escola.nomeOficial}) transferido com sucesso.`);
   };
 
   const handleExportSistemaExcel = () => {
@@ -1047,9 +1049,10 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
     notificar('Livro Excel consolidado de todo o Sistema Nacional transferido com sucesso.');
   };
 
-  const handleExportSistemaJSON = () => {
-    dbService.exportarSistemaCompletoJSON();
-    notificar('Cópia de segurança JSON de todo o Sistema Nacional transferida com sucesso.');
+  const handleExportSistemaJSON = async () => {
+    notificar('A empacotar cópia mestra completa de todo o Sistema Nacional (escolas, dados, mídias e configurações)...');
+    await dbService.exportarSistemaCompletoJSONAsync();
+    notificar('Cópia de segurança JSON completa de todo o Sistema Nacional transferida com sucesso.');
   };
 
   const handleExportFuncionariosAlunosNotasExcel = async () => {
@@ -1070,13 +1073,13 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
     );
   };
 
-  // Importar / Restaurar Backup JSON (Suporta Completo e Incremental)
+  // Importar / Restaurar Backup JSON (Suporta Completo e Incremental com Mídias e PDFs)
   const handleImportBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     const reader = new FileReader();
-    reader.onload = (event) => {
+    reader.onload = async (event) => {
       const content = event.target?.result as string;
       if (content) {
         let ehIncremental = false;
@@ -1085,17 +1088,18 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
           ehIncremental = parsed?.tipoBackup === 'INCREMENTAL';
         } catch {}
 
-        const sucesso = dbService.restaurarBackupJSON(content);
+        notificar(ehIncremental ? 'A aplicar backup incremental...' : 'A restaurar cópia de segurança completa (dados e mídias)...');
+        const sucesso = await dbService.restaurarBackupJSONAsync(content);
         if (sucesso) {
           if (onRestaurarBackup) onRestaurarBackup('__REFRESH_ONLY__');
           setResumoIncremental(dbService.obterResumoBackupIncremental(escola.id));
           notificar(
             ehIncremental
               ? 'Backup incremental aplicado com sucesso (registos mesclados sem perda dos dados existentes)!'
-              : 'Cópia de segurança completa restaurada com sucesso!'
+              : 'Cópia de segurança completa restaurada com sucesso (dados, fotos, insígnias e documentos)!'
           );
         } else {
-          notificar('Erro ao restaurar cópia de segurança. O ficheiro não possui um formato JSON válido do SGE-NG.');
+          notificarErro('Erro ao restaurar cópia de segurança. O ficheiro não possui um formato JSON válido do SGE-NG.');
         }
       }
     };

@@ -15,8 +15,10 @@
             sessionStorage.setItem('sge_entry_route', 'documentos');
           }
         } catch (e) {}
-        if (/\/documentos\/?$/i.test(path)) {
-          base = path.replace(/\/documentos\/?$/i, '/');
+        if (path.indexOf('/documentos/') !== -1) {
+          base = path.slice(0, path.indexOf('/documentos/') + 12);
+        } else if (/\/documentos$/i.test(path)) {
+          base = path + '/';
         } else if (path.indexOf('/docs/') !== -1) {
           base = path.slice(0, path.indexOf('/docs/') + 6);
         } else if (/\/docs$/i.test(path)) {

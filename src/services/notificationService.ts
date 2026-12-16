@@ -24,6 +24,14 @@ import {
 const STORAGE_NOTIF_LIST = 'sge_notificacoes_sistema_v1';
 const STORAGE_NOTIF_PREFS = 'sge_notificacoes_sw_prefs_v1';
 const STORAGE_SEEN_KEYS = 'sge_notificacoes_vistos_v1';
+const STORAGE_READ_SIGNATURES = 'sge_notificacoes_lidas_permanentes_v1';
+
+const isEventKeyPermanente = (key: string): boolean =>
+  key.startsWith('msg_') ||
+  key.startsWith('sol_') ||
+  key.startsWith('ocorr_') ||
+  key.startsWith('alt_nota_') ||
+  key.startsWith('entity_');
 
 const REMINDER_DB_NAME = 'SGE_NG_SW_REMINDERS_DB';
 const REMINDER_DB_VERSION = 1;
@@ -131,12 +139,15 @@ class NotificationService {
   private swRegistration: ServiceWorkerRegistration | null = null;
   private swInicializado = false;
   private seenKeys: Set<string>;
+  private readSignatures: Set<string>;
   private baselineInicializado = false;
   private listenersNavigate: Set<(nav: { tab: string; subTab?: string; entityId?: string }) => void> = new Set();
   private lastScheduledCount = 0;
 
   constructor() {
     this.seenKeys = this.carregarSeenKeys();
+    this.readSignatures = this.carregarReadSignatures();
+    this.hidratarReadSignaturesDoIDB().catch(() => {});
   }
 
   private openReminderDB(): Promise<IDBDatabase | null> {
@@ -194,18 +205,118 @@ class NotificationService {
       if (raw) {
         const arr = JSON.parse(raw);
         if (Array.isArray(arr)) {
-          return new Set(arr.slice(-500));
+          return new Set(arr.slice(-4000));
         }
       }
     } catch {}
     return new Set();
   }
 
+  private carregarReadSignatures(): Set<string> {
+    try {
+      const raw = localStorage.getItem(STORAGE_READ_SIGNATURES);
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) {
+          return new Set(arr.filter((x) => typeof x === 'string' && x.length > 0).slice(-4000));
+        }
+      }
+    } catch {}
+    return new Set();
+  }
+
+  private async hidratarReadSignaturesDoIDB(): Promise<void> {
+    try {
+      const rec = await this.readReminderRecord<{ id: string; keys: string[] }>('read_signatures');
+      if (rec?.keys && Array.isArray(rec.keys)) {
+        let mudou = false;
+        rec.keys.forEach((k) => {
+          if (typeof k === 'string' && k && !this.readSignatures.has(k)) {
+            this.readSignatures.add(k);
+            mudou = true;
+          }
+        });
+        if (mudou) {
+          const arr = Array.from(this.readSignatures).slice(-4000);
+          this.readSignatures = new Set(arr);
+          try {
+            localStorage.setItem(STORAGE_READ_SIGNATURES, JSON.stringify(arr));
+          } catch {}
+        }
+      }
+    } catch {}
+  }
+
+  private registrarAssinaturaLidaPermanente(keys: Array<string | undefined>): void {
+    let mudou = false;
+    keys.forEach((raw) => {
+      const k = (raw || '').trim();
+      if (!k) return;
+      if (!this.readSignatures.has(k)) {
+        this.readSignatures.add(k);
+        mudou = true;
+      }
+      if (!this.seenKeys.has(k)) {
+        this.seenKeys.add(k);
+      }
+    });
+    if (!mudou) return;
+
+    const arr = Array.from(this.readSignatures).slice(-4000);
+    this.readSignatures = new Set(arr);
+    try {
+      localStorage.setItem(STORAGE_READ_SIGNATURES, JSON.stringify(arr));
+    } catch {}
+    try {
+      const seenArr = Array.from(this.seenKeys).slice(-4000);
+      this.seenKeys = new Set(seenArr);
+      localStorage.setItem(STORAGE_SEEN_KEYS, JSON.stringify(seenArr));
+    } catch {}
+    this.writeReminderRecord({ id: 'read_signatures', keys: arr, updatedAt: Date.now() }).catch(() => {});
+  }
+
+  public isAssinaturaLidaOuDispensada(key?: string): boolean {
+    if (!key) return false;
+    return this.readSignatures.has(key);
+  }
+
+  public marcarPorEntidadeComoLida(entityId?: string): void {
+    if (!entityId) return;
+    this.registrarAssinaturaLidaPermanente([
+      `entity_${entityId}`,
+      `msg_${entityId}`,
+      `alt_nota_${entityId}`
+    ]);
+    try {
+      const raw = localStorage.getItem(STORAGE_NOTIF_LIST);
+      const lista: NotificacaoSistemaItem[] = raw ? JSON.parse(raw) : [];
+      let mudou = false;
+      const atualizada = lista.map((n) => {
+        if (
+          n &&
+          !n.lida &&
+          (n.navegacao?.entityId === entityId || n.dedupeKey === `msg_${entityId}` || n.dedupeKey === `alt_nota_${entityId}`)
+        ) {
+          mudou = true;
+          this.registrarAssinaturaLidaPermanente([n.id, n.dedupeKey, n.tagSW]);
+          return { ...n, lida: true };
+        }
+        return n;
+      });
+      if (mudou) {
+        localStorage.setItem(STORAGE_NOTIF_LIST, JSON.stringify(atualizada));
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('sge_notificacoes_atualizadas'));
+        }
+      }
+    } catch {}
+  }
+
   private salvarSeenKey(key: string) {
     if (!key) return;
     this.seenKeys.add(key);
     try {
-      const arr = Array.from(this.seenKeys).slice(-500);
+      const arr = Array.from(this.seenKeys).slice(-4000);
       this.seenKeys = new Set(arr);
       localStorage.setItem(STORAGE_SEEN_KEYS, JSON.stringify(arr));
     } catch {}
@@ -224,17 +335,26 @@ class NotificationService {
     entries[key] = Date.now();
     const cutoff = Date.now() - 36 * 60 * 60 * 1000;
     Object.keys(entries).forEach((k) => {
-      if (!entries[k] || entries[k] < cutoff) delete entries[k];
+      // Chaves permanentes (mensagens, solicitações, ocorrências, alterações de nota) NUNCA expiram
+      if (!isEventKeyPermanente(k) && (!entries[k] || entries[k] < cutoff)) {
+        delete entries[k];
+      }
     });
     await this.writeReminderRecord({ id: 'fired_keys', entries });
   }
 
   public async verificarChaveJaDisparada(key: string): Promise<boolean> {
     if (!key) return false;
-    if (this.seenKeys.has(key)) return true;
+    if (this.readSignatures.has(key) || this.seenKeys.has(key)) return true;
     try {
       const rec = await this.readReminderRecord<{ id: string; entries: Record<string, number> }>('fired_keys');
       if (rec?.entries && rec.entries[key]) {
+        this.seenKeys.add(key);
+        return true;
+      }
+      const recRead = await this.readReminderRecord<{ id: string; keys: string[] }>('read_signatures');
+      if (recRead?.keys && recRead.keys.includes(key)) {
+        this.readSignatures.add(key);
         this.seenKeys.add(key);
         return true;
       }
@@ -826,6 +946,14 @@ class NotificationService {
 
   private gravarNotificacaoNaLista(item: NotificacaoSistemaItem) {
     try {
+      if (
+        this.readSignatures.has(item.id) ||
+        (item.dedupeKey && this.readSignatures.has(item.dedupeKey)) ||
+        (item.tagSW && this.readSignatures.has(item.tagSW)) ||
+        (item.navegacao?.entityId && this.readSignatures.has(`entity_${item.navegacao.entityId}`))
+      ) {
+        return;
+      }
       const raw = localStorage.getItem(STORAGE_NOTIF_LIST);
       const lista: NotificacaoSistemaItem[] = raw ? JSON.parse(raw) : [];
       const filtrada = Array.isArray(lista) ? lista.filter((x) => x && x.id !== item.id) : [];
@@ -841,8 +969,34 @@ class NotificationService {
     try {
       const raw = localStorage.getItem(STORAGE_NOTIF_LIST);
       const lista: NotificacaoSistemaItem[] = raw ? JSON.parse(raw) : [];
-      const atualizada = lista.map((n) => (n.id === id ? { ...n, lida: true } : n));
+      let alvo: NotificacaoSistemaItem | undefined;
+      const atualizada = lista.map((n) => {
+        if (n.id === id) {
+          alvo = n;
+          return { ...n, lida: true };
+        }
+        return n;
+      });
       localStorage.setItem(STORAGE_NOTIF_LIST, JSON.stringify(atualizada));
+      if (alvo) {
+        this.registrarAssinaturaLidaPermanente([
+          alvo.id,
+          alvo.dedupeKey,
+          alvo.tagSW,
+          alvo.navegacao?.entityId ? `entity_${alvo.navegacao.entityId}` : undefined
+        ]);
+        const entId = alvo.navegacao?.entityId;
+        if (entId) {
+          const uid = dbService.getCurrentUser()?.id;
+          if (alvo.categoria === 'COMUNICACAO' || alvo.categoria === 'MENSAGEM_BIBLIOTECA') {
+            dbService.marcarMensagemLida(entId, uid);
+          } else if (alvo.categoria === 'ALTERACAO_NOTA_DIRECAO') {
+            dbService.marcarAlteracaoNotaComoLida(entId);
+          }
+        }
+      } else {
+        this.registrarAssinaturaLidaPermanente([id]);
+      }
       window.dispatchEvent(new CustomEvent('sge_notificacoes_atualizadas'));
     } catch {}
   }
@@ -851,27 +1005,72 @@ class NotificationService {
     try {
       const raw = localStorage.getItem(STORAGE_NOTIF_LIST);
       const lista: NotificacaoSistemaItem[] = raw ? JSON.parse(raw) : [];
+      const keysToPersist: Array<string | undefined> = [];
+      const msgIdsToRead: string[] = [];
+      const altNotaIdsToRead: string[] = [];
       const atualizada = lista.map((n) => {
         const escOk = !escolaId || escolaId === 'todas' || n.escolaId === escolaId || n.escolaId === 'global';
         const ehPessoal = n.categoria === 'ALTERACAO_NOTA_DIRECAO' || n.categoria === 'SOLICITACAO_NOTA';
         const userOk = ehPessoal
           ? Boolean(n.destinatarioUserId && userId && n.destinatarioUserId === userId)
           : (!n.destinatarioUserId || !userId || n.destinatarioUserId === userId);
-        return escOk && userOk ? { ...n, lida: true } : n;
+        if (escOk && userOk) {
+          keysToPersist.push(
+            n.id,
+            n.dedupeKey,
+            n.tagSW,
+            n.navegacao?.entityId ? `entity_${n.navegacao.entityId}` : undefined
+          );
+          if (n.navegacao?.entityId) {
+            if (n.categoria === 'COMUNICACAO' || n.categoria === 'MENSAGEM_BIBLIOTECA') {
+              msgIdsToRead.push(n.navegacao.entityId);
+            } else if (n.categoria === 'ALTERACAO_NOTA_DIRECAO') {
+              altNotaIdsToRead.push(n.navegacao.entityId);
+            }
+          }
+          return { ...n, lida: true };
+        }
+        return n;
       });
+      this.registrarAssinaturaLidaPermanente(keysToPersist);
       localStorage.setItem(STORAGE_NOTIF_LIST, JSON.stringify(atualizada));
+      const uid = userId || dbService.getCurrentUser()?.id;
+      msgIdsToRead.forEach((id) => dbService.marcarMensagemLida(id, uid));
+      altNotaIdsToRead.forEach((id) => dbService.marcarAlteracaoNotaComoLida(id));
       window.dispatchEvent(new CustomEvent('sge_notificacoes_atualizadas'));
     } catch {}
   }
 
-  public limparNotificacoes(escolaId?: string) {
+  public limparNotificacoes(escolaId?: string, userId?: string) {
     try {
-      if (!escolaId || escolaId === 'todas') {
+      const raw = localStorage.getItem(STORAGE_NOTIF_LIST);
+      const lista: NotificacaoSistemaItem[] = raw ? JSON.parse(raw) : [];
+      const keysToPersist: Array<string | undefined> = [];
+      const uid = userId || dbService.getCurrentUser()?.id;
+
+      const restantes = lista.filter((n) => {
+        const ehAlvoEscola = !escolaId || escolaId === 'todas' || n.escolaId === escolaId || n.escolaId === 'global';
+        if (!ehAlvoEscola) return true;
+        keysToPersist.push(
+          n.id,
+          n.dedupeKey,
+          n.tagSW,
+          n.navegacao?.entityId ? `entity_${n.navegacao.entityId}` : undefined
+        );
+        if (n.navegacao?.entityId) {
+          if (n.categoria === 'COMUNICACAO' || n.categoria === 'MENSAGEM_BIBLIOTECA') {
+            dbService.marcarMensagemLida(n.navegacao.entityId, uid);
+          } else if (n.categoria === 'ALTERACAO_NOTA_DIRECAO') {
+            dbService.marcarAlteracaoNotaComoLida(n.navegacao.entityId);
+          }
+        }
+        return false;
+      });
+
+      this.registrarAssinaturaLidaPermanente(keysToPersist);
+      if (restantes.length === 0) {
         localStorage.removeItem(STORAGE_NOTIF_LIST);
       } else {
-        const raw = localStorage.getItem(STORAGE_NOTIF_LIST);
-        const lista: NotificacaoSistemaItem[] = raw ? JSON.parse(raw) : [];
-        const restantes = lista.filter((n) => n.escolaId !== escolaId);
         localStorage.setItem(STORAGE_NOTIF_LIST, JSON.stringify(restantes));
       }
       window.dispatchEvent(new CustomEvent('sge_notificacoes_atualizadas'));
@@ -931,10 +1130,15 @@ class NotificationService {
       return null;
     }
 
+    if (
+      (params.dedupeKey && (this.readSignatures.has(params.dedupeKey) || (await this.verificarChaveJaDisparada(params.dedupeKey)))) ||
+      (params.tagSW && this.readSignatures.has(params.tagSW)) ||
+      (params.navegacao?.entityId && this.readSignatures.has(`entity_${params.navegacao.entityId}`))
+    ) {
+      return null;
+    }
+
     if (params.dedupeKey) {
-      if (await this.verificarChaveJaDisparada(params.dedupeKey)) {
-        return null;
-      }
       this.salvarSeenKey(params.dedupeKey);
     }
 
@@ -950,6 +1154,7 @@ class NotificationService {
       lida: false,
       criadaEm: new Date().toISOString(),
       tagSW: params.tagSW || `sge-${params.categoria.toLowerCase()}-${Date.now()}`,
+      dedupeKey: params.dedupeKey,
       navegacao: params.navegacao
     };
 
@@ -1067,9 +1272,14 @@ class NotificationService {
         this.salvarSeenKey(`sol_${s.id}_${s.estado}`);
       });
 
+      const uidAtivo = dbService.getCurrentUser()?.id;
       const msgs = dbService.obterMensagens().filter((m) => !escolaId || m.escolaId === escolaId);
       msgs.forEach((m) => {
-        this.salvarSeenKey(`msg_${m.id}`);
+        const keyMsg = `msg_${m.id}`;
+        this.salvarSeenKey(keyMsg);
+        if (m.lida || (uidAtivo && m.lidaPorUsuarios?.[uidAtivo])) {
+          this.registrarAssinaturaLidaPermanente([keyMsg, `entity_${m.id}`]);
+        }
       });
 
       const alunos = dbService.obterAlunos().filter((a) => !escolaId || escolaId === 'todas' || a.escolaId === escolaId);
@@ -1084,7 +1294,9 @@ class NotificationService {
       const alteracoesLidas = dbService.getRegistosAlteracoesNotas(undefined, escolaId);
       alteracoesLidas.forEach((r) => {
         if (r?.id && r.lidoPeloProfessor === true) {
-          this.salvarSeenKey(`alt_nota_${r.id}`);
+          const keyAlt = `alt_nota_${r.id}`;
+          this.salvarSeenKey(keyAlt);
+          this.registrarAssinaturaLidaPermanente([keyAlt, `entity_${r.id}`]);
         }
       });
     } catch {}
@@ -1283,7 +1495,7 @@ class NotificationService {
   ) {
     if (!aluno || !ocorrencia?.id || !currentUser?.id) return;
     const key = `ocorr_${aluno.id}_${ocorrencia.id}`;
-    if (this.seenKeys.has(key)) return;
+    if (this.seenKeys.has(key) || this.readSignatures.has(key)) return;
 
     const ehOrigemProfessor =
       ocorrencia.criadoPorRole === 'Professor' ||
@@ -1342,7 +1554,7 @@ class NotificationService {
   public processarSolicitacaoNota(sol: SolicitacaoAlteracaoNota, currentUser: Funcionario, isRemoto = false) {
     if (!sol || !sol.id) return;
     const key = `sol_${sol.id}_${sol.estado}`;
-    if (this.seenKeys.has(key)) return;
+    if (this.seenKeys.has(key) || this.readSignatures.has(key) || this.readSignatures.has(`entity_${sol.id}`)) return;
 
     const ehStaffRevisor = STAFF_REVISAO_NOTAS_ROLES.has(currentUser.role);
     const ehProfessorSolicitante = sol.professorId === currentUser.id;
@@ -1410,7 +1622,11 @@ class NotificationService {
   public processarMensagem(msg: MensagemInterna, currentUser: Funcionario, isRemoto = false) {
     if (!msg || !msg.id) return;
     const key = `msg_${msg.id}`;
-    if (this.seenKeys.has(key)) return;
+    if (msg.lida === true || (currentUser?.id && msg.lidaPorUsuarios?.[currentUser.id])) {
+      this.registrarAssinaturaLidaPermanente([key, `entity_${msg.id}`]);
+      return;
+    }
+    if (this.seenKeys.has(key) || this.readSignatures.has(key) || this.readSignatures.has(`entity_${msg.id}`)) return;
 
     if (
       currentUser.role !== 'AdminGeral' &&
@@ -1521,7 +1737,13 @@ class NotificationService {
     }
 
     const key = `alt_nota_${reg.id}`;
-    if (forcarAlerta && this.seenKeys.has(key)) return;
+    if (
+      this.readSignatures.has(key) ||
+      this.readSignatures.has(`entity_${reg.id}`) ||
+      (forcarAlerta && this.seenKeys.has(key))
+    ) {
+      return;
+    }
 
     const escolaObj = dbService.getEscolaPorId(reg.escolaId);
     const iconFinal = escolaObj?.logotipoUrl || escolaObj?.logotipo || './pwa-192x192.png';

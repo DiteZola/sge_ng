@@ -1583,7 +1583,17 @@ const COLECOES_BACKUP_INCREMENTAL_META: Array<{
   { colecao: 'planosAtividades', rotulo: 'Planos de Atividades e Eventos', storageKey: STORAGE_KEYS.PLANOS_ATIVIDADES },
   { colecao: 'mapasFerias', rotulo: 'Mapas de Férias (RH & Limpeza)', storageKey: STORAGE_KEYS.MAPAS_FERIAS },
   { colecao: 'materiaisLimpeza', rotulo: 'Estoque de Materiais de Limpeza', storageKey: STORAGE_KEYS.ESTOQUE_LIMPEZA },
-  { colecao: 'movimentosLimpeza', rotulo: 'Movimentos de Estoque de Limpeza', storageKey: STORAGE_KEYS.MOVIMENTOS_LIMPEZA }
+  { colecao: 'movimentosLimpeza', rotulo: 'Movimentos de Estoque de Limpeza', storageKey: STORAGE_KEYS.MOVIMENTOS_LIMPEZA },
+  { colecao: 'alteracoesNotasDirecao', rotulo: 'Alterações de Notas (Direção)', storageKey: STORAGE_KEYS.ALTERACOES_NOTAS_DIRECAO },
+  { colecao: 'horariosProvas', rotulo: 'Horários de Provas & Exames', storageKey: STORAGE_KEYS.HORARIOS_PROVAS },
+  { colecao: 'mapasFiscalizacao', rotulo: 'Mapas de Fiscalização', storageKey: STORAGE_KEYS.MAPAS_FISCALIZACAO },
+  { colecao: 'atasProvas', rotulo: 'Atas de Provas', storageKey: STORAGE_KEYS.ATAS_PROVAS },
+  { colecao: 'consultasAdmissao', rotulo: 'Consultas de Admissão', storageKey: STORAGE_KEYS.CONSULTAS_ADMISSAO },
+  { colecao: 'registosSalarios', rotulo: 'Folha Salarial', storageKey: STORAGE_KEYS.REGISTOS_SALARIOS },
+  { colecao: 'comissoesTrabalho', rotulo: 'Comissões de Trabalho', storageKey: STORAGE_KEYS.COMISSOES_TRABALHO },
+  { colecao: 'reunioesComissoes', rotulo: 'Reuniões de Comissões', storageKey: STORAGE_KEYS.REUNIOES_COMISSOES },
+  { colecao: 'visitasSupervisao', rotulo: 'Visitas de Supervisão', storageKey: STORAGE_KEYS.VISITAS_SUPERVISAO },
+  { colecao: 'fichasAvaliacaoDesempenho', rotulo: 'Fichas de Avaliação de Desempenho', storageKey: STORAGE_KEYS.FICHAS_AVALIACAO_DESEMPENHO }
 ];
 
 function hashDeterministicoSge(valor: unknown): string {
@@ -1687,7 +1697,17 @@ function coletarSnapshotEstadoAtualParaIncremental(escolaId?: string) {
     planosAtividades: getLocal<AtividadePlanoEscolar[]>(STORAGE_KEYS.PLANOS_ATIVIDADES, []),
     mapasFerias: getLocal<MapaFeriasItem[]>(STORAGE_KEYS.MAPAS_FERIAS, []),
     materiaisLimpeza: getLocal<MaterialLimpezaItem[]>(STORAGE_KEYS.ESTOQUE_LIMPEZA, []),
-    movimentosLimpeza: getLocal<MovimentoEstoqueLimpeza[]>(STORAGE_KEYS.MOVIMENTOS_LIMPEZA, [])
+    movimentosLimpeza: getLocal<MovimentoEstoqueLimpeza[]>(STORAGE_KEYS.MOVIMENTOS_LIMPEZA, []),
+    alteracoesNotasDirecao: getLocal<RegistroAlteracaoNotaDirecao[]>(STORAGE_KEYS.ALTERACOES_NOTAS_DIRECAO, []),
+    horariosProvas: getLocal<any[]>(STORAGE_KEYS.HORARIOS_PROVAS, []),
+    mapasFiscalizacao: getLocal<any[]>(STORAGE_KEYS.MAPAS_FISCALIZACAO, []),
+    atasProvas: getLocal<any[]>(STORAGE_KEYS.ATAS_PROVAS, []),
+    consultasAdmissao: getLocal<ConsultaAdmissao[]>(STORAGE_KEYS.CONSULTAS_ADMISSAO, []),
+    registosSalarios: getLocal<RegistoSalario[]>(STORAGE_KEYS.REGISTOS_SALARIOS, []),
+    comissoesTrabalho: getLocal<ComissaoTrabalhoEscola[]>(STORAGE_KEYS.COMISSOES_TRABALHO, []),
+    reunioesComissoes: getLocal<ReuniaoComissaoTrabalho[]>(STORAGE_KEYS.REUNIOES_COMISSOES, []),
+    visitasSupervisao: getLocal<VisitaSupervisaoApoio[]>(STORAGE_KEYS.VISITAS_SUPERVISAO, []),
+    fichasAvaliacaoDesempenho: getLocal<FichaAvaliacaoDesempenhoAngola[]>(STORAGE_KEYS.FICHAS_AVALIACAO_DESEMPENHO, [])
   };
 
   const colecoesFiltradasPorEscola = new Set([
@@ -1701,6 +1721,16 @@ function coletarSnapshotEstadoAtualParaIncremental(escolaId?: string) {
     'mapasFerias',
     'materiaisLimpeza',
     'movimentosLimpeza',
+    'alteracoesNotasDirecao',
+    'horariosProvas',
+    'mapasFiscalizacao',
+    'atasProvas',
+    'consultasAdmissao',
+    'registosSalarios',
+    'comissoesTrabalho',
+    'reunioesComissoes',
+    'visitasSupervisao',
+    'fichasAvaliacaoDesempenho',
     'funcionarios',
     'avaliacoes',
     'notasConsolidadas',
@@ -1716,7 +1746,10 @@ function coletarSnapshotEstadoAtualParaIncremental(escolaId?: string) {
     'transacoesFinanceiras',
     'despesasEscolares',
     'patrimonio',
-    'relatoriosAcontecimentos'
+    'relatoriosAcontecimentos',
+    'delegacoesPoderes',
+    'acoesDelegadasLogs',
+    'emolumentosPersonalizados'
   ]);
 
   const itensPorColecao: Record<string, Record<string, any>> = {};
@@ -1729,7 +1762,7 @@ function coletarSnapshotEstadoAtualParaIncremental(escolaId?: string) {
         list = list.filter((e: any) => e?.id === effectiveEscolaId);
       } else if (def.colecao === 'auditoria') {
         list = list.filter((item: any) => item?.escolaId === effectiveEscolaId);
-      } else if (def.colecao === 'disciplinas' || def.colecao === 'notas') {
+      } else if (def.colecao === 'disciplinas' || def.colecao === 'notas' || def.colecao === 'emolumentosPersonalizados') {
         list = list.filter((item: any) => !item?.escolaId || item.escolaId === effectiveEscolaId);
       } else if (colecoesFiltradasPorEscola.has(def.colecao)) {
         list = list.filter((item: any) => item?.escolaId === effectiveEscolaId);
@@ -1748,12 +1781,25 @@ function coletarSnapshotEstadoAtualParaIncremental(escolaId?: string) {
     hashesColecoes[def.colecao] = hashMap;
   }
 
+  const allFinPessoais = getLocal<Record<string, any>>(STORAGE_KEYS.FINANCAS_PESSOAIS, {});
+  const funcIdsEscopoSet = new Set(
+    (listasBrutas.funcionarios || [])
+      .filter((f: any) => !isEscolaEspecifica || f?.escolaId === effectiveEscolaId)
+      .map((f: any) => f?.id)
+      .filter(Boolean)
+  );
+  const finPessoaisEscopo = isEscolaEspecifica
+    ? Object.fromEntries(Object.entries(allFinPessoais).filter(([uid]) => funcIdsEscopoSet.has(uid)))
+    : allFinPessoais;
+
   const configs: Record<string, any> = {
     configuracoesFinanceiras: getLocal(STORAGE_KEYS.CONFIGURACOES_FINANCEIRAS, DEFAULT_CONFIGURACOES_FINANCEIRAS),
     historicoCompleto: getLocal(STORAGE_KEYS.HISTORICO_COMPLETO, DEFAULT_HISTORICO_COMPLETO),
-    anosLectivos: dbService.getAnosLectivos(),
+    anosLectivos: dbService.getAnosLectivos(isEscolaEspecifica ? effectiveEscolaId : undefined),
     configuracoesDocumentos: getLocal(STORAGE_KEYS.CONFIGURACOES_DOCUMENTOS, {}),
-    configuracoesPasses: getLocal(STORAGE_KEYS.CONFIGURACOES_PASSES, {})
+    configuracoesPasses: getLocal(STORAGE_KEYS.CONFIGURACOES_PASSES, {}),
+    delegacoesCobranca: getLocal(STORAGE_KEYS.DELEGACOES_COBRANCA, {}),
+    financasPessoais: finPessoaisEscopo
   };
   if (!nonAdmin) {
     configs.configuracaoSistema = dbService.getConfiguracaoSistema();
@@ -6416,32 +6462,63 @@ export const dbService = {
     firebaseSyncEngine.salvarMensagem(msgComTs);
     dbService.registarLog('Comunicação Interna', `Mensagem "${msgComTs.titulo}" enviada.`);
   },
-  marcarMensagemLida: (id: string) => {
+  marcarMensagemLida: (id: string, userId?: string) => {
     const msgs = dbService.getMensagensBrutas();
     const idx = msgs.findIndex(m => m.id === id);
     if (idx !== -1) {
-      msgs[idx].lida = true;
-      msgs[idx].atualizadoEm = new Date().toISOString();
+      const uid = userId || dbService.getCurrentUser()?.id;
+      const agora = new Date().toISOString();
+      const lidaMap = { ...(msgs[idx].lidaPorUsuarios || {}) };
+      if (uid) lidaMap[uid] = agora;
+      msgs[idx] = {
+        ...msgs[idx],
+        lida: true,
+        ...(Object.keys(lidaMap).length > 0 ? { lidaPorUsuarios: lidaMap } : {}),
+        atualizadoEm: agora
+      };
       setLocal(STORAGE_KEYS.MENSAGENS, msgs);
       firebaseSyncEngine.salvarMensagem(msgs[idx]);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('sge_mensagens_atualizadas'));
+      }
     }
   },
-  marcarTodasMensagensLidas: (escolaId?: string) => {
+  marcarTodasMensagensLidas: (escolaId?: string, userId?: string) => {
     const msgs = dbService.getMensagensBrutas();
     const isNonAdmin = isSessaoAutenticadaNaoAdminGeral();
     const { ids } = getAdminGeralIdsAndNomes();
+    const uid = userId || dbService.getCurrentUser()?.id;
     const agora = new Date().toISOString();
-    msgs.forEach(m => {
+    let mudou = false;
+    const atualizadas = msgs.map(m => {
+      if (!m) return m;
       if (isNonAdmin && (m.remetentePapel === 'AdminGeral' || m.destinatarioId === 'admin-geral' || ids.has(m.remetenteId))) {
-        return;
+        return m;
       }
-      if (!escolaId || m.escolaId === escolaId) {
-        m.lida = true;
-        m.atualizadoEm = agora;
-        firebaseSyncEngine.salvarMensagem(m);
+      if (!escolaId || escolaId === 'todas' || m.escolaId === escolaId) {
+        const jaLidaPorUser = Boolean(m.lida && (!uid || m.lidaPorUsuarios?.[uid]));
+        if (!jaLidaPorUser) {
+          mudou = true;
+          const lidaMap = { ...(m.lidaPorUsuarios || {}) };
+          if (uid) lidaMap[uid] = agora;
+          const updated: MensagemInterna = {
+            ...m,
+            lida: true,
+            ...(Object.keys(lidaMap).length > 0 ? { lidaPorUsuarios: lidaMap } : {}),
+            atualizadoEm: agora
+          };
+          firebaseSyncEngine.salvarMensagem(updated);
+          return updated;
+        }
       }
+      return m;
     });
-    setLocal(STORAGE_KEYS.MENSAGENS, msgs);
+    if (mudou) {
+      setLocal(STORAGE_KEYS.MENSAGENS, atualizadas);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('sge_mensagens_atualizadas'));
+      }
+    }
   },
 
   // Biblioteca
@@ -7717,6 +7794,9 @@ export const dbService = {
   exportarEscolaCompletaJSON: (escolaId?: string) => {
     dbService.gerarBackupJSON(escolaId);
   },
+  exportarEscolaCompletaJSONAsync: async (escolaId?: string): Promise<void> => {
+    await dbService.gerarBackupJSONCompletoAsync(escolaId);
+  },
 
   // 7. Exportar Todo o Sistema Completo em Excel (.xlsx)
   exportarSistemaCompletoExcel: async () => {
@@ -7849,6 +7929,13 @@ export const dbService = {
       return;
     }
     dbService.gerarBackupJSON('todas');
+  },
+  exportarSistemaCompletoJSONAsync: async (): Promise<void> => {
+    if (isSessaoAutenticadaNaoAdminGeral()) {
+      await dbService.gerarBackupJSONCompletoAsync(dbService.getEscolaAtiva().id);
+      return;
+    }
+    await dbService.gerarBackupJSONCompletoAsync('todas');
   },
 
   // Importar Dados do Excel (Motor Flexível Multi-Escolas e Multi-Anos Letivos)
@@ -8267,6 +8354,33 @@ export const dbService = {
     } catch {}
   },
 
+  gerarBackupJSONCompletoAsync: async (escolaId?: string): Promise<void> => {
+    const nonAdmin = isSessaoAutenticadaNaoAdminGeral();
+    const effectiveEscolaId = nonAdmin
+      ? (escolaId && escolaId !== 'todas' ? escolaId : dbService.getEscolaAtiva().id)
+      : escolaId;
+    const isEscolaEspecifica = Boolean(effectiveEscolaId && effectiveEscolaId !== 'todas');
+    const todasEscolas = dbService.getEscolas();
+    const escolaAlvo = isEscolaEspecifica ? todasEscolas.find(e => e.id === effectiveEscolaId) : null;
+
+    const jsonString = await dbService.criarBackupJSONCompletoAsync(effectiveEscolaId);
+    const nomeSufixo = escolaAlvo?.sigla || (isEscolaEspecifica ? 'Instituicao' : 'Rede_Nacional');
+    const blob = new Blob([jsonString], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `SGE_NG_Backup_Completo_${nomeSufixo}_${new Date().toISOString().split('T')[0]}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    dbService.registarLog(
+      'Backup Integral do Sistema (Com Mídia & PDFs)',
+      `Cópia de segurança 100% completa (${nomeSufixo}) exportada incluindo fotos, logótipos, assinaturas, insígnia e documentos da biblioteca.`
+    );
+    try {
+      dbService.salvarCheckpointBackupIncremental(effectiveEscolaId || 'todas', 'COMPLETO');
+    } catch {}
+  },
+
   // =========================================================================
   // MOTOR DE BACKUP INCREMENTAL (DELTA POR HASH + REGISTOS ELIMINADOS)
   // =========================================================================
@@ -8597,6 +8711,13 @@ export const dbService = {
         if (configsAlteradas.configuracoesPasses) {
           setLocal(STORAGE_KEYS.CONFIGURACOES_PASSES, configsAlteradas.configuracoesPasses);
         }
+        if (configsAlteradas.delegacoesCobranca) {
+          setLocal(STORAGE_KEYS.DELEGACOES_COBRANCA, configsAlteradas.delegacoesCobranca);
+        }
+        if (configsAlteradas.financasPessoais && typeof configsAlteradas.financasPessoais === 'object') {
+          const atualFin = getLocal<Record<string, any>>(STORAGE_KEYS.FINANCAS_PESSOAIS, {});
+          setLocal(STORAGE_KEYS.FINANCAS_PESSOAIS, { ...atualFin, ...configsAlteradas.financasPessoais });
+        }
         if (configsAlteradas.configuracaoSistema && !nonAdmin) {
           setLocal(STORAGE_KEYS.CONFIGURACAO_SISTEMA, configsAlteradas.configuracaoSistema);
         }
@@ -8766,11 +8887,77 @@ export const dbService = {
       mergeColecaoPorEscolaOuIntegral(STORAGE_KEYS.MAPAS_FERIAS, data.mapasFerias);
       mergeColecaoPorEscolaOuIntegral(STORAGE_KEYS.ESTOQUE_LIMPEZA, data.materiaisLimpeza);
       mergeColecaoPorEscolaOuIntegral(STORAGE_KEYS.MOVIMENTOS_LIMPEZA, data.movimentosLimpeza);
-      if (data.financasPessoais && typeof data.financasPessoais === 'object' && !modoMergeEscola) {
+      mergeColecaoPorEscolaOuIntegral(STORAGE_KEYS.CONSULTAS_ADMISSAO, data.consultasAdmissao);
+      mergeColecaoPorEscolaOuIntegral(STORAGE_KEYS.REGISTOS_SALARIOS, data.registosSalarios);
+      mergeColecaoPorEscolaOuIntegral(STORAGE_KEYS.COMISSOES_TRABALHO, data.comissoesTrabalho);
+      mergeColecaoPorEscolaOuIntegral(STORAGE_KEYS.REUNIOES_COMISSOES, data.reunioesComissoes);
+      mergeColecaoPorEscolaOuIntegral(STORAGE_KEYS.VISITAS_SUPERVISAO, data.visitasSupervisao);
+      mergeColecaoPorEscolaOuIntegral(STORAGE_KEYS.FICHAS_AVALIACAO_DESEMPENHO, data.fichasAvaliacaoDesempenho);
+      if (data.financasPessoais && typeof data.financasPessoais === 'object') {
         mergeMapaEscolar(STORAGE_KEYS.FINANCAS_PESSOAIS, data.financasPessoais);
       }
+      if (!nonAdmin && !modoMergeEscola) {
+        if (Array.isArray(data.sessoesAtivas)) {
+          setLocal(STORAGE_KEYS.SESSOES_ATIVAS, data.sessoesAtivas);
+        }
+        if (Array.isArray(data.tentativasLoginFalhadas)) {
+          setLocal(STORAGE_KEYS.TENTATIVAS_LOGIN_FALHADAS, data.tentativasLoginFalhadas);
+        }
+      }
 
-      // Restaurar Calendários Escolares, Tipos Personalizados, Eventos Escolares, Localidades Personalizadas e Sessões (Admin)
+      // Espelhar no cache/IndexedDB quaisquer mídias hidratadas presentes nos registos restaurados
+      const ehMidiaRestauravel = (val?: string) =>
+        Boolean(val && typeof val === 'string' && val.length > 24 && val !== '__idb_media__' && val !== '[CHUNKED]' && !val.startsWith('blob:'));
+      try {
+        if (Array.isArray(data.escolas)) {
+          data.escolas.forEach((e: Escola) => {
+            if (!e?.id) return;
+            const logo = ehMidiaRestauravel(e.logotipoUrl) ? e.logotipoUrl : (ehMidiaRestauravel(e.logotipo) ? e.logotipo : '');
+            if (logo) {
+              offlineStorage.definirMidiaEmCache('escola', e.id, logo, 'logotipoUrl');
+              offlineStorage.definirMidiaEmCache('escola', e.id, logo, 'logotipo');
+              offlineStorage.salvarMidia('escola', e.id, logo, e.atualizadoEm, 'logotipoUrl').catch(() => {});
+            }
+            const camposAss: Array<'assinaturaDiretorUrl' | 'assinaturaSubdiretorPedagogicoUrl' | 'assinaturaSubdiretorAdministrativoUrl'> = [
+              'assinaturaDiretorUrl',
+              'assinaturaSubdiretorPedagogicoUrl',
+              'assinaturaSubdiretorAdministrativoUrl'
+            ];
+            camposAss.forEach((campo) => {
+              const val = (e as any)[campo];
+              if (ehMidiaRestauravel(val)) {
+                offlineStorage.definirMidiaEmCache('escola', e.id, val, campo);
+                offlineStorage.salvarMidia('escola', e.id, val, e.atualizadoEm, campo).catch(() => {});
+              }
+            });
+          });
+        }
+        if (Array.isArray(data.funcionarios)) {
+          data.funcionarios.forEach((f: Funcionario) => {
+            if (f?.id && ehMidiaRestauravel(f.fotoUrl)) {
+              offlineStorage.definirMidiaEmCache('funcionario', f.id, f.fotoUrl!);
+              offlineStorage.salvarMidia('funcionario', f.id, f.fotoUrl!, f.atualizadoEm).catch(() => {});
+            }
+          });
+        }
+        if (Array.isArray(data.alunos)) {
+          data.alunos.forEach((a: Aluno) => {
+            if (a?.id && ehMidiaRestauravel(a.fotoUrl)) {
+              offlineStorage.definirMidiaEmCache('aluno', a.id, a.fotoUrl!);
+              offlineStorage.salvarMidia('aluno', a.id, a.fotoUrl!, a.atualizadoEm).catch(() => {});
+            }
+          });
+        }
+        if (data.configuracaoSistema && !nonAdmin && ehMidiaRestauravel(data.configuracaoSistema.insigniaNacionalUrl)) {
+          const ins = data.configuracaoSistema.insigniaNacionalUrl;
+          offlineStorage.definirMidiaEmCache('config', 'global', ins, 'insigniaNacionalUrl');
+          offlineStorage.definirMidiaEmCache('config', 'sistema', ins, 'insigniaNacionalUrl');
+          offlineStorage.salvarMidia('config', 'global', ins, data.configuracaoSistema.atualizadoEm, 'insigniaNacionalUrl').catch(() => {});
+          offlineStorage.salvarMidia('config', 'sistema', ins, data.configuracaoSistema.atualizadoEm, 'insigniaNacionalUrl').catch(() => {});
+        }
+      } catch {}
+
+      // Restaurar Calendários Escolares, Tipos Personalizados, Eventos Escolares, Localidades Personalizadas, Preferências e Sessões
       if (typeof localStorage !== 'undefined') {
         try {
           if (Array.isArray(data.calendarioEscolar) && escolaAlvo) {
@@ -8819,6 +9006,26 @@ export const dbService = {
             if (loc.paises) localStorage.setItem('sgeng_paises_personalizados', JSON.stringify(loc.paises));
             if (loc.nacionalidades) localStorage.setItem('sgeng_nacionalidades_personalizadas', JSON.stringify(loc.nacionalidades));
           }
+          if (data.preferenciasSistema && typeof data.preferenciasSistema === 'object') {
+            const prefs = data.preferenciasSistema;
+            if (prefs.periodicBackupConfig) {
+              const s = JSON.stringify(prefs.periodicBackupConfig);
+              localStorage.setItem('sge_periodic_backup_config_v1', s);
+              offlineStorage.gravarChaveNoIndexedDB('sge_periodic_backup_config_v1', s);
+            }
+            if (prefs.notificacoesPrefs) {
+              localStorage.setItem('sge_notificacoes_sw_prefs_v1', JSON.stringify(prefs.notificacoesPrefs));
+            }
+            if (Array.isArray(prefs.notificacoesLidasPermanentes)) {
+              const existingRaw = localStorage.getItem('sge_notificacoes_lidas_permanentes_v1');
+              const existingArr: string[] = existingRaw ? JSON.parse(existingRaw) : [];
+              const merged = Array.from(new Set([...(Array.isArray(existingArr) ? existingArr : []), ...prefs.notificacoesLidasPermanentes])).slice(-4000);
+              localStorage.setItem('sge_notificacoes_lidas_permanentes_v1', JSON.stringify(merged));
+            }
+            if (prefs.uiDesignMode) localStorage.setItem('sge_ui_design_mode', String(prefs.uiDesignMode));
+            if (prefs.hubCorDestaque) localStorage.setItem('sge_hub_accent_color', String(prefs.hubCorDestaque));
+            if (prefs.themeMode) localStorage.setItem('sge_theme_mode', String(prefs.themeMode));
+          }
         } catch {}
       }
 
@@ -8831,6 +9038,92 @@ export const dbService = {
       return true;
     } catch (e) {
       console.error('Falha na restauração:', e);
+      return false;
+    }
+  },
+
+  restaurarBackupJSONAsync: async (jsonString: string): Promise<boolean> => {
+    try {
+      const data = JSON.parse(jsonString);
+      const ok = dbService.restaurarBackupJSON(jsonString);
+      if (!ok) return false;
+
+      const ehMidiaValida = (val?: string) =>
+        Boolean(val && typeof val === 'string' && val.length > 24 && val !== '__idb_media__' && val !== '[CHUNKED]' && !val.startsWith('blob:'));
+
+      const tasks: Array<Promise<any>> = [];
+
+      if (Array.isArray(data?.escolas)) {
+        data.escolas.forEach((e: Escola) => {
+          if (!e?.id) return;
+          const logo = ehMidiaValida(e.logotipoUrl) ? e.logotipoUrl : (ehMidiaValida(e.logotipo) ? e.logotipo : '');
+          if (logo) {
+            offlineStorage.definirMidiaEmCache('escola', e.id, logo, 'logotipoUrl');
+            offlineStorage.definirMidiaEmCache('escola', e.id, logo, 'logotipo');
+            tasks.push(offlineStorage.salvarMidia('escola', e.id, logo, e.atualizadoEm, 'logotipoUrl'));
+            tasks.push(offlineStorage.salvarMidia('escola', e.id, logo, e.atualizadoEm, 'logotipo'));
+          }
+          const camposAss: Array<'assinaturaDiretorUrl' | 'assinaturaSubdiretorPedagogicoUrl' | 'assinaturaSubdiretorAdministrativoUrl'> = [
+            'assinaturaDiretorUrl',
+            'assinaturaSubdiretorPedagogicoUrl',
+            'assinaturaSubdiretorAdministrativoUrl'
+          ];
+          camposAss.forEach((campo) => {
+            const v = (e as any)[campo];
+            if (ehMidiaValida(v)) {
+              offlineStorage.definirMidiaEmCache('escola', e.id, v, campo);
+              tasks.push(offlineStorage.salvarMidia('escola', e.id, v, e.atualizadoEm, campo));
+            }
+          });
+        });
+      }
+
+      if (Array.isArray(data?.funcionarios)) {
+        data.funcionarios.forEach((f: Funcionario) => {
+          if (f?.id && ehMidiaValida(f.fotoUrl)) {
+            offlineStorage.definirMidiaEmCache('funcionario', f.id, f.fotoUrl!);
+            tasks.push(offlineStorage.salvarMidia('funcionario', f.id, f.fotoUrl!, f.atualizadoEm));
+          }
+        });
+      }
+
+      if (Array.isArray(data?.alunos)) {
+        data.alunos.forEach((a: Aluno) => {
+          if (a?.id && ehMidiaValida(a.fotoUrl)) {
+            offlineStorage.definirMidiaEmCache('aluno', a.id, a.fotoUrl!);
+            tasks.push(offlineStorage.salvarMidia('aluno', a.id, a.fotoUrl!, a.atualizadoEm));
+          }
+        });
+      }
+
+      const nonAdmin = isSessaoAutenticadaNaoAdminGeral();
+      if (!nonAdmin && data?.configuracaoSistema && ehMidiaValida(data.configuracaoSistema.insigniaNacionalUrl)) {
+        const ins = data.configuracaoSistema.insigniaNacionalUrl;
+        offlineStorage.definirMidiaEmCache('config', 'global', ins, 'insigniaNacionalUrl');
+        offlineStorage.definirMidiaEmCache('config', 'sistema', ins, 'insigniaNacionalUrl');
+        tasks.push(offlineStorage.salvarMidia('config', 'global', ins, data.configuracaoSistema.atualizadoEm, 'insigniaNacionalUrl'));
+        tasks.push(offlineStorage.salvarMidia('config', 'sistema', ins, data.configuracaoSistema.atualizadoEm, 'insigniaNacionalUrl'));
+      }
+
+      if (data?.bibliotecaPdfsEmb && typeof data.bibliotecaPdfsEmb === 'object') {
+        Object.entries(data.bibliotecaPdfsEmb).forEach(([docId, pdfInfo]: [string, any]) => {
+          if (docId && pdfInfo?.base64) {
+            tasks.push(
+              offlineStorage.salvarPdfBiblioteca(
+                docId,
+                pdfInfo.base64,
+                pdfInfo.nomeArquivo || `${docId}.pdf`
+              )
+            );
+          }
+        });
+      }
+
+      await Promise.allSettled(tasks);
+      await offlineStorage.sincronizar().catch(() => {});
+      return true;
+    } catch (e) {
+      console.error('Falha na restauração assíncrona completa:', e);
       return false;
     }
   },
@@ -8962,20 +9255,108 @@ export const dbService = {
       } catch {}
     }
 
+    const ehPlaceholderMidia = (val?: string) =>
+      !val || val === '__idb_media__' || val === '[CHUNKED]' || val.startsWith('blob:');
+
+    const escolasParaBackup = (isEscolaEspecifica && escolaAlvo ? [escolaAlvo] : todasEscolas).map((esc) => {
+      const eClone: Escola = { ...esc };
+      if (ehPlaceholderMidia(eClone.logotipoUrl) || ehPlaceholderMidia(eClone.logotipo)) {
+        const cachedLogo =
+          offlineStorage.obterMidiaEmCache('escola', eClone.id, 'logotipoUrl') ||
+          offlineStorage.obterMidiaEmCache('escola', eClone.id, 'logotipo') ||
+          '';
+        if (cachedLogo) {
+          eClone.logotipoUrl = cachedLogo;
+          eClone.logotipo = cachedLogo;
+        }
+      }
+      const camposAss: Array<'assinaturaDiretorUrl' | 'assinaturaSubdiretorPedagogicoUrl' | 'assinaturaSubdiretorAdministrativoUrl'> = [
+        'assinaturaDiretorUrl',
+        'assinaturaSubdiretorPedagogicoUrl',
+        'assinaturaSubdiretorAdministrativoUrl'
+      ];
+      camposAss.forEach((campo) => {
+        if (ehPlaceholderMidia((eClone as any)[campo])) {
+          const cachedAss = offlineStorage.obterMidiaEmCache('escola', eClone.id, campo);
+          if (cachedAss) (eClone as any)[campo] = cachedAss;
+        }
+      });
+      return eClone;
+    });
+
+    const funcsDoEscopoBase = isEscolaEspecifica
+      ? funcsVisiveis.filter(f => f.escolaId === effectiveEscolaId)
+      : (nonAdmin ? funcsVisiveis : dbService.getFuncionarios());
+
+    const funcsParaBackup = funcsDoEscopoBase.map((f) => {
+      if (ehPlaceholderMidia(f.fotoUrl)) {
+        const cachedFoto = offlineStorage.obterMidiaEmCache('funcionario', f.id);
+        if (cachedFoto) return { ...f, fotoUrl: cachedFoto };
+      }
+      return f;
+    });
+
+    const alunosParaBackup = alunosFiltrados.map((a) => {
+      if (ehPlaceholderMidia(a.fotoUrl)) {
+        const cachedFoto = offlineStorage.obterMidiaEmCache('aluno', a.id);
+        if (cachedFoto) return { ...a, fotoUrl: cachedFoto };
+      }
+      return a;
+    });
+
+    const funcIdsEscopoSet = new Set(funcsParaBackup.map(f => f.id).filter(Boolean));
+    const allFinPessoais = getLocal<Record<string, any>>(STORAGE_KEYS.FINANCAS_PESSOAIS, {});
+    const financasPessoaisBackup = isEscolaEspecifica
+      ? Object.fromEntries(Object.entries(allFinPessoais).filter(([uid]) => funcIdsEscopoSet.has(uid)))
+      : (!nonAdmin ? allFinPessoais : undefined);
+
+    let cfgSistemaBackup = nonAdmin ? undefined : dbService.getConfiguracaoSistema();
+    if (cfgSistemaBackup && ehPlaceholderMidia(cfgSistemaBackup.insigniaNacionalUrl)) {
+      const cachedIns =
+        offlineStorage.obterMidiaEmCache('config', 'global', 'insigniaNacionalUrl') ||
+        offlineStorage.obterMidiaEmCache('config', 'sistema', 'insigniaNacionalUrl') ||
+        offlineStorage.obterMidiaEmCache('config', 'global') ||
+        '';
+      if (cachedIns) {
+        cfgSistemaBackup = { ...cfgSistemaBackup, insigniaNacionalUrl: cachedIns };
+      }
+    }
+
+    let preferenciasSistema: Record<string, any> | undefined;
+    if (typeof localStorage !== 'undefined') {
+      try {
+        preferenciasSistema = {
+          periodicBackupConfig: JSON.parse(localStorage.getItem('sge_periodic_backup_config_v1') || 'null'),
+          notificacoesPrefs: JSON.parse(localStorage.getItem('sge_notificacoes_sw_prefs_v1') || 'null'),
+          notificacoesLidasPermanentes: JSON.parse(localStorage.getItem('sge_notificacoes_lidas_permanentes_v1') || '[]'),
+          uiDesignMode: localStorage.getItem('sge_ui_design_mode') || undefined,
+          hubCorDestaque: localStorage.getItem('sge_hub_accent_color') || undefined,
+          themeMode: localStorage.getItem('sge_theme_mode') || undefined
+        };
+      } catch {}
+    }
+
+    const consultasAdmissaoAll = getLocal<ConsultaAdmissao[]>(STORAGE_KEYS.CONSULTAS_ADMISSAO, []);
+    const registosSalariosAll = getLocal<RegistoSalario[]>(STORAGE_KEYS.REGISTOS_SALARIOS, []);
+    const comissoesTrabalhoAll = getLocal<ComissaoTrabalhoEscola[]>(STORAGE_KEYS.COMISSOES_TRABALHO, []);
+    const reunioesComissoesAll = getLocal<ReuniaoComissaoTrabalho[]>(STORAGE_KEYS.REUNIOES_COMISSOES, []);
+    const visitasSupervisaoAll = getLocal<VisitaSupervisaoApoio[]>(STORAGE_KEYS.VISITAS_SUPERVISAO, []);
+    const fichasAvaliacaoDesempenhoAll = getLocal<FichaAvaliacaoDesempenhoAngola[]>(STORAGE_KEYS.FICHAS_AVALIACAO_DESEMPENHO, []);
+
     return JSON.stringify({
-      versaoSGE: 'SGE-NG 2.6 (Angola MED Edition - Complete Backup)',
+      versaoSGE: 'SGE-NG 2.7 (Angola MED Edition - Complete 100% Backup)',
       tipoBackup: 'COMPLETO',
       escopoBackup: isEscolaEspecifica ? 'ESCOLA' : 'SISTEMA_COMPLETO',
       dataExportacao: new Date().toISOString(),
       escolaIdAlvo: effectiveEscolaId || 'todas',
-      escolas: isEscolaEspecifica && escolaAlvo ? [escolaAlvo] : todasEscolas,
-      alunos: alunosFiltrados,
+      escolas: escolasParaBackup,
+      alunos: alunosParaBackup,
       turmas: isEscolaEspecifica ? dbService.getTurmas().filter(t => t.escolaId === effectiveEscolaId) : dbService.getTurmas(),
       disciplinas: isEscolaEspecifica ? dbService.getDisciplinas(effectiveEscolaId) : dbService.getDisciplinas(),
       atribuicoes: isEscolaEspecifica ? dbService.getAtribuicoes(effectiveEscolaId) : dbService.getAtribuicoes(),
       coordenacoes: isEscolaEspecifica ? dbService.getCoordenacoes(effectiveEscolaId) : dbService.getCoordenacoes(),
       tiposCoordenacaoPersonalizados: isEscolaEspecifica ? dbService.getTiposCoordenacaoPersonalizados(effectiveEscolaId) : dbService.getTiposCoordenacaoPersonalizados(),
-      funcionarios: isEscolaEspecifica ? funcsVisiveis.filter(f => f.escolaId === effectiveEscolaId) : (nonAdmin ? funcsVisiveis : dbService.getFuncionarios()),
+      funcionarios: funcsParaBackup,
       tiposAvaliacao: dbService.getTiposAvaliacao(),
       regrasMAC: dbService.getRegrasMAC(),
       avaliacoes: (() => {
@@ -9023,7 +9404,7 @@ export const dbService = {
       configuracoesDocumentos: docsFiltered,
       configuracoesPasses: passesFiltered,
       historicoCompleto: historicoFiltered,
-      configuracaoSistema: nonAdmin ? undefined : dbService.getConfiguracaoSistema(),
+      configuracaoSistema: cfgSistemaBackup,
       anosLectivos: isEscolaEspecifica ? dbService.getAnosLectivos(effectiveEscolaId) : dbService.getAnosLectivos(),
       anosLectivosConfigs: isEscolaEspecifica ? dbService.getAnosLectivosConfigs(effectiveEscolaId) : dbService.getAnosLectivosConfigs(),
       turnosConfigs: isEscolaEspecifica ? dbService.getTurnosConfigs(effectiveEscolaId) : dbService.getTurnosConfigs(),
@@ -9042,7 +9423,16 @@ export const dbService = {
       mapasFerias: isEscolaEspecifica ? dbService.getMapasFerias(effectiveEscolaId) : dbService.getMapasFerias(),
       materiaisLimpeza: isEscolaEspecifica ? dbService.getMateriaisLimpeza(effectiveEscolaId) : dbService.getMateriaisLimpeza(),
       movimentosLimpeza: isEscolaEspecifica ? dbService.getMovimentosLimpeza(effectiveEscolaId) : dbService.getMovimentosLimpeza(),
-      financasPessoais: !isEscolaEspecifica && !nonAdmin ? getLocal<Record<string, any>>(STORAGE_KEYS.FINANCAS_PESSOAIS, {}) : undefined,
+      consultasAdmissao: isEscolaEspecifica ? consultasAdmissaoAll.filter(c => c.escolaId === effectiveEscolaId) : consultasAdmissaoAll,
+      registosSalarios: isEscolaEspecifica ? registosSalariosAll.filter(s => s.escolaId === effectiveEscolaId) : registosSalariosAll,
+      comissoesTrabalho: isEscolaEspecifica ? comissoesTrabalhoAll.filter(c => c.escolaId === effectiveEscolaId) : comissoesTrabalhoAll,
+      reunioesComissoes: isEscolaEspecifica ? reunioesComissoesAll.filter(r => r.escolaId === effectiveEscolaId) : reunioesComissoesAll,
+      visitasSupervisao: isEscolaEspecifica ? visitasSupervisaoAll.filter(v => v.escolaId === effectiveEscolaId) : visitasSupervisaoAll,
+      fichasAvaliacaoDesempenho: isEscolaEspecifica ? fichasAvaliacaoDesempenhoAll.filter(f => f.escolaId === effectiveEscolaId) : fichasAvaliacaoDesempenhoAll,
+      financasPessoais: financasPessoaisBackup,
+      sessoesAtivas: !isEscolaEspecifica && !nonAdmin ? getLocal<any[]>(STORAGE_KEYS.SESSOES_ATIVAS, []) : undefined,
+      tentativasLoginFalhadas: !isEscolaEspecifica && !nonAdmin ? getLocal<any[]>(STORAGE_KEYS.TENTATIVAS_LOGIN_FALHADAS, []) : undefined,
+      preferenciasSistema,
       calendarioEscolar,
       calendariosPorEscola,
       calendarioTiposEscolar,
@@ -9050,6 +9440,109 @@ export const dbService = {
       eventosEscolares,
       localidadesPersonalizadas
     }, null, 2);
+  },
+
+  criarBackupJSONCompletoAsync: async (escolaId?: string): Promise<string> => {
+    const baseJson = dbService.criarBackupJSON(escolaId);
+    let data: any;
+    try {
+      data = JSON.parse(baseJson);
+    } catch {
+      return baseJson;
+    }
+
+    const ehPlaceholderMidia = (val?: string) =>
+      !val || val === '__idb_media__' || val === '[CHUNKED]' || val.startsWith('blob:');
+
+    try {
+      if (Array.isArray(data.escolas)) {
+        await Promise.all(
+          data.escolas.map(async (e: Escola) => {
+            if (!e?.id) return;
+            if (ehPlaceholderMidia(e.logotipoUrl) || ehPlaceholderMidia(e.logotipo)) {
+              const logoIdb =
+                (await offlineStorage.obterMidia('escola', e.id, 'logotipoUrl')) ||
+                (await offlineStorage.obterMidia('escola', e.id, 'logotipo'));
+              if (logoIdb) {
+                e.logotipoUrl = logoIdb;
+                e.logotipo = logoIdb;
+              }
+            }
+            const camposAss: Array<'assinaturaDiretorUrl' | 'assinaturaSubdiretorPedagogicoUrl' | 'assinaturaSubdiretorAdministrativoUrl'> = [
+              'assinaturaDiretorUrl',
+              'assinaturaSubdiretorPedagogicoUrl',
+              'assinaturaSubdiretorAdministrativoUrl'
+            ];
+            await Promise.all(
+              camposAss.map(async (campo) => {
+                if (ehPlaceholderMidia((e as any)[campo])) {
+                  const assIdb = await offlineStorage.obterMidia('escola', e.id, campo);
+                  if (assIdb) (e as any)[campo] = assIdb;
+                }
+              })
+            );
+          })
+        );
+      }
+
+      if (Array.isArray(data.funcionarios)) {
+        await Promise.all(
+          data.funcionarios.map(async (f: Funcionario) => {
+            if (f?.id && ehPlaceholderMidia(f.fotoUrl)) {
+              const fotoIdb = await offlineStorage.obterMidia('funcionario', f.id);
+              if (fotoIdb) f.fotoUrl = fotoIdb;
+            }
+          })
+        );
+      }
+
+      if (Array.isArray(data.alunos)) {
+        await Promise.all(
+          data.alunos.map(async (a: Aluno) => {
+            if (a?.id && ehPlaceholderMidia(a.fotoUrl)) {
+              const fotoIdb = await offlineStorage.obterMidia('aluno', a.id);
+              if (fotoIdb) a.fotoUrl = fotoIdb;
+            }
+          })
+        );
+      }
+
+      if (data.configuracaoSistema && ehPlaceholderMidia(data.configuracaoSistema.insigniaNacionalUrl)) {
+        const insIdb =
+          (await offlineStorage.obterMidia('config', 'global', 'insigniaNacionalUrl')) ||
+          (await offlineStorage.obterMidia('config', 'sistema', 'insigniaNacionalUrl')) ||
+          (await offlineStorage.obterMidia('config', 'global')) ||
+          (await offlineStorage.obterMidia('config', 'sistema'));
+        if (insIdb) {
+          data.configuracaoSistema.insigniaNacionalUrl = insIdb;
+        }
+      }
+
+      if (Array.isArray(data.biblioteca) && data.biblioteca.length > 0) {
+        const pdfsEmb: Record<string, { nomeArquivo?: string; base64: string }> = {};
+        await Promise.all(
+          data.biblioteca.map(async (doc: any) => {
+            if (!doc || doc.tipoRecurso === 'Link') return;
+            const storageDocId = doc.arquivoArmazenamentoId || doc.id;
+            if (!storageDocId) return;
+            const base64 = await offlineStorage.obterPdfBibliotecaBase64(storageDocId).catch(() => '');
+            if (base64) {
+              pdfsEmb[storageDocId] = {
+                nomeArquivo: doc.nomeArquivo || doc.titulo || `${storageDocId}.pdf`,
+                base64
+              };
+            }
+          })
+        );
+        if (Object.keys(pdfsEmb).length > 0) {
+          data.bibliotecaPdfsEmb = pdfsEmb;
+        }
+      }
+    } catch (err) {
+      console.warn('[SGE Backup Async] Aviso ao hidratar mídias/PDFs no backup:', err);
+    }
+
+    return JSON.stringify(data, null, 2);
   },
   exportarParaExcel: async () => dbService.exportarExcelCompleto(),
   descarregarRelatorioEstatisticoNacionalExcel: async () => {

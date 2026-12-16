@@ -992,6 +992,7 @@ export interface MensagemInterna {
   dataHora: string;
   criadaEm?: string;
   lida?: boolean;
+  lidaPorUsuarios?: Record<string, string>;
   atualizadoEm?: string;
 }
 
@@ -2040,6 +2041,7 @@ export interface NotificacaoSistemaItem {
   lida: boolean;
   criadaEm: string;
   tagSW?: string;
+  dedupeKey?: string;
   navegacao?: {
     tab: string;
     subTab?: string;

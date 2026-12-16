@@ -31,7 +31,12 @@ import {
   Wallet,
   GraduationCap,
   Sliders,
-  History
+  History,
+  Download,
+  BookOpen,
+  Clock,
+  Package,
+  Calendar
 } from 'lucide-react';
 import { Escola, Funcionario, Genero, Aluno, Turma, SolicitacaoApoioTecnico } from '../types';
 import { dbService } from '../services/storage';
@@ -41,6 +46,7 @@ import { locationService } from '../services/locationService';
 import { isEnsinoPrimario, isPrimeiroCiclo, isSegundoCiclo } from '../services/academicHierarchyService';
 import { normalizarMovimentosReceita } from '../utils/financialAnalytics';
 import { formatarDataHoraAngolana } from '../utils/dateFormat';
+import { avaliarEstadoDocumento, getDataValidadeAluno, getDataValidadeFuncionario } from '../utils/documentExpiryHelper';
 
 interface AdminGlobalSchoolsViewProps {
   escolas: Escola[];
@@ -95,7 +101,9 @@ export const AdminGlobalSchoolsView: React.FC<AdminGlobalSchoolsViewProps> = ({
   const [modalEditarEscolaOpen, setModalEditarEscolaOpen] = useState(false);
   const [modalEliminarDiretorOpen, setModalEliminarDiretorOpen] = useState(false);
   const [modalDetalhesEscola, setModalDetalhesEscola] = useState<Escola | null>(null);
-  const [abaDetalhes360, setAbaDetalhes360] = useState<'resumo' | 'pessoas' | 'financas' | 'modulos' | 'auditoria'>('resumo');
+  const [abaDetalhes360, setAbaDetalhes360] = useState<'resumo' | 'pessoas' | 'academico' | 'financas' | 'modulos' | 'auditoria'>('resumo');
+  const [buscaPessoas360, setBuscaPessoas360] = useState('');
+  const [exportandoBackup360, setExportandoBackup360] = useState(false);
 
   // Estados dos Formulários
   const [escolaSelecionada, setEscolaSelecionada] = useState<Escola | null>(null);
@@ -1958,7 +1966,9 @@ export const AdminGlobalSchoolsView: React.FC<AdminGlobalSchoolsViewProps> = ({
       {modalDetalhesEscola && (() => {
         const esc = escolas.find(e => e.id === modalDetalhesEscola.id) || modalDetalhesEscola;
         const suspensa = dbService.isEscolaSuspensa(esc);
-        const alunosEsc = alunos.filter(a => a.escolaId === esc.id);
+        const alunosEsc = alunos
+          .filter(a => a.escolaId === esc.id)
+          .sort((a, b) => (a.nomeCompleto || '').localeCompare(b.nomeCompleto || '', 'pt', { sensitivity: 'base' }));
         const turmasEsc = turmas.filter(t => t.escolaId === esc.id);
         const equipeEsc = funcionarios
           .filter(f => f.escolaId === esc.id && f.role !== 'AdminGeral')
@@ -1968,6 +1978,7 @@ export const AdminGlobalSchoolsView: React.FC<AdminGlobalSchoolsViewProps> = ({
         const ativos = alunosEsc.filter(a => a.estado === 'Ativo').length;
         const desistentes = alunosEsc.filter(a => a.estado === 'Desistente').length;
         const transferidos = alunosEsc.filter(a => a.estado === 'Transferido').length;
+        const inativos = alunosEsc.filter(a => a.estado === 'Inativo').length;
         const masculinos = alunosEsc.filter(a => a.genero === 'M').length;
         const femininos = alunosEsc.filter(a => a.genero === 'F').length;
 
@@ -1975,41 +1986,121 @@ export const AdminGlobalSchoolsView: React.FC<AdminGlobalSchoolsViewProps> = ({
         const ciclo1Count = alunosEsc.filter(a => isPrimeiroCiclo(a.classeId)).length;
         const ciclo2Count = alunosEsc.filter(a => isSegundoCiclo(a.classeId)).length;
 
+        // Documentos caducados / a caducar (BI e afins)
+        const alunosDocCaducados = alunosEsc.filter(a => avaliarEstadoDocumento(getDataValidadeAluno(a)).estado === 'caducado').length;
+        const alunosDocACaducar = alunosEsc.filter(a => avaliarEstadoDocumento(getDataValidadeAluno(a)).estado === 'a_caducar').length;
+        const funcDocCaducados = equipeEsc.filter(f => avaliarEstadoDocumento(getDataValidadeFuncionario(f)).estado === 'caducado').length;
+        const funcDocACaducar = equipeEsc.filter(f => avaliarEstadoDocumento(getDataValidadeFuncionario(f)).estado === 'a_caducar').length;
+
+        // Dados Académicos, Horários & Pedagógicos
+        const disciplinasEsc = dbService.getDisciplinas(esc.id);
+        const salasEsc = dbService.getSalasAulas(esc.id);
+        const horariosEsc = dbService.obterHorarios(esc.id);
+        const temposHorariosEsc = dbService.getTemposHorarios(esc.id);
+        const turnosEsc = dbService.getTurnosConfigs(esc.id);
+        const classesEsc = dbService.getClassesConfigs(esc.id);
+        const cursosEsc = dbService.getCursos(esc.id);
+        const atribuicoesEsc = dbService.getAtribuicoes(esc.id);
+        const coordenacoesEsc = dbService.getCoordenacoes(esc.id);
+        const avaliacoesEsc = dbService.getAvaliacoes(esc.id);
+        const solicitacoesNotaEsc = dbService.getSolicitacoesNota(esc.id);
+        const solicitacoesNotaPendentes = solicitacoesNotaEsc.filter(s => s.estado === 'Pendente').length;
+        const jurisEsc = dbService.getJuris(esc.id);
+        const termosEsc = dbService.getTermosExame(esc.id);
+        const regrasMacEsc = dbService.getRegrasMAC().filter(r => !r.escolaId || r.escolaId === esc.id);
+        const comissoesEsc = dbService.getComissoesTrabalho(esc.id);
+        const planoEsc = dbService.getAtividadesPlano(esc.id);
+        const relPedEsc = dbService.getRelatoriosPedagogicos(esc.id);
+
+        // Assiduidade, Biblioteca, Património, Limpeza & Apoio
+        const presencasFuncEsc = dbService.getPresencas(esc.id);
+        const presencasAlunosEsc = dbService.obterPresencasAlunos(undefined, undefined, esc.id);
+        const bibliotecaEsc = dbService.getBiblioteca().filter(b => b.escolaId === esc.id);
+        const patrimonioEsc = dbService.getPatrimonio(esc.id);
+        const patrimonioValorTotal = patrimonioEsc.reduce((s, p) => s + Number(p.valorEstimadoKz || 0) * Number(p.quantidade || 1), 0);
+        const limpezaEsc = dbService.getMateriaisLimpeza(esc.id);
+        const limpezaBaixoEstoque = limpezaEsc.filter(m => Number(m.quantidadeAtual || 0) <= Number(m.quantidadeMinima || 0)).length;
+        const apoioEsc = dbService.getSolicitacoesApoioTecnico(esc.id);
+        const desbloqueiosEsc = dbService.getSolicitacoesDesbloqueioPeriodo(esc.id);
+
+        // Finanças & Salários
         const transEsc = dbService.getTransacoesFinanceiras(esc.id);
         const recEsc = dbService.getRecibos(esc.id).filter(r => r.escolaId === esc.id);
         const despEsc = dbService.getDespesasEscolares(esc.id);
         const salEsc = dbService.getRegistosSalarios(esc.id);
-        const receitasTotais = normalizarMovimentosReceita(transEsc, recEsc).reduce((s, r) => s + r.valorKz, 0);
+        const cfgFinEsc = dbService.getConfiguracaoFinanceira(esc.id);
+        const cfgPassesEsc = dbService.obterConfiguracaoPasses(esc.id);
+        const movimentosReceita = normalizarMovimentosReceita(transEsc, recEsc);
+        const receitasTotais = movimentosReceita.reduce((s, r) => s + r.valorKz, 0);
         const despesasTotais = despEsc.reduce((s, d) => s + Number(d.valorKz || 0), 0);
+        const totalFolhaPaga = salEsc.filter(s => s.statusPagamento === 'Pago').reduce((s, r) => s + Number(r.liquidoKz || 0), 0);
+        const totalFolhaPendente = salEsc.filter(s => s.statusPagamento !== 'Pago').reduce((s, r) => s + Number(r.liquidoKz || 0), 0);
         const salariosPagosExtra = salEsc
           .filter(s => s.statusPagamento === 'Pago' && !despEsc.some(d => d.observacao?.includes(s.id)))
           .reduce((s, r) => s + Number(r.liquidoKz || 0), 0);
         const saldoLiquido = receitasTotais - (despesasTotais + salariosPagosExtra);
 
+        const senhasDespesasUsuarios = Object.values(esc.senhasDespesasPorUsuario || {});
         const logsEsc = dbService
           .getAuditoria(esc.id)
           .filter(l => l.escolaId === esc.id)
-          .slice(0, 15);
+          .slice(0, 25);
+
+        const termoBusca360 = buscaPessoas360.trim().toLowerCase();
+        const equipeFiltrada360 = termoBusca360
+          ? equipeEsc.filter(f =>
+              (f.nomeCompleto || '').toLowerCase().includes(termoBusca360) ||
+              (f.cargo || f.role || '').toLowerCase().includes(termoBusca360) ||
+              (f.email || '').toLowerCase().includes(termoBusca360) ||
+              (f.numeroBI || '').toLowerCase().includes(termoBusca360)
+            )
+          : equipeEsc;
+        const alunosFiltrados360 = termoBusca360
+          ? alunosEsc.filter(a =>
+              (a.nomeCompleto || '').toLowerCase().includes(termoBusca360) ||
+              (a.numeroProcesso || '').toLowerCase().includes(termoBusca360) ||
+              (a.classeId || '').toLowerCase().includes(termoBusca360) ||
+              (a.numeroBI || '').toLowerCase().includes(termoBusca360)
+            )
+          : alunosEsc;
 
         const modulosChaves: Array<{ id: string; label: string }> = [
           { id: 'alunos', label: 'Alunos' },
           { id: 'turmas', label: 'Turmas' },
           { id: 'professores', label: 'Equipa' },
+          { id: 'coordenacao', label: 'Coordenação' },
+          { id: 'horarios', label: 'Horários' },
           { id: 'presencas', label: 'Presenças' },
+          { id: 'avaliacoes', label: 'Avaliações' },
           { id: 'pautas', label: 'Notas & Pautas' },
           { id: 'boletins', label: 'Boletins' },
           { id: 'declaracoes', label: 'Declarações' },
           { id: 'certificados', label: 'Certificados' },
           { id: 'passes_escolares', label: 'Passes' },
+          { id: 'biblioteca', label: 'Biblioteca' },
+          { id: 'patrimonio', label: 'Património' },
+          { id: 'limpeza', label: 'Limpeza' },
+          { id: 'plano_atividades', label: 'Planos & Atas' },
           { id: 'estatisticas', label: 'Estatísticas' },
           { id: 'financas', label: 'Finanças' },
           { id: 'salarios', label: 'Salários' },
           { id: 'comunicacao', label: 'Comunicação' }
         ];
 
+        const handleBackupEscolaDireto = async () => {
+          setExportandoBackup360(true);
+          try {
+            await dbService.exportarEscolaCompletaJSONAsync(esc.id);
+            setMsgSucesso(`Backup integral completo de "${esc.nomeOficial}" exportado em JSON com sucesso!`);
+            setTimeout(() => setMsgSucesso(null), 5000);
+          } finally {
+            setExportandoBackup360(false);
+          }
+        };
+
         return (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-xs">
-            <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-4xl w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200 dark:border-slate-700 p-6 space-y-5">
+            <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-5xl w-full max-h-[92vh] overflow-y-auto shadow-2xl border border-slate-200 dark:border-slate-700 p-6 space-y-5">
               {/* Cabeçalho 360° */}
               <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
                 <div className="flex items-start gap-3.5">
@@ -2044,10 +2135,34 @@ export const AdminGlobalSchoolsView: React.FC<AdminGlobalSchoolsViewProps> = ({
                       {esc.contactos ? ` · Tel: ${esc.contactos}` : ''}
                       {esc.email ? ` · ${esc.email}` : ''}
                     </p>
+                    <div className="flex flex-wrap gap-1.5 mt-1.5 text-[10px]">
+                      <span className={`px-2 py-0.5 rounded font-bold ${esc.logotipo ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-slate-100 text-slate-500'}`}>
+                        {esc.logotipo ? 'Logótipo OK' : 'Sem Logótipo'}
+                      </span>
+                      <span className={`px-2 py-0.5 rounded font-bold ${esc.assinaturaDiretorUrl ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-slate-100 text-slate-500'}`}>
+                        {esc.assinaturaDiretorUrl ? 'Assin. Diretor OK' : 'Sem Assin. Diretor'}
+                      </span>
+                      <span className={`px-2 py-0.5 rounded font-bold ${esc.assinaturaSubdiretorPedagogicoUrl ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-slate-100 text-slate-500'}`}>
+                        {esc.assinaturaSubdiretorPedagogicoUrl ? 'Assin. Sub. Ped. OK' : 'Sem Assin. Pedagógica'}
+                      </span>
+                      <span className={`px-2 py-0.5 rounded font-bold ${esc.assinaturaSubdiretorAdministrativoUrl ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-slate-100 text-slate-500'}`}>
+                        {esc.assinaturaSubdiretorAdministrativoUrl ? 'Assin. Sub. Adm. OK' : 'Sem Assin. Admin.'}
+                      </span>
+                    </div>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={exportandoBackup360}
+                    onClick={handleBackupEscolaDireto}
+                    className="px-3 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 disabled:bg-blue-400 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                    title="Exportar cópia integral desta instituição em JSON"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{exportandoBackup360 ? 'A Exportar...' : 'Backup Completo'}</span>
+                  </button>
                   {suspensa ? (
                     <button
                       type="button"
@@ -2096,9 +2211,10 @@ export const AdminGlobalSchoolsView: React.FC<AdminGlobalSchoolsViewProps> = ({
               {/* Sub-navegação 360° */}
               <div className="flex flex-wrap gap-1.5 bg-slate-100 dark:bg-slate-800 p-1.5 rounded-xl">
                 {[
-                  { id: 'resumo', label: 'Resumo Geral', icon: BarChart3 },
-                  { id: 'pessoas', label: `Alunos & Equipa (${alunosEsc.length + equipeEsc.length})`, icon: Users },
-                  { id: 'financas', label: 'Finanças & Salários', icon: Wallet },
+                  { id: 'resumo', label: 'Resumo 360°', icon: BarChart3 },
+                  { id: 'pessoas', label: `Pessoas & Turmas (${alunosEsc.length + equipeEsc.length})`, icon: Users },
+                  { id: 'academico', label: `Académico & Horários (${disciplinasEsc.length})`, icon: BookOpen },
+                  { id: 'financas', label: 'Finanças, Salários & Bens', icon: Wallet },
                   { id: 'modulos', label: 'Módulos Ativos', icon: Sliders },
                   { id: 'auditoria', label: `Auditoria (${logsEsc.length})`, icon: History }
                 ].map(t => {
@@ -2132,12 +2248,12 @@ export const AdminGlobalSchoolsView: React.FC<AdminGlobalSchoolsViewProps> = ({
                     <div className="p-3.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800">
                       <span className="text-[10px] font-bold uppercase text-indigo-700 dark:text-indigo-300">Turmas & Equipa</span>
                       <p className="text-2xl font-black text-indigo-950 dark:text-white tabular-nums mt-0.5">{turmasEsc.length}</p>
-                      <p className="text-[10px] text-indigo-700 dark:text-indigo-300">{equipeEsc.length} colaboradores</p>
+                      <p className="text-[10px] text-indigo-700 dark:text-indigo-300">{equipeEsc.length} colaboradores · {coordenacoesEsc.length} coordenações</p>
                     </div>
                     <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800">
                       <span className="text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-300">Receitas Acumuladas</span>
                       <p className="text-lg font-black text-emerald-950 dark:text-white tabular-nums mt-1">{receitasTotais.toLocaleString('pt-AO')} Kz</p>
-                      <p className="text-[10px] text-emerald-700 dark:text-emerald-300">{transEsc.length} transações</p>
+                      <p className="text-[10px] text-emerald-700 dark:text-emerald-300">{movimentosReceita.length} movimentos · {recEsc.length} recibos</p>
                     </div>
                     <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800">
                       <span className="text-[10px] font-bold uppercase text-amber-800 dark:text-amber-300">Saldo Líquido</span>
@@ -2145,6 +2261,38 @@ export const AdminGlobalSchoolsView: React.FC<AdminGlobalSchoolsViewProps> = ({
                         {saldoLiquido.toLocaleString('pt-AO')} Kz
                       </p>
                       <p className="text-[10px] text-amber-800 dark:text-amber-300">Saídas: {(despesasTotais + salariosPagosExtra).toLocaleString('pt-AO')} Kz</p>
+                    </div>
+                  </div>
+
+                  {/* Segunda fila de indicadores operacionais completos */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                    <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50">
+                      <span className="text-[10px] font-bold uppercase text-slate-500">Assiduidade Registada</span>
+                      <p className="text-base font-black text-slate-900 dark:text-white tabular-nums mt-0.5">
+                        {presencasAlunosEsc.length + presencasFuncEsc.length}
+                      </p>
+                      <p className="text-[10px] text-slate-500">{presencasAlunosEsc.length} alunos · {presencasFuncEsc.length} equipa</p>
+                    </div>
+                    <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50">
+                      <span className="text-[10px] font-bold uppercase text-slate-500">Biblioteca & Planos</span>
+                      <p className="text-base font-black text-slate-900 dark:text-white tabular-nums mt-0.5">{bibliotecaEsc.length} obras</p>
+                      <p className="text-[10px] text-slate-500">{planoEsc.length} atividades · {relPedEsc.length} relatórios</p>
+                    </div>
+                    <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50">
+                      <span className="text-[10px] font-bold uppercase text-slate-500">Património & Limpeza</span>
+                      <p className="text-base font-black text-slate-900 dark:text-white tabular-nums mt-0.5">{patrimonioEsc.length} bens</p>
+                      <p className="text-[10px] text-slate-500">
+                        {limpezaEsc.length} materiais {limpezaBaixoEstoque > 0 ? `(${limpezaBaixoEstoque} stock baixo)` : ''}
+                      </p>
+                    </div>
+                    <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50">
+                      <span className="text-[10px] font-bold uppercase text-slate-500">Documentos (BI)</span>
+                      <p className={`text-base font-black tabular-nums mt-0.5 ${(alunosDocCaducados + funcDocCaducados) > 0 ? 'text-rose-700' : 'text-emerald-700'}`}>
+                        {alunosDocCaducados + funcDocCaducados} caducados
+                      </p>
+                      <p className="text-[10px] text-slate-500">
+                        {alunosDocACaducar + funcDocACaducar} a caducar (30d)
+                      </p>
                     </div>
                   </div>
 
@@ -2158,9 +2306,9 @@ export const AdminGlobalSchoolsView: React.FC<AdminGlobalSchoolsViewProps> = ({
                         <div className="flex justify-between"><span>Ensino Primário</span><strong className="tabular-nums">{primarioCount} alunos</strong></div>
                         <div className="flex justify-between"><span>Iº Ciclo Secundário</span><strong className="tabular-nums">{ciclo1Count} alunos</strong></div>
                         <div className="flex justify-between"><span>IIº Ciclo Secundário</span><strong className="tabular-nums">{ciclo2Count} alunos</strong></div>
-                        <div className="flex justify-between pt-1 border-t border-slate-100 dark:border-slate-800 text-rose-700">
-                          <span>Desistentes / Transferidos</span>
-                          <strong className="tabular-nums">{desistentes} / {transferidos}</strong>
+                        <div className="flex justify-between pt-1 border-t border-slate-100 dark:border-slate-800 text-slate-700 dark:text-slate-300">
+                          <span>Inativos / Desistentes / Transferidos</span>
+                          <strong className="tabular-nums">{inativos} / <span className="text-rose-700">{desistentes}</span> / {transferidos}</strong>
                         </div>
                       </div>
                     </div>
@@ -2168,13 +2316,14 @@ export const AdminGlobalSchoolsView: React.FC<AdminGlobalSchoolsViewProps> = ({
                     <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
                       <h4 className="font-black text-slate-900 dark:text-white flex items-center gap-1.5">
                         <Building2 className="w-4 h-4 text-blue-600" />
-                        <span>Dados Institucionais & Decreto</span>
+                        <span>Dados Institucionais, Apoio & Períodos</span>
                       </h4>
                       <div className="space-y-1 text-slate-600 dark:text-slate-300">
                         <div>Decreto Criação: <strong className="text-slate-900 dark:text-white">{esc.decretoCriacao || '—'}</strong></div>
                         <div>Governo Provincial: <strong className="text-slate-900 dark:text-white">{esc.governoProvincial || '—'}</strong></div>
                         <div>Gabinete Educação: <strong className="text-slate-900 dark:text-white">{esc.gabineteEducacao || '—'}</strong></div>
                         <div>Endereço: <strong className="text-slate-900 dark:text-white">{esc.endereco || `${esc.municipio}, ${esc.provincia}`}</strong></div>
+                        <div>Pedidos Apoio / Desbloqueios: <strong className="text-slate-900 dark:text-white">{apoioEsc.length} apoio(s) · {desbloqueiosEsc.length} desbloqueio(s)</strong></div>
                       </div>
                     </div>
                   </div>
@@ -2182,67 +2331,291 @@ export const AdminGlobalSchoolsView: React.FC<AdminGlobalSchoolsViewProps> = ({
               )}
 
               {abaDetalhes360 === 'pessoas' && (
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
-                  <div className="border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2.5 max-h-80 overflow-y-auto">
-                    <h4 className="font-black text-slate-900 dark:text-white">Equipa Diretiva, Docentes & Pessoal ({equipeEsc.length})</h4>
-                    {equipeEsc.length === 0 ? (
-                      <p className="text-slate-500">Nenhum colaborador registado.</p>
-                    ) : (
-                      equipeEsc.map(f => (
-                        <div key={f.id} className="flex items-center justify-between py-1.5 border-b border-slate-100 dark:border-slate-800 last:border-0">
-                          <div>
-                            <div className="font-bold text-slate-900 dark:text-white">{f.nomeCompleto}</div>
-                            <div className="text-[10px] text-slate-500">{f.cargo || f.role} · {f.email}</div>
-                          </div>
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${f.ativo === false || f.statusConta === 'Suspensa' ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}`}>
-                            {f.ativo === false || f.statusConta === 'Suspensa' ? 'Suspenso' : 'Ativo'}
-                          </span>
+                <div className="space-y-3 text-xs">
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={buscaPessoas360}
+                      onChange={e => setBuscaPessoas360(e.target.value)}
+                      placeholder="Pesquisar funcionário, aluno, nº processo, classe ou BI..."
+                      className="w-full pl-9 pr-3 py-2 border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50 dark:bg-slate-800 text-xs"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                    <div className="border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2.5 max-h-80 overflow-y-auto">
+                      <h4 className="font-black text-slate-900 dark:text-white">Equipa & Docentes ({equipeFiltrada360.length}/{equipeEsc.length})</h4>
+                      {equipeFiltrada360.length === 0 ? (
+                        <p className="text-slate-500">Nenhum colaborador encontrado.</p>
+                      ) : (
+                        equipeFiltrada360.map(f => {
+                          const docBi = avaliarEstadoDocumento(getDataValidadeFuncionario(f));
+                          return (
+                            <div key={f.id} className="flex items-center justify-between gap-2 py-1.5 border-b border-slate-100 dark:border-slate-800 last:border-0">
+                              <div className="min-w-0">
+                                <div className="font-bold text-slate-900 dark:text-white truncate">{f.nomeCompleto}</div>
+                                <div className="text-[10px] text-slate-500 truncate">{f.cargo || f.role} · {f.email}</div>
+                                {(docBi.estado === 'caducado' || docBi.estado === 'a_caducar') && (
+                                  <span className={`inline-block text-[9px] font-bold ${docBi.estado === 'caducado' ? 'text-rose-700' : 'text-amber-700'}`}>
+                                    BI: {docBi.badgeLabel}
+                                  </span>
+                                )}
+                              </div>
+                              <span className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${f.ativo === false || f.statusConta === 'Suspensa' ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}`}>
+                                {f.ativo === false || f.statusConta === 'Suspensa' ? 'Suspenso' : 'Ativo'}
+                              </span>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+
+                    <div className="border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2.5 max-h-80 overflow-y-auto">
+                      <h4 className="font-black text-slate-900 dark:text-white">Estudantes ({alunosFiltrados360.length}/{alunosEsc.length})</h4>
+                      {alunosFiltrados360.length === 0 ? (
+                        <p className="text-slate-500">Nenhum estudante encontrado.</p>
+                      ) : (
+                        alunosFiltrados360.slice(0, 120).map(al => {
+                          const docAl = avaliarEstadoDocumento(getDataValidadeAluno(al));
+                          return (
+                            <div key={al.id} className="flex items-center justify-between gap-2 py-1.5 border-b border-slate-100 dark:border-slate-800 last:border-0">
+                              <div className="min-w-0">
+                                <div className="font-bold text-slate-900 dark:text-white truncate">{al.nomeCompleto}</div>
+                                <div className="text-[10px] text-slate-500 truncate">
+                                  Proc. {al.numeroProcesso || '—'} · {al.classeId} {al.curso ? `(${al.curso})` : ''}
+                                </div>
+                                {(docAl.estado === 'caducado' || docAl.estado === 'a_caducar') && (
+                                  <span className={`inline-block text-[9px] font-bold ${docAl.estado === 'caducado' ? 'text-rose-700' : 'text-amber-700'}`}>
+                                    BI: {docAl.badgeLabel}
+                                  </span>
+                                )}
+                              </div>
+                              <span className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${al.estado === 'Ativo' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
+                                {al.estado}
+                              </span>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+
+                    <div className="border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2.5 max-h-80 overflow-y-auto">
+                      <h4 className="font-black text-slate-900 dark:text-white">Turmas & Coordenações ({turmasEsc.length})</h4>
+                      {turmasEsc.length === 0 ? (
+                        <p className="text-slate-500">Nenhuma turma configurada.</p>
+                      ) : (
+                        turmasEsc.map(t => {
+                          const qtdAlunos = alunosEsc.filter(a => a.turmaId === t.id).length;
+                          const pct = t.capacidadeMaxima ? Math.round((qtdAlunos / t.capacidadeMaxima) * 100) : null;
+                          return (
+                            <div key={t.id} className="flex items-center justify-between py-1.5 border-b border-slate-100 dark:border-slate-800 last:border-0">
+                              <div>
+                                <div className="font-bold text-slate-900 dark:text-white">{t.nome} · {t.classe}</div>
+                                <div className="text-[10px] text-slate-500">
+                                  Turno {t.turno} · Sala {t.sala || '—'}{t.curso ? ` · ${t.curso}` : ''}
+                                </div>
+                              </div>
+                              <span className="font-black text-indigo-700 dark:text-indigo-300 tabular-nums">
+                                {qtdAlunos}{t.capacidadeMaxima ? `/${t.capacidadeMaxima}` : ''} {pct !== null ? `(${pct}%)` : ''}
+                              </span>
+                            </div>
+                          );
+                        })
+                      )}
+                      {coordenacoesEsc.length > 0 && (
+                        <div className="pt-2 border-t border-slate-200 dark:border-slate-700 space-y-1">
+                          <div className="font-black text-[10px] uppercase text-slate-500">Coordenações Ativas ({coordenacoesEsc.length})</div>
+                          {coordenacoesEsc.slice(0, 12).map(c => (
+                            <div key={c.id} className="text-[11px] text-slate-700 dark:text-slate-300 flex justify-between gap-2">
+                              <span className="truncate">{c.tipoCoordenacao} · {c.classe || c.disciplinaNome || c.turno || 'Geral'}</span>
+                              <strong className="shrink-0">{c.funcionarioNome || c.professorNome || '—'}</strong>
+                            </div>
+                          ))}
                         </div>
-                      ))
-                    )}
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {abaDetalhes360 === 'academico' && (
+                <div className="space-y-4 text-xs">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200">
+                      <span className="text-[10px] font-bold uppercase text-indigo-700">Currículo & Atribuições</span>
+                      <p className="text-lg font-black text-indigo-950 tabular-nums mt-0.5">{disciplinasEsc.length} disciplinas</p>
+                      <p className="text-[10px] text-indigo-700">{atribuicoesEsc.length} atribuições docentes</p>
+                    </div>
+                    <div className="p-3 rounded-xl bg-blue-50 border border-blue-200">
+                      <span className="text-[10px] font-bold uppercase text-blue-700">Horários & Tempos</span>
+                      <p className="text-lg font-black text-blue-950 tabular-nums mt-0.5">{horariosEsc.length} aulas</p>
+                      <p className="text-[10px] text-blue-700">{temposHorariosEsc.length} tempos · {turnosEsc.length} turnos · {salasEsc.length} salas</p>
+                    </div>
+                    <div className="p-3 rounded-xl bg-amber-50 border border-amber-200">
+                      <span className="text-[10px] font-bold uppercase text-amber-800">Avaliações & Pedidos</span>
+                      <p className="text-lg font-black text-amber-950 tabular-nums mt-0.5">{avaliacoesEsc.length} provas/MAC</p>
+                      <p className="text-[10px] text-amber-800">{solicitacoesNotaPendentes} pedidos pendentes ({solicitacoesNotaEsc.length} total)</p>
+                    </div>
+                    <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+                      <span className="text-[10px] font-bold uppercase text-emerald-700">Júris, Termos & Comissões</span>
+                      <p className="text-lg font-black text-emerald-950 tabular-nums mt-0.5">{jurisEsc.length} júris · {termosEsc.length} termos</p>
+                      <p className="text-[10px] text-emerald-700">{comissoesEsc.length} comissões de trabalho</p>
+                    </div>
                   </div>
 
-                  <div className="border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2.5 max-h-80 overflow-y-auto">
-                    <h4 className="font-black text-slate-900 dark:text-white">Turmas & Lotação ({turmasEsc.length})</h4>
-                    {turmasEsc.length === 0 ? (
-                      <p className="text-slate-500">Nenhuma turma configurada.</p>
-                    ) : (
-                      turmasEsc.map(t => {
-                        const qtdAlunos = alunosEsc.filter(a => a.turmaId === t.id).length;
-                        return (
-                          <div key={t.id} className="flex items-center justify-between py-1.5 border-b border-slate-100 dark:border-slate-800 last:border-0">
-                            <div>
-                              <div className="font-bold text-slate-900 dark:text-white">{t.nome} · {t.classe}</div>
-                              <div className="text-[10px] text-slate-500">Turno {t.turno} · Sala {t.sala || '—'}</div>
-                            </div>
-                            <span className="font-black text-indigo-700 dark:text-indigo-300 tabular-nums">{qtdAlunos} aluno(s)</span>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2 max-h-64 overflow-y-auto">
+                      <h4 className="font-black text-slate-900 dark:text-white flex items-center gap-1.5">
+                        <Clock className="w-4 h-4 text-blue-600" />
+                        <span>Classes ({classesEsc.length}), Cursos ({cursosEsc.length}) & Regras MAC</span>
+                      </h4>
+                      <div className="flex flex-wrap gap-1.5">
+                        {classesEsc.map(cl => (
+                          <span key={cl.id} className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-semibold text-[11px]">
+                            {cl.nome} ({cl.nivelEnsino || cl.ciclo || 'Geral'})
+                          </span>
+                        ))}
+                      </div>
+                      {cursosEsc.length > 0 && (
+                        <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
+                          <span className="text-[10px] font-bold uppercase text-slate-500">Cursos Configurados:</span>
+                          <div className="flex flex-wrap gap-1.5 mt-1">
+                            {cursosEsc.map(cu => (
+                              <span key={cu.id} className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-semibold text-[11px]">
+                                {cu.nome}
+                              </span>
+                            ))}
                           </div>
-                        );
-                      })
-                    )}
+                        </div>
+                      )}
+                      {regrasMacEsc.length > 0 && (
+                        <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-1">
+                          <span className="text-[10px] font-bold uppercase text-slate-500">Regras MAC / NPP ({regrasMacEsc.length}):</span>
+                          {regrasMacEsc.slice(0, 6).map(r => (
+                            <div key={r.id} className="flex justify-between text-[11px]">
+                              <span>{r.nivelEnsino || r.classe || 'Geral'}</span>
+                              <strong>{r.formulaCustom || r.formulaTrimestral || r.formulaTipo || 'Padrão MED'}</strong>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2 max-h-64 overflow-y-auto">
+                      <h4 className="font-black text-slate-900 dark:text-white flex items-center gap-1.5">
+                        <Calendar className="w-4 h-4 text-indigo-600" />
+                        <span>Documentos Oficiais, Passes & Calendário</span>
+                      </h4>
+                      <div className="space-y-1 text-slate-700 dark:text-slate-300">
+                        <div>
+                          Marca d&apos;Água Logótipo (Passes / Boletins):{' '}
+                          <strong>
+                            {esc.usarLogoFundoPasse !== false ? 'Passes Ativo' : 'Passes Oculto'} · {esc.usarLogoFundoBoletim !== false ? 'Boletim Ativo' : 'Boletim Oculto'}
+                          </strong>
+                        </div>
+                        <div>
+                          Disposição de Passes:{' '}
+                          <strong>{cfgPassesEsc.disposicaoGrade || '8_por_folha'} · {cfgPassesEsc.mostrarVerso ? 'Frente e Verso' : 'Apenas Frente'}</strong>
+                        </div>
+                        <div>
+                          Salas de Aulas Configuradas:{' '}
+                          <strong>{salasEsc.map(s => s.nome).slice(0, 8).join(', ') || 'Nenhuma'}</strong>
+                        </div>
+                        <div>
+                          Turnos ({turnosEsc.length}):{' '}
+                          <strong>{turnosEsc.map(t => `${t.nome} (${t.horaInicio}-${t.horaFim})`).join(' · ') || 'Padrão'}</strong>
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 </div>
               )}
 
               {abaDetalhes360 === 'financas' && (
                 <div className="space-y-4 text-xs">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                     <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200">
                       <span className="text-[10px] font-bold uppercase text-emerald-700">Receitas Confirmadas</span>
                       <p className="text-xl font-black text-emerald-900 tabular-nums mt-1">{receitasTotais.toLocaleString('pt-AO')} Kz</p>
                       <p className="text-[10px] text-emerald-700">{transEsc.length} pagamentos + {recEsc.length} recibos</p>
                     </div>
                     <div className="p-4 rounded-xl bg-rose-50 border border-rose-200">
-                      <span className="text-[10px] font-bold uppercase text-rose-700">Despesas + Salários</span>
+                      <span className="text-[10px] font-bold uppercase text-rose-700">Despesas + Salários Pagos</span>
                       <p className="text-xl font-black text-rose-900 tabular-nums mt-1">{(despesasTotais + salariosPagosExtra).toLocaleString('pt-AO')} Kz</p>
-                      <p className="text-[10px] text-rose-700">{despEsc.length} despesas · {salEsc.length} folhas salariais</p>
+                      <p className="text-[10px] text-rose-700">{despEsc.length} despesas · {totalFolhaPaga.toLocaleString('pt-AO')} Kz em folha</p>
+                    </div>
+                    <div className="p-4 rounded-xl bg-amber-50 border border-amber-200">
+                      <span className="text-[10px] font-bold uppercase text-amber-800">Salários Pendentes & Bens</span>
+                      <p className="text-base font-black text-amber-950 tabular-nums mt-1">{totalFolhaPendente.toLocaleString('pt-AO')} Kz pendentes</p>
+                      <p className="text-[10px] text-amber-800">Património: {patrimonioValorTotal.toLocaleString('pt-AO')} Kz ({patrimonioEsc.length} itens)</p>
                     </div>
                     <div className="p-4 rounded-xl bg-blue-50 border border-blue-200">
-                      <span className="text-[10px] font-bold uppercase text-blue-700">Senha de Despesas</span>
+                      <span className="text-[10px] font-bold uppercase text-blue-700">Segurança Financeira</span>
                       <p className="text-sm font-black text-blue-900 mt-1">
-                        {dbService.escolaTemSenhaDespesas(esc.id) ? 'Configurada & Protegida' : 'Ainda não configurada'}
+                        {dbService.escolaTemSenhaDespesas(esc.id) ? `Protegida (${senhasDespesasUsuarios.length || 1} senha)` : 'Sem senha definida'}
                       </p>
-                      <p className="text-[10px] text-blue-700">Controlo de saída de fundos</p>
+                      <p className="text-[10px] text-blue-700">
+                        Matrícula: {Number(cfgFinEsc?.taxaMatricula || 0).toLocaleString('pt-AO')} Kz · Multa {cfgFinEsc?.multaAtrasoPercentual || 0}%
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2 max-h-56 overflow-y-auto">
+                      <h4 className="font-black text-slate-900 dark:text-white flex items-center gap-1.5">
+                        <Package className="w-4 h-4 text-indigo-600" />
+                        <span>Últimas Despesas & Folhas Salariais</span>
+                      </h4>
+                      {despEsc.length === 0 && salEsc.length === 0 ? (
+                        <p className="text-slate-500">Sem despesas ou salários registados nesta instituição.</p>
+                      ) : (
+                        <>
+                          {despEsc.slice(0, 6).map(d => (
+                            <div key={d.id} className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
+                              <span className="truncate">{d.descricao} ({d.categoria})</span>
+                              <strong className="text-rose-700 tabular-nums shrink-0">-{Number(d.valorKz || 0).toLocaleString('pt-AO')} Kz</strong>
+                            </div>
+                          ))}
+                          {salEsc.slice(0, 5).map(s => (
+                            <div key={s.id} className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
+                              <span className="truncate">Salário: {s.funcionarioNome} ({s.mesReferencia})</span>
+                              <strong className={`tabular-nums shrink-0 ${s.statusPagamento === 'Pago' ? 'text-emerald-700' : 'text-amber-700'}`}>
+                                {Number(s.liquidoKz || 0).toLocaleString('pt-AO')} Kz ({s.statusPagamento})
+                              </strong>
+                            </div>
+                          ))}
+                        </>
+                      )}
+                    </div>
+
+                    <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2 max-h-56 overflow-y-auto">
+                      <h4 className="font-black text-slate-900 dark:text-white flex items-center gap-1.5">
+                        <Lock className="w-4 h-4 text-blue-600" />
+                        <span>Senhas de Despesas por Utilizador & Estoque de Limpeza</span>
+                      </h4>
+                      {senhasDespesasUsuarios.length === 0 ? (
+                        <p className="text-slate-500">Nenhuma senha individual de despesas configurada ainda.</p>
+                      ) : (
+                        senhasDespesasUsuarios.map(su => (
+                          <div key={su.usuarioId} className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
+                            <span>{su.usuarioNome} ({su.cargo})</span>
+                            <span className="text-[10px] text-emerald-700 font-bold">Ativa</span>
+                          </div>
+                        ))
+                      )}
+                      {limpezaEsc.length > 0 && (
+                        <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
+                          <span className="text-[10px] font-bold uppercase text-slate-500">Materiais de Limpeza ({limpezaEsc.length}):</span>
+                          {limpezaEsc.slice(0, 5).map(m => (
+                            <div key={m.id} className="flex justify-between text-[11px] mt-0.5">
+                              <span>{m.nome}</span>
+                              <strong className={Number(m.quantidadeAtual) <= Number(m.quantidadeMinima) ? 'text-rose-700' : 'text-slate-800 dark:text-slate-200'}>
+                                {m.quantidadeAtual} {m.unidade}
+                              </strong>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>

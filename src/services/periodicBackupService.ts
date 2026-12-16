@@ -184,7 +184,7 @@ class PeriodicBackupService {
     this.snapshotInProgress = true;
     try {
       const { escolaId, escolaNome } = this.resolveEscopoAtual(escolaIdOverride);
-      const dadosJson = dbService.criarBackupJSON(escolaId);
+      const dadosJson = await dbService.criarBackupJSONCompletoAsync(escolaId);
       const signature = computeFastHash(dadosJson);
 
       if (origem === 'automatico') {
@@ -327,7 +327,7 @@ class PeriodicBackupService {
     if (!rec || !rec.dadosJson) return false;
     // Criar ponto de segurança antes de sobrescrever
     await this.criarSnapshotAgora('pre_atualizacao', 'Salvaguarda automática pré-restauro de snapshot');
-    const ok = dbService.restaurarBackupJSON(rec.dadosJson);
+    const ok = await dbService.restaurarBackupJSONAsync(rec.dadosJson);
     if (ok) {
       offlineStorage.registarMutacao(
         'Backup IndexedDB',

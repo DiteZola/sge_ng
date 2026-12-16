@@ -2302,8 +2302,32 @@ class FirebaseSyncEngine {
     registrarEscutaArray<any>("avaliacoes", STORAGE_KEYS.AVALIACOES, (av) => Boolean(av && av.id));
     registrarEscutaArray<any>("notas", STORAGE_KEYS.NOTAS_CONSOLIDADAS, (n) => Boolean(n && (n.id || n.alunoId)), undefined, undefined, (n) => n.id || `${n.alunoId}_${n.disciplinaId}_${n.trimestre}_${n.anoLectivo || 'padrao'}`);
     registrarEscutaArray<any>("notas_estudantes", STORAGE_KEYS.NOTAS, (n) => Boolean(n && (n.id || n.avaliacaoId)), undefined, undefined, (n) => n.id || `${n.avaliacaoId}_${n.alunoId}`);
-    registrarEscutaArray<any>("mensagens", STORAGE_KEYS.MENSAGENS, (m) => Boolean(m && m.id));
-    registrarEscutaArray<any>("solicitacoes_nota", STORAGE_KEYS.SOLICITACOES_NOTA, (s) => Boolean(s && s.id));
+    registrarEscutaArray<any>(
+      "mensagens",
+      STORAGE_KEYS.MENSAGENS,
+      (m) => Boolean(m && m.id),
+      (existing, remote) => {
+        const mergedReadMap = { ...(remote?.lidaPorUsuarios || {}), ...(existing?.lidaPorUsuarios || {}) };
+        const lidaFinal = Boolean(existing?.lida || remote?.lida || Object.keys(mergedReadMap).length > 0);
+        return {
+          ...existing,
+          ...remote,
+          lida: lidaFinal,
+          ...(Object.keys(mergedReadMap).length > 0 ? { lidaPorUsuarios: mergedReadMap } : {})
+        };
+      }
+    );
+    registrarEscutaArray<any>(
+      "solicitacoes_nota",
+      STORAGE_KEYS.SOLICITACOES_NOTA,
+      (s) => Boolean(s && s.id),
+      (existing, remote) => {
+        if (existing && (existing.estado === 'Aprovado' || existing.estado === 'Rejeitado') && remote?.estado === 'Pendente') {
+          return { ...remote, ...existing };
+        }
+        return { ...existing, ...remote };
+      }
+    );
 
     // Escuta em tempo real de configuração global (Insígnia Nacional + parâmetros)
     const aplicarConfigRemota = async (rawCfg: ConfiguracaoSistema) => {
@@ -2416,7 +2440,16 @@ class FirebaseSyncEngine {
       },
       () => {
         registrarEscutaArray<any>("salas_aulas", STORAGE_KEYS.SALAS_AULAS, (s) => Boolean(s && s.id));
-        registrarEscutaArray<any>("alteracoes_notas_direcao", STORAGE_KEYS.ALTERACOES_NOTAS_DIRECAO, (r) => Boolean(r && r.id));
+        registrarEscutaArray<any>(
+          "alteracoes_notas_direcao",
+          STORAGE_KEYS.ALTERACOES_NOTAS_DIRECAO,
+          (r) => Boolean(r && r.id),
+          (existing, remote) => ({
+            ...existing,
+            ...remote,
+            lidoPeloProfessor: Boolean(existing?.lidoPeloProfessor || remote?.lidoPeloProfessor)
+          })
+        );
         registrarEscutaArray<any>("relatorios_acontecimentos", STORAGE_KEYS.RELATORIOS_ACONTECIMENTOS, (r) => Boolean(r && r.id));
         registrarEscutaArray<any>("coordenacoes", STORAGE_KEYS.COORDENACOES, (c) => Boolean(c && c.id));
         registrarEscutaArray<any>("tipos_coordenacao", STORAGE_KEYS.TIPOS_COORDENACAO, (t) => Boolean(t && t.id));
@@ -3314,11 +3347,32 @@ class FirebaseSyncEngine {
           const secondaryTasks: Array<() => Promise<any>> = [
             () => this.puxarColecaoArray<any>("juris", STORAGE_KEYS.JURIS, { filterValid: (j) => Boolean(j && j.id), uploadLocalIfRemoteEmpty: true }),
             () => this.puxarColecaoArray<any>("termos_exame", STORAGE_KEYS.TERMOS_EXAME, { filterValid: (t) => Boolean(t && t.id), uploadLocalIfRemoteEmpty: true }),
-            () => this.puxarColecaoArray<any>("mensagens", STORAGE_KEYS.MENSAGENS, { filterValid: (m) => Boolean(m && m.id), uploadLocalIfRemoteEmpty: true }),
+            () => this.puxarColecaoArray<any>("mensagens", STORAGE_KEYS.MENSAGENS, {
+              filterValid: (m) => Boolean(m && m.id),
+              uploadLocalIfRemoteEmpty: true,
+              preserveFieldFn: (existing, remote) => {
+                const mergedReadMap = { ...(remote?.lidaPorUsuarios || {}), ...(existing?.lidaPorUsuarios || {}) };
+                const lidaFinal = Boolean(existing?.lida || remote?.lida || Object.keys(mergedReadMap).length > 0);
+                return {
+                  ...existing,
+                  ...remote,
+                  lida: lidaFinal,
+                  ...(Object.keys(mergedReadMap).length > 0 ? { lidaPorUsuarios: mergedReadMap } : {})
+                };
+              }
+            }),
             () => this.puxarColecaoArray<any>("solicitacoes_apoio", STORAGE_KEYS.SOLICITACOES_APOIO, { filterValid: (s) => Boolean(s && s.id), uploadLocalIfRemoteEmpty: true }),
             () => this.puxarColecaoArray<any>("areas_formacao", STORAGE_KEYS.AREAS_FORMACAO, { filterValid: (a) => Boolean(a && a.id) }),
             () => this.puxarColecaoArray<any>("salas_aulas", STORAGE_KEYS.SALAS_AULAS, { filterValid: (s) => Boolean(s && s.id) }),
-            () => this.puxarColecaoArray<any>("solicitacoes_nota", STORAGE_KEYS.SOLICITACOES_NOTA, { filterValid: (s) => Boolean(s && s.id) }),
+            () => this.puxarColecaoArray<any>("solicitacoes_nota", STORAGE_KEYS.SOLICITACOES_NOTA, {
+              filterValid: (s) => Boolean(s && s.id),
+              preserveFieldFn: (existing, remote) => {
+                if (existing && (existing.estado === 'Aprovado' || existing.estado === 'Rejeitado') && remote?.estado === 'Pendente') {
+                  return { ...remote, ...existing };
+                }
+                return { ...existing, ...remote };
+              }
+            }),
             () => this.puxarColecaoArray<any>("presencas", STORAGE_KEYS.PRESENCAS, {
               filterValid: (p) => Boolean(p && p.funcionarioId && p.data),
               getIdFn: (p) => p.id || `${p.funcionarioId}_${p.data}`
@@ -3333,7 +3387,14 @@ class FirebaseSyncEngine {
             () => this.puxarColecaoArray<any>("transacoes_financeiras", STORAGE_KEYS.TRANSACOES_FINANCEIRAS, { filterValid: (t) => Boolean(t && t.id) }),
             () => this.puxarColecaoArray<any>("despesas_escolares", STORAGE_KEYS.DESPESAS_ESCOLARES, { filterValid: (d) => Boolean(d && d.id) }),
             () => this.puxarColecaoArray<any>("patrimonio", STORAGE_KEYS.PATRIMONIO, { filterValid: (p) => Boolean(p && p.id) }),
-            () => this.puxarColecaoArray<any>("alteracoes_notas_direcao", STORAGE_KEYS.ALTERACOES_NOTAS_DIRECAO, { filterValid: (r) => Boolean(r && r.id) }),
+            () => this.puxarColecaoArray<any>("alteracoes_notas_direcao", STORAGE_KEYS.ALTERACOES_NOTAS_DIRECAO, {
+              filterValid: (r) => Boolean(r && r.id),
+              preserveFieldFn: (existing, remote) => ({
+                ...existing,
+                ...remote,
+                lidoPeloProfessor: Boolean(existing?.lidoPeloProfessor || remote?.lidoPeloProfessor)
+              })
+            }),
             () => this.puxarColecaoArray<any>("relatorios_acontecimentos", STORAGE_KEYS.RELATORIOS_ACONTECIMENTOS, { filterValid: (r) => Boolean(r && r.id), uploadLocalIfRemoteEmpty: true }),
             () => this.puxarColecaoArray<any>("coordenacoes", STORAGE_KEYS.COORDENACOES, { filterValid: (c) => Boolean(c && c.id), uploadLocalIfRemoteEmpty: true }),
             () => this.puxarColecaoArray<any>("tipos_coordenacao", STORAGE_KEYS.TIPOS_COORDENACAO, { filterValid: (t) => Boolean(t && t.id), uploadLocalIfRemoteEmpty: true }),
@@ -3552,7 +3613,8 @@ class FirebaseSyncEngine {
             uploadMap(STORAGE_KEYS.HISTORICO_COMPLETO, "historico_completo"),
             uploadMap(STORAGE_KEYS.CONFIGURACOES_PASSES, "configuracoes_passes", (escolaId, v) => ({ ...v, escolaId, id: escolaId })),
             uploadMap(STORAGE_KEYS.CONFIGURACOES_DOCUMENTOS, "configuracoes_documentos"),
-            uploadMap(STORAGE_KEYS.DELEGACOES_COBRANCA, "delegacoes_cobranca", (escolaId, lista) => ({ id: escolaId, escolaId, lista }))
+            uploadMap(STORAGE_KEYS.DELEGACOES_COBRANCA, "delegacoes_cobranca", (escolaId, lista) => ({ id: escolaId, escolaId, lista })),
+            uploadMap(STORAGE_KEYS.FINANCAS_PESSOAIS, "financas_pessoais")
           ]);
 
           // 4. Descarregar estado reconciliado completo do Firestore

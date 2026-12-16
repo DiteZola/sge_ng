@@ -844,7 +844,7 @@ export const PeriodNotificationBell: React.FC<PeriodNotificationBellProps> = ({
                     {notificacoes.length > 0 && (
                       <button
                         type="button"
-                        onClick={() => notificationService.limparNotificacoes(escola.id)}
+                        onClick={() => notificationService.limparNotificacoes(escola.id, currentUser.id)}
                         className="text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 font-semibold flex items-center space-x-1 cursor-pointer"
                       >
                         <Trash2 className="w-3 h-3" />
