@@ -15,7 +15,7 @@ import {
 } from "firebase/firestore";
 import { firestoreDb } from "./firebaseClient";
 import { offlineStorage, base64ToBlob } from "./offlineStorage";
-import { invalidateLocalCache } from "./localCache";
+import { getCachedLocal, getCachedRawMarker, invalidateLocalCache, setCachedLocalEntry } from "./localCache";
 import { Funcionario, ConfiguracaoSistema, Escola, Aluno, Turma, NotaTrimestralConsolidada, SolicitacaoApoioTecnico, Mensagem, DocumentoBiblioteca } from "../types";
 import { comprimirImagemBase64 } from "../utils/imageOptimizer";
 
@@ -182,6 +182,22 @@ function sanitizarValorFirestore(val: any, depth: number = 0): any {
 function sanitizarParaFirestore<T extends Record<string, any>>(obj: T): Record<string, any> {
   const res = sanitizarValorFirestore(obj, 0);
   return (res && typeof res === 'object' && !Array.isArray(res)) ? res : {};
+}
+
+function persistirJsonComFallback<T>(storageKey: string, value: T, serializedInput?: string): boolean {
+  const nowIso = new Date().toISOString();
+  const serialized = serializedInput ?? JSON.stringify(value);
+  setCachedLocalEntry(storageKey, serialized, value, false);
+  offlineStorage.gravarChaveNoIndexedDB(storageKey, serialized, nowIso).catch(() => {});
+  offlineStorage.marcarTimestampLocalStorage(storageKey, nowIso);
+  if (typeof localStorage === 'undefined') return true;
+  try {
+    localStorage.setItem(storageKey, serialized);
+    return true;
+  } catch {
+    setCachedLocalEntry(storageKey, serialized, value, true);
+    return false;
+  }
 }
 
 class FirebaseSyncEngine {
@@ -689,7 +705,7 @@ class FirebaseSyncEngine {
           }
         }
 
-        const results = await withTimeout(Promise.allSettled(tasks), 7500);
+        const results = await withTimeout(Promise.allSettled(tasks), 12000);
         if (results === FIRESTORE_TIMEOUT_TOKEN) {
           console.warn(`[SGE Firebase Sync] Timeout ao gravar '${colecao}/${docId}', mantido na fila offline.`);
           this.queueMutationSeq++;
@@ -731,24 +747,30 @@ class FirebaseSyncEngine {
     if (!itens || itens.length === 0) return true;
 
     const agora = new Date().toISOString();
-    const itensComTimestamp = itens.map((item) => ({
-      id: item.id,
-      dados: { ...item.dados, id: item.dados.id || item.id, atualizadoEm: item.dados.atualizadoEm || agora }
-    }));
+    const itensComTimestamp = itens
+      .filter((item) => Boolean(item && item.id))
+      .map((item) => ({
+        id: item.id,
+        dados: { ...item.dados, id: item.dados.id || item.id, atualizadoEm: item.dados.atualizadoEm || agora }
+      }));
+    if (itensComTimestamp.length === 0) return true;
+
+    // CRÍTICO: Enfileirar sincronamente ANTES de qualquer await (protege contra rede fraca/instável ou fecho imediato da aba)
+    offlineStorage.adicionarPendenciasEmLote(
+      itensComTimestamp.map((item) => ({
+        entidade: colecao,
+        acao: 'ATUALIZAR',
+        descricao: `Lote ${colecao} (${item.id})`,
+        dados: item.dados,
+        docId: item.id,
+        extraColecoes
+      }))
+    );
+    const timestampLoteQueue = new Date().toISOString();
+    this.notificarStatus();
 
     if (!this.canUseFirestore() || !firestoreDb) {
-      offlineStorage.adicionarPendenciasEmLote(
-        itensComTimestamp.map((item) => ({
-          entidade: colecao,
-          acao: 'ATUALIZAR',
-          descricao: `Lote ${colecao} (${item.id})`,
-          dados: sanitizarParaFirestore(item.dados),
-          docId: item.id,
-          extraColecoes
-        }))
-      );
       this.queueMutationSeq++;
-      this.notificarStatus();
       this.agendarProcessamentoPendencias(true);
       return false;
     }
@@ -766,8 +788,8 @@ class FirebaseSyncEngine {
     );
 
     const opsPorItem = 1 + (extraColecoes?.length || 0);
-    const MAX_OPS_PER_BATCH = 40;
-    const MAX_BYTES_PER_BATCH = 750_000;
+    const MAX_OPS_PER_BATCH = 36;
+    const MAX_BYTES_PER_BATCH = 700_000;
 
     // Agrupar dinamicamente por limite seguro de operações e bytes
     const batches: Array<typeof payloads> = [];
@@ -794,14 +816,6 @@ class FirebaseSyncEngine {
 
     let allOk = true;
     const syncedIds: string[] = [];
-    const failedQueueEntries: Array<{
-      entidade: string;
-      acao: string;
-      descricao: string;
-      dados?: any;
-      docId?: string;
-      extraColecoes?: string[];
-    }> = [];
 
     for (const slice of batches) {
       try {
@@ -814,7 +828,7 @@ class FirebaseSyncEngine {
             }
           }
         }
-        const commitRes = await withTimeout(batch.commit(), 14000);
+        const commitRes = await withTimeout(batch.commit(), 16000);
         if (commitRes === FIRESTORE_TIMEOUT_TOKEN) {
           throw new Error('Timeout ao confirmar lote no Firestore');
         }
@@ -835,7 +849,7 @@ class FirebaseSyncEngine {
                   tasks.push(setDoc(doc(firestoreDb!, ec, entry.id), entry.payload, { merge: true }));
                 }
               }
-              const res = await withTimeout(Promise.allSettled(tasks), 10000);
+              const res = await withTimeout(Promise.allSettled(tasks), 12000);
               if (res !== FIRESTORE_TIMEOUT_TOKEN && res[0].status === 'fulfilled') {
                 syncedIds.push(entry.id);
                 return true;
@@ -845,53 +859,29 @@ class FirebaseSyncEngine {
                 : (res[0].status === 'rejected' ? res[0].reason : new Error('Falha de escrita'));
             })
           );
-          indivResults.forEach((r, sIdx) => {
+          indivResults.forEach((r) => {
             if (r.status === 'rejected') {
               allOk = false;
-              const entry = sub[sIdx];
-              failedQueueEntries.push({
-                entidade: colecao,
-                acao: 'ATUALIZAR',
-                descricao: `Lote ${colecao} (${entry.id})`,
-                dados: entry.dadosOriginais,
-                docId: entry.id,
-                extraColecoes
-              });
             }
           });
         }
       }
     }
 
-    const jaSyncedSet = this.obterIdsSincronizados(colecao);
     if (syncedIds.length > 0) {
       offlineStorage.removerPendenciasEmLote(
         [],
-        syncedIds.map(id => ({ entidade: colecao, docId: id }))
+        syncedIds.map(id => ({ entidade: colecao, docId: id, timestampLimite: timestampLoteQueue }))
       );
       this.registrarIdsSincronizados(colecao, syncedIds);
       this.ultimaSincronizacao = new Date().toLocaleTimeString('pt-AO');
     }
 
-    const novasFalhasNaoSincronizadas = failedQueueEntries.filter((f) => {
-      const idF = f.docId || f.dados?.id;
-      if (!idF) return false;
-      if (!jaSyncedSet.has(idF)) return true;
-      const tAtu = f.dados?.atualizadoEm ? Date.parse(String(f.dados.atualizadoEm)) : 0;
-      const tSync = f.dados?.sincronizadoEm ? Date.parse(String(f.dados.sincronizadoEm)) : 0;
-      return tAtu > tSync;
-    });
-
-    if (novasFalhasNaoSincronizadas.length > 0) {
-      offlineStorage.adicionarPendenciasEmLote(novasFalhasNaoSincronizadas);
-      this.queueMutationSeq++;
-    }
-
-    this.notificarStatus();
-
     if (!allOk) {
+      this.queueMutationSeq++;
       this.agendarProcessamentoPendencias(true);
     }
+    this.notificarStatus();
     return allOk;
   }
 
@@ -910,14 +900,14 @@ class FirebaseSyncEngine {
       try {
         const batch = writeBatch(firestoreDb);
         for (const r of slice) batch.delete(r);
-        const res = await withTimeout(batch.commit(), 8000);
+        const res = await withTimeout(batch.commit(), 10000);
         if (res === FIRESTORE_TIMEOUT_TOKEN) {
           throw new Error('Timeout ao eliminar lote no Firestore');
         }
         deletedCount += slice.length;
       } catch (err) {
         this.registrarErroPermissao(err);
-        const indiv = await withTimeout(Promise.allSettled(slice.map(r => deleteDoc(r))), 8000);
+        const indiv = await withTimeout(Promise.allSettled(slice.map(r => deleteDoc(r))), 10000);
         if (indiv === FIRESTORE_TIMEOUT_TOKEN) {
           allOk = false;
         } else {
@@ -932,7 +922,7 @@ class FirebaseSyncEngine {
   }
 
   /**
-   * Eliminação em Lote com fallback automático para a fila offline
+   * Eliminação em Lote com fila offline síncrona antes de qualquer await
    */
   public async eliminarLoteDireto(
     colecao: string,
@@ -943,19 +933,21 @@ class FirebaseSyncEngine {
     const cleanIds = Array.from(new Set((ids || []).filter(Boolean)));
     if (cleanIds.length === 0) return true;
 
+    offlineStorage.adicionarPendenciasEmLote(
+      cleanIds.map(docId => ({
+        entidade: colecao,
+        acao: 'ELIMINAR',
+        descricao: `${descricaoBase || `Remoção em ${colecao}`} (${docId})`,
+        dados: { id: docId },
+        docId,
+        extraColecoes
+      }))
+    );
+    const timestampLoteQueue = new Date().toISOString();
+    this.notificarStatus();
+
     if (!this.canUseFirestore() || !firestoreDb) {
-      offlineStorage.adicionarPendenciasEmLote(
-        cleanIds.map(docId => ({
-          entidade: colecao,
-          acao: 'ELIMINAR',
-          descricao: `${descricaoBase || `Remoção em ${colecao}`} (${docId})`,
-          dados: { id: docId },
-          docId,
-          extraColecoes
-        }))
-      );
       this.queueMutationSeq++;
-      this.notificarStatus();
       this.agendarProcessamentoPendencias(true);
       return false;
     }
@@ -974,7 +966,7 @@ class FirebaseSyncEngine {
     if (res.ok) {
       offlineStorage.removerPendenciasEmLote(
         [],
-        cleanIds.map(docId => ({ entidade: colecao, docId }))
+        cleanIds.map(docId => ({ entidade: colecao, docId, timestampLimite: timestampLoteQueue }))
       );
       this.registrarIdsSincronizados(colecao, [], cleanIds);
       this.ultimaSincronizacao = new Date().toLocaleTimeString('pt-AO');
@@ -982,16 +974,6 @@ class FirebaseSyncEngine {
       return true;
     }
 
-    offlineStorage.adicionarPendenciasEmLote(
-      cleanIds.map(docId => ({
-        entidade: colecao,
-        acao: 'ELIMINAR',
-        descricao: `${descricaoBase || `Remoção em ${colecao}`} (${docId})`,
-        dados: { id: docId },
-        docId,
-        extraColecoes
-      }))
-    );
     this.queueMutationSeq++;
     this.notificarStatus();
     this.agendarProcessamentoPendencias(true);
@@ -1148,29 +1130,11 @@ class FirebaseSyncEngine {
           const totalTrabalho = pendentes.length;
           let processadosRonda = invalidPendIds.length;
 
-          const conectividadeOk = await this.verificarConectividadeReal(false).catch(() => false);
-          const deveDescartarErro = (msg: string, acao: string, tentativas: number): boolean => {
+          const deveDescartarErro = (msg: string, acao: string, _tentativas: number): boolean => {
             const lower = (msg || '').toLowerCase();
-            const temRedeConfirmada = conectividadeOk || totalSyncedCount > 0;
+            // Apenas descartar remoção quando o documento já não existe no servidor;
+            // NUNCA descartar mutações de utilizador por falhas de rede fraca, timeout ou limite de tentativas
             if (acao === 'ELIMINAR' && lower.includes('not-found')) return true;
-            if (
-              (lower.includes('invalid-argument') ||
-                lower.includes('failed-precondition') ||
-                lower.includes('out-of-range') ||
-                lower.includes('data-loss')) &&
-              tentativas >= 2
-            ) {
-              return true;
-            }
-            if ((lower.includes('permission-denied') || lower.includes('unauthenticated')) && tentativas >= 3) {
-              return true;
-            }
-            if (temRedeConfirmada && !lower.includes('timeout') && !lower.includes('unavailable') && !lower.includes('pdf-chunks') && tentativas >= 4) {
-              return true;
-            }
-            if (temRedeConfirmada && tentativas >= 6) {
-              return true;
-            }
             return false;
           };
 
@@ -1246,7 +1210,7 @@ class FirebaseSyncEngine {
                     }
                   }
                 }
-                const batchRes = await withTimeout(batch.commit(), 14000);
+                const batchRes = await withTimeout(batch.commit(), 16000);
                 if (batchRes === FIRESTORE_TIMEOUT_TOKEN) {
                   throw new Error('Timeout no lote da fila offline');
                 }
@@ -1274,7 +1238,7 @@ class FirebaseSyncEngine {
                           tasks.push(setDoc(doc(firestoreDb!, ec, entry.docId), entry.payload, { merge: true }));
                         }
                       }
-                      const r = await withTimeout(Promise.allSettled(tasks), 11000);
+                      const r = await withTimeout(Promise.allSettled(tasks), 13000);
                       if (r !== FIRESTORE_TIMEOUT_TOKEN && r[0].status === 'fulfilled') {
                         syncedPendIds.push(entry.pend.id);
                         chunkSyncedIds.push(entry.pend.id);
@@ -1824,7 +1788,7 @@ class FirebaseSyncEngine {
       if (pDocId) pendingByDocId.set(pDocId, p);
     }
 
-    const locaisRaw = safeParseJson<T[]>(localStorage.getItem(storageKey), []);
+    const locaisRaw = getCachedLocal<T[]>(storageKey, []);
     const locaisValidos = filterValid ? locaisRaw.filter(filterValid) : locaisRaw;
     const remotosValidos = filterValid ? remotos.filter(filterValid) : remotos;
 
@@ -1840,7 +1804,7 @@ class FirebaseSyncEngine {
       if (id) mapRemote.set(id, r);
     }
 
-    // Reconciliar pendências quando já foram confirmadas no servidor (!fromCache) para nunca ficarem presas na fila online
+    // Reconciliar pendências apenas quando confirmadas no servidor (!fromCache) com timestamp real >= mutação local
     if (!fromCache && pendentes.length > 0) {
       const reconciledPendIds: string[] = [];
       const reconciledDocKeys: Array<{ entidade: string; docId: string; timestampLimite?: string }> = [];
@@ -1860,13 +1824,12 @@ class FirebaseSyncEngine {
         }
         const remoteDoc = mapRemote.get(pDocId);
         if (remoteDoc) {
-          const tRemoteSync = remoteDoc.sincronizadoEm ? Date.parse(String(remoteDoc.sincronizadoEm)) : NaN;
           const tRemoteAtu = remoteDoc.atualizadoEm ? Date.parse(String(remoteDoc.atualizadoEm)) : NaN;
-          const tRemote = !isNaN(tRemoteSync) ? tRemoteSync : tRemoteAtu;
+          const tRemoteSync = remoteDoc.sincronizadoEm ? Date.parse(String(remoteDoc.sincronizadoEm)) : NaN;
+          const tRemote = !isNaN(tRemoteAtu) ? tRemoteAtu : tRemoteSync;
           const tPendDados = p.dados?.atualizadoEm ? Date.parse(String(p.dados.atualizadoEm)) : NaN;
           const tPend = !isNaN(tPendDados) ? tPendDados : (p.timestamp ? Date.parse(String(p.timestamp)) : NaN);
-          const toleranciaMs = remoteDoc.sincronizadoEm ? 120_000 : 0;
-          if (!isNaN(tRemote) && !isNaN(tPend) && tRemote + toleranciaMs >= tPend) {
+          if (!isNaN(tRemote) && !isNaN(tPend) && tRemote >= tPend) {
             reconciledPendIds.push(p.id);
             reconciledDocKeys.push({ entidade: colecao, docId: pDocId, timestampLimite: p.timestamp });
             pendingUpsertIds.delete(pDocId);
@@ -1945,34 +1908,31 @@ class FirebaseSyncEngine {
     }
     if (remotosValidos.length > 0 || finalArray.length > 0 || jaSincronizouAntes) {
       const serialized = JSON.stringify(finalArray);
-      const existingRaw = localStorage.getItem(storageKey);
+      const existingRaw = getCachedRawMarker(storageKey);
       if (serialized !== existingRaw) {
-        offlineStorage.gravarChaveNoIndexedDB(storageKey, serialized);
-        try {
-          localStorage.setItem(storageKey, serialized);
-          invalidateLocalCache(storageKey);
-        } catch (quotaErr) {
-          console.warn(`[SGE Sync] Quota localStorage excedida ao gravar ${storageKey}, preservando fotos no IndexedDB:`, quotaErr);
-          if (colecao === 'funcionarios' || colecao === 'alunos') {
-            const entityType = colecao === 'funcionarios' ? 'funcionario' : 'aluno';
-            const slimmed = finalArray.map((item: any) => {
-              if (item?.id && typeof item.fotoUrl === 'string' && item.fotoUrl.length > 2048 && item.fotoUrl !== '__idb_media__') {
-                offlineStorage.definirMidiaEmCache(entityType, item.id, item.fotoUrl);
-                offlineStorage.salvarMidia(entityType, item.id, item.fotoUrl, item.atualizadoEm);
-                return { ...item, fotoUrl: '__idb_media__' };
-              }
-              return item;
-            });
-            try {
-              localStorage.setItem(storageKey, JSON.stringify(slimmed));
-              invalidateLocalCache(storageKey);
-            } catch {}
-          }
+        const persistedLs = persistirJsonComFallback(storageKey, finalArray, serialized);
+        if (!persistedLs && (colecao === 'funcionarios' || colecao === 'alunos')) {
+          const entityType = colecao === 'funcionarios' ? 'funcionario' : 'aluno';
+          const slimmed = finalArray.map((item: any) => {
+            if (item?.id && typeof item.fotoUrl === 'string' && item.fotoUrl.length > 2048 && item.fotoUrl !== '__idb_media__') {
+              offlineStorage.definirMidiaEmCache(entityType, item.id, item.fotoUrl);
+              offlineStorage.salvarMidia(entityType, item.id, item.fotoUrl, item.atualizadoEm);
+              return { ...item, fotoUrl: '__idb_media__' };
+            }
+            return item;
+          });
+          try {
+            const slimSer = JSON.stringify(slimmed);
+            localStorage.setItem(storageKey, slimSer);
+            setCachedLocalEntry(storageKey, slimSer, slimmed, false);
+          } catch {}
         }
       }
       if (!fromCache && (remotosValidos.length > 0 || jaSincronizouAntes)) {
         if (!jaSincronizouAntes && remotosValidos.length > 0) {
-          localStorage.setItem(`sge_remote_synced_${colecao}`, 'true');
+          try {
+            localStorage.setItem(`sge_remote_synced_${colecao}`, 'true');
+          } catch {}
         }
         try {
           localStorage.setItem(`sge_synced_ids_${colecao}`, JSON.stringify(Array.from(mapRemote.keys())));
@@ -2033,32 +1993,32 @@ class FirebaseSyncEngine {
             }
           });
 
-          // Aplicar remoções explícitas em tempo real via docChanges
+          // Aplicar remoções explícitas em tempo real apenas quando confirmadas pelo servidor (!fromCache)
           const removedIds = new Set<string>();
-          snapshot.docChanges().forEach(change => {
-            if (change.type === 'removed') {
-              const d = change.doc.data() as any;
-              removedIds.add(d?.id || change.doc.id);
-            }
-          });
+          if (!snapshot.metadata.fromCache) {
+            snapshot.docChanges().forEach(change => {
+              if (change.type === 'removed') {
+                const d = change.doc.data() as any;
+                removedIds.add(d?.id || change.doc.id);
+              }
+            });
+          }
 
           if (removedIds.size > 0) {
-            const pendentes = offlineStorage.obterPendencias().filter(p => p.entidade === colecao && p.acao !== 'ELIMINAR');
+            const pendentes = offlineStorage.obterPendencias().filter(p => (p.entidade || '').toLowerCase() === colecao.toLowerCase() && p.acao !== 'ELIMINAR');
             const pendingUpsertIds = new Set(pendentes.map(p => p.docId || p.dados?.id));
-            const atuais = safeParseJson<T[]>(localStorage.getItem(storageKey), []);
+            const atuais = getCachedLocal<T[]>(storageKey, []);
             const filtrados = atuais.filter(item => {
               const id = getIdFn(item);
               return !removedIds.has(id) || pendingUpsertIds.has(id);
             });
             const serFiltrados = JSON.stringify(filtrados);
-            localStorage.setItem(storageKey, serFiltrados);
-            offlineStorage.gravarChaveNoIndexedDB(storageKey, serFiltrados);
-            invalidateLocalCache(storageKey);
+            persistirJsonComFallback(storageKey, filtrados, serFiltrados);
           }
 
           const jaSincronizouAntes = localStorage.getItem(`sge_remote_synced_${colecao}`) === 'true';
           if (remotos.length > 0 || removedIds.size > 0 || (!snapshot.metadata.fromCache && jaSincronizouAntes)) {
-            const rawBefore = localStorage.getItem(storageKey);
+            const rawBefore = getCachedRawMarker(storageKey);
             const aplicados = this.aplicarSnapshotArray(
               storageKey,
               colecao,
@@ -2068,7 +2028,7 @@ class FirebaseSyncEngine {
               preserveFieldFn,
               getIdFn
             );
-            const rawAfter = localStorage.getItem(storageKey);
+            const rawAfter = getCachedRawMarker(storageKey);
             if (rawBefore !== rawAfter || removedIds.size > 0) {
               if (afterApply) afterApply(aplicados);
               this.agendarNotificacaoRemota(immediateNotify);
@@ -2095,25 +2055,27 @@ class FirebaseSyncEngine {
           const jaSincronizouAntes = localStorage.getItem(`sge_remote_synced_${colecao}`) === 'true';
           if (snapshot.empty && (snapshot.metadata.fromCache || !jaSincronizouAntes)) return;
 
-          const localMap = safeParseJson<Record<string, any>>(localStorage.getItem(storageKey), {});
-          const pendentes = offlineStorage.obterPendencias().filter(p => p.entidade === colecao);
+          const localMap = { ...getCachedLocal<Record<string, any>>(storageKey, {}) };
+          const pendentes = offlineStorage.obterPendencias().filter(p => (p.entidade || '').toLowerCase() === colecao.toLowerCase());
           const pendingMap = new Map(pendentes.map(p => [p.docId || p.dados?.id, p]));
           let changed = false;
 
-          // Remoções em tempo real via docChanges
-          snapshot.docChanges().forEach(change => {
-            if (change.type === 'removed') {
-              const rawRemoved = change.doc.data();
-              const mapKey = docToKeyFn ? docToKeyFn(change.doc.id, rawRemoved) : change.doc.id;
-              const pend = pendingMap.get(change.doc.id) || pendingMap.get(mapKey);
-              if (!pend || pend.acao === 'ELIMINAR') {
-                if (mapKey in localMap) {
-                  delete localMap[mapKey];
-                  changed = true;
+          // Remoções em tempo real via docChanges (somente confirmadas do servidor)
+          if (!snapshot.metadata.fromCache) {
+            snapshot.docChanges().forEach(change => {
+              if (change.type === 'removed') {
+                const rawRemoved = change.doc.data();
+                const mapKey = docToKeyFn ? docToKeyFn(change.doc.id, rawRemoved) : change.doc.id;
+                const pend = pendingMap.get(change.doc.id) || pendingMap.get(mapKey);
+                if (!pend || pend.acao === 'ELIMINAR') {
+                  if (mapKey in localMap) {
+                    delete localMap[mapKey];
+                    changed = true;
+                  }
                 }
               }
-            }
-          });
+            });
+          }
 
           const remoteKeys = new Set<string>();
           snapshot.forEach(d => {
@@ -2155,11 +2117,11 @@ class FirebaseSyncEngine {
           if (changed) {
             try {
               const serMap = JSON.stringify(localMap);
-              localStorage.setItem(storageKey, serMap);
-              offlineStorage.gravarChaveNoIndexedDB(storageKey, serMap);
-              invalidateLocalCache(storageKey);
+              persistirJsonComFallback(storageKey, localMap, serMap);
               if (!snapshot.empty) {
-                localStorage.setItem(`sge_remote_synced_${colecao}`, 'true');
+                try {
+                  localStorage.setItem(`sge_remote_synced_${colecao}`, 'true');
+                } catch {}
               }
             } catch {}
             this.agendarNotificacaoRemota();
@@ -2236,7 +2198,7 @@ class FirebaseSyncEngine {
       const qUsersDir = query(collection(firestoreDb, "users"), where("role", "==", "DiretorGeral"));
       const unsubUsersDir = onSnapshot(qUsersDir, (snapshot) => {
         if (snapshot.empty) return;
-        const locais = safeParseJson<Funcionario[]>(localStorage.getItem(STORAGE_KEYS.FUNCIONARIOS), []);
+        const locais = getCachedLocal<Funcionario[]>(STORAGE_KEYS.FUNCIONARIOS, []);
         const pendentesDel = new Set(
           offlineStorage.obterPendencias()
             .filter(p => p.entidade === 'funcionarios' && p.acao === 'ELIMINAR')
@@ -2604,7 +2566,7 @@ class FirebaseSyncEngine {
   public buscarPerfilNoDispositivo(termo: string): Funcionario | null {
     try {
       if (typeof window === 'undefined') return null;
-      const funcs = safeParseJson<Funcionario[]>(localStorage.getItem(STORAGE_KEYS.FUNCIONARIOS), []);
+      const funcs = getCachedLocal<Funcionario[]>(STORAGE_KEYS.FUNCIONARIOS, []);
       if (!Array.isArray(funcs)) return null;
 
       if (termo === 'admin' || termo === 'admin.geral' || termo === 'admingeral' || termo === 'superadmin' || termo === 'administrador') {
@@ -2653,7 +2615,7 @@ class FirebaseSyncEngine {
   public atualizarUsuarioNoDispositivo(user: Funcionario) {
     try {
       if (typeof window === 'undefined') return;
-      const funcs = safeParseJson<Funcionario[]>(localStorage.getItem(STORAGE_KEYS.FUNCIONARIOS), []);
+      const funcs = getCachedLocal<Funcionario[]>(STORAGE_KEYS.FUNCIONARIOS, []);
       const idx = funcs.findIndex(f => f.id === user.id || (f.email && user.email && f.email.toLowerCase() === user.email.toLowerCase()));
       const fotoResolvida =
         user.fotoUrl === '__idb_media__'
@@ -2740,7 +2702,7 @@ class FirebaseSyncEngine {
     if (configFromFirebase.insigniaNacionalUrl === '[CHUNKED]' || configFromFirebase.insigniaNacionalUrl === '__idb_media__') {
       let restored = '';
       try {
-        const parsed = safeParseJson<any>(localStorage.getItem(STORAGE_KEYS.CONFIGURACAO_SISTEMA), null);
+        const parsed = getCachedLocal<any>(STORAGE_KEYS.CONFIGURACAO_SISTEMA, null);
         if (parsed?.insigniaNacionalUrl && parsed.insigniaNacionalUrl !== '[CHUNKED]' && parsed.insigniaNacionalUrl !== '__idb_media__') {
           restored = parsed.insigniaNacionalUrl;
         }
@@ -2757,7 +2719,7 @@ class FirebaseSyncEngine {
     const lerLocalConfig = (): ConfiguracaoSistema | null => {
       try {
         if (typeof window === 'undefined') return null;
-        const cfg = safeParseJson<ConfiguracaoSistema | null>(localStorage.getItem(STORAGE_KEYS.CONFIGURACAO_SISTEMA), null);
+        const cfg = getCachedLocal<ConfiguracaoSistema | null>(STORAGE_KEYS.CONFIGURACAO_SISTEMA, null);
         if (cfg && (!cfg.insigniaNacionalUrl || cfg.insigniaNacionalUrl === '__idb_media__' || cfg.insigniaNacionalUrl === '[CHUNKED]')) {
           const cachedIns = offlineStorage.obterMidiaEmCache('config', 'global', 'insigniaNacionalUrl');
           if (cachedIns) cfg.insigniaNacionalUrl = cachedIns;
@@ -3003,14 +2965,14 @@ class FirebaseSyncEngine {
     }
   ): Promise<T[]> {
     if (!firestoreDb || !this.canUseFirestore()) {
-      return safeParseJson<T[]>(localStorage.getItem(storageKey), []);
+      return getCachedLocal<T[]>(storageKey, []);
     }
     const snapRes = await withTimeout(getDocs(collection(firestoreDb, colecao)), options?.timeoutMs ?? 6500).catch((err) => {
       this.registrarErroPermissao(err);
       return FIRESTORE_TIMEOUT_TOKEN;
     });
     if (snapRes === FIRESTORE_TIMEOUT_TOKEN) {
-      return safeParseJson<T[]>(localStorage.getItem(storageKey), []);
+      return getCachedLocal<T[]>(storageKey, []);
     }
     const snap = snapRes;
     const remotos: T[] = [];
@@ -3049,10 +3011,10 @@ class FirebaseSyncEngine {
       }
       return aplicados;
     } else if (deveSubirLocais) {
-      const locais = safeParseJson<T[]>(localStorage.getItem(storageKey), []);
+      const locais = getCachedLocal<T[]>(storageKey, []);
       const pendentesDel = new Set(
         offlineStorage.obterPendencias()
-          .filter(p => p.entidade === colecao && p.acao === 'ELIMINAR')
+          .filter(p => (p.entidade || '').toLowerCase() === colecao.toLowerCase() && p.acao === 'ELIMINAR')
           .map(p => p.docId || p.dados?.id)
           .filter(Boolean)
       );
@@ -3074,7 +3036,7 @@ class FirebaseSyncEngine {
         return validos;
       }
     }
-    return safeParseJson<T[]>(localStorage.getItem(storageKey), []);
+    return getCachedLocal<T[]>(storageKey, []);
   }
 
   /**
@@ -3094,8 +3056,8 @@ class FirebaseSyncEngine {
     });
     if (snapRes === FIRESTORE_TIMEOUT_TOKEN) return;
     const snap = snapRes;
-    const localMap = safeParseJson<Record<string, any>>(localStorage.getItem(storageKey), {});
-    const pendentes = offlineStorage.obterPendencias().filter(p => p.entidade === colecao);
+    const localMap = { ...getCachedLocal<Record<string, any>>(storageKey, {}) };
+    const pendentes = offlineStorage.obterPendencias().filter(p => (p.entidade || '').toLowerCase() === colecao.toLowerCase());
     const pendingMap = new Map(pendentes.map(p => [p.docId || p.dados?.id, p]));
     const jaSincronizouAntes = localStorage.getItem(`sge_remote_synced_${colecao}`) === 'true';
     const previouslySyncedKeys = new Set(safeParseJson<string[]>(localStorage.getItem(`sge_synced_map_keys_${colecao}`), []));
@@ -3149,13 +3111,13 @@ class FirebaseSyncEngine {
     if (Object.keys(localMap).length > 0 || jaSincronizouAntes) {
       try {
         const serMap = JSON.stringify(localMap);
-        if (localStorage.getItem(storageKey) !== serMap) {
-          localStorage.setItem(storageKey, serMap);
-          offlineStorage.gravarChaveNoIndexedDB(storageKey, serMap);
-          invalidateLocalCache(storageKey);
+        if (getCachedRawMarker(storageKey) !== serMap) {
+          persistirJsonComFallback(storageKey, localMap, serMap);
         }
         if (!snap.empty && !snap.metadata.fromCache) {
-          localStorage.setItem(`sge_remote_synced_${colecao}`, 'true');
+          try {
+            localStorage.setItem(`sge_remote_synced_${colecao}`, 'true');
+          } catch {}
         }
       } catch {}
     }
@@ -3222,7 +3184,7 @@ class FirebaseSyncEngine {
               firestoreDb ? withTimeout(getDocs(collection(firestoreDb, "users")), 3000) : Promise.resolve(FIRESTORE_TIMEOUT_TOKEN)
             ]);
 
-            let listaConsolidada = funcsRes.status === 'fulfilled' ? funcsRes.value : safeParseJson<Funcionario[]>(localStorage.getItem(STORAGE_KEYS.FUNCIONARIOS), []);
+            let listaConsolidada = funcsRes.status === 'fulfilled' ? funcsRes.value : getCachedLocal<Funcionario[]>(STORAGE_KEYS.FUNCIONARIOS, []);
             try {
               const snapUsersRes = usersSnapRes.status === 'fulfilled' ? usersSnapRes.value : FIRESTORE_TIMEOUT_TOKEN;
               if (snapUsersRes !== FIRESTORE_TIMEOUT_TOKEN && !snapUsersRes.empty) {
@@ -3492,7 +3454,7 @@ class FirebaseSyncEngine {
 
           // 2. Ler configuração LOCAL primeiro antes de puxar do remoto (evita sobrescrever insígnia local ainda não sincronizada)
           const configLocalAtual = typeof window !== 'undefined'
-            ? safeParseJson<ConfiguracaoSistema | null>(localStorage.getItem(STORAGE_KEYS.CONFIGURACAO_SISTEMA), null)
+            ? getCachedLocal<ConfiguracaoSistema | null>(STORAGE_KEYS.CONFIGURACAO_SISTEMA, null)
             : null;
 
           // 3. Enviar apenas registos ainda não sincronizados ou modificados após a última sincronização
@@ -3508,7 +3470,7 @@ class FirebaseSyncEngine {
           };
 
           const uploadArray = async (storageKey: string, colecao: string, extraColecoes?: string[], getIdFn: (item: any) => string = (i) => i.id, filterFn?: (item: any) => boolean) => {
-            const list = safeParseJson<any[]>(localStorage.getItem(storageKey), []);
+            const list = getCachedLocal<any[]>(storageKey, []);
             if (!Array.isArray(list) || list.length === 0) return;
             const syncedSet = this.obterIdsSincronizados(colecao);
             const syncedTsMap = this.obterMapaTimestampsSincronizados(colecao);
@@ -3522,7 +3484,7 @@ class FirebaseSyncEngine {
           };
 
           const uploadMap = async (storageKey: string, colecao: string, wrapFn?: (k: string, val: any) => Record<string, any>) => {
-            const obj = safeParseJson<Record<string, any>>(localStorage.getItem(storageKey), {});
+            const obj = getCachedLocal<Record<string, any>>(storageKey, {});
             const entries = Object.entries(obj || {});
             if (entries.length === 0) return;
             const syncedSet = this.obterIdsSincronizados(colecao);
@@ -3761,8 +3723,8 @@ class FirebaseSyncEngine {
   public reconciliarDiretoresLocal(pushRepairsToFirebase: boolean = false): boolean {
     if (typeof window === 'undefined') return false;
     try {
-      const escLocais = safeParseJson<Escola[]>(localStorage.getItem(STORAGE_KEYS.ESCOLAS), []);
-      const funcLocais = safeParseJson<Funcionario[]>(localStorage.getItem(STORAGE_KEYS.FUNCIONARIOS), []);
+      const escLocais = getCachedLocal<Escola[]>(STORAGE_KEYS.ESCOLAS, []);
+      const funcLocais = getCachedLocal<Funcionario[]>(STORAGE_KEYS.FUNCIONARIOS, []);
       if (!Array.isArray(escLocais) || escLocais.length === 0) return false;
 
       const pendentes = offlineStorage.obterPendencias();
@@ -4989,6 +4951,10 @@ class FirebaseSyncEngine {
     return this.gravarDocumentoDireto("registo_salarios", reg.id, reg, undefined, `Folha salarial ${reg.funcionarioNome || reg.id}`);
   }
 
+  public async salvarRegistosSalariosLote(regs: any[]): Promise<boolean> {
+    return this.gravarLoteDireto("registo_salarios", regs.map(r => ({ id: r.id, dados: r })));
+  }
+
   public async eliminarRegistoSalario(id: string): Promise<boolean> {
     return this.eliminarDocumentoDireto("registo_salarios", id, undefined, `Eliminação de registo salarial ${id}`);
   }
@@ -5100,7 +5066,7 @@ class FirebaseSyncEngine {
     let totalUsers = 0;
     try {
       if (typeof window !== 'undefined') {
-        const funcs = safeParseJson<any[]>(localStorage.getItem(STORAGE_KEYS.FUNCIONARIOS), []);
+        const funcs = getCachedLocal<any[]>(STORAGE_KEYS.FUNCIONARIOS, []);
         if (Array.isArray(funcs)) totalUsers = funcs.length;
       }
     } catch {}

@@ -5,7 +5,7 @@
  * (Offline Journal), fila coalescida de sincronização e hidratação automática no arranque.
  */
 import { comprimirImagemBase64 } from '../utils/imageOptimizer';
-import { invalidateLocalCache, setCachedLocalEntry } from './localCache';
+import { getCachedRawMarker, invalidateLocalCache, setCachedLocalEntry } from './localCache';
 
 export interface OfflineJournalEntry {
   id: string;
@@ -136,6 +136,7 @@ class OfflineStorageEngine {
   private hydrationPromise: Promise<boolean> | null = null;
   private pendingQueueMemory: PendingSyncItem[] | null = null;
   private pendingQueueRawCache: string | null = null;
+  private pendingQueueMemoryPrimary = false;
 
   constructor() {
     this.dbReadyPromise = this.initIndexedDB();
@@ -237,9 +238,14 @@ class OfflineStorageEngine {
       }
     });
 
-    // Proteção contra perda acidental durante navegação
+    // Proteção contra perda acidental durante navegação (desktop e mobile)
     window.addEventListener('beforeunload', () => {
       this.criarSnapshotEmergencia('Auto-Save pré-fechamento do separador');
+      this.flushMirrorQueueSync();
+    });
+
+    window.addEventListener('pagehide', () => {
+      this.criarSnapshotEmergencia('Auto-Save saída da página');
       this.flushMirrorQueueSync();
     });
 
@@ -269,7 +275,7 @@ class OfflineStorageEngine {
       const tsMap = this.obterTimestampsLocalStorage();
       const now = new Date().toISOString();
       for (const k of keys) {
-        const val = localStorage.getItem(k);
+        const val = getCachedRawMarker(k);
         if (val !== null) {
           store.put({ key: k, value: val, updatedAt: tsMap[k] || now });
         }
@@ -295,7 +301,7 @@ class OfflineStorageEngine {
         const tsMap = this.obterTimestampsLocalStorage();
         const now = new Date().toISOString();
         for (const k of keys) {
-          const val = localStorage.getItem(k);
+          const val = getCachedRawMarker(k);
           if (val !== null) {
             store.put({ key: k, value: val, updatedAt: tsMap[k] || now });
           } else {
@@ -1606,9 +1612,32 @@ class OfflineStorageEngine {
     return Array.from(dedup.values());
   }
 
+  private libertarEspacoLocalStorage(): void {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      localStorage.removeItem('sge_snapshots_meta');
+      const jRaw = localStorage.getItem('sge_offline_journal');
+      if (jRaw) {
+        const jParsed = JSON.parse(jRaw);
+        if (Array.isArray(jParsed) && jParsed.length > 20) {
+          localStorage.setItem('sge_offline_journal', JSON.stringify(jParsed.slice(0, 20)));
+        }
+      }
+      const aRaw = localStorage.getItem('sge_auditoria');
+      if (aRaw) {
+        const aParsed = JSON.parse(aRaw);
+        if (Array.isArray(aParsed) && aParsed.length > 35) {
+          localStorage.setItem('sge_auditoria', JSON.stringify(aParsed.slice(0, 35)));
+          invalidateLocalCache('sge_auditoria');
+        }
+      }
+    } catch {}
+  }
+
   private persistirPendencias(list: PendingSyncItem[], lastAddedItem?: PendingSyncItem): void {
     const cleanList = this.sanitizarListaPendencias(list);
     this.pendingQueueMemory = cleanList;
+    this.pendingQueueMemoryPrimary = false;
     const nowIso = new Date().toISOString();
     const serialized = JSON.stringify(cleanList);
     this.pendingQueueRawCache = serialized;
@@ -1629,20 +1658,32 @@ class OfflineStorageEngine {
         localStorage.setItem('sge_pending_sync_queue', serialized);
       }
     } catch {
-      // Fallback caso QuotaExceededError no localStorage: compactar agressivamente todos os itens
+      // Libertar espaço de metadados/logs não-críticos e tentar novamente antes de compactar ou manter em RAM+IDB
+      this.libertarEspacoLocalStorage();
+      let persistedLs = false;
       try {
-        const ultraSlim = cleanList.map(p => ({
-          ...p,
-          dados: this.slimDadosParaFila(p.entidade, p.docId || p.dados?.id, p.dados)
-        }));
-        this.pendingQueueMemory = ultraSlim;
-        const slimJson = JSON.stringify(ultraSlim);
-        this.pendingQueueRawCache = slimJson;
-        this.gravarChaveNoIndexedDB('sge_pending_sync_queue', slimJson, nowIso).catch(() => {});
         if (typeof localStorage !== 'undefined') {
-          localStorage.setItem('sge_pending_sync_queue', slimJson);
+          localStorage.setItem('sge_pending_sync_queue', serialized);
+          persistedLs = true;
         }
       } catch {}
+      if (!persistedLs) {
+        try {
+          const ultraSlim = cleanList.map(p => ({
+            ...p,
+            dados: this.slimDadosParaFila(p.entidade, p.docId || p.dados?.id, p.dados)
+          }));
+          this.pendingQueueMemory = ultraSlim;
+          const slimJson = JSON.stringify(ultraSlim);
+          this.pendingQueueRawCache = slimJson;
+          this.gravarChaveNoIndexedDB('sge_pending_sync_queue', slimJson, nowIso).catch(() => {});
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem('sge_pending_sync_queue', slimJson);
+          }
+        } catch {
+          this.pendingQueueMemoryPrimary = true;
+        }
+      }
     }
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('sge_pending_sync_changed', { detail: { total: cleanList.length, item: lastAddedItem } }));
@@ -1653,6 +1694,9 @@ class OfflineStorageEngine {
    * Gestão de Fila de Informações Pendentes para Sincronizar com o Firebase (com coalescência por coleção + docId e espelho no IndexedDB)
    */
   public obterPendencias(): PendingSyncItem[] {
+    if (this.pendingQueueMemoryPrimary && this.pendingQueueMemory) {
+      return [...this.pendingQueueMemory];
+    }
     try {
       if (typeof localStorage !== 'undefined') {
         const raw = localStorage.getItem('sge_pending_sync_queue');

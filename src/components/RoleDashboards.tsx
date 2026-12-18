@@ -1157,10 +1157,27 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
   configSistema,
   onNavigate
 }) => {
-  const minhasAtribuicoes = useMemo(
-    () => atribuicoes.filter(a => a.professorId === currentUser.id && (!a.escolaId || a.escolaId === escola.id)),
-    [atribuicoes, currentUser.id, escola.id]
-  );
+  const [modoGraficoComparativo, setModoGraficoComparativo] = useState<'percentual' | 'medias'>('percentual');
+
+  const anoAtivo = (escola.anoLectivoActivo || '').trim();
+  const trimStr = String(escola.trimestreActivo ?? '1').replace(/[^0-9]/g, '');
+  const trimestreAtivo: '1' | '2' | '3' = trimStr === '2' || trimStr === '3' ? trimStr : '1';
+  const nppAtivo = escola.nppAtivo !== false;
+
+  const minhasAtribuicoes = useMemo(() => {
+    const filtradas = atribuicoes.filter(
+      a =>
+        a.professorId === currentUser.id &&
+        (!a.escolaId || a.escolaId === escola.id) &&
+        (!anoAtivo || !a.anoLectivo || a.anoLectivo.trim() === anoAtivo)
+    );
+    const unicas = new Map<string, AtribuicaoDocente>();
+    filtradas.forEach(a => {
+      const key = `${a.turmaId}::${a.disciplinaId}`;
+      if (!unicas.has(key)) unicas.set(key, a);
+    });
+    return Array.from(unicas.values());
+  }, [atribuicoes, currentUser.id, escola.id, anoAtivo]);
 
   const minhasTurmasIds = useMemo(
     () => new Set(minhasAtribuicoes.map(a => a.turmaId)),
@@ -1175,6 +1192,9 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
   }, [turmas, minhasTurmasIds]);
 
   const disciplinas = useMemo(() => dbService.getDisciplinas(escola.id, escola.anoLectivoActivo), [escola.id, escola.anoLectivoActivo]);
+  const avaliacoesEscola = useMemo(() => dbService.getAvaliacoes(escola.id, escola.anoLectivoActivo), [escola.id, escola.anoLectivoActivo]);
+  const notasEstudantesEscola = useMemo(() => dbService.getNotas(escola.id, escola.anoLectivoActivo), [escola.id, escola.anoLectivoActivo]);
+  const horariosProvasEscola = useMemo(() => dbService.getHorariosProvas(escola.id, escola.anoLectivoActivo), [escola.id, escola.anoLectivoActivo]);
   const meuHorario = useMemo(() => dbService.obterHorarioDoProfessor(currentUser.id, escola.anoLectivoActivo).filter(h => h.escolaId === escola.id), [currentUser.id, escola.id, escola.anoLectivoActivo]);
   const diaHoje = getDiaSemanaAtualPt();
   const aulasHoje = useMemo(
@@ -1208,6 +1228,249 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
     const ok = minhaAssiduidadeRegistos.filter(r => r.estado === 'Presente').length;
     return Math.round((ok / minhaAssiduidadeRegistos.length) * 100);
   }, [minhaAssiduidadeRegistos]);
+
+  const comparativoDisciplinas = useMemo(() => {
+    const normTrim = (val?: string | number) => {
+      const n = String(val ?? '1').replace(/[^0-9]/g, '');
+      return n === '2' || n === '3' ? n : '1';
+    };
+    const isClasseTerminalExame = (classe?: string) => {
+      const limpa = String(classe || '').replace(/[^0-9]/g, '');
+      return limpa === '6' || limpa === '9' || limpa === '12' || limpa === '13';
+    };
+    const classificarTipo = (av: { tipoNome?: string; titulo?: string; tipoId?: string }) => {
+      const texto = `${av.tipoNome || ''} ${av.titulo || ''} ${av.tipoId || ''}`.toLowerCase();
+      if (texto.includes('exame')) return 'EXAME' as const;
+      if (texto.includes('npt') || texto.includes('trimestral')) return 'NPT' as const;
+      if (texto.includes('npp') || texto.includes('prova do professor')) return 'NPP' as const;
+      return 'MAC' as const;
+    };
+
+    const notasPorAval = new Map<string, Map<string, number>>();
+    for (const ne of notasEstudantesEscola) {
+      if (ne.valorNota === undefined || ne.valorNota === null) continue;
+      const mapa = notasPorAval.get(ne.avaliacaoId) || new Map<string, number>();
+      mapa.set(ne.alunoId, Number(ne.valorNota));
+      notasPorAval.set(ne.avaliacaoId, mapa);
+    }
+
+    return minhasAtribuicoes.map((at) => {
+      const t = turmas.find(tm => tm.id === at.turmaId);
+      const d = disciplinas.find(dc => dc.id === at.disciplinaId);
+      const classeLabel = t?.classe || at.classe || '—';
+      const turmaLabel = t?.nome || 'Turma';
+      const discLabel = d?.nome || 'Disciplina';
+      const discCurto = discLabel.length > 12 ? `${discLabel.slice(0, 11)}.` : discLabel;
+      const infoEscala = obterInformacaoEscala(classeLabel, t?.nivelEnsino);
+
+      const ativosTurma = alunos.filter(a => a.turmaId === at.turmaId && a.estado === 'Ativo');
+      const alunosBase = ativosTurma.length > 0 ? ativosTurma : alunos.filter(a => a.turmaId === at.turmaId);
+      const totalAlunos = alunosBase.length;
+
+      const notasPar = notasConsolidadas.filter(
+        n =>
+          n.turmaId === at.turmaId &&
+          n.disciplinaId === at.disciplinaId &&
+          normTrim(n.trimestre) === trimestreAtivo &&
+          (!anoAtivo || !n.anoLectivo || n.anoLectivo.trim() === anoAtivo)
+      );
+      const notaPorAluno = new Map<string, NotaTrimestralConsolidada>();
+      notasPar.forEach(nc => notaPorAluno.set(nc.alunoId, nc));
+
+      const avalsPar = avaliacoesEscola.filter(
+        av =>
+          av.turmaId === at.turmaId &&
+          av.disciplinaId === at.disciplinaId &&
+          normTrim(av.trimestre) === trimestreAtivo &&
+          (!anoAtivo || !av.anoLectivo || av.anoLectivo.trim() === anoAtivo)
+      );
+
+      const acumuladorNotas = (categoriaAlvo: 'MAC' | 'NPP' | 'NPT' | 'EXAME') => {
+        const valoresPorAluno = new Map<string, number[]>();
+        for (const av of avalsPar) {
+          if (classificarTipo(av) !== categoriaAlvo) continue;
+          const mapaAl = notasPorAval.get(av.id);
+          if (!mapaAl) continue;
+          mapaAl.forEach((val, alunoId) => {
+            const lista = valoresPorAluno.get(alunoId) || [];
+            lista.push(val);
+            valoresPorAluno.set(alunoId, lista);
+          });
+        }
+        return valoresPorAluno;
+      };
+
+      const mapAvalMAC = acumuladorNotas('MAC');
+      const mapAvalNPP = acumuladorNotas('NPP');
+      const mapAvalNPT = acumuladorNotas('NPT');
+      const mapAvalExame = acumuladorNotas('EXAME');
+
+      const temExameHorario = horariosProvasEscola.some(
+        h =>
+          h.turmaId === at.turmaId &&
+          h.disciplinaId === at.disciplinaId &&
+          String(h.tipoProva || '').toLowerCase().includes('exame')
+      );
+
+      const requerExame =
+        (trimestreAtivo === '3' && isClasseTerminalExame(classeLabel)) ||
+        temExameHorario ||
+        mapAvalExame.size > 0 ||
+        notasPar.some(n => n.notaExame !== undefined && n.notaExame !== null && n.notaExame > 0);
+
+      let lancMAC = 0;
+      let lancNPP = 0;
+      let lancNPT = 0;
+      let lancExame = 0;
+      const scoresMAC: number[] = [];
+      const scoresNPP: number[] = [];
+      const scoresNPT: number[] = [];
+      const scoresExame: number[] = [];
+
+      for (const al of alunosBase) {
+        const nc = notaPorAluno.get(al.id);
+
+        const macVals = mapAvalMAC.get(al.id) || [];
+        const macOk = Boolean(macVals.length > 0 || (nc && (nc.mac > 0 || nc.validadaPelaDirecao)));
+        if (macOk) {
+          lancMAC += 1;
+          const v = nc && nc.mac > 0 ? nc.mac : macVals.length > 0 ? macVals.reduce((s, x) => s + x, 0) / macVals.length : 0;
+          if (v > 0) scoresMAC.push(v);
+        }
+
+        if (nppAtivo) {
+          const nppVals = mapAvalNPP.get(al.id) || [];
+          const nppOk = Boolean(nppVals.length > 0 || (nc && nc.npp !== undefined && nc.npp !== null && nc.npp > 0));
+          if (nppOk) {
+            lancNPP += 1;
+            const v = nc && nc.npp !== undefined && nc.npp !== null && nc.npp > 0
+              ? nc.npp
+              : nppVals.length > 0
+                ? nppVals.reduce((s, x) => s + x, 0) / nppVals.length
+                : 0;
+            if (v > 0) scoresNPP.push(v);
+          }
+        }
+
+        const nptVals = mapAvalNPT.get(al.id) || [];
+        const nptCons = nc ? (nc.npt ?? nc.provaTrimestral ?? 0) : 0;
+        const nptOk = Boolean(nptVals.length > 0 || nptCons > 0);
+        if (nptOk) {
+          lancNPT += 1;
+          const v = nptCons > 0 ? nptCons : nptVals.length > 0 ? nptVals.reduce((s, x) => s + x, 0) / nptVals.length : 0;
+          if (v > 0) scoresNPT.push(v);
+        }
+
+        if (requerExame) {
+          const exVals = mapAvalExame.get(al.id) || [];
+          const exOk = Boolean(exVals.length > 0 || (nc && nc.notaExame !== undefined && nc.notaExame !== null && nc.notaExame > 0));
+          if (exOk) {
+            lancExame += 1;
+            const v = nc && nc.notaExame !== undefined && nc.notaExame !== null && nc.notaExame > 0
+              ? nc.notaExame
+              : exVals.length > 0
+                ? exVals.reduce((s, x) => s + x, 0) / exVals.length
+                : 0;
+            if (v > 0) scoresExame.push(v);
+          }
+        }
+      }
+
+      const macPct = totalAlunos > 0 ? Math.min(100, Math.round((lancMAC / totalAlunos) * 100)) : 0;
+      const nppPct = nppAtivo
+        ? totalAlunos > 0
+          ? Math.min(100, Math.round((lancNPP / totalAlunos) * 100))
+          : 0
+        : null;
+      const nptPct = totalAlunos > 0 ? Math.min(100, Math.round((lancNPT / totalAlunos) * 100)) : 0;
+      const examePct = requerExame
+        ? totalAlunos > 0
+          ? Math.min(100, Math.round((lancExame / totalAlunos) * 100))
+          : 0
+        : null;
+
+      const provasCompsPct = [nptPct];
+      if (nppAtivo && nppPct !== null) provasCompsPct.push(nppPct);
+      if (requerExame && examePct !== null) provasCompsPct.push(examePct);
+      const provasPct = Math.round(provasCompsPct.reduce((s, x) => s + x, 0) / provasCompsPct.length);
+
+      const todosCompsPct = [macPct, ...provasCompsPct];
+      const geralPct = Math.round(todosCompsPct.reduce((s, x) => s + x, 0) / todosCompsPct.length);
+
+      const calcMedia = (arr: number[]) =>
+        arr.length > 0 ? Number((arr.reduce((s, x) => s + x, 0) / arr.length).toFixed(1)) : 0;
+
+      const macMedia = calcMedia(scoresMAC);
+      const nppMedia = nppAtivo ? calcMedia(scoresNPP) : null;
+      const nptMedia = calcMedia(scoresNPT);
+      const exameMedia = requerExame ? calcMedia(scoresExame) : null;
+
+      return {
+        atribuicao: at,
+        turmaObj: t,
+        discObj: d,
+        totalAlunos,
+        classeLabel,
+        turmaLabel,
+        discLabel,
+        escalaMaxima: infoEscala.escalaMaxima,
+        labelCurto: `${classeLabel} · ${discCurto}`,
+        labelCompleto: `${classeLabel} (${turmaLabel}) · ${discLabel}`,
+        macPct,
+        nppPct,
+        nptPct,
+        examePct,
+        provasPct,
+        geralPct,
+        macMedia,
+        nppMedia,
+        nptMedia,
+        exameMedia,
+        requerExame
+      };
+    });
+  }, [
+    minhasAtribuicoes,
+    turmas,
+    disciplinas,
+    alunos,
+    notasConsolidadas,
+    avaliacoesEscola,
+    notasEstudantesEscola,
+    horariosProvasEscola,
+    trimestreAtivo,
+    anoAtivo,
+    nppAtivo
+  ]);
+
+  const algumaTemExame = useMemo(
+    () => comparativoDisciplinas.some(d => d.requerExame),
+    [comparativoDisciplinas]
+  );
+
+  const resumoComparativo = useMemo(() => {
+    if (comparativoDisciplinas.length === 0) {
+      return { macPct: 0, provasPct: 0, nptPct: 0, nppPct: null as number | null, examePct: null as number | null, geralPct: 0 };
+    }
+    const len = comparativoDisciplinas.length;
+    const macPct = Math.round(comparativoDisciplinas.reduce((s, d) => s + d.macPct, 0) / len);
+    const provasPct = Math.round(comparativoDisciplinas.reduce((s, d) => s + d.provasPct, 0) / len);
+    const nptPct = Math.round(comparativoDisciplinas.reduce((s, d) => s + d.nptPct, 0) / len);
+    const nppPct = nppAtivo
+      ? Math.round(comparativoDisciplinas.reduce((s, d) => s + (d.nppPct ?? 0), 0) / len)
+      : null;
+    const comExame = comparativoDisciplinas.filter(d => d.requerExame && d.examePct !== null);
+    const examePct = comExame.length > 0
+      ? Math.round(comExame.reduce((s, d) => s + (d.examePct ?? 0), 0) / comExame.length)
+      : null;
+    const geralPct = Math.round(comparativoDisciplinas.reduce((s, d) => s + d.geralPct, 0) / len);
+    return { macPct, provasPct, nptPct, nppPct, examePct, geralPct };
+  }, [comparativoDisciplinas, nppAtivo]);
+
+  const maxEscalaProfessor = useMemo(
+    () => comparativoDisciplinas.some(d => d.escalaMaxima > 10) ? 20 : 10,
+    [comparativoDisciplinas]
+  );
 
   const dadosReaisTurmas = useMemo(() => {
     return turmasExibidas.map(t => {
@@ -1341,14 +1604,16 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{meuHorario.length} tempos semanais no total</div>
         </div>
         <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
-          <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Minha Assiduidade</span>
-          <div className="text-2xl font-black text-slate-950 dark:text-white mt-1 tabular-nums">
-            {minhaTaxaPresenca !== null ? `${minhaTaxaPresenca}%` : '—'}
+          <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Progresso de Lançamento</span>
+          <div className="text-2xl font-black text-violet-700 dark:text-violet-400 mt-1 tabular-nums">
+            {comparativoDisciplinas.length > 0 ? `${resumoComparativo.geralPct}%` : (minhaTaxaPresenca !== null ? `${minhaTaxaPresenca}%` : '—')}
           </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-            {minhaAssiduidadeRegistos.length > 0
-              ? `${minhaAssiduidadeRegistos.length} registo(s) de ponto`
-              : 'Sem faltas ou apontamentos registados'}
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+            {comparativoDisciplinas.length > 0
+              ? `MAC ${resumoComparativo.macPct}% · Provas ${resumoComparativo.provasPct}%`
+              : minhaAssiduidadeRegistos.length > 0
+                ? `${minhaAssiduidadeRegistos.length} registo(s) de ponto`
+                : 'Sem turmas ou faltas registadas'}
           </div>
         </div>
       </div>
@@ -1398,11 +1663,11 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
               <span>Minhas Turmas & Disciplinas Atribuídas</span>
             </h3>
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
-              {minhasAtribuicoes.length} atribuição(ões)
+              {comparativoDisciplinas.length} atribuição(ões)
             </span>
           </div>
 
-          {minhasAtribuicoes.length === 0 ? (
+          {comparativoDisciplinas.length === 0 ? (
             <div className="p-6 bg-slate-50 dark:bg-slate-800/60 border border-dashed border-slate-200 dark:border-slate-700 rounded-xl text-center space-y-2">
               <p className="text-xs font-bold text-slate-700 dark:text-slate-200">Ainda sem turmas/disciplinas atribuídas ao seu perfil</p>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -1411,30 +1676,39 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {minhasAtribuicoes.map((at) => {
-                const t = turmas.find(tm => tm.id === at.turmaId);
-                const d = disciplinas.find(dc => dc.id === at.disciplinaId);
-                const alunosTurma = alunos.filter(a => a.turmaId === at.turmaId);
-                const notasLanc = notasConsolidadas.filter(
-                  n => n.turmaId === at.turmaId && n.disciplinaId === at.disciplinaId
-                );
-                const pct = alunosTurma.length > 0 ? Math.min(100, Math.round((notasLanc.length / alunosTurma.length) * 100)) : 0;
-
+              {comparativoDisciplinas.map((item) => {
+                const at = item.atribuicao;
+                const t = item.turmaObj;
                 return (
                   <div key={at.id} className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 hover:bg-white dark:hover:bg-slate-800 transition-colors">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 truncate">
-                          {d?.nome || 'Disciplina'} {at.ehCoordenadorTurma ? '· Dir. Turma' : ''}
+                          {item.discLabel} {at.ehCoordenadorTurma ? '· Dir. Turma' : ''}
                         </div>
                         <h4 className="text-sm font-black text-slate-950 dark:text-white truncate mt-0.5">
-                          {t?.nome || 'Turma'} ({t?.classe || '—'})
+                          {item.turmaLabel} ({item.classeLabel})
                         </h4>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {t?.turno || '—'} · Sala {t?.sala || '—'} · {alunosTurma.length} alunos
+                          {t?.turno || '—'} · Sala {t?.sala || '—'} · {item.totalAlunos} alunos
                         </p>
                       </div>
-                      <span className="text-xs font-mono font-bold text-slate-800 dark:text-slate-200 tabular-nums shrink-0">{pct}% MAC</span>
+                      <div className="text-right shrink-0">
+                        <span className="text-xs font-mono font-black text-slate-900 dark:text-white tabular-nums block">
+                          {item.geralPct}%
+                        </span>
+                        <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums block">
+                          MAC {item.macPct}% · Provas {item.provasPct}%
+                        </span>
+                      </div>
+                    </div>
+                    <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+                      <div className="h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden" title={`MAC: ${item.macPct}%`}>
+                        <div className="h-full bg-emerald-500 rounded-full transition-all" style={{ width: `${item.macPct}%` }} />
+                      </div>
+                      <div className="h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden" title={`Provas do Período: ${item.provasPct}%`}>
+                        <div className="h-full bg-violet-500 rounded-full transition-all" style={{ width: `${item.provasPct}%` }} />
+                      </div>
                     </div>
                     <div className="mt-3 pt-2.5 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between text-xs">
                       <button
@@ -1459,6 +1733,249 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
             </div>
           )}
         </div>
+      </div>
+
+      {/* PRIORIDADE 2.5: Gráfico Ondulatório Comparativo (MAC vs Provas do Período por Classe & Disciplina) */}
+      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-2xs">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-4">
+          <div>
+            <h3 className="text-sm font-black text-slate-950 dark:text-white flex items-center space-x-2">
+              <TrendingUp className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span>Comparativo Ondulatório por Classe &amp; Disciplina: MAC vs Provas ({trimestreAtivo}º Trimestre)</span>
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Avaliações exigidas neste período: <strong className="text-slate-700 dark:text-slate-200">MAC</strong>
+              {nppAtivo ? <>{' + '}<strong className="text-sky-700 dark:text-sky-400">NPP</strong></> : null}
+              {' + '}
+              <strong className="text-violet-700 dark:text-violet-400">Prova Trimestral (NPT)</strong>
+              {algumaTemExame ? <>{' + '}<strong className="text-amber-700 dark:text-amber-400">Exame Final</strong></> : null}
+            </p>
+          </div>
+          <div className="inline-flex items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-lg border border-slate-200 dark:border-slate-700 self-start md:self-auto">
+            <button
+              type="button"
+              onClick={() => setModoGraficoComparativo('percentual')}
+              className={`px-3 py-1.5 text-xs font-bold rounded-md transition-colors cursor-pointer ${
+                modoGraficoComparativo === 'percentual'
+                  ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-2xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              % Lançamento
+            </button>
+            <button
+              type="button"
+              onClick={() => setModoGraficoComparativo('medias')}
+              className={`px-3 py-1.5 text-xs font-bold rounded-md transition-colors cursor-pointer ${
+                modoGraficoComparativo === 'medias'
+                  ? 'bg-white dark:bg-slate-900 text-violet-700 dark:text-violet-400 shadow-2xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              Média Real (Valores)
+            </button>
+          </div>
+        </div>
+
+        {comparativoDisciplinas.length === 0 ? (
+          <div className="h-64 flex flex-col items-center justify-center bg-slate-50 dark:bg-slate-800/60 border border-dashed border-slate-200 dark:border-slate-700 rounded-xl text-center p-6 space-y-2.5">
+            <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
+              Sem turmas e disciplinas atribuídas para comparar neste período
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 max-w-md">
+              Assim que receber atribuições docentes e lançar notas no módulo de Avaliações, o gráfico ondulatório comparará MAC, provas trimestrais e exames automaticamente.
+            </p>
+            <button
+              type="button"
+              onClick={() => onNavigate('avaliacoes')}
+              className="px-3.5 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold rounded-lg cursor-pointer"
+            >
+              Ir para Avaliações →
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+              <div className="p-3 rounded-lg bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/60">
+                <span className="text-[11px] font-bold text-emerald-800 dark:text-emerald-300">MAC Lançada</span>
+                <div className="text-lg font-black text-emerald-700 dark:text-emerald-400 tabular-nums mt-0.5">{resumoComparativo.macPct}%</div>
+              </div>
+              {nppAtivo && (
+                <div className="p-3 rounded-lg bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200/80 dark:border-sky-800/60">
+                  <span className="text-[11px] font-bold text-sky-800 dark:text-sky-300">NPP Lançada</span>
+                  <div className="text-lg font-black text-sky-700 dark:text-sky-400 tabular-nums mt-0.5">{resumoComparativo.nppPct ?? 0}%</div>
+                </div>
+              )}
+              <div className="p-3 rounded-lg bg-violet-50/70 dark:bg-violet-950/30 border border-violet-200/80 dark:border-violet-800/60">
+                <span className="text-[11px] font-bold text-violet-800 dark:text-violet-300">Prova Trimestral (NPT)</span>
+                <div className="text-lg font-black text-violet-700 dark:text-violet-400 tabular-nums mt-0.5">{resumoComparativo.nptPct}%</div>
+              </div>
+              <div className="p-3 rounded-lg bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/60">
+                <span className="text-[11px] font-bold text-amber-800 dark:text-amber-300">
+                  {algumaTemExame ? 'Exame Final' : 'Total Disciplinas'}
+                </span>
+                <div className="text-lg font-black text-amber-700 dark:text-amber-400 tabular-nums mt-0.5">
+                  {algumaTemExame ? `${resumoComparativo.examePct ?? 0}%` : comparativoDisciplinas.length}
+                </div>
+              </div>
+            </div>
+
+            <div className="h-76 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={comparativoDisciplinas} margin={{ top: 12, right: 16, left: -6, bottom: 8 }}>
+                  <defs>
+                    <linearGradient id="profWaveMac" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#10b981" stopOpacity={0.42} />
+                      <stop offset="95%" stopColor="#10b981" stopOpacity={0.02} />
+                    </linearGradient>
+                    <linearGradient id="profWaveNpp" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#0ea5e9" stopOpacity={0.36} />
+                      <stop offset="95%" stopColor="#0ea5e9" stopOpacity={0.02} />
+                    </linearGradient>
+                    <linearGradient id="profWaveNpt" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#8b5cf6" stopOpacity={0.4} />
+                      <stop offset="95%" stopColor="#8b5cf6" stopOpacity={0.02} />
+                    </linearGradient>
+                    <linearGradient id="profWaveExame" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.38} />
+                      <stop offset="95%" stopColor="#f59e0b" stopOpacity={0.02} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#94a3b8" strokeOpacity={0.22} vertical={false} />
+                  <XAxis
+                    dataKey="labelCurto"
+                    stroke="#64748b"
+                    fontSize={11}
+                    tickLine={false}
+                    axisLine={false}
+                    interval={0}
+                  />
+                  <YAxis
+                    stroke="#64748b"
+                    fontSize={11}
+                    tickLine={false}
+                    axisLine={false}
+                    domain={modoGraficoComparativo === 'percentual' ? [0, 100] : [0, maxEscalaProfessor]}
+                    unit={modoGraficoComparativo === 'percentual' ? '%' : ''}
+                  />
+                  <Tooltip
+                    content={({ active, payload }) => {
+                      if (!active || !payload || payload.length === 0) return null;
+                      const item = payload[0]?.payload as (typeof comparativoDisciplinas)[number] | undefined;
+                      if (!item) return null;
+                      return (
+                        <div className="bg-slate-950 text-slate-100 border border-slate-700 rounded-xl p-3.5 shadow-xl text-xs min-w-[235px] space-y-2">
+                          <div className="border-b border-slate-800 pb-2">
+                            <div className="font-black text-white">{item.labelCompleto}</div>
+                            <div className="text-[11px] text-slate-400 tabular-nums">
+                              {item.totalAlunos} alunos · Escala 0–{item.escalaMaxima} · Geral {item.geralPct}%
+                            </div>
+                          </div>
+                          <div className="space-y-1.5 tabular-nums">
+                            <div className="flex items-center justify-between gap-4">
+                              <span className="flex items-center space-x-1.5 text-emerald-400 font-bold">
+                                <span className="h-2 w-2 rounded-full bg-emerald-400 inline-block" />
+                                <span>MAC</span>
+                              </span>
+                              <span>
+                                <strong>{item.macPct}%</strong> lançado · Média <strong>{item.macMedia.toFixed(1)}</strong>/{item.escalaMaxima}
+                              </span>
+                            </div>
+                            {nppAtivo && (
+                              <div className="flex items-center justify-between gap-4">
+                                <span className="flex items-center space-x-1.5 text-sky-400 font-bold">
+                                  <span className="h-2 w-2 rounded-full bg-sky-400 inline-block" />
+                                  <span>NPP</span>
+                                </span>
+                                <span>
+                                  <strong>{item.nppPct ?? 0}%</strong> lançado · Média <strong>{(item.nppMedia ?? 0).toFixed(1)}</strong>/{item.escalaMaxima}
+                                </span>
+                              </div>
+                            )}
+                            <div className="flex items-center justify-between gap-4">
+                              <span className="flex items-center space-x-1.5 text-violet-400 font-bold">
+                                <span className="h-2 w-2 rounded-full bg-violet-400 inline-block" />
+                                <span>Prova Trim. (NPT)</span>
+                              </span>
+                              <span>
+                                <strong>{item.nptPct}%</strong> lançado · Média <strong>{item.nptMedia.toFixed(1)}</strong>/{item.escalaMaxima}
+                              </span>
+                            </div>
+                            {item.requerExame ? (
+                              <div className="flex items-center justify-between gap-4">
+                                <span className="flex items-center space-x-1.5 text-amber-400 font-bold">
+                                  <span className="h-2 w-2 rounded-full bg-amber-400 inline-block" />
+                                  <span>Exame Final</span>
+                                </span>
+                                <span>
+                                  <strong>{item.examePct ?? 0}%</strong> lançado · Média <strong>{(item.exameMedia ?? 0).toFixed(1)}</strong>/{item.escalaMaxima}
+                                </span>
+                              </div>
+                            ) : (
+                              <div className="text-[10px] text-slate-400 pt-0.5">
+                                Exame Final não exigido para esta classe/período.
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    }}
+                  />
+                  <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '6px' }} />
+                  <Area
+                    type="monotone"
+                    dataKey={modoGraficoComparativo === 'percentual' ? 'macPct' : 'macMedia'}
+                    name={modoGraficoComparativo === 'percentual' ? 'MAC (%)' : 'Média MAC'}
+                    stroke="#10b981"
+                    strokeWidth={2.75}
+                    fillOpacity={1}
+                    fill="url(#profWaveMac)"
+                    dot={{ r: 3.5, strokeWidth: 2, fill: '#10b981' }}
+                    activeDot={{ r: 6, strokeWidth: 2 }}
+                  />
+                  {nppAtivo && (
+                    <Area
+                      type="monotone"
+                      dataKey={modoGraficoComparativo === 'percentual' ? 'nppPct' : 'nppMedia'}
+                      name={modoGraficoComparativo === 'percentual' ? 'NPP (%)' : 'Média NPP'}
+                      stroke="#0ea5e9"
+                      strokeWidth={2.5}
+                      fillOpacity={1}
+                      fill="url(#profWaveNpp)"
+                      dot={{ r: 3.5, strokeWidth: 2, fill: '#0ea5e9' }}
+                      activeDot={{ r: 6, strokeWidth: 2 }}
+                    />
+                  )}
+                  <Area
+                    type="monotone"
+                    dataKey={modoGraficoComparativo === 'percentual' ? 'nptPct' : 'nptMedia'}
+                    name={modoGraficoComparativo === 'percentual' ? 'Prova Trimestral / NPT (%)' : 'Média Prova Trimestral (NPT)'}
+                    stroke="#8b5cf6"
+                    strokeWidth={2.75}
+                    fillOpacity={1}
+                    fill="url(#profWaveNpt)"
+                    dot={{ r: 3.5, strokeWidth: 2, fill: '#8b5cf6' }}
+                    activeDot={{ r: 6, strokeWidth: 2 }}
+                  />
+                  {algumaTemExame && (
+                    <Area
+                      type="monotone"
+                      dataKey={modoGraficoComparativo === 'percentual' ? 'examePct' : 'exameMedia'}
+                      name={modoGraficoComparativo === 'percentual' ? 'Exame (%)' : 'Média Exame'}
+                      stroke="#f59e0b"
+                      strokeWidth={2.5}
+                      fillOpacity={1}
+                      fill="url(#profWaveExame)"
+                      connectNulls={false}
+                      dot={{ r: 3.5, strokeWidth: 2, fill: '#f59e0b' }}
+                      activeDot={{ r: 6, strokeWidth: 2 }}
+                    />
+                  )}
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          </>
+        )}
       </div>
 
       {/* PRIORIDADE 3: Rendimento Real das Minhas Turmas & Avisos */}

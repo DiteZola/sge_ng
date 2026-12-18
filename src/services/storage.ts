@@ -473,20 +473,47 @@ function setLocal<T>(key: string, value: T): void {
     setCachedLocalEntry(key, serialized, value, false);
 
     const agoraIso = new Date().toISOString();
-    // Espelhamento imediato para todas as chaves de dados no IndexedDB (sem esperar debounce de 300ms)
     if (key.startsWith('sge_') && key !== STORAGE_KEYS.TENTATIVAS_LOGIN_FALHADAS && key !== 'sge_ls_timestamps') {
-      offlineStorage.gravarChaveNoIndexedDB(key, serialized);
+      offlineStorage.gravarChaveNoIndexedDB(key, serialized, agoraIso);
+      offlineStorage.marcarTimestampLocalStorage(key, agoraIso);
     }
+
+    const tentarLibertarEspacoLS = () => {
+      try {
+        localStorage.removeItem('sge_snapshots_meta');
+        const jRaw = localStorage.getItem('sge_offline_journal');
+        if (jRaw) {
+          const jParsed = JSON.parse(jRaw);
+          if (Array.isArray(jParsed) && jParsed.length > 15) {
+            localStorage.setItem('sge_offline_journal', JSON.stringify(jParsed.slice(0, 15)));
+          }
+        }
+        if (key !== STORAGE_KEYS.AUDITORIA) {
+          const aRaw = localStorage.getItem(STORAGE_KEYS.AUDITORIA);
+          if (aRaw) {
+            const aParsed = JSON.parse(aRaw);
+            if (Array.isArray(aParsed) && aParsed.length > 30) {
+              localStorage.setItem(STORAGE_KEYS.AUDITORIA, JSON.stringify(aParsed.slice(0, 30)));
+              removeCachedLocalEntry(STORAGE_KEYS.AUDITORIA);
+            }
+          }
+        }
+      } catch {}
+    };
 
     try {
       localStorage.setItem(key, serialized);
-      offlineStorage.marcarTimestampLocalStorage(key, agoraIso);
     } catch (quotaErr) {
-      console.warn(`[Storage] Quota localStorage excedida na chave ${key}, aplicando preservação em IndexedDB e cache primária em memória:`, quotaErr);
+      console.warn(`[Storage] Quota localStorage excedida na chave ${key}, aplicando limpeza preventiva, IndexedDB e cache primária em memória:`, quotaErr);
 
       let persistedToLocalStorage = false;
-      // Preservar mídias em cache + IndexedDB e armazenar versão compacta no localStorage
-      if (Array.isArray(value) && (key === STORAGE_KEYS.FUNCIONARIOS || key === STORAGE_KEYS.ALUNOS)) {
+      tentarLibertarEspacoLS();
+      try {
+        localStorage.setItem(key, serialized);
+        persistedToLocalStorage = true;
+      } catch {}
+
+      if (!persistedToLocalStorage && Array.isArray(value) && (key === STORAGE_KEYS.FUNCIONARIOS || key === STORAGE_KEYS.ALUNOS)) {
         const entityType = key === STORAGE_KEYS.FUNCIONARIOS ? 'funcionario' : 'aluno';
         const slimmed = value.map((item: any) => {
           if (item && item.id && typeof item.fotoUrl === 'string' && item.fotoUrl.length > 2048 && item.fotoUrl !== '__idb_media__') {
@@ -502,7 +529,6 @@ function setLocal<T>(key: string, value: T): void {
           setCachedLocalEntry(key, slimSer, slimmed, false);
           persistedToLocalStorage = true;
         } catch {
-          // Último recurso: remover logs antigos para libertar espaço
           try {
             localStorage.removeItem(STORAGE_KEYS.AUDITORIA);
             removeCachedLocalEntry(STORAGE_KEYS.AUDITORIA);
@@ -512,7 +538,7 @@ function setLocal<T>(key: string, value: T): void {
             persistedToLocalStorage = true;
           } catch {}
         }
-      } else if (Array.isArray(value) && key === STORAGE_KEYS.BIBLIOTECA) {
+      } else if (!persistedToLocalStorage && Array.isArray(value) && key === STORAGE_KEYS.BIBLIOTECA) {
         const slimBib = value.map((item: any) => {
           if (item && typeof item === 'object' && item.tipoRecurso !== 'Link') {
             return { ...item, url: '__idb_pdf__', arquivoUrl: '__idb_pdf__' };
@@ -525,7 +551,7 @@ function setLocal<T>(key: string, value: T): void {
           setCachedLocalEntry(key, slimSer, slimBib, false);
           persistedToLocalStorage = true;
         } catch {}
-      } else if (Array.isArray(value) && key === STORAGE_KEYS.ESCOLAS) {
+      } else if (!persistedToLocalStorage && Array.isArray(value) && key === STORAGE_KEYS.ESCOLAS) {
         const slimEscolas = value.map((item: any) => {
           if (!item || !item.id) return item;
           const copia = { ...item };
@@ -551,7 +577,7 @@ function setLocal<T>(key: string, value: T): void {
           setCachedLocalEntry(key, slimSer, slimEscolas, false);
           persistedToLocalStorage = true;
         } catch {}
-      } else if (key === STORAGE_KEYS.CONFIGURACAO_SISTEMA && value && typeof value === 'object') {
+      } else if (!persistedToLocalStorage && key === STORAGE_KEYS.CONFIGURACAO_SISTEMA && value && typeof value === 'object') {
         const cfg: any = value;
         if (typeof cfg.insigniaNacionalUrl === 'string' && cfg.insigniaNacionalUrl.length > 2048 && cfg.insigniaNacionalUrl !== '__idb_media__' && cfg.insigniaNacionalUrl !== '[CHUNKED]') {
           offlineStorage.definirMidiaEmCache('config', 'sistema', cfg.insigniaNacionalUrl, 'insigniaNacionalUrl');
@@ -566,7 +592,7 @@ function setLocal<T>(key: string, value: T): void {
             persistedToLocalStorage = true;
           } catch {}
         }
-      } else if (key === STORAGE_KEYS.CURRENT_USER && value && typeof value === 'object') {
+      } else if (!persistedToLocalStorage && key === STORAGE_KEYS.CURRENT_USER && value && typeof value === 'object') {
         const u: any = value;
         if (u.id && typeof u.fotoUrl === 'string' && u.fotoUrl.length > 2048 && u.fotoUrl !== '__idb_media__') {
           offlineStorage.definirMidiaEmCache('funcionario', u.id, u.fotoUrl);
@@ -581,10 +607,8 @@ function setLocal<T>(key: string, value: T): void {
         }
       }
 
-      if (persistedToLocalStorage) {
-        offlineStorage.marcarTimestampLocalStorage(key, agoraIso);
-      } else {
-        // Garantir que getCachedLocal devolva o dado completo em RAM nesta sessão (além do IndexedDB já gravado)
+      if (!persistedToLocalStorage) {
+        // Garantir que getCachedLocal devolva sempre o dado completo em RAM + IndexedDB nesta sessão (sem perder dados)
         setCachedLocalEntry(key, serialized, value, true);
       }
       offlineStorage.registarMutacao('Armazenamento', 'ATUALIZAR', `Preservação no IndexedDB para a chave: ${key}`, 'Sistema');
@@ -593,7 +617,7 @@ function setLocal<T>(key: string, value: T): void {
     // Notificar motor de persistência offline para espelhamento em IndexedDB
     try {
       if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('sge_local_write', { detail: { key, timestamp: new Date().toISOString() } }));
+        window.dispatchEvent(new CustomEvent('sge_local_write', { detail: { key, timestamp: agoraIso } }));
       }
     } catch {
       // noop
@@ -5894,10 +5918,51 @@ export const dbService = {
     firebaseSyncEngine.salvarNotaEstudante(notaComTs);
   },
   salvarNotas: (notas: NotaEstudante[]) => {
+    if (!Array.isArray(notas)) return;
     const agora = new Date().toISOString();
-    const comTs = notas.map(n => ({ ...n, atualizadoEm: n.atualizadoEm || agora }));
-    setLocal(STORAGE_KEYS.NOTAS, comTs);
-    firebaseSyncEngine.salvarNotasLote(comTs);
+    const existentes = getLocal<NotaEstudante[]>(STORAGE_KEYS.NOTAS, DEFAULT_NOTAS);
+    const escolaAtiva = dbService.getEscolaAtiva();
+    const avals = dbService.getAvaliacoes();
+    const avalMap = new Map(avals.map(a => [a.id, a]));
+
+    const mapExist = new Map<string, NotaEstudante>();
+    for (const ex of existentes) {
+      if (!ex) continue;
+      const k = ex.id || `${ex.avaliacaoId}_${ex.alunoId}`;
+      mapExist.set(k, ex);
+    }
+
+    const alteradas: NotaEstudante[] = [];
+    for (const n of notas) {
+      if (!n || !n.avaliacaoId || !n.alunoId) continue;
+      const k = n.id || `${n.avaliacaoId}_${n.alunoId}`;
+      const prev = mapExist.get(k);
+      const avObj = avalMap.get(n.avaliacaoId);
+      const mudou =
+        !prev ||
+        prev.valorNota !== n.valorNota ||
+        prev.conceitoIniciacao !== n.conceitoIniciacao ||
+        prev.dataLancamento !== n.dataLancamento ||
+        prev.origemNota !== n.origemNota ||
+        JSON.stringify(prev.notaAdministrativaInfo || null) !== JSON.stringify(n.notaAdministrativaInfo || null);
+
+      const itemFinal: NotaEstudante = {
+        ...n,
+        id: n.id || `nota-${n.avaliacaoId}-${n.alunoId}`,
+        escolaId: n.escolaId || prev?.escolaId || avObj?.escolaId || escolaAtiva?.id || undefined,
+        anoLectivo: n.anoLectivo || prev?.anoLectivo || avObj?.anoLectivo || escolaAtiva?.anoLectivoActivo || undefined,
+        atualizadoEm: mudou ? agora : (n.atualizadoEm || prev?.atualizadoEm || agora)
+      };
+      mapExist.set(k, itemFinal);
+      if (mudou) {
+        alteradas.push(itemFinal);
+      }
+    }
+
+    setLocal(STORAGE_KEYS.NOTAS, Array.from(mapExist.values()));
+    if (alteradas.length > 0) {
+      firebaseSyncEngine.salvarNotasLote(alteradas);
+    }
   },
 
   // Notas Consolidadas / Pautas (isoladas por escola e ano letivo)
@@ -5920,12 +5985,12 @@ export const dbService = {
       anoLectivo: cons.anoLectivo || escRef?.anoLectivoActivo || escolaAtiva?.anoLectivoActivo || '',
       atualizadoEm: new Date().toISOString()
     };
-    const lista = dbService.getNotasConsolidadas();
+    const lista = getLocal<NotaTrimestralConsolidada[]>(STORAGE_KEYS.NOTAS_CONSOLIDADAS, DEFAULT_NOTAS_CONSOLIDADAS);
     const idx = lista.findIndex(
       c => c.alunoId === consComTs.alunoId &&
            c.disciplinaId === consComTs.disciplinaId &&
-           c.trimestre === consComTs.trimestre &&
-           c.anoLectivo === consComTs.anoLectivo
+           String(c.trimestre) === String(consComTs.trimestre) &&
+           (c.anoLectivo || '') === (consComTs.anoLectivo || '')
     );
     if (idx >= 0) lista[idx] = consComTs;
     else lista.push(consComTs);
@@ -5933,10 +5998,81 @@ export const dbService = {
     firebaseSyncEngine.salvarNota(consComTs);
   },
   salvarNotasConsolidadas: (lista: NotaTrimestralConsolidada[]) => {
+    if (!Array.isArray(lista)) return;
     const agora = new Date().toISOString();
-    const comTs = lista.map(c => ({ ...c, atualizadoEm: c.atualizadoEm || agora }));
-    setLocal(STORAGE_KEYS.NOTAS_CONSOLIDADAS, comTs);
-    firebaseSyncEngine.salvarNotasConsolidadasLote(comTs);
+    const existentes = getLocal<NotaTrimestralConsolidada[]>(STORAGE_KEYS.NOTAS_CONSOLIDADAS, DEFAULT_NOTAS_CONSOLIDADAS);
+    const escolaAtiva = dbService.getEscolaAtiva();
+
+    const chaveLogica = (c: NotaTrimestralConsolidada) =>
+      `${c.alunoId}::${c.disciplinaId}::${String(c.trimestre)}::${c.anoLectivo || ''}`;
+
+    const merged = [...existentes];
+    const indexByLogical = new Map<string, number>();
+    const indexById = new Map<string, number>();
+    merged.forEach((item, i) => {
+      if (!item) return;
+      indexByLogical.set(chaveLogica(item), i);
+      if (item.id) indexById.set(item.id, i);
+    });
+
+    const alteradas: NotaTrimestralConsolidada[] = [];
+    for (const c of lista) {
+      if (!c || !c.alunoId || !c.disciplinaId) continue;
+      const escRef = c.escolaId ? dbService.getEscolaPorId(c.escolaId) : escolaAtiva;
+      const anoNorm = c.anoLectivo || escRef?.anoLectivoActivo || escolaAtiva?.anoLectivoActivo || '';
+      const cand: NotaTrimestralConsolidada = {
+        ...c,
+        escolaId: c.escolaId || escolaAtiva?.id || undefined,
+        anoLectivo: anoNorm
+      };
+      const kLog = chaveLogica(cand);
+      const foundIdx =
+        indexByLogical.has(kLog)
+          ? indexByLogical.get(kLog)!
+          : (cand.id && indexById.has(cand.id) ? indexById.get(cand.id)! : -1);
+      const prev = foundIdx >= 0 ? merged[foundIdx] : undefined;
+
+      const mudou =
+        !prev ||
+        prev.mac !== cand.mac ||
+        prev.npp !== cand.npp ||
+        prev.npt !== cand.npt ||
+        prev.provaTrimestral !== cand.provaTrimestral ||
+        prev.mediaTrimestral !== cand.mediaTrimestral ||
+        prev.notaFinal !== cand.notaFinal ||
+        prev.notaExame !== cand.notaExame ||
+        prev.comportamentoNota !== cand.comportamentoNota ||
+        prev.comportamentoConceito !== cand.comportamentoConceito ||
+        prev.assiduidadeConceito !== cand.assiduidadeConceito ||
+        prev.faltas !== cand.faltas ||
+        prev.validadaPelaDirecao !== cand.validadaPelaDirecao ||
+        prev.origemNota !== cand.origemNota ||
+        JSON.stringify(prev.notaAdministrativaInfo || null) !== JSON.stringify(cand.notaAdministrativaInfo || null);
+
+      const finalItem: NotaTrimestralConsolidada = {
+        ...cand,
+        id: cand.id || prev?.id || `${cand.alunoId}_${cand.disciplinaId}_${cand.trimestre}_${anoNorm || 'padrao'}`,
+        atualizadoEm: mudou ? agora : (cand.atualizadoEm || prev?.atualizadoEm || agora)
+      };
+
+      if (foundIdx >= 0) {
+        merged[foundIdx] = finalItem;
+      } else {
+        const newIdx = merged.length;
+        merged.push(finalItem);
+        indexByLogical.set(kLog, newIdx);
+        indexById.set(finalItem.id, newIdx);
+      }
+
+      if (mudou) {
+        alteradas.push(finalItem);
+      }
+    }
+
+    setLocal(STORAGE_KEYS.NOTAS_CONSOLIDADAS, merged);
+    if (alteradas.length > 0) {
+      firebaseSyncEngine.salvarNotasConsolidadasLote(alteradas);
+    }
   },
 
   // Solicitações de Nota (isoladas por escola e ano letivo)
@@ -6601,17 +6737,25 @@ export const dbService = {
     const recs = dbService.getRecibos();
     recs.unshift(recComTs);
     setLocal(STORAGE_KEYS.RECIBOS, recs);
-    firebaseSyncEngine.salvarRecibo(recComTs);
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      dbService.registarFinanceiroOfflinePendente({
-        docId: recComTs.id,
-        entidade: 'recibos',
-        tipo: 'Pagamento',
-        descricao: `Recibo ${recComTs.numeroRecibo} — ${recComTs.alunoNome}`,
-        valorKz: Number(recComTs.valorPagoKz || 0),
-        criadoEm: new Date().toISOString()
-      });
+    const finItemRecibo = {
+      docId: recComTs.id,
+      entidade: 'recibos' as const,
+      tipo: 'Pagamento' as const,
+      descricao: `Recibo ${recComTs.numeroRecibo} — ${recComTs.alunoNome}`,
+      valorKz: Number(recComTs.valorPagoKz || 0),
+      criadoEm: new Date().toISOString()
+    };
+    const isOfflineAgora = typeof navigator !== 'undefined' && !navigator.onLine;
+    if (isOfflineAgora) {
+      dbService.registarFinanceiroOfflinePendente(finItemRecibo);
     }
+    firebaseSyncEngine.salvarRecibo(recComTs).then((ok) => {
+      if (ok) {
+        dbService.removerFinanceiroOfflinePendente('recibos', recComTs.id);
+      } else if (!isOfflineAgora) {
+        dbService.registarFinanceiroOfflinePendente(finItemRecibo);
+      }
+    }).catch(() => {});
     dbService.registarLog('Emissão de Recibo', `Recibo ${recComTs.numeroRecibo} emitido para ${recComTs.alunoNome} no valor de ${recComTs.valorPagoKz} Kz.`);
   },
 
@@ -9795,17 +9939,25 @@ export const dbService = {
     if (idx >= 0) todas[idx] = transacaoComTs;
     else todas.unshift(transacaoComTs);
     setLocal(STORAGE_KEYS.TRANSACOES_FINANCEIRAS, todas);
-    firebaseSyncEngine.salvarTransacaoFinanceira(transacaoComTs);
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      dbService.registarFinanceiroOfflinePendente({
-        docId: transacaoComTs.id,
-        entidade: 'transacoes_financeiras',
-        tipo: 'Pagamento',
-        descricao: `${transacaoComTs.tipo} (${transacaoComTs.alunoNome}) — ${transacaoComTs.numeroRecibo}`,
-        valorKz: Number(transacaoComTs.valorTotalKz || 0),
-        criadoEm: new Date().toISOString()
-      });
+    const finItemTransacao = {
+      docId: transacaoComTs.id,
+      entidade: 'transacoes_financeiras' as const,
+      tipo: 'Pagamento' as const,
+      descricao: `${transacaoComTs.tipo} (${transacaoComTs.alunoNome}) — ${transacaoComTs.numeroRecibo}`,
+      valorKz: Number(transacaoComTs.valorTotalKz || 0),
+      criadoEm: new Date().toISOString()
+    };
+    const isOfflineAgora = typeof navigator !== 'undefined' && !navigator.onLine;
+    if (isOfflineAgora) {
+      dbService.registarFinanceiroOfflinePendente(finItemTransacao);
     }
+    firebaseSyncEngine.salvarTransacaoFinanceira(transacaoComTs).then((ok) => {
+      if (ok) {
+        dbService.removerFinanceiroOfflinePendente('transacoes_financeiras', transacaoComTs.id);
+      } else if (!isOfflineAgora) {
+        dbService.registarFinanceiroOfflinePendente(finItemTransacao);
+      }
+    }).catch(() => {});
     dbService.registarLog('Receita Arrecadada', `Pagamento de ${transacaoComTs.tipo} (${transacaoComTs.anoLectivo}) no valor de ${transacaoComTs.valorTotalKz.toLocaleString()} Kz para o aluno ${transacaoComTs.alunoNome} (Recibo: ${transacaoComTs.numeroRecibo}).`);
   },
   editarTransacaoComAuditoria: (
@@ -9912,17 +10064,25 @@ export const dbService = {
     if (idx >= 0) todas[idx] = despesaComTs;
     else todas.unshift(despesaComTs);
     setLocal(STORAGE_KEYS.DESPESAS_ESCOLARES, todas);
-    firebaseSyncEngine.salvarDespesaEscolar(despesaComTs);
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      dbService.registarFinanceiroOfflinePendente({
-        docId: despesaComTs.id,
-        entidade: 'despesas_escolares',
-        tipo: 'Despesa',
-        descricao: despesaComTs.descricao,
-        valorKz: Number(despesaComTs.valorKz || 0),
-        criadoEm: new Date().toISOString()
-      });
+    const finItemDespesa = {
+      docId: despesaComTs.id,
+      entidade: 'despesas_escolares' as const,
+      tipo: 'Despesa' as const,
+      descricao: despesaComTs.descricao,
+      valorKz: Number(despesaComTs.valorKz || 0),
+      criadoEm: new Date().toISOString()
+    };
+    const isOfflineAgora = typeof navigator !== 'undefined' && !navigator.onLine;
+    if (isOfflineAgora) {
+      dbService.registarFinanceiroOfflinePendente(finItemDespesa);
     }
+    firebaseSyncEngine.salvarDespesaEscolar(despesaComTs).then((ok) => {
+      if (ok) {
+        dbService.removerFinanceiroOfflinePendente('despesas_escolares', despesaComTs.id);
+      } else if (!isOfflineAgora) {
+        dbService.registarFinanceiroOfflinePendente(finItemDespesa);
+      }
+    }).catch(() => {});
     dbService.registarLog('Despesa Registada', `Saída de caixa (${despesaComTs.anoLectivo}): ${despesaComTs.descricao} no valor de ${despesaComTs.valorKz.toLocaleString()} Kz.`);
   },
   eliminarDespesaEscolar: (despesaId: string, operadorNome: string, motivo: string): boolean => {
@@ -12934,17 +13094,25 @@ export const dbService = {
     if (idx >= 0) lista[idx] = itemFinal;
     else lista.unshift(itemFinal);
     setLocal(STORAGE_KEYS.REGISTOS_SALARIOS, lista);
-    firebaseSyncEngine.salvarRegistoSalario(itemFinal);
-    if (itemFinal.statusPagamento === 'Pago' && typeof navigator !== 'undefined' && !navigator.onLine) {
-      dbService.registarFinanceiroOfflinePendente({
-        docId: itemFinal.id,
-        entidade: 'registos_salarios',
-        tipo: 'Salário',
-        descricao: `Salário ${itemFinal.mesReferencia} — ${itemFinal.funcionarioNome}`,
-        valorKz: Number(itemFinal.liquidoKz || 0),
-        criadoEm: new Date().toISOString()
-      });
+    const isOfflineAgora = typeof navigator !== 'undefined' && !navigator.onLine;
+    const finItemSal = itemFinal.statusPagamento === 'Pago' ? {
+      docId: itemFinal.id,
+      entidade: 'registos_salarios' as const,
+      tipo: 'Salário' as const,
+      descricao: `Salário ${itemFinal.mesReferencia} — ${itemFinal.funcionarioNome}`,
+      valorKz: Number(itemFinal.liquidoKz || 0),
+      criadoEm: new Date().toISOString()
+    } : null;
+    if (finItemSal && isOfflineAgora) {
+      dbService.registarFinanceiroOfflinePendente(finItemSal);
     }
+    firebaseSyncEngine.salvarRegistoSalario(itemFinal).then((ok) => {
+      if (ok) {
+        dbService.removerFinanceiroOfflinePendente('registos_salarios', itemFinal.id);
+      } else if (finItemSal && !isOfflineAgora) {
+        dbService.registarFinanceiroOfflinePendente(finItemSal);
+      }
+    }).catch(() => {});
     dbService.registarLog('Folha Salarial', `Salário de ${itemFinal.funcionarioNome} (${itemFinal.mesReferencia}): ${itemFinal.liquidoKz.toLocaleString('pt-AO')} Kz — ${itemFinal.statusPagamento}.`, itemFinal.escolaId);
     return itemFinal;
   },
@@ -13284,6 +13452,34 @@ export const dbService = {
       localStorage.setItem('sge_offline_financeiro_pendente', JSON.stringify(atual.slice(0, 200)));
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('sge_alerta_financeiro_offline', { detail: { total: atual.length, item } }));
+      }
+    } catch {}
+  },
+
+  removerFinanceiroOfflinePendente: (
+    entidade: 'transacoes_financeiras' | 'despesas_escolares' | 'registos_salarios' | 'recibos' | 'registo_salarios',
+    docId: string
+  ): void => {
+    try {
+      if (typeof localStorage === 'undefined' || !docId) return;
+      const atual = dbService.getFinanceiroOfflinePendente();
+      if (atual.length === 0) return;
+      const entNorm = String(entidade).toLowerCase();
+      const filtrada = atual.filter((x) => {
+        const xEnt = String(x.entidade).toLowerCase();
+        const mesmaEntidade =
+          xEnt === entNorm ||
+          (entNorm === 'registo_salarios' && xEnt === 'registos_salarios') ||
+          (entNorm === 'registos_salarios' && xEnt === 'registo_salarios');
+        return !(mesmaEntidade && x.docId === docId);
+      });
+      if (filtrada.length !== atual.length) {
+        localStorage.setItem('sge_offline_financeiro_pendente', JSON.stringify(filtrada));
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('sge_financeiro_offline_sincronizado', {
+            detail: { total: atual.length - filtrada.length, totalValorKz: 0, tipos: [], itens: [], hora: new Date().toLocaleTimeString('pt-AO') }
+          }));
+        }
       }
     } catch {}
   },
