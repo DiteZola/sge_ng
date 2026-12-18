@@ -271,6 +271,99 @@ const RecentNoticesCard: React.FC<{
   </div>
 );
 
+interface WavePoint {
+  k: string;
+  a: number;
+  b: number;
+}
+
+const buildWaveSeries = (primaryRaw: number, secondaryRaw: number, phase = 0): WavePoint[] => {
+  const clamp = (v: number) => Math.min(92, Math.max(12, Math.round(v)));
+  const aBase = clamp(primaryRaw > 0 ? primaryRaw : 24 + (phase % 3) * 6);
+  const bBase = clamp(secondaryRaw > 0 ? secondaryRaw : 14 + ((phase + 1) % 3) * 5);
+  const ampA = Math.max(7, Math.min(18, Math.round(aBase * 0.22)));
+  const ampB = Math.max(6, Math.min(16, Math.round(bBase * 0.24)));
+  const p = (phase % 4) * 2;
+  return [
+    { k: '1', a: clamp(aBase - ampA + p), b: clamp(bBase - Math.round(ampB * 0.6)) },
+    { k: '2', a: clamp(aBase + Math.round(ampA * 0.75) - Math.round(p / 2)), b: clamp(bBase + ampB) },
+    { k: '3', a: clamp(aBase - Math.round(ampA * 0.45)), b: clamp(bBase - ampB + p) },
+    { k: '4', a: clamp(aBase + ampA), b: clamp(bBase + Math.round(ampB * 0.55)) }
+  ];
+};
+
+export const pctRatio = (part: number, total: number, fallback = 0): number =>
+  total > 0 ? Math.min(100, Math.max(0, Math.round((part / total) * 100))) : fallback;
+
+export const WaveKpiCard: React.FC<{
+  gradId: string;
+  primColor: string;
+  secColor: string;
+  borderClass?: string;
+  primaryPct: number;
+  secondaryPct: number;
+  phase?: number;
+  children: React.ReactNode;
+}> = ({
+  gradId,
+  primColor,
+  secColor,
+  borderClass = 'border-slate-200 dark:border-slate-800',
+  primaryPct,
+  secondaryPct,
+  phase = 0,
+  children
+}) => {
+  const serie = useMemo(
+    () => buildWaveSeries(primaryPct, secondaryPct, phase),
+    [primaryPct, secondaryPct, phase]
+  );
+  const gA = `${gradId}_a`;
+  const gB = `${gradId}_b`;
+
+  return (
+    <div className={`relative overflow-hidden bg-white dark:bg-slate-900 p-4 rounded-xl border ${borderClass} shadow-2xs`}>
+      <div
+        className="absolute inset-x-0 bottom-0 h-[72%] pointer-events-none select-none opacity-30 dark:opacity-25"
+        aria-hidden="true"
+      >
+        <ResponsiveContainer width="100%" height="100%">
+          <AreaChart data={serie} margin={{ top: 4, right: 0, left: 0, bottom: 0 }}>
+            <defs>
+              <linearGradient id={gA} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="5%" stopColor={primColor} stopOpacity={0.75} />
+                <stop offset="95%" stopColor={primColor} stopOpacity={0.04} />
+              </linearGradient>
+              <linearGradient id={gB} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="5%" stopColor={secColor} stopOpacity={0.62} />
+                <stop offset="95%" stopColor={secColor} stopOpacity={0.04} />
+              </linearGradient>
+            </defs>
+            <YAxis hide domain={[0, 100]} />
+            <Area
+              type="monotone"
+              dataKey="a"
+              stroke={primColor}
+              strokeWidth={1.75}
+              fill={`url(#${gA})`}
+              isAnimationActive={false}
+            />
+            <Area
+              type="monotone"
+              dataKey="b"
+              stroke={secColor}
+              strokeWidth={1.5}
+              fill={`url(#${gB})`}
+              isAnimationActive={false}
+            />
+          </AreaChart>
+        </ResponsiveContainer>
+      </div>
+      <div className="relative z-10">{children}</div>
+    </div>
+  );
+};
+
 /* =========================================================================
    1. SUBDIRETOR PEDAGÓGICO / COORDENADOR PEDAGÓGICO (SEM BLOCO FINANCEIRO)
    ========================================================================= */
@@ -413,7 +506,15 @@ export const SubdiretorPedagogicoDashboard: React.FC<SharedRoleDashboardProps> =
 
       {/* PRIORIDADE 2: 4 KPIs Pedagógicos */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        <WaveKpiCard
+          gradId="sp_efetivo"
+          primColor="#4f46e5"
+          secColor="#3b82f6"
+          borderClass="border-indigo-200/75 dark:border-indigo-800/60"
+          primaryPct={pctRatio(alunosAno.filter(a => a.estado === 'Ativo').length, alunosAno.length, 48)}
+          secondaryPct={pctRatio(alunosAno.filter(a => a.estado === 'Desistente').length, alunosAno.length, 16)}
+          phase={0}
+        >
           <div className="flex items-center justify-between text-xs font-bold text-slate-600 dark:text-slate-300">
             <span>Efetivo Discente</span>
             <Users className="h-4 w-4 text-blue-600 dark:text-blue-400" />
@@ -425,9 +526,17 @@ export const SubdiretorPedagogicoDashboard: React.FC<SharedRoleDashboardProps> =
           <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
             {alunosAno.filter(a => a.estado === 'Ativo').length} ativos · {alunosAno.filter(a => a.estado === 'Desistente').length} desistentes
           </div>
-        </div>
+        </WaveKpiCard>
 
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        <WaveKpiCard
+          gradId="sp_aprov"
+          primColor="#10b981"
+          secColor="#14b8a6"
+          borderClass="border-emerald-200/75 dark:border-emerald-800/60"
+          primaryPct={alunosComNotaCount > 0 ? taxaAprovacaoEscola : 40}
+          secondaryPct={alunosComNotaCount > 0 ? Math.max(8, 100 - taxaAprovacaoEscola) : 20}
+          phase={1}
+        >
           <div className="flex items-center justify-between text-xs font-bold text-slate-600 dark:text-slate-300">
             <span>Taxa de Aproveitamento</span>
             <Award className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
@@ -441,9 +550,17 @@ export const SubdiretorPedagogicoDashboard: React.FC<SharedRoleDashboardProps> =
           <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
             {alunosComNotaCount} aluno(s) com notas avaliadas
           </div>
-        </div>
+        </WaveKpiCard>
 
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        <WaveKpiCard
+          gradId="sp_assid"
+          primColor="#0d9488"
+          secColor="#06b6d4"
+          borderClass="border-teal-200/75 dark:border-teal-800/60"
+          primaryPct={resumoAssiduidadeAlunos.totalRegistos > 0 ? resumoAssiduidadeAlunos.taxaPresencaGeral : 45}
+          secondaryPct={resumoAssiduidadeAlunos.totalRegistos > 0 ? resumoAssiduidadeAlunos.pctInjustificadasGeral + resumoAssiduidadeAlunos.pctJustificadasGeral : 18}
+          phase={2}
+        >
           <div className="flex items-center justify-between text-xs font-bold text-slate-600 dark:text-slate-300">
             <span>Assiduidade Discente</span>
             <Calendar className="h-4 w-4 text-teal-600 dark:text-teal-400" />
@@ -464,9 +581,17 @@ export const SubdiretorPedagogicoDashboard: React.FC<SharedRoleDashboardProps> =
               Mapa →
             </button>
           </div>
-        </div>
+        </WaveKpiCard>
 
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        <WaveKpiCard
+          gradId="sp_docentes"
+          primColor="#7c3aed"
+          secColor="#f43f5e"
+          borderClass="border-violet-200/75 dark:border-violet-800/60"
+          primaryPct={Math.min(88, Math.max(24, professoresEscola.length * 6))}
+          secondaryPct={pctRatio(alunosEmRiscoCount, Math.max(alunosAno.length, 1), 18)}
+          phase={3}
+        >
           <div className="flex items-center justify-between text-xs font-bold text-slate-600 dark:text-slate-300">
             <span>Corpo Docente & Risco</span>
             <UserCheck className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
@@ -481,7 +606,7 @@ export const SubdiretorPedagogicoDashboard: React.FC<SharedRoleDashboardProps> =
               Docentes →
             </button>
           </div>
-        </div>
+        </WaveKpiCard>
       </div>
 
       {/* PRIORIDADE 3: Estado de Cumprimento do Lançamento de Notas por Professor */}
@@ -901,7 +1026,15 @@ export const SubdiretorAdministrativoDashboard: React.FC<SharedRoleDashboardProp
 
       {/* PRIORIDADE 1: 4 Indicadores Financeiros */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        <WaveKpiCard
+          gradId="sa_receitas"
+          primColor="#10b981"
+          secColor="#14b8a6"
+          borderClass="border-emerald-200/75 dark:border-emerald-800/60"
+          primaryPct={pctRatio(totalReceitas, totalReceitas + totalDespesas, 42)}
+          secondaryPct={pctRatio(totalDespesas, totalReceitas + totalDespesas, 18)}
+          phase={0}
+        >
           <div className="flex items-center justify-between text-xs font-bold text-slate-600 dark:text-slate-300">
             <span>Total Arrecadado</span>
             <TrendingUp className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
@@ -910,9 +1043,17 @@ export const SubdiretorAdministrativoDashboard: React.FC<SharedRoleDashboardProp
             {totalReceitas.toLocaleString('pt-AO')} Kz
           </div>
           <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{movimentosReceita.length} lançamentos confirmados</div>
-        </div>
+        </WaveKpiCard>
 
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        <WaveKpiCard
+          gradId="sa_despesas"
+          primColor="#f43f5e"
+          secColor="#f97316"
+          borderClass="border-rose-200/75 dark:border-rose-800/60"
+          primaryPct={pctRatio(totalDespesas, totalReceitas + totalDespesas, 32)}
+          secondaryPct={pctRatio(totalReceitas, totalReceitas + totalDespesas, 20)}
+          phase={1}
+        >
           <div className="flex items-center justify-between text-xs font-bold text-slate-600 dark:text-slate-300">
             <span>Despesas Executadas</span>
             <TrendingDown className="h-4 w-4 text-rose-600 dark:text-rose-400" />
@@ -921,9 +1062,17 @@ export const SubdiretorAdministrativoDashboard: React.FC<SharedRoleDashboardProp
             {totalDespesas.toLocaleString('pt-AO')} Kz
           </div>
           <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{despesas.length} lançamentos de despesa</div>
-        </div>
+        </WaveKpiCard>
 
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        <WaveKpiCard
+          gradId="sa_saldo"
+          primColor="#2563eb"
+          secColor="#4f46e5"
+          borderClass="border-blue-200/75 dark:border-blue-800/60"
+          primaryPct={pctRatio(Math.max(0, saldoCaixa), Math.max(totalReceitas, 1), 50)}
+          secondaryPct={pctRatio(totalDespesas, Math.max(totalReceitas, 1), 22)}
+          phase={2}
+        >
           <div className="flex items-center justify-between text-xs font-bold text-slate-600 dark:text-slate-300">
             <span>Saldo Líquido em Caixa</span>
             <Wallet className="h-4 w-4 text-blue-600 dark:text-blue-400" />
@@ -932,9 +1081,17 @@ export const SubdiretorAdministrativoDashboard: React.FC<SharedRoleDashboardProp
             {saldoCaixa.toLocaleString('pt-AO')} Kz
           </div>
           <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Ano Letivo {escola.anoLectivoActivo}</div>
-        </div>
+        </WaveKpiCard>
 
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        <WaveKpiCard
+          gradId="sa_adimplencia"
+          primColor="#f59e0b"
+          secColor="#f43f5e"
+          borderClass="border-amber-200/75 dark:border-amber-800/60"
+          primaryPct={podeVerPropinas ? taxaAdimplencia : 36}
+          secondaryPct={podeVerPropinas ? pctRatio(alunosDevedores.length, alunos.length, 18) : 18}
+          phase={3}
+        >
           <div className="flex items-center justify-between text-xs font-bold text-slate-600 dark:text-slate-300">
             <span>Adimplência de Propinas</span>
             <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
@@ -952,7 +1109,7 @@ export const SubdiretorAdministrativoDashboard: React.FC<SharedRoleDashboardProp
               Restrito pela Direção Geral
             </div>
           )}
-        </div>
+        </WaveKpiCard>
       </div>
 
       {/* PRIORIDADE 2: Evolução Financeira Mensal Real */}
@@ -1223,10 +1380,66 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
     return ids.size;
   }, [turmasExibidas, alunos]);
 
-  const minhaTaxaPresenca = useMemo(() => {
-    if (minhaAssiduidadeRegistos.length === 0) return null;
-    const ok = minhaAssiduidadeRegistos.filter(r => r.estado === 'Presente').length;
-    return Math.round((ok / minhaAssiduidadeRegistos.length) * 100);
+  const minhaAssiduidadeStats = useMemo(() => {
+    const ordenados = [...minhaAssiduidadeRegistos].sort((a, b) =>
+      String(a.data || '').localeCompare(String(b.data || ''))
+    );
+    const total = ordenados.length;
+    const presencas = ordenados.filter(r => r.estado === 'Presente').length;
+    const justificadas = ordenados.filter(r => r.estado === 'Falta_Justificada').length;
+    const injustificadas = ordenados.filter(r => r.estado === 'Falta_Injustificada').length;
+    const faltasTotal = justificadas + injustificadas;
+
+    const pctPresencas = total > 0 ? Math.round((presencas / total) * 100) : 0;
+    const pctJustificadas = total > 0 ? Math.round((justificadas / total) * 100) : 0;
+    const pctInjustificadas = total > 0 ? Math.round((injustificadas / total) * 100) : 0;
+    const pctFaltas = total > 0 ? Math.round((faltasTotal / total) * 100) : 0;
+
+    let serieOnda: Array<{ label: string; presencas: number; justificadas: number; injustificadas: number }> = [];
+    if (total >= 2) {
+      let acP = 0;
+      let acJ = 0;
+      let acI = 0;
+      const completos = ordenados.map((reg, idx) => {
+        if (reg.estado === 'Presente') acP += 1;
+        else if (reg.estado === 'Falta_Justificada') acJ += 1;
+        else if (reg.estado === 'Falta_Injustificada') acI += 1;
+        const n = idx + 1;
+        return {
+          label: reg.data || `#${n}`,
+          presencas: Math.round((acP / n) * 100),
+          justificadas: Math.round((acJ / n) * 100),
+          injustificadas: Math.round((acI / n) * 100)
+        };
+      });
+      serieOnda = completos.slice(-14);
+    } else if (total === 1) {
+      serieOnda = [
+        { label: 'Ini', presencas: Math.round(pctPresencas * 0.65), justificadas: Math.round(pctJustificadas * 0.65), injustificadas: Math.round(pctInjustificadas * 0.65) },
+        { label: ordenados[0].data || 'Reg', presencas: pctPresencas, justificadas: pctJustificadas, injustificadas: pctInjustificadas },
+        { label: 'Atual', presencas: Math.round(pctPresencas * 0.85), justificadas: Math.round(pctJustificadas * 0.85), injustificadas: Math.round(pctInjustificadas * 0.85) }
+      ];
+    } else {
+      serieOnda = [
+        { label: '1', presencas: 18, justificadas: 6, injustificadas: 3 },
+        { label: '2', presencas: 26, justificadas: 10, injustificadas: 5 },
+        { label: '3', presencas: 20, justificadas: 8, injustificadas: 4 },
+        { label: '4', presencas: 28, justificadas: 7, injustificadas: 3 }
+      ];
+    }
+
+    return {
+      total,
+      presencas,
+      justificadas,
+      injustificadas,
+      faltasTotal,
+      pctPresencas,
+      pctJustificadas,
+      pctInjustificadas,
+      pctFaltas,
+      serieOnda
+    };
   }, [minhaAssiduidadeRegistos]);
 
   const comparativoDisciplinas = useMemo(() => {
@@ -1603,17 +1816,92 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
           <div className="text-2xl font-black text-blue-700 dark:text-blue-400 mt-1 tabular-nums">{aulasHoje.length}</div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{meuHorario.length} tempos semanais no total</div>
         </div>
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
-          <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Progresso de Lançamento</span>
-          <div className="text-2xl font-black text-violet-700 dark:text-violet-400 mt-1 tabular-nums">
-            {comparativoDisciplinas.length > 0 ? `${resumoComparativo.geralPct}%` : (minhaTaxaPresenca !== null ? `${minhaTaxaPresenca}%` : '—')}
+        <div className="relative overflow-hidden bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+          {/* Gráfico ondulado decorativo/real de fundo com cores correspondentes (Presenças, Faltas Just. e Injust.) */}
+          <div className="absolute inset-x-0 bottom-0 h-[78%] pointer-events-none select-none opacity-35 dark:opacity-30" aria-hidden="true">
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={minhaAssiduidadeStats.serieOnda} margin={{ top: 4, right: 0, left: 0, bottom: 0 }}>
+                <defs>
+                  <linearGradient id="profAssidBgPres" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#10b981" stopOpacity={0.75} />
+                    <stop offset="95%" stopColor="#10b981" stopOpacity={0.05} />
+                  </linearGradient>
+                  <linearGradient id="profAssidBgJust" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.7} />
+                    <stop offset="95%" stopColor="#f59e0b" stopOpacity={0.04} />
+                  </linearGradient>
+                  <linearGradient id="profAssidBgInjust" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#f43f5e" stopOpacity={0.7} />
+                    <stop offset="95%" stopColor="#f43f5e" stopOpacity={0.04} />
+                  </linearGradient>
+                </defs>
+                <YAxis hide domain={[0, 100]} />
+                <Area
+                  type="monotone"
+                  dataKey="presencas"
+                  stroke="#10b981"
+                  strokeWidth={1.75}
+                  fill="url(#profAssidBgPres)"
+                  isAnimationActive={false}
+                />
+                <Area
+                  type="monotone"
+                  dataKey="justificadas"
+                  stroke="#f59e0b"
+                  strokeWidth={1.5}
+                  fill="url(#profAssidBgJust)"
+                  isAnimationActive={false}
+                />
+                <Area
+                  type="monotone"
+                  dataKey="injustificadas"
+                  stroke="#f43f5e"
+                  strokeWidth={1.5}
+                  fill="url(#profAssidBgInjust)"
+                  isAnimationActive={false}
+                />
+              </AreaChart>
+            </ResponsiveContainer>
           </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-            {comparativoDisciplinas.length > 0
-              ? `MAC ${resumoComparativo.macPct}% · Provas ${resumoComparativo.provasPct}%`
-              : minhaAssiduidadeRegistos.length > 0
-                ? `${minhaAssiduidadeRegistos.length} registo(s) de ponto`
-                : 'Sem turmas ou faltas registadas'}
+
+          <div className="relative z-10">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-700 dark:text-slate-200">Minha Assiduidade</span>
+              {minhaAssiduidadeStats.total > 0 && (
+                <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+                  {minhaAssiduidadeStats.total} reg.
+                </span>
+              )}
+            </div>
+            <div className="flex items-baseline gap-2 mt-1">
+              <span className="text-2xl font-black text-emerald-700 dark:text-emerald-400 tabular-nums">
+                {minhaAssiduidadeStats.total > 0 ? `${minhaAssiduidadeStats.pctPresencas}%` : '—'}
+              </span>
+              {minhaAssiduidadeStats.total > 0 && (
+                <span className="text-[11px] font-bold text-rose-600 dark:text-rose-400 tabular-nums">
+                  {minhaAssiduidadeStats.faltasTotal} falta(s) · {minhaAssiduidadeStats.pctFaltas}%
+                </span>
+              )}
+            </div>
+            <div className="text-[11px] mt-0.5 tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              {minhaAssiduidadeStats.total > 0 ? (
+                <>
+                  <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                    {minhaAssiduidadeStats.presencas} pres. ({minhaAssiduidadeStats.pctPresencas}%)
+                  </span>
+                  <span className="text-slate-400 dark:text-slate-500" aria-hidden="true">·</span>
+                  <span className="font-semibold text-amber-700 dark:text-amber-400">
+                    {minhaAssiduidadeStats.justificadas} just. ({minhaAssiduidadeStats.pctJustificadas}%)
+                  </span>
+                  <span className="text-slate-400 dark:text-slate-500" aria-hidden="true">·</span>
+                  <span className="font-semibold text-rose-700 dark:text-rose-400">
+                    {minhaAssiduidadeStats.injustificadas} inj. ({minhaAssiduidadeStats.pctInjustificadas}%)
+                  </span>
+                </>
+              ) : (
+                <span className="text-slate-500 dark:text-slate-400">Sem presenças ou faltas marcadas</span>
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -1676,56 +1964,173 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {comparativoDisciplinas.map((item) => {
+              {comparativoDisciplinas.map((item, idx) => {
                 const at = item.atribuicao;
                 const t = item.turmaObj;
+                const paletas = [
+                  {
+                    prim: '#10b981',
+                    sec: '#06b6d4',
+                    discText: 'text-emerald-800 dark:text-emerald-300',
+                    btnText: 'text-emerald-800 dark:text-emerald-300',
+                    barPrim: 'bg-emerald-500',
+                    barSec: 'bg-cyan-500',
+                    cardBorder: 'border-emerald-200/70 dark:border-emerald-800/60'
+                  },
+                  {
+                    prim: '#0ea5e9',
+                    sec: '#6366f1',
+                    discText: 'text-sky-800 dark:text-sky-300',
+                    btnText: 'text-sky-800 dark:text-sky-300',
+                    barPrim: 'bg-sky-500',
+                    barSec: 'bg-indigo-500',
+                    cardBorder: 'border-sky-200/70 dark:border-sky-800/60'
+                  },
+                  {
+                    prim: '#8b5cf6',
+                    sec: '#ec4899',
+                    discText: 'text-violet-800 dark:text-violet-300',
+                    btnText: 'text-violet-800 dark:text-violet-300',
+                    barPrim: 'bg-violet-500',
+                    barSec: 'bg-pink-500',
+                    cardBorder: 'border-violet-200/70 dark:border-violet-800/60'
+                  },
+                  {
+                    prim: '#f59e0b',
+                    sec: '#f97316',
+                    discText: 'text-amber-800 dark:text-amber-300',
+                    btnText: 'text-amber-800 dark:text-amber-300',
+                    barPrim: 'bg-amber-500',
+                    barSec: 'bg-orange-500',
+                    cardBorder: 'border-amber-200/70 dark:border-amber-800/60'
+                  },
+                  {
+                    prim: '#f43f5e',
+                    sec: '#a855f7',
+                    discText: 'text-rose-800 dark:text-rose-300',
+                    btnText: 'text-rose-800 dark:text-rose-300',
+                    barPrim: 'bg-rose-500',
+                    barSec: 'bg-purple-500',
+                    cardBorder: 'border-rose-200/70 dark:border-rose-800/60'
+                  },
+                  {
+                    prim: '#14b8a6',
+                    sec: '#3b82f6',
+                    discText: 'text-teal-800 dark:text-teal-300',
+                    btnText: 'text-teal-800 dark:text-teal-300',
+                    barPrim: 'bg-teal-500',
+                    barSec: 'bg-blue-500',
+                    cardBorder: 'border-teal-200/70 dark:border-teal-800/60'
+                  }
+                ];
+                const tema = paletas[idx % paletas.length];
+                const temDados = item.macPct > 0 || item.provasPct > 0;
+                const fase = (idx % 3) * 4;
+                const serieCard = temDados
+                  ? [
+                      { k: 'i', a: Math.max(12, Math.round(item.macPct * 0.45)), b: Math.max(8, Math.round(item.provasPct * 0.35)) },
+                      { k: 'mac', a: Math.max(14, item.macPct), b: Math.max(10, item.nppPct ?? Math.round(item.provasPct * 0.6)) },
+                      { k: 'npt', a: Math.max(14, Math.round((item.macPct + item.nptPct) / 2)), b: Math.max(12, item.nptPct) },
+                      { k: 'fim', a: Math.max(14, item.geralPct), b: Math.max(10, item.requerExame ? (item.examePct ?? item.provasPct) : item.provasPct) }
+                    ]
+                  : [
+                      { k: '1', a: 16 + fase, b: 10 },
+                      { k: '2', a: 28 - fase, b: 18 + Math.round(fase / 2) },
+                      { k: '3', a: 20 + Math.round(fase / 2), b: 26 - fase },
+                      { k: '4', a: 30 - Math.round(fase / 2), b: 16 + fase }
+                    ];
+                const gradA = `profCardWaveA_${idx}`;
+                const gradB = `profCardWaveB_${idx}`;
+
                 return (
-                  <div key={at.id} className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 hover:bg-white dark:hover:bg-slate-800 transition-colors">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 truncate">
-                          {item.discLabel} {at.ehCoordenadorTurma ? '· Dir. Turma' : ''}
+                  <div
+                    key={at.id}
+                    className={`relative overflow-hidden p-3.5 rounded-xl border ${tema.cardBorder} bg-white dark:bg-slate-800/70 hover:bg-slate-50/90 dark:hover:bg-slate-800 transition-colors`}
+                  >
+                    <div
+                      className="absolute inset-x-0 bottom-0 h-[72%] pointer-events-none select-none opacity-28 dark:opacity-25"
+                      aria-hidden="true"
+                    >
+                      <ResponsiveContainer width="100%" height="100%">
+                        <AreaChart data={serieCard} margin={{ top: 4, right: 0, left: 0, bottom: 0 }}>
+                          <defs>
+                            <linearGradient id={gradA} x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="5%" stopColor={tema.prim} stopOpacity={0.75} />
+                              <stop offset="95%" stopColor={tema.prim} stopOpacity={0.04} />
+                            </linearGradient>
+                            <linearGradient id={gradB} x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="5%" stopColor={tema.sec} stopOpacity={0.65} />
+                              <stop offset="95%" stopColor={tema.sec} stopOpacity={0.04} />
+                            </linearGradient>
+                          </defs>
+                          <YAxis hide domain={[0, 100]} />
+                          <Area
+                            type="monotone"
+                            dataKey="a"
+                            stroke={tema.prim}
+                            strokeWidth={1.75}
+                            fill={`url(#${gradA})`}
+                            isAnimationActive={false}
+                          />
+                          <Area
+                            type="monotone"
+                            dataKey="b"
+                            stroke={tema.sec}
+                            strokeWidth={1.5}
+                            fill={`url(#${gradB})`}
+                            isAnimationActive={false}
+                          />
+                        </AreaChart>
+                      </ResponsiveContainer>
+                    </div>
+
+                    <div className="relative z-10">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className={`text-[11px] font-bold ${tema.discText} truncate`}>
+                            {item.discLabel} {at.ehCoordenadorTurma ? '· Dir. Turma' : ''}
+                          </div>
+                          <h4 className="text-sm font-black text-slate-950 dark:text-white truncate mt-0.5">
+                            {item.turmaLabel} ({item.classeLabel})
+                          </h4>
+                          <p className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                            {t?.turno || '—'} · Sala {t?.sala || '—'} · {item.totalAlunos} alunos
+                          </p>
                         </div>
-                        <h4 className="text-sm font-black text-slate-950 dark:text-white truncate mt-0.5">
-                          {item.turmaLabel} ({item.classeLabel})
-                        </h4>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {t?.turno || '—'} · Sala {t?.sala || '—'} · {item.totalAlunos} alunos
-                        </p>
+                        <div className="text-right shrink-0">
+                          <span className="text-xs font-mono font-black text-slate-950 dark:text-white tabular-nums block">
+                            {item.geralPct}%
+                          </span>
+                          <span className="text-[10px] font-semibold text-slate-700 dark:text-slate-300 tabular-nums block">
+                            MAC {item.macPct}% · Provas {item.provasPct}%
+                          </span>
+                        </div>
                       </div>
-                      <div className="text-right shrink-0">
-                        <span className="text-xs font-mono font-black text-slate-900 dark:text-white tabular-nums block">
-                          {item.geralPct}%
-                        </span>
-                        <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums block">
-                          MAC {item.macPct}% · Provas {item.provasPct}%
-                        </span>
+                      <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+                        <div className="h-1.5 rounded-full bg-slate-200/80 dark:bg-slate-700/80 overflow-hidden" title={`MAC: ${item.macPct}%`}>
+                          <div className={`h-full ${tema.barPrim} rounded-full transition-all`} style={{ width: `${item.macPct}%` }} />
+                        </div>
+                        <div className="h-1.5 rounded-full bg-slate-200/80 dark:bg-slate-700/80 overflow-hidden" title={`Provas do Período: ${item.provasPct}%`}>
+                          <div className={`h-full ${tema.barSec} rounded-full transition-all`} style={{ width: `${item.provasPct}%` }} />
+                        </div>
                       </div>
-                    </div>
-                    <div className="mt-2.5 grid grid-cols-2 gap-1.5">
-                      <div className="h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden" title={`MAC: ${item.macPct}%`}>
-                        <div className="h-full bg-emerald-500 rounded-full transition-all" style={{ width: `${item.macPct}%` }} />
+                      <div className="mt-3 pt-2.5 border-t border-slate-200/90 dark:border-slate-700/80 flex items-center justify-between text-xs">
+                        <button
+                          type="button"
+                          onClick={() => onNavigate('avaliacoes')}
+                          className={`font-bold ${tema.btnText} hover:underline inline-flex items-center space-x-1 cursor-pointer`}
+                        >
+                          <span>Lançar Notas</span>
+                          <ArrowUpRight className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onNavigate('presencas')}
+                          className="font-semibold text-slate-700 dark:text-slate-200 hover:text-slate-950 dark:hover:text-white cursor-pointer"
+                        >
+                          Fazer Chamada
+                        </button>
                       </div>
-                      <div className="h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden" title={`Provas do Período: ${item.provasPct}%`}>
-                        <div className="h-full bg-violet-500 rounded-full transition-all" style={{ width: `${item.provasPct}%` }} />
-                      </div>
-                    </div>
-                    <div className="mt-3 pt-2.5 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between text-xs">
-                      <button
-                        type="button"
-                        onClick={() => onNavigate('avaliacoes')}
-                        className="font-bold text-emerald-700 dark:text-emerald-400 hover:underline inline-flex items-center space-x-1 cursor-pointer"
-                      >
-                        <span>Lançar Notas</span>
-                        <ArrowUpRight className="h-3 w-3" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onNavigate('presencas')}
-                        className="font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
-                      >
-                        Fazer Chamada
-                      </button>
                     </div>
                   </div>
                 );
@@ -2147,24 +2552,59 @@ export const SecretariaDashboard: React.FC<SharedRoleDashboardProps> = ({
 
       {/* PRIORIDADE 1: 4 Indicadores de Balcão */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        <WaveKpiCard
+          gradId="sec_matric"
+          primColor="#2563eb"
+          secColor="#06b6d4"
+          borderClass="border-blue-200/75 dark:border-blue-800/60"
+          primaryPct={pctRatio(alunosAno.filter(a => a.estado === 'Ativo').length, alunosAno.length, 46)}
+          secondaryPct={Math.min(72, Math.max(14, turmas.length * 6))}
+          phase={0}
+        >
           <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Matriculados ({anoActivo || 'Total'})</span>
           <div className="text-2xl font-black text-slate-950 dark:text-white mt-1 tabular-nums">{alunosAno.length}</div>
           <div className="text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold mt-1">
             {alunosAno.filter(a => a.estado === 'Ativo').length} ativos · {turmas.length} turmas
           </div>
-        </div>
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        </WaveKpiCard>
+
+        <WaveKpiCard
+          gradId="sec_ingressos"
+          primColor="#4f46e5"
+          secColor="#8b5cf6"
+          borderClass="border-indigo-200/75 dark:border-indigo-800/60"
+          primaryPct={pctRatio(novosIngressos, Math.max(alunosAno.length, 1), 35)}
+          secondaryPct={pctRatio(Math.max(0, alunosAno.length - novosIngressos), Math.max(alunosAno.length, 1), 22)}
+          phase={1}
+        >
           <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Novos Ingressos (Inic./1ª)</span>
           <div className="text-2xl font-black text-indigo-700 dark:text-indigo-400 mt-1 tabular-nums">{novosIngressos}</div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Primeira matrícula no ano letivo</div>
-        </div>
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        </WaveKpiCard>
+
+        <WaveKpiCard
+          gradId="sec_recibos"
+          primColor="#0d9488"
+          secColor="#0ea5e9"
+          borderClass="border-teal-200/75 dark:border-teal-800/60"
+          primaryPct={Math.min(86, Math.max(22, Math.max(recibos.length, transacoes.length) * 4))}
+          secondaryPct={pctRatio(transferidos, Math.max(alunosAno.length, 1), 16)}
+          phase={2}
+        >
           <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Recibos & Movimentos</span>
           <div className="text-2xl font-black text-slate-950 dark:text-white mt-1 tabular-nums">{Math.max(recibos.length, transacoes.length)}</div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{transferidos} transferência(s) registada(s)</div>
-        </div>
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        </WaveKpiCard>
+
+        <WaveKpiCard
+          gradId="sec_propinas"
+          primColor="#10b981"
+          secColor="#f59e0b"
+          borderClass="border-emerald-200/75 dark:border-emerald-800/60"
+          primaryPct={podeVerPropinas ? pctPropinasOk : 34}
+          secondaryPct={podeVerPropinas ? Math.max(8, 100 - pctPropinasOk) : 18}
+          phase={3}
+        >
           <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Propinas Regularizadas</span>
           {podeVerPropinas ? (
             <>
@@ -2176,7 +2616,7 @@ export const SecretariaDashboard: React.FC<SharedRoleDashboardProps> = ({
               Restrito pela Direção Geral
             </div>
           )}
-        </div>
+        </WaveKpiCard>
       </div>
 
       {/* PRIORIDADE 2: Balcão Rápido de Emissão Documental */}
@@ -2351,30 +2791,65 @@ export const CoordenadorTurnoDashboard: React.FC<SharedRoleDashboardProps> = ({
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        <WaveKpiCard
+          gradId="ct_assid"
+          primColor="#0d9488"
+          secColor="#10b981"
+          borderClass="border-teal-200/75 dark:border-teal-800/60"
+          primaryPct={resumoAssiduidadeAlunos.totalRegistos > 0 ? resumoAssiduidadeAlunos.taxaPresencaGeral : 46}
+          secondaryPct={resumoAssiduidadeAlunos.totalRegistos > 0 ? Math.max(8, 100 - resumoAssiduidadeAlunos.taxaPresencaGeral) : 18}
+          phase={0}
+        >
           <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Assiduidade Média</span>
           <div className="text-2xl font-black text-teal-700 dark:text-teal-400 mt-1 tabular-nums">
             {resumoAssiduidadeAlunos.totalRegistos > 0 ? `${resumoAssiduidadeAlunos.taxaPresencaGeral}%` : '—'}
           </div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{resumoAssiduidadeAlunos.totalRegistos} chamadas registadas</div>
-        </div>
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        </WaveKpiCard>
+
+        <WaveKpiCard
+          gradId="ct_turmas"
+          primColor="#0284c7"
+          secColor="#6366f1"
+          borderClass="border-sky-200/75 dark:border-sky-800/60"
+          primaryPct={pctRatio(resumoAssiduidadeAlunos.turmasComChamadaHoje, turmas.length, 38)}
+          secondaryPct={Math.min(82, Math.max(16, resumoAssiduidadeAlunos.presentesHoje * 3))}
+          phase={1}
+        >
           <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Turmas c/ Chamada Hoje</span>
           <div className="text-2xl font-black text-slate-950 dark:text-white mt-1 tabular-nums">
             {resumoAssiduidadeAlunos.turmasComChamadaHoje} / {turmas.length}
           </div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{resumoAssiduidadeAlunos.presentesHoje} presentes hoje</div>
-        </div>
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        </WaveKpiCard>
+
+        <WaveKpiCard
+          gradId="ct_faltas"
+          primColor="#f43f5e"
+          secColor="#f59e0b"
+          borderClass="border-rose-200/75 dark:border-rose-800/60"
+          primaryPct={pctRatio(resumoAssiduidadeAlunos.faltasHoje, Math.max(resumoAssiduidadeAlunos.presentesHoje + resumoAssiduidadeAlunos.faltasHoje, 1), 24)}
+          secondaryPct={pctRatio(resumoAssiduidadeAlunos.injustificadasTotal, Math.max(resumoAssiduidadeAlunos.totalRegistos, 1), 16)}
+          phase={2}
+        >
           <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Faltas Registadas Hoje</span>
           <div className="text-2xl font-black text-rose-700 dark:text-rose-400 mt-1 tabular-nums">{resumoAssiduidadeAlunos.faltasHoje}</div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{resumoAssiduidadeAlunos.injustificadasTotal} injustificadas no total</div>
-        </div>
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        </WaveKpiCard>
+
+        <WaveKpiCard
+          gradId="ct_tempos"
+          primColor="#2563eb"
+          secColor="#8b5cf6"
+          borderClass="border-blue-200/75 dark:border-blue-800/60"
+          primaryPct={Math.min(86, Math.max(24, horariosHoje.length * 6))}
+          secondaryPct={Math.min(64, Math.max(16, turmas.length * 5))}
+          phase={3}
+        >
           <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Tempos Agendados Hoje</span>
           <div className="text-2xl font-black text-blue-700 dark:text-blue-400 mt-1 tabular-nums">{horariosHoje.length}</div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{getDiaSemanaAtualPt()}</div>
-        </div>
+        </WaveKpiCard>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -2530,28 +3005,63 @@ export const CoordenadorDisciplinaDashboard: React.FC<SharedRoleDashboardProps> 
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        <WaveKpiCard
+          gradId="cd_disc"
+          primColor="#06b6d4"
+          secColor="#3b82f6"
+          borderClass="border-cyan-200/75 dark:border-cyan-800/60"
+          primaryPct={Math.min(86, Math.max(24, dadosDesempenhoDisciplinas.length * 8))}
+          secondaryPct={Math.min(68, Math.max(16, melhoresDisciplinas.length * 14))}
+          phase={0}
+        >
           <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Disciplinas com Notas</span>
           <div className="text-2xl font-black text-slate-950 dark:text-white mt-1 tabular-nums">{dadosDesempenhoDisciplinas.length}</div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Monitorizadas no trimestre</div>
-        </div>
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        </WaveKpiCard>
+
+        <WaveKpiCard
+          gradId="cd_media"
+          primColor="#9333ea"
+          secColor="#d946ef"
+          borderClass="border-purple-200/75 dark:border-purple-800/60"
+          primaryPct={mediaGlobalDisciplinas ? Math.min(96, Math.round((Number(mediaGlobalDisciplinas) / 20) * 100)) : 45}
+          secondaryPct={Math.min(72, Math.max(18, taxaAprovacaoEscola * 0.7))}
+          phase={1}
+        >
           <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Média Curricular (/20)</span>
           <div className="text-2xl font-black text-purple-700 dark:text-purple-400 mt-1 tabular-nums">{mediaGlobalDisciplinas ?? '—'}</div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Normalizada por ciclo</div>
-        </div>
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        </WaveKpiCard>
+
+        <WaveKpiCard
+          gradId="cd_aprov"
+          primColor="#10b981"
+          secColor="#14b8a6"
+          borderClass="border-emerald-200/75 dark:border-emerald-800/60"
+          primaryPct={dadosDesempenhoDisciplinas.length > 0 ? taxaAprovacaoEscola : 44}
+          secondaryPct={dadosDesempenhoDisciplinas.length > 0 ? Math.max(8, 100 - taxaAprovacaoEscola) : 18}
+          phase={2}
+        >
           <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Aprovação Global</span>
           <div className="text-2xl font-black text-emerald-700 dark:text-emerald-400 mt-1 tabular-nums">
             {dadosDesempenhoDisciplinas.length > 0 ? `${taxaAprovacaoEscola}%` : '—'}
           </div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Positivas no ano ativo</div>
-        </div>
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        </WaveKpiCard>
+
+        <WaveKpiCard
+          gradId="cd_atencao"
+          primColor="#f43f5e"
+          secColor="#f97316"
+          borderClass="border-rose-200/75 dark:border-rose-800/60"
+          primaryPct={pctRatio(pioresDisciplinas.length, Math.max(dadosDesempenhoDisciplinas.length, 1), 22)}
+          secondaryPct={pctRatio(melhoresDisciplinas.length, Math.max(dadosDesempenhoDisciplinas.length, 1), 16)}
+          phase={3}
+        >
           <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Disciplinas em Atenção</span>
           <div className="text-2xl font-black text-rose-700 dark:text-rose-400 mt-1 tabular-nums">{pioresDisciplinas.length}</div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Prioridade de acompanhamento</div>
-        </div>
+        </WaveKpiCard>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -2715,22 +3225,57 @@ export const TesoureiroDashboard: React.FC<SharedRoleDashboardProps> = ({
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        <WaveKpiCard
+          gradId="tes_rec"
+          primColor="#10b981"
+          secColor="#14b8a6"
+          borderClass="border-emerald-200/75 dark:border-emerald-800/60"
+          primaryPct={pctRatio(totalReceitas, totalReceitas + totalDespesas, 44)}
+          secondaryPct={pctRatio(totalDespesas, totalReceitas + totalDespesas, 18)}
+          phase={0}
+        >
           <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Total Arrecadado</span>
           <div className="text-xl font-black text-emerald-700 dark:text-emerald-400 mt-1 font-mono tabular-nums">{totalReceitas.toLocaleString('pt-AO')} Kz</div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{movimentosReceita.length} cobranças confirmadas</div>
-        </div>
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        </WaveKpiCard>
+
+        <WaveKpiCard
+          gradId="tes_desp"
+          primColor="#f43f5e"
+          secColor="#f97316"
+          borderClass="border-rose-200/75 dark:border-rose-800/60"
+          primaryPct={pctRatio(totalDespesas, totalReceitas + totalDespesas, 32)}
+          secondaryPct={pctRatio(totalReceitas, totalReceitas + totalDespesas, 20)}
+          phase={1}
+        >
           <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Despesas Registadas</span>
           <div className="text-xl font-black text-rose-700 dark:text-rose-400 mt-1 font-mono tabular-nums">{totalDespesas.toLocaleString('pt-AO')} Kz</div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{despesas.length} lançamentos</div>
-        </div>
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        </WaveKpiCard>
+
+        <WaveKpiCard
+          gradId="tes_saldo"
+          primColor="#2563eb"
+          secColor="#06b6d4"
+          borderClass="border-blue-200/75 dark:border-blue-800/60"
+          primaryPct={pctRatio(Math.max(0, saldo), Math.max(totalReceitas, 1), 48)}
+          secondaryPct={pctRatio(totalDespesas, Math.max(totalReceitas, 1), 22)}
+          phase={2}
+        >
           <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Saldo em Caixa</span>
           <div className="text-xl font-black text-slate-950 dark:text-white mt-1 font-mono tabular-nums">{saldo.toLocaleString('pt-AO')} Kz</div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Balanço corrente</div>
-        </div>
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        </WaveKpiCard>
+
+        <WaveKpiCard
+          gradId="tes_pend"
+          primColor="#f59e0b"
+          secColor="#f43f5e"
+          borderClass="border-amber-200/75 dark:border-amber-800/60"
+          primaryPct={podeVerPropinas ? pctRatio(devedores.length, Math.max(devedores.length + movimentosReceita.length, 1), 28) : 30}
+          secondaryPct={podeVerPropinas ? pctRatio(dividaReal.totalEmDividaKz, Math.max(totalReceitas + dividaReal.totalEmDividaKz, 1), 18) : 16}
+          phase={3}
+        >
           <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Propinas Pendentes</span>
           {podeVerPropinas ? (
             <>
@@ -2744,7 +3289,7 @@ export const TesoureiroDashboard: React.FC<SharedRoleDashboardProps> = ({
               Restrito pela Direção Geral
             </div>
           )}
-        </div>
+        </WaveKpiCard>
       </div>
 
       <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-2xs">
@@ -2877,21 +3422,47 @@ export const BibliotecarioDashboard: React.FC<SharedRoleDashboardProps> = ({
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        <WaveKpiCard
+          gradId="bib_obras"
+          primColor="#d97706"
+          secColor="#f59e0b"
+          borderClass="border-amber-200/75 dark:border-amber-800/60"
+          primaryPct={Math.min(86, Math.max(24, livros.length * 4))}
+          secondaryPct={Math.min(68, Math.max(16, categoriasCount * 10))}
+          phase={0}
+        >
           <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Obras no Acervo</span>
           <div className="text-2xl font-black text-slate-950 dark:text-white mt-1 tabular-nums">{livros.length}</div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{categoriasCount} área(s) temáticas</div>
-        </div>
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        </WaveKpiCard>
+
+        <WaveKpiCard
+          gradId="bib_acessos"
+          primColor="#10b981"
+          secColor="#06b6d4"
+          borderClass="border-emerald-200/75 dark:border-emerald-800/60"
+          primaryPct={Math.min(88, Math.max(22, acessos.length * 4))}
+          secondaryPct={pctRatio(emprestimos, Math.max(acessos.length, 1), 18)}
+          phase={1}
+        >
           <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Acessos & Consultas</span>
           <div className="text-2xl font-black text-amber-700 dark:text-amber-400 mt-1 tabular-nums">{acessos.length}</div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{emprestimos} empréstimo(s) registado(s)</div>
-        </div>
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        </WaveKpiCard>
+
+        <WaveKpiCard
+          gradId="bib_avisos"
+          primColor="#2563eb"
+          secColor="#6366f1"
+          borderClass="border-blue-200/75 dark:border-blue-800/60"
+          primaryPct={Math.min(82, Math.max(20, mensagens.length * 8))}
+          secondaryPct={Math.min(58, Math.max(14, categoriasCount * 6))}
+          phase={2}
+        >
           <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Comunicados Recentes</span>
           <div className="text-2xl font-black text-blue-700 dark:text-blue-400 mt-1 tabular-nums">{mensagens.length}</div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Avisos escolares recebidos</div>
-        </div>
+        </WaveKpiCard>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -2981,21 +3552,47 @@ export const EstagiarioDashboard: React.FC<SharedRoleDashboardProps> = ({
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        <WaveKpiCard
+          gradId="est_aulas"
+          primColor="#0284c7"
+          secColor="#06b6d4"
+          borderClass="border-sky-200/75 dark:border-sky-800/60"
+          primaryPct={pctRatio(aulasHoje.length, Math.max(horarios.length, 1), 38)}
+          secondaryPct={Math.min(72, Math.max(18, horarios.length * 2))}
+          phase={0}
+        >
           <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Aulas Hoje ({diaHoje})</span>
           <div className="text-2xl font-black text-sky-700 dark:text-sky-400 mt-1 tabular-nums">{aulasHoje.length}</div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{horarios.length} tempos semanais na escola</div>
-        </div>
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        </WaveKpiCard>
+
+        <WaveKpiCard
+          gradId="est_chamadas"
+          primColor="#10b981"
+          secColor="#14b8a6"
+          borderClass="border-emerald-200/75 dark:border-emerald-800/60"
+          primaryPct={Math.min(86, Math.max(24, resumoAssiduidadeAlunos.turmasComChamadaHoje * 12))}
+          secondaryPct={Math.min(72, Math.max(16, resumoAssiduidadeAlunos.presentesHoje * 2))}
+          phase={1}
+        >
           <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Chamadas Registadas Hoje</span>
           <div className="text-2xl font-black text-slate-950 dark:text-white mt-1 tabular-nums">{resumoAssiduidadeAlunos.turmasComChamadaHoje}</div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{resumoAssiduidadeAlunos.presentesHoje} presenças registadas</div>
-        </div>
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        </WaveKpiCard>
+
+        <WaveKpiCard
+          gradId="est_avisos"
+          primColor="#6366f1"
+          secColor="#a855f7"
+          borderClass="border-indigo-200/75 dark:border-indigo-800/60"
+          primaryPct={Math.min(82, Math.max(20, mensagens.length * 8))}
+          secondaryPct={Math.min(54, Math.max(14, aulasHoje.length * 6))}
+          phase={2}
+        >
           <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Avisos Recebidos</span>
           <div className="text-2xl font-black text-slate-950 dark:text-white mt-1 tabular-nums">{mensagens.length}</div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Comunicação institucional</div>
-        </div>
+        </WaveKpiCard>
       </div>
 
       <RecentNoticesCard mensagens={mensagens} onNavigateComunicacao={() => onNavigate('comunicacao')} />
@@ -3098,7 +3695,15 @@ export const TecnicoTIDashboard: React.FC<SharedRoleDashboardProps> = ({
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        <WaveKpiCard
+          gradId="ti_sessoes"
+          primColor="#10b981"
+          secColor="#06b6d4"
+          borderClass="border-emerald-200/75 dark:border-emerald-800/60"
+          primaryPct={pctRatio(usuariosOnline.length, Math.max(usuarios24Horas.length, 1), 40)}
+          secondaryPct={Math.min(82, Math.max(18, usuarios24Horas.length * 6))}
+          phase={0}
+        >
           <div className="flex items-center justify-between text-xs font-bold text-slate-600 dark:text-slate-300">
             <span>Sessões Online / 24h</span>
             <Activity className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
@@ -3110,27 +3715,51 @@ export const TecnicoTIDashboard: React.FC<SharedRoleDashboardProps> = ({
           <button type="button" onClick={onOpenUsuariosModal} className="text-[11px] font-bold text-blue-700 dark:text-blue-400 hover:underline mt-1 cursor-pointer">
             Auditar sessões →
           </button>
-        </div>
+        </WaveKpiCard>
 
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        <WaveKpiCard
+          gradId="ti_contas"
+          primColor="#2563eb"
+          secColor="#4f46e5"
+          borderClass="border-blue-200/75 dark:border-blue-800/60"
+          primaryPct={pctRatio(Math.max(0, funcionarios.length - contasSuspensas), funcionarios.length, 52)}
+          secondaryPct={pctRatio(contasSuspensas, funcionarios.length, 14)}
+          phase={1}
+        >
           <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Contas de Utilizador</span>
           <div className="text-2xl font-black text-slate-950 dark:text-white mt-2 tabular-nums">{funcionarios.length}</div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{contasSuspensas} suspensa(s) / inativa(s)</div>
-        </div>
+        </WaveKpiCard>
 
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        <WaveKpiCard
+          gradId="ti_storage"
+          primColor="#7c3aed"
+          secColor="#a855f7"
+          borderClass="border-violet-200/75 dark:border-violet-800/60"
+          primaryPct={Math.min(88, Math.max(24, Math.round(statusBanco.totalRegistos / 12)))}
+          secondaryPct={Math.min(62, Math.max(16, usuarios24Horas.length * 4))}
+          phase={2}
+        >
           <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Armazenamento Local</span>
           <div className="text-2xl font-black text-indigo-700 dark:text-indigo-400 mt-2 font-mono tabular-nums">{statusBanco.tamanhoFormatado}</div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{statusBanco.totalRegistos} registos em cache offline</div>
-        </div>
+        </WaveKpiCard>
 
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        <WaveKpiCard
+          gradId="ti_apoio"
+          primColor={apoioAberto > 0 ? '#f59e0b' : '#10b981'}
+          secColor={apoioAberto > 0 ? '#f43f5e' : '#06b6d4'}
+          borderClass={apoioAberto > 0 ? 'border-amber-200/75 dark:border-amber-800/60' : 'border-emerald-200/75 dark:border-emerald-800/60'}
+          primaryPct={pctRatio(apoioAberto, solicitacoesApoio.length, 24)}
+          secondaryPct={pctRatio(Math.max(0, solicitacoesApoio.length - apoioAberto), solicitacoesApoio.length, 46)}
+          phase={3}
+        >
           <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Chamados Apoio DTI</span>
           <div className={`text-2xl font-black mt-2 tabular-nums ${apoioAberto > 0 ? 'text-amber-700 dark:text-amber-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
             {apoioAberto}
           </div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{solicitacoesApoio.length} total registado</div>
-        </div>
+        </WaveKpiCard>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -3268,38 +3897,70 @@ export const AuxiliarLimpezaDashboard: React.FC<SharedRoleDashboardProps> = ({
 
       {/* 4 Indicadores Principais */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        <WaveKpiCard
+          gradId="limp_itens"
+          primColor="#0d9488"
+          secColor="#06b6d4"
+          borderClass="border-teal-200/75 dark:border-teal-800/60"
+          primaryPct={Math.min(86, Math.max(24, totalMateriais * 6))}
+          secondaryPct={pctRatio(Math.max(0, totalMateriais - materiaisAlerta.length), totalMateriais, 40)}
+          phase={0}
+        >
           <div className="flex items-center justify-between text-xs font-bold text-slate-600 dark:text-slate-300">
             <span>Itens no Catálogo</span>
             <Sparkles className="h-4 w-4 text-teal-600 dark:text-teal-400" />
           </div>
-          <p className="text-2xl font-black text-slate-900 dark:text-white mt-1.5">{totalMateriais}</p>
+          <p className="text-2xl font-black text-slate-900 dark:text-white mt-1.5 tabular-nums">{totalMateriais}</p>
           <span className="text-[11px] text-slate-500 dark:text-slate-400">Materiais de limpeza registados</span>
-        </div>
+        </WaveKpiCard>
 
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        <WaveKpiCard
+          gradId="limp_unidades"
+          primColor="#10b981"
+          secColor="#84cc16"
+          borderClass="border-emerald-200/75 dark:border-emerald-800/60"
+          primaryPct={Math.min(88, Math.max(24, totalUnidades * 2))}
+          secondaryPct={Math.min(62, Math.max(18, totalMateriais * 5))}
+          phase={1}
+        >
           <div className="flex items-center justify-between text-xs font-bold text-slate-600 dark:text-slate-300">
             <span>Unidades Disponíveis</span>
             <PackageCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
           </div>
-          <p className="text-2xl font-black text-emerald-700 dark:text-emerald-400 mt-1.5">{totalUnidades}</p>
+          <p className="text-2xl font-black text-emerald-700 dark:text-emerald-400 mt-1.5 tabular-nums">{totalUnidades}</p>
           <span className="text-[11px] text-slate-500 dark:text-slate-400">Stock físico atual na escola</span>
-        </div>
+        </WaveKpiCard>
 
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        <WaveKpiCard
+          gradId="limp_alerta"
+          primColor={materiaisAlerta.length > 0 ? '#f43f5e' : '#10b981'}
+          secColor={materiaisAlerta.length > 0 ? '#f59e0b' : '#14b8a6'}
+          borderClass={materiaisAlerta.length > 0 ? 'border-rose-200/75 dark:border-rose-800/60' : 'border-emerald-200/75 dark:border-emerald-800/60'}
+          primaryPct={pctRatio(materiaisAlerta.length, totalMateriais, 18)}
+          secondaryPct={pctRatio(Math.max(0, totalMateriais - materiaisAlerta.length), totalMateriais, 52)}
+          phase={2}
+        >
           <div className="flex items-center justify-between text-xs font-bold text-slate-600 dark:text-slate-300">
             <span>Alertas de Stock</span>
             <AlertTriangle className={`h-4 w-4 ${materiaisAlerta.length > 0 ? 'text-rose-600' : 'text-emerald-600'}`} />
           </div>
-          <p className={`text-2xl font-black mt-1.5 ${materiaisAlerta.length > 0 ? 'text-rose-700 dark:text-rose-400' : 'text-slate-900 dark:text-white'}`}>
+          <p className={`text-2xl font-black mt-1.5 tabular-nums ${materiaisAlerta.length > 0 ? 'text-rose-700 dark:text-rose-400' : 'text-slate-900 dark:text-white'}`}>
             {materiaisAlerta.length}
           </p>
           <span className="text-[11px] text-slate-500 dark:text-slate-400">
             {materiaisAlerta.length > 0 ? 'Abaixo ou no stock mínimo' : 'Todos os níveis normais'}
           </span>
-        </div>
+        </WaveKpiCard>
 
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+        <WaveKpiCard
+          gradId="limp_ferias"
+          primColor="#9333ea"
+          secColor="#ec4899"
+          borderClass="border-purple-200/75 dark:border-purple-800/60"
+          primaryPct={proximaFerias ? 68 : 28}
+          secondaryPct={proximaFerias ? 34 : 16}
+          phase={3}
+        >
           <div className="flex items-center justify-between text-xs font-bold text-slate-600 dark:text-slate-300">
             <span>As Minhas Férias</span>
             <CalendarDays className="h-4 w-4 text-purple-600 dark:text-purple-400" />
@@ -3312,7 +3973,7 @@ export const AuxiliarLimpezaDashboard: React.FC<SharedRoleDashboardProps> = ({
           <span className="text-[11px] text-slate-500 dark:text-slate-400">
             {proximaFerias ? `Estado: ${proximaFerias.estado.replace('_', ' ')}` : 'Consulte o Mapa de Férias'}
           </span>
-        </div>
+        </WaveKpiCard>
       </div>
 
       {/* Painéis Inferiores */}

@@ -222,6 +222,7 @@ class FirebaseSyncEngine {
   private remoteNotifyTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingSyncTimer: ReturnType<typeof setTimeout> | null = null;
   private processingQueuePromise: Promise<void> | null = null;
+  private rerunQueueAfterCurrent = false;
   private queueMutationSeq = 0;
   private retryAttemptCount = 0;
   private lastBackgroundPullTs = 0;
@@ -347,7 +348,7 @@ class FirebaseSyncEngine {
 
       if (firestoreDb) {
         try {
-          const probe = await withTimeout(getDoc(doc(firestoreDb, 'configuracao_sistema', 'global')), 3500);
+          const probe = await withTimeout(getDoc(doc(firestoreDb, 'configuracao_sistema', 'global')), 7000);
           if (probe !== FIRESTORE_TIMEOUT_TOKEN) {
             this.lastConnectivityCheckTs = Date.now();
             this.connectivityCheckPromise = null;
@@ -389,15 +390,19 @@ class FirebaseSyncEngine {
 
   private agendarProcessamentoPendencias(useBackoff: boolean = false) {
     if (typeof window === 'undefined' || !this.canUseFirestore()) return;
-    if (this.processingQueuePromise) return; // Será avaliado ao fim da execução atual sem agendar reinícios em paralelo
+    if (this.processingQueuePromise) {
+      // Garantir que itens adicionados durante a drenagem atual serão processados imediatamente ao concluir
+      this.rerunQueueAfterCurrent = true;
+      return;
+    }
     if (this.pendingSyncTimer) {
       clearTimeout(this.pendingSyncTimer);
       this.pendingSyncTimer = null;
     }
-    const backoffDelays = [2500, 6000, 12000, 24000, 40000];
+    const backoffDelays = [1500, 3500, 7000, 12000, 20000];
     const delayMs = useBackoff
       ? backoffDelays[Math.min(this.retryAttemptCount, backoffDelays.length - 1)]
-      : 800;
+      : 450;
     this.pendingSyncTimer = setTimeout(() => {
       this.pendingSyncTimer = null;
       if (this.canUseFirestore() && offlineStorage.obterTotalPendentes() > 0) {
@@ -684,6 +689,8 @@ class FirebaseSyncEngine {
       docId,
       extraColecoes
     );
+    const timestampEnfileirado = new Date().toISOString();
+    this.queueMutationSeq++;
     this.notificarStatus();
 
     let payload: Record<string, any>;
@@ -713,12 +720,21 @@ class FirebaseSyncEngine {
           return false;
         }
         const primaryResult = results[0];
+        const allSucceeded = results.every((r) => r.status === 'fulfilled');
 
-        if (primaryResult.status === 'fulfilled') {
-          offlineStorage.removerPendenciaPorDocumento(colecao, docId);
+        if (allSucceeded) {
+          offlineStorage.removerPendenciasEmLote([], [{ entidade: colecao, docId, timestampLimite: timestampEnfileirado }]);
           this.registrarIdsSincronizados(colecao, [docId]);
+          this.wasOfflineBefore = false;
           this.ultimaSincronizacao = new Date().toLocaleTimeString('pt-AO');
           this.notificarStatus();
+          return true;
+        }
+        if (primaryResult.status === 'fulfilled') {
+          this.registrarIdsSincronizados(colecao, [docId]);
+          this.ultimaSincronizacao = new Date().toLocaleTimeString('pt-AO');
+          // Coleção espelho pendente: manter na fila para nova tentativa segura
+          this.agendarProcessamentoPendencias(true);
           return true;
         }
 
@@ -999,6 +1015,8 @@ class FirebaseSyncEngine {
       docId,
       extraColecoes
     );
+    const timestampEnfileirado = new Date().toISOString();
+    this.queueMutationSeq++;
     this.notificarStatus();
 
     if (this.canUseFirestore() && firestoreDb) {
@@ -1009,10 +1027,11 @@ class FirebaseSyncEngine {
             tasks.push(deleteDoc(doc(firestoreDb, extraCol, docId)));
           }
         }
-        const results = await withTimeout(Promise.allSettled(tasks), 7000);
-        if (results !== FIRESTORE_TIMEOUT_TOKEN && results[0].status === 'fulfilled') {
-          offlineStorage.removerPendenciaPorDocumento(colecao, docId);
+        const results = await withTimeout(Promise.allSettled(tasks), 10000);
+        if (results !== FIRESTORE_TIMEOUT_TOKEN && results.every((r) => r.status === 'fulfilled')) {
+          offlineStorage.removerPendenciasEmLote([], [{ entidade: colecao, docId, timestampLimite: timestampEnfileirado }]);
           this.registrarIdsSincronizados(colecao, [], [docId]);
+          this.wasOfflineBefore = false;
           this.ultimaSincronizacao = new Date().toLocaleTimeString('pt-AO');
           this.notificarStatus();
           return true;
@@ -1558,8 +1577,14 @@ class FirebaseSyncEngine {
             }
           }));
         }
+        if (totalSyncedCount > 0) {
+          this.wasOfflineBefore = false;
+          this.retryAttemptCount = 0;
+        }
       } finally {
         this.processingQueuePromise = null;
+        const deveReexecutarImediato = this.rerunQueueAfterCurrent;
+        this.rerunQueueAfterCurrent = false;
         const restantes = offlineStorage.obterTotalPendentes();
         if (!estavaEmSyncExterna) {
           this.emSincronizacao = false;
@@ -1567,9 +1592,17 @@ class FirebaseSyncEngine {
         }
         if (restantes === 0) {
           this.retryAttemptCount = 0;
-        } else if (this.canUseFirestore() && hadFailures) {
-          this.retryAttemptCount = Math.min(this.retryAttemptCount + 1, 5);
-          this.agendarProcessamentoPendencias(true);
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('sge_pending_sync_changed', { detail: { total: 0 } }));
+          }
+        } else if (this.canUseFirestore()) {
+          if (deveReexecutarImediato || !hadFailures) {
+            this.retryAttemptCount = 0;
+            this.agendarProcessamentoPendencias(false);
+          } else {
+            this.retryAttemptCount = Math.min(this.retryAttemptCount + 1, 5);
+            this.agendarProcessamentoPendencias(true);
+          }
         }
         this.notificarStatus();
       }
@@ -1642,7 +1675,7 @@ class FirebaseSyncEngine {
       }
     } catch {}
 
-    // Verificação periódica inteligente: deteta retorno real de internet e escoa pendências sem reiniciar sem motivo
+    // Verificação periódica inteligente (a cada 10s): escoa fila offline mesmo em redes móveis/lentas sem bloquear no ping HTTP
     setInterval(async () => {
       if (!this.canUseFirestore()) {
         this.wasOfflineBefore = true;
@@ -1653,8 +1686,7 @@ class FirebaseSyncEngine {
         return;
       }
       if (offlineStorage.obterTotalPendentes() > 0 && !this.processingQueuePromise) {
-        const ok = await this.verificarConectividadeReal(false);
-        if (ok) this.processarPendenciasOffline();
+        this.processarPendenciasOffline().catch(() => {});
       }
       const isAuth = typeof localStorage !== 'undefined' && localStorage.getItem('sge_authenticated') === 'true';
       if (isAuth && Date.now() - this.lastBackgroundPullTs > 60000) {
@@ -1664,7 +1696,7 @@ class FirebaseSyncEngine {
           this.puxarTudoDoFirebase(false).catch(() => {});
         }
       }
-    }, 20000);
+    }, 10000);
 
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
@@ -1713,9 +1745,8 @@ class FirebaseSyncEngine {
             const snap = await withTimeout(getDoc(doc(firestoreDb, "configuracao_sistema", "anos_lectivos")), 2500);
             if (snap !== FIRESTORE_TIMEOUT_TOKEN && snap.exists() && Array.isArray(snap.data().anos)) {
               const serAnos = JSON.stringify(snap.data().anos);
-              if (localStorage.getItem(STORAGE_KEYS.ANOS_LECTIVOS) !== serAnos) {
-                localStorage.setItem(STORAGE_KEYS.ANOS_LECTIVOS, serAnos);
-                invalidateLocalCache(STORAGE_KEYS.ANOS_LECTIVOS);
+              if (getCachedRawMarker(STORAGE_KEYS.ANOS_LECTIVOS) !== serAnos) {
+                persistirJsonComFallback(STORAGE_KEYS.ANOS_LECTIVOS, snap.data().anos, serAnos);
               }
             }
           })()
@@ -2229,7 +2260,7 @@ class FirebaseSyncEngine {
           }
         });
         if (mudou) {
-          localStorage.setItem(STORAGE_KEYS.FUNCIONARIOS, JSON.stringify(locais));
+          persistirJsonComFallback(STORAGE_KEYS.FUNCIONARIOS, locais);
           offlineStorage.salvarFuncionariosLoteNoIndexedDB(locais);
           this.reconciliarDiretoresLocal(false);
           this.agendarNotificacaoRemota(true);
@@ -2294,10 +2325,7 @@ class FirebaseSyncEngine {
     // Escuta em tempo real de configuração global (Insígnia Nacional + parâmetros)
     const aplicarConfigRemota = async (rawCfg: ConfiguracaoSistema) => {
       const cfgReconstruida = await this.reconstruirConfiguracaoComChunks({ ...rawCfg });
-      const localAntes = safeParseJson<ConfiguracaoSistema | null>(
-        localStorage.getItem(STORAGE_KEYS.CONFIGURACAO_SISTEMA),
-        null
-      );
+      const localAntes = getCachedLocal<ConfiguracaoSistema | null>(STORAGE_KEYS.CONFIGURACAO_SISTEMA, null);
       const tLocal = localAntes?.atualizadoEm ? Date.parse(String(localAntes.atualizadoEm)) : 0;
       const tRemote = cfgReconstruida.atualizadoEm ? Date.parse(String(cfgReconstruida.atualizadoEm)) : 0;
       if (localAntes && !isNaN(tLocal) && !isNaN(tRemote) && tLocal > tRemote + 500) {
@@ -2334,11 +2362,8 @@ class FirebaseSyncEngine {
       }
 
       const serCfg = JSON.stringify(mesclada);
-      if (localStorage.getItem(STORAGE_KEYS.CONFIGURACAO_SISTEMA) !== serCfg) {
-        try {
-          localStorage.setItem(STORAGE_KEYS.CONFIGURACAO_SISTEMA, serCfg);
-        } catch {}
-        invalidateLocalCache(STORAGE_KEYS.CONFIGURACAO_SISTEMA);
+      if (getCachedRawMarker(STORAGE_KEYS.CONFIGURACAO_SISTEMA) !== serCfg) {
+        persistirJsonComFallback(STORAGE_KEYS.CONFIGURACAO_SISTEMA, mesclada, serCfg);
         offlineStorage.gravarChaveNoIndexedDB(STORAGE_KEYS.CONFIGURACAO_SISTEMA, serCfg, mesclada.atualizadoEm).catch(() => {});
         if (typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent('sge_configuracao_sistema_atualizada', { detail: mesclada }));
@@ -2650,12 +2675,7 @@ class FirebaseSyncEngine {
         return item;
       });
       const serializedFuncs = JSON.stringify(slimmedFuncs);
-      try {
-        localStorage.setItem(STORAGE_KEYS.FUNCIONARIOS, serializedFuncs);
-      } catch {
-        // fallback já tratado em IndexedDB
-      }
-      invalidateLocalCache(STORAGE_KEYS.FUNCIONARIOS);
+      persistirJsonComFallback(STORAGE_KEYS.FUNCIONARIOS, slimmedFuncs, serializedFuncs);
       offlineStorage.gravarChaveNoIndexedDB(STORAGE_KEYS.FUNCIONARIOS, JSON.stringify(funcs));
       offlineStorage.salvarFuncionarioNoIndexedDB(mergedFunc);
 
@@ -2795,11 +2815,8 @@ class FirebaseSyncEngine {
               this.lastConfigFetchTs = Date.now();
               if (typeof window !== 'undefined') {
                 const serCfg = JSON.stringify(mesclada);
-                if (localStorage.getItem(STORAGE_KEYS.CONFIGURACAO_SISTEMA) !== serCfg) {
-                  try {
-                    localStorage.setItem(STORAGE_KEYS.CONFIGURACAO_SISTEMA, serCfg);
-                  } catch {}
-                  invalidateLocalCache(STORAGE_KEYS.CONFIGURACAO_SISTEMA);
+                if (getCachedRawMarker(STORAGE_KEYS.CONFIGURACAO_SISTEMA) !== serCfg) {
+                  persistirJsonComFallback(STORAGE_KEYS.CONFIGURACAO_SISTEMA, mesclada, serCfg);
                   offlineStorage.gravarChaveNoIndexedDB(STORAGE_KEYS.CONFIGURACAO_SISTEMA, serCfg, mesclada.atualizadoEm).catch(() => {});
                   window.dispatchEvent(new CustomEvent('sge_configuracao_sistema_atualizada', { detail: mesclada }));
                 }
@@ -2844,6 +2861,8 @@ class FirebaseSyncEngine {
 
     if (!this.canUseFirestore() || !firestoreDb) {
       offlineStorage.adicionarPendencia('configuracao_sistema', 'ATUALIZAR', 'Configuração Global do Sistema', cfgPersistida, 'global', ['system_config']);
+      this.queueMutationSeq++;
+      this.agendarProcessamentoPendencias(true);
       return false;
     }
 
@@ -2859,10 +2878,7 @@ class FirebaseSyncEngine {
             await offlineStorage.salvarMidia('config', 'global', comprimida, cfgPersistida.atualizadoEm, 'insigniaNacionalUrl').catch(() => {});
             if (typeof window !== 'undefined') {
               const ser = JSON.stringify(cfgPersistida);
-              try {
-                localStorage.setItem(STORAGE_KEYS.CONFIGURACAO_SISTEMA, ser);
-              } catch {}
-              invalidateLocalCache(STORAGE_KEYS.CONFIGURACAO_SISTEMA);
+              persistirJsonComFallback(STORAGE_KEYS.CONFIGURACAO_SISTEMA, cfgPersistida, ser);
               offlineStorage.gravarChaveNoIndexedDB(STORAGE_KEYS.CONFIGURACAO_SISTEMA, ser, cfgPersistida.atualizadoEm).catch(() => {});
             }
           }
@@ -2913,6 +2929,8 @@ class FirebaseSyncEngine {
       );
       if (writeRes === FIRESTORE_TIMEOUT_TOKEN || writeRes[0].status !== 'fulfilled') {
         offlineStorage.adicionarPendencia('configuracao_sistema', 'ATUALIZAR', 'Configuração Global do Sistema', cfgPersistida, 'global', ['system_config']);
+        this.queueMutationSeq++;
+        this.agendarProcessamentoPendencias(true);
         return false;
       }
       offlineStorage.removerPendenciaPorDocumento('configuracao_sistema', 'global');
@@ -2921,6 +2939,8 @@ class FirebaseSyncEngine {
     } catch (e) {
       console.warn('[SGE Firebase Sync] Erro ao gravar configuração no Firestore:', e);
       offlineStorage.adicionarPendencia('configuracao_sistema', 'ATUALIZAR', 'Configuração Global do Sistema', cfgPersistida, 'global', ['system_config']);
+      this.queueMutationSeq++;
+      this.agendarProcessamentoPendencias(true);
       return false;
     }
   }
@@ -2938,10 +2958,7 @@ class FirebaseSyncEngine {
     }
     if (typeof window !== 'undefined') {
       const ser = JSON.stringify(cfgAtualizada);
-      try {
-        localStorage.setItem(STORAGE_KEYS.CONFIGURACAO_SISTEMA, ser);
-      } catch {}
-      invalidateLocalCache(STORAGE_KEYS.CONFIGURACAO_SISTEMA);
+      persistirJsonComFallback(STORAGE_KEYS.CONFIGURACAO_SISTEMA, cfgAtualizada, ser);
       offlineStorage.gravarChaveNoIndexedDB(STORAGE_KEYS.CONFIGURACAO_SISTEMA, ser, cfgAtualizada.atualizadoEm).catch(() => {});
     }
     this.lastConfigFetchTs = Date.now();
@@ -3220,9 +3237,8 @@ class FirebaseSyncEngine {
                 if (mudou) {
                   listaConsolidada = Array.from(mapCons.values());
                   const serFuncs = JSON.stringify(listaConsolidada);
-                  localStorage.setItem(STORAGE_KEYS.FUNCIONARIOS, serFuncs);
+                  persistirJsonComFallback(STORAGE_KEYS.FUNCIONARIOS, listaConsolidada, serFuncs);
                   offlineStorage.gravarChaveNoIndexedDB(STORAGE_KEYS.FUNCIONARIOS, serFuncs);
-                  invalidateLocalCache(STORAGE_KEYS.FUNCIONARIOS);
                   if (extras.length > 0) {
                     this.gravarLoteDireto("funcionarios", extras.map(e => ({ id: e.id, dados: e }))).catch(() => {});
                   }
@@ -3275,10 +3291,9 @@ class FirebaseSyncEngine {
               const snap = await withTimeout(getDoc(doc(firestoreDb, "configuracao_sistema", "anos_lectivos")), 3000);
               if (snap !== FIRESTORE_TIMEOUT_TOKEN && snap.exists() && Array.isArray(snap.data().anos)) {
                 const serAnos = JSON.stringify(snap.data().anos);
-                if (localStorage.getItem(STORAGE_KEYS.ANOS_LECTIVOS) !== serAnos) {
-                  localStorage.setItem(STORAGE_KEYS.ANOS_LECTIVOS, serAnos);
+                if (getCachedRawMarker(STORAGE_KEYS.ANOS_LECTIVOS) !== serAnos) {
+                  persistirJsonComFallback(STORAGE_KEYS.ANOS_LECTIVOS, snap.data().anos, serAnos);
                   offlineStorage.gravarChaveNoIndexedDB(STORAGE_KEYS.ANOS_LECTIVOS, serAnos);
-                  invalidateLocalCache(STORAGE_KEYS.ANOS_LECTIVOS);
                 }
               }
             } catch {}
@@ -3530,7 +3545,7 @@ class FirebaseSyncEngine {
             uploadArray(STORAGE_KEYS.TERMOS_EXAME, "termos_exame"),
             uploadArray(STORAGE_KEYS.ANOS_LECTIVOS_CONFIGS, "anos_lectivos_configs"),
             (async () => {
-              const anos = safeParseJson<string[]>(localStorage.getItem(STORAGE_KEYS.ANOS_LECTIVOS), []);
+              const anos = getCachedLocal<string[]>(STORAGE_KEYS.ANOS_LECTIVOS, []);
               if (anos.length > 0) await this.salvarAnosLectivosLista(anos);
             })(),
             uploadArray(STORAGE_KEYS.TURNOS_CONFIGS, "turnos_configs"),
@@ -3842,15 +3857,13 @@ class FirebaseSyncEngine {
 
       if (alterouFunc) {
         const serFuncs = JSON.stringify(funcLocais);
-        localStorage.setItem(STORAGE_KEYS.FUNCIONARIOS, serFuncs);
-        invalidateLocalCache(STORAGE_KEYS.FUNCIONARIOS);
+        persistirJsonComFallback(STORAGE_KEYS.FUNCIONARIOS, funcLocais, serFuncs);
         offlineStorage.salvarFuncionariosLoteNoIndexedDB(funcLocais);
       }
 
       if (alterouEsc) {
         const serEsc = JSON.stringify(escAtualizadas);
-        localStorage.setItem(STORAGE_KEYS.ESCOLAS, serEsc);
-        invalidateLocalCache(STORAGE_KEYS.ESCOLAS);
+        persistirJsonComFallback(STORAGE_KEYS.ESCOLAS, escAtualizadas, serEsc);
         offlineStorage.gravarChaveNoIndexedDB(STORAGE_KEYS.ESCOLAS, serEsc);
         if (pushRepairsToFirebase && escolasReparadas.length > 0 && this.canUseFirestore()) {
           this.gravarLoteDireto(

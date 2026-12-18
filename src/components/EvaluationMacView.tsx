@@ -65,6 +65,7 @@ import {
   RegistroAlteracaoNotaDirecao
 } from '../types';
 import { dbService } from '../services/storage';
+import { offlineStorage } from '../services/offlineStorage';
 import * as XLSX from 'xlsx';
 import { formatarDataHoraAngolana, hojeAngolano } from '../utils/dateFormat';
 import { 
@@ -127,6 +128,92 @@ interface EvaluationMacViewProps {
   onSalvarSolicitacao: (sol: SolicitacaoAlteracaoNota) => void;
   initialSubTab?: 'lancamento' | 'governanca_mac' | 'solicitacoes' | 'auditoria_direcao' | 'pauta' | 'ranking_turmas';
 }
+
+const obterIniciaisAluno = (nome?: string): string => {
+  const partes = String(nome || '').trim().split(/\s+/).filter(Boolean);
+  if (partes.length === 0) return 'AL';
+  if (partes.length === 1) return partes[0].slice(0, 2).toUpperCase();
+  return `${partes[0][0]}${partes[partes.length - 1][0]}`.toUpperCase();
+};
+
+const AlunoFotoMiniatura: React.FC<{
+  aluno: Aluno;
+  compacto?: boolean;
+  className?: string;
+}> = ({ aluno, compacto = false, className = '' }) => {
+  const fotoDireta =
+    aluno.fotoUrl &&
+    aluno.fotoUrl.trim() !== '' &&
+    aluno.fotoUrl !== '__idb_media__' &&
+    !aluno.fotoUrl.startsWith('blob:')
+      ? aluno.fotoUrl.trim()
+      : '';
+
+  const [srcResolvida, setSrcResolvida] = useState<string>(() => {
+    if (fotoDireta) return fotoDireta;
+    if (aluno.id) {
+      const cached = offlineStorage.obterMidiaEmCache('aluno', aluno.id, 'fotoUrl');
+      if (cached && cached !== '__idb_media__' && !cached.startsWith('blob:')) return cached;
+    }
+    return '';
+  });
+  const [erroCarga, setErroCarga] = useState(false);
+
+  useEffect(() => {
+    setErroCarga(false);
+    if (fotoDireta) {
+      setSrcResolvida(fotoDireta);
+      return;
+    }
+    if (!aluno.id) {
+      setSrcResolvida('');
+      return;
+    }
+    const cached = offlineStorage.obterMidiaEmCache('aluno', aluno.id, 'fotoUrl');
+    if (cached && cached !== '__idb_media__' && !cached.startsWith('blob:')) {
+      setSrcResolvida(cached);
+      return;
+    }
+    if (aluno.fotoUrl === '__idb_media__') {
+      let ativo = true;
+      offlineStorage.obterMidia('aluno', aluno.id, 'fotoUrl').then((res) => {
+        if (ativo && res && res !== '__idb_media__' && !res.startsWith('blob:')) {
+          setSrcResolvida(res);
+        }
+      }).catch(() => {});
+      return () => {
+        ativo = false;
+      };
+    }
+    setSrcResolvida('');
+  }, [aluno.id, aluno.fotoUrl, fotoDireta]);
+
+  const tamanhoClasses = compacto
+    ? 'w-6 h-6 sm:w-7 sm:h-7 text-[9px] sm:text-[10px]'
+    : 'w-7 h-7 sm:w-8 sm:h-8 md:w-9 md:h-9 text-[10px] sm:text-[11px]';
+
+  if (srcResolvida && !erroCarga) {
+    return (
+      <img
+        src={srcResolvida}
+        alt={`Foto de ${aluno.nomeCompleto}`}
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        onError={() => setErroCarga(true)}
+        className={`${tamanhoClasses} shrink-0 rounded-full object-cover object-top border border-slate-200 bg-slate-100 shadow-2xs ${className}`}
+      />
+    );
+  }
+
+  return (
+    <div
+      aria-label={`Iniciais de ${aluno.nomeCompleto}`}
+      className={`${tamanhoClasses} shrink-0 rounded-full bg-slate-100 border border-slate-200 text-slate-600 font-bold flex items-center justify-center select-none ${className}`}
+    >
+      {obterIniciaisAluno(aluno.nomeCompleto)}
+    </div>
+  );
+};
 
 export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
   escola,
@@ -2137,9 +2224,11 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
               <table className="w-full text-left text-xs">
                 <thead className="bg-gray-100 text-gray-700 font-semibold border-b border-gray-200">
                   <tr>
-                    <th className="p-3 sticky left-0 bg-gray-100 z-10 min-w-[200px]">Aluno / Matrícula</th>
+                    <th className="p-2 sm:p-3 sticky left-0 bg-gray-100 z-10 min-w-[148px] max-w-[195px] sm:min-w-[215px] sm:max-w-[280px] border-r border-gray-200 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.06)]">
+                      Aluno / Matrícula
+                    </th>
                     {avaliacoesDaTurma.map((av) => (
-                      <th key={av.id} className="p-3 min-w-[130px] border-l border-gray-200">
+                      <th key={av.id} className="p-2 sm:p-3 min-w-[88px] sm:min-w-[125px] border-l border-gray-200">
                         <div className="font-bold text-gray-900 truncate">{av.titulo}</div>
                         <div className="text-[10px] text-gray-500">{av.tipoNome} (Máx: {av.pontuacaoMaxima})</div>
                       </th>
@@ -2326,19 +2415,28 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
 
                       return (
                         <tr key={aluno.id} className="hover:bg-gray-50/70">
-                          <td className="p-3 sticky left-0 bg-white z-10 font-medium">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-bold text-gray-900">{aluno.nomeCompleto}</span>
-                              {notaConsol?.origemNota === 'Administrativa' && (
-                                <span
-                                  className="px-1.5 py-0.5 text-[9px] font-black uppercase bg-amber-100 text-amber-900 border border-amber-300 rounded"
-                                  title={`Nota administrativa atribuída por ${notaConsol.notaAdministrativaInfo?.atribuidaPorNome || 'Direção'}`}
-                                >
-                                  ADM
-                                </span>
-                              )}
+                          <td className="p-1.5 sm:p-2.5 sticky left-0 bg-white z-10 font-medium min-w-[148px] max-w-[195px] sm:min-w-[215px] sm:max-w-[280px] border-r border-gray-200 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.06)]">
+                            <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+                              <AlunoFotoMiniatura aluno={aluno} />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1 flex-wrap">
+                                  <span className="text-[11px] sm:text-xs font-bold text-gray-900 leading-tight break-words">
+                                    {aluno.nomeCompleto}
+                                  </span>
+                                  {notaConsol?.origemNota === 'Administrativa' && (
+                                    <span
+                                      className="px-1 py-0.5 text-[8px] sm:text-[9px] font-black uppercase bg-amber-100 text-amber-900 border border-amber-300 rounded shrink-0"
+                                      title={`Nota administrativa atribuída por ${notaConsol.notaAdministrativaInfo?.atribuidaPorNome || 'Direção'}`}
+                                    >
+                                      ADM
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[9px] sm:text-[10px] text-gray-500 leading-tight mt-0.5 font-mono truncate">
+                                  {aluno.codigoMatricula}
+                                </div>
+                              </div>
                             </div>
-                            <div className="text-[10px] text-gray-500">{aluno.codigoMatricula}</div>
                           </td>
 
                           {avaliacoesDaTurma.map((av) => {
@@ -3617,8 +3715,11 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                       return (
                         <tr key={aluno.id} className="text-center font-medium hover:bg-gray-50">
                           <td className="p-2 border-r border-gray-300">{idx + 1}</td>
-                          <td className="p-2 border-r border-gray-300 text-left font-bold text-gray-900">
-                            {aluno.nomeCompleto}
+                          <td className="p-1.5 sm:p-2 border-r border-gray-300 text-left font-bold text-gray-900">
+                            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+                              <AlunoFotoMiniatura aluno={aluno} compacto className="print:hidden" />
+                              <span className="text-[11px] sm:text-xs leading-tight break-words">{aluno.nomeCompleto}</span>
+                            </div>
                           </td>
                           <td className="p-2 border-r border-gray-300">{aluno.genero}</td>
                           <td className="p-2 border-r border-gray-300 text-gray-600 font-mono text-[10px]">

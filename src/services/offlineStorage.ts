@@ -973,6 +973,15 @@ class OfflineStorageEngine {
             const isValidPend = (p: any): p is PendingSyncItem =>
               Boolean(p && typeof p === 'object' && p.entidade && (p.docId || p.dados?.id));
             const lsRaw = localStorage.getItem('sge_pending_sync_queue');
+            if (this.pendingQueueMemoryPrimary && this.pendingQueueMemory) {
+              const memClean = this.sanitizarListaPendencias(this.pendingQueueMemory);
+              this.pendingQueueMemory = memClean;
+              const memJson = JSON.stringify(memClean);
+              this.gravarChaveNoIndexedDB('sge_pending_sync_queue', memJson, new Date().toISOString()).catch(() => {});
+              if (typeof window !== 'undefined' && memClean.length > 0) {
+                window.dispatchEvent(new CustomEvent('sge_pending_sync_changed', { detail: { total: memClean.length } }));
+              }
+            } else {
             const tLsPend = lsTimestamps['sge_pending_sync_queue'] ? Date.parse(lsTimestamps['sge_pending_sync_queue']) || 0 : 0;
             const drainedAtRaw = localStorage.getItem('sge_pending_queue_drained_at');
             const tDrained = drainedAtRaw ? Date.parse(drainedAtRaw) || 0 : 0;
@@ -1035,6 +1044,7 @@ class OfflineStorageEngine {
               if (typeof window !== 'undefined' && mergedList.length > 0) {
                 window.dispatchEvent(new CustomEvent('sge_pending_sync_changed', { detail: { total: mergedList.length } }));
               }
+            }
             }
           } catch {}
         }

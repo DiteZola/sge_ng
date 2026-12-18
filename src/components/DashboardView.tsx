@@ -116,7 +116,9 @@ import {
   BibliotecarioDashboard,
   EstagiarioDashboard,
   TecnicoTIDashboard,
-  AuxiliarLimpezaDashboard
+  AuxiliarLimpezaDashboard,
+  WaveKpiCard,
+  pctRatio
 } from './RoleDashboards';
 
 interface DashboardViewProps {
@@ -2346,7 +2348,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
               {/* 4 Cartões Síntese do Resumo Geral */}
               <div className="p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 border-b border-slate-100 dark:border-slate-800">
-                <div className="p-4 rounded-xl bg-blue-50/60 dark:bg-blue-950/30 border border-blue-200/80 dark:border-blue-800/60">
+                <WaveKpiCard
+                  gradId="adm_res_alunos"
+                  primColor="#2563eb"
+                  secColor="#10b981"
+                  borderClass="border-blue-200/80 dark:border-blue-800/60"
+                  primaryPct={pctRatio(resumoGeralRede.totais.totalAtivosRede, resumoGeralRede.totais.totalAlunosRede, 48)}
+                  secondaryPct={pctRatio(resumoGeralRede.totais.totalDesistentesRede, resumoGeralRede.totais.totalAlunosRede, 16)}
+                  phase={0}
+                >
                   <div className="flex items-center justify-between text-xs font-bold text-blue-900 dark:text-blue-300">
                     <span>Total de Alunos na Rede</span>
                     <Users className="h-4 w-4 text-blue-700 dark:text-blue-400" />
@@ -2359,9 +2369,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <span>M: {resumoGeralRede.totais.totalMRede} · F: {resumoGeralRede.totais.totalFRede}</span>
                     <span className="text-amber-700 dark:text-amber-400 font-semibold">{resumoGeralRede.totais.totalDesistentesRede} desist.</span>
                   </div>
-                </div>
+                </WaveKpiCard>
 
-                <div className="p-4 rounded-xl bg-amber-50/60 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/60">
+                <WaveKpiCard
+                  gradId="adm_res_media"
+                  primColor="#f59e0b"
+                  secColor="#10b981"
+                  borderClass="border-amber-200/80 dark:border-amber-800/60"
+                  primaryPct={resumoGeralRede.totais.mediaGlobal20 !== null ? Math.min(96, Math.round((resumoGeralRede.totais.mediaGlobal20 / 20) * 100)) : 44}
+                  secondaryPct={resumoGeralRede.totais.taxaAprovacaoGlobal !== null ? resumoGeralRede.totais.taxaAprovacaoGlobal : 28}
+                  phase={1}
+                >
                   <div className="flex items-center justify-between text-xs font-bold text-amber-950 dark:text-amber-300">
                     <span>Média Global de Notas</span>
                     <Award className="h-4 w-4 text-amber-700 dark:text-amber-400" />
@@ -2378,9 +2396,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     </span>
                     <span>{resumoGeralRede.totais.totalNotasRede} pautas</span>
                   </div>
-                </div>
+                </WaveKpiCard>
 
-                <div className="p-4 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/60">
+                <WaveKpiCard
+                  gradId="adm_res_assid"
+                  primColor="#10b981"
+                  secColor="#06b6d4"
+                  borderClass="border-emerald-200/80 dark:border-emerald-800/60"
+                  primaryPct={resumoGeralRede.totais.taxaAssiduidadeGlobal !== null ? resumoGeralRede.totais.taxaAssiduidadeGlobal : 42}
+                  secondaryPct={resumoGeralRede.totais.taxaAssiduidadeGlobal !== null ? Math.max(8, 100 - resumoGeralRede.totais.taxaAssiduidadeGlobal) : 18}
+                  phase={2}
+                >
                   <div className="flex items-center justify-between text-xs font-bold text-emerald-950 dark:text-emerald-300">
                     <span>Assiduidade Global</span>
                     <CheckSquare className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
@@ -2396,13 +2422,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       ? `${resumoGeralRede.totais.totalPresencasRegistosRede} registos de chamada (alunos e pessoal)`
                       : 'Aguardando chamadas registadas nas escolas'}
                   </div>
-                </div>
+                </WaveKpiCard>
 
-                <div className={`p-4 rounded-xl border ${
-                  resumoGeralRede.totais.totalPendencias > 0
-                    ? 'bg-red-50/70 dark:bg-red-950/30 border-red-200 dark:border-red-800/60'
-                    : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700'
-                }`}>
+                <WaveKpiCard
+                  gradId="adm_res_pend"
+                  primColor={resumoGeralRede.totais.totalPendencias > 0 ? '#ef4444' : '#64748b'}
+                  secColor={resumoGeralRede.totais.totalPendencias > 0 ? '#f59e0b' : '#94a3b8'}
+                  borderClass={
+                    resumoGeralRede.totais.totalPendencias > 0
+                      ? 'border-red-200 dark:border-red-800/60'
+                      : 'border-slate-200 dark:border-slate-700'
+                  }
+                  primaryPct={Math.min(88, Math.max(18, resumoGeralRede.totais.totalPendencias * 6))}
+                  secondaryPct={Math.min(64, Math.max(14, resumoGeralRede.totais.totalNotasPendentes * 8))}
+                  phase={3}
+                >
                   <div className="flex items-center justify-between text-xs font-bold text-red-950 dark:text-red-200">
                     <span>Pendências Consolidadas</span>
                     <AlertTriangle className={`h-4 w-4 ${resumoGeralRede.totais.totalPendencias > 0 ? 'text-red-600 dark:text-red-400' : 'text-slate-400 dark:text-slate-500'}`} />
@@ -2416,7 +2450,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       {resumoGeralRede.totais.totalNotasPendentes} notas · {resumoGeralRede.totais.totalApoioPendente} apoio DTI · {resumoGeralRede.totais.escolasSemDiretor} s/ diretor · {resumoGeralRede.totais.escolasSemEstrutura} s/ ano ou turmas
                     </div>
                   </div>
-                </div>
+                </WaveKpiCard>
               </div>
 
               {/* Filtros do Resumo Geral por Escola */}
@@ -2539,7 +2573,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
           {/* 4 INDICADORES OPERACIONAIS DA REDE NACIONAL */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-            <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-gray-200 dark:border-slate-800 shadow-2xs">
+            <WaveKpiCard
+              gradId="adm_net_escolas"
+              primColor="#2563eb"
+              secColor="#10b981"
+              borderClass="border-blue-200/75 dark:border-blue-800/60"
+              primaryPct={pctRatio(todasEscolas.filter(e => e.ativo && e.estadoEscola !== 'Suspensa').length, todasEscolas.length, 48)}
+              secondaryPct={pctRatio(todasEscolas.filter(e => !e.ativo || e.estadoEscola === 'Suspensa').length, todasEscolas.length, 14)}
+              phase={0}
+            >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-gray-600 dark:text-slate-300">Rede de Escolas Cadastradas</span>
                 <div className="h-8 w-8 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-400 flex items-center justify-center shrink-0">
@@ -2562,9 +2604,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   Gerir instituições →
                 </button>
               </div>
-            </div>
+            </WaveKpiCard>
 
-            <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-gray-200 dark:border-slate-800 shadow-2xs">
+            <WaveKpiCard
+              gradId="adm_net_rh"
+              primColor="#4f46e5"
+              secColor="#8b5cf6"
+              borderClass="border-indigo-200/75 dark:border-indigo-800/60"
+              primaryPct={pctRatio(todosFuncionarios.filter(f => f.ehProfessor).length, todosFuncionarios.length, 46)}
+              secondaryPct={pctRatio(todosFuncionarios.filter(f => !f.ehProfessor).length, todosFuncionarios.length, 22)}
+              phase={1}
+            >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-gray-600 dark:text-slate-300">Corpo Docente & RH Global</span>
                 <div className="h-8 w-8 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-400 flex items-center justify-center shrink-0">
@@ -2580,9 +2630,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <div className="mt-1 text-[11px] text-gray-500 dark:text-slate-400">
                 Diretores, subdiretores, docentes e técnicos
               </div>
-            </div>
+            </WaveKpiCard>
 
-            <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-emerald-300 dark:border-emerald-700 shadow-2xs">
+            <WaveKpiCard
+              gradId="adm_net_online"
+              primColor="#10b981"
+              secColor="#06b6d4"
+              borderClass="border-emerald-300 dark:border-emerald-700"
+              primaryPct={pctRatio(usuariosOnline.length, Math.max(usuarios24Horas.length, 1), 38)}
+              secondaryPct={Math.min(72, Math.max(16, usuariosOnline.length * 8))}
+              phase={2}
+            >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-gray-700 dark:text-slate-200">Utilizadores Online</span>
                 <span className="inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500" />
@@ -2601,9 +2659,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   Ver Lista →
                 </button>
               </div>
-            </div>
+            </WaveKpiCard>
 
-            <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-gray-200 dark:border-slate-800 shadow-2xs">
+            <WaveKpiCard
+              gradId="adm_net_24h"
+              primColor="#0284c7"
+              secColor="#6366f1"
+              borderClass="border-sky-200/75 dark:border-sky-800/60"
+              primaryPct={pctRatio(usuarios24Horas.length, Math.max(todosFuncionarios.length, 1), 40)}
+              secondaryPct={Math.min(76, Math.max(18, todasEscolas.length * 8))}
+              phase={3}
+            >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-gray-600 dark:text-slate-300">Acessos 24 Horas</span>
                 <div className="h-8 w-8 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-400 flex items-center justify-center shrink-0">
@@ -2624,7 +2690,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   Auditar →
                 </button>
               </div>
-            </div>
+            </WaveKpiCard>
           </div>
 
           {/* GRÁFICOS E DETALHES DE ESTADO DO SISTEMA NACIONAL */}
@@ -3270,7 +3336,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               const pctRaparigas = alunosAno.length > 0 ? Math.round((raparigas / alunosAno.length) * 100) : 0;
 
               return (
-                <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-gray-200 dark:border-slate-800 shadow-2xs">
+                <WaveKpiCard
+                  gradId="dir_matric"
+                  primColor="#2563eb"
+                  secColor="#f43f5e"
+                  borderClass="border-blue-200/75 dark:border-blue-800/60"
+                  primaryPct={pctRapazes > 0 ? pctRapazes : 46}
+                  secondaryPct={pctRaparigas > 0 ? pctRaparigas : 32}
+                  phase={0}
+                >
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-gray-600 dark:text-slate-300">Matriculados ({anoActivo || 'Ativo'})</span>
                     <div className="h-8 w-8 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-400 flex items-center justify-center shrink-0">
@@ -3291,11 +3365,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <div className="bg-blue-600 h-full transition-all" style={{ width: `${pctRapazes}%` }} />
                     <div className="bg-rose-500 h-full transition-all" style={{ width: `${pctRaparigas}%` }} />
                   </div>
-                </div>
+                </WaveKpiCard>
               );
             })()}
 
-            <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-gray-200 dark:border-slate-800 shadow-2xs">
+            <WaveKpiCard
+              gradId="dir_aprov"
+              primColor="#10b981"
+              secColor="#f43f5e"
+              borderClass="border-emerald-200/75 dark:border-emerald-800/60"
+              primaryPct={alunosComNota.length > 0 ? taxaAprovacaoEscola : 44}
+              secondaryPct={pctRatio(alunosEmRisco.length, Math.max(alunosComNota.length, 1), 16)}
+              phase={1}
+            >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-gray-600 dark:text-slate-300">Taxa de Aproveitamento</span>
                 <div className="h-8 w-8 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
@@ -3316,9 +3398,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </span>
                 <span className="text-red-600 dark:text-red-400 font-bold tabular-nums">{alunosEmRisco.length} em alerta</span>
               </div>
-            </div>
+            </WaveKpiCard>
 
-            <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-teal-300 dark:border-teal-700 shadow-2xs">
+            <WaveKpiCard
+              gradId="dir_assid"
+              primColor="#0d9488"
+              secColor="#06b6d4"
+              borderClass="border-teal-300 dark:border-teal-700"
+              primaryPct={resumoAssiduidadeAlunos.totalRegistos > 0 ? resumoAssiduidadeAlunos.taxaPresencaGeral : 45}
+              secondaryPct={resumoAssiduidadeAlunos.totalRegistos > 0 ? resumoAssiduidadeAlunos.pctInjustificadasGeral + resumoAssiduidadeAlunos.pctJustificadasGeral : 18}
+              phase={2}
+            >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-gray-700 dark:text-slate-200">Assiduidade Diária</span>
                 <div className="h-8 w-8 rounded-lg bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-400 flex items-center justify-center shrink-0">
@@ -3349,9 +3439,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   Ver Mapa →
                 </button>
               </div>
-            </div>
+            </WaveKpiCard>
 
-            <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-gray-200 dark:border-slate-800 shadow-2xs">
+            <WaveKpiCard
+              gradId="dir_docentes"
+              primColor="#4f46e5"
+              secColor="#10b981"
+              borderClass="border-indigo-200/75 dark:border-indigo-800/60"
+              primaryPct={Math.min(86, Math.max(24, professoresEscola.length * 6))}
+              secondaryPct={pctRatio(usuariosOnline.length, Math.max(usuarios24Horas.length, 1), 22)}
+              phase={3}
+            >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-gray-600 dark:text-slate-300">Docentes & Sessões Ativas</span>
                 <div className="h-8 w-8 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-400 flex items-center justify-center shrink-0">
@@ -3380,7 +3478,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   Gerir RH →
                 </button>
               </div>
-            </div>
+            </WaveKpiCard>
           </div>
 
           {/* CONTROLO ACADÉMICO IMEDIATO: FECHO DE PAUTAS POR PROFESSOR */}
