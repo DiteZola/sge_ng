@@ -460,6 +460,19 @@ function getLocal<T>(key: string, fallback: T): T {
   return getCachedLocal<T>(key, fallback);
 }
 
+function bumpIsoTimestamp(prevIso?: string): string {
+  const now = Date.now();
+  const prev = prevIso ? Date.parse(prevIso) : NaN;
+  const nextMs = !isNaN(prev) && prev >= now ? prev + 1 : now;
+  return new Date(nextMs).toISOString();
+}
+
+function semCamposSync(obj: any): string {
+  if (!obj || typeof obj !== 'object') return JSON.stringify(obj);
+  const { atualizadoEm, sincronizadoEm, _mutId, ...rest } = obj;
+  return JSON.stringify(rest);
+}
+
 function setLocal<T>(key: string, value: T): void {
   try {
     if (typeof localStorage === 'undefined') return;
@@ -472,10 +485,15 @@ function setLocal<T>(key: string, value: T): void {
     const serialized = JSON.stringify(value);
     setCachedLocalEntry(key, serialized, value, false);
 
-    const agoraIso = new Date().toISOString();
-    if (key.startsWith('sge_') && key !== STORAGE_KEYS.TENTATIVAS_LOGIN_FALHADAS && key !== 'sge_ls_timestamps') {
+    const agoraIso = bumpIsoTimestamp();
+    const deveGravarIdbDireto =
+      key.startsWith('sge_') &&
+      key !== STORAGE_KEYS.TENTATIVAS_LOGIN_FALHADAS &&
+      key !== 'sge_ls_timestamps';
+
+    if (deveGravarIdbDireto) {
+      // Gravar sempre a cópia COMPLETA no IndexedDB primeiro (evita perda em limite de quota do localStorage)
       offlineStorage.gravarChaveNoIndexedDB(key, serialized, agoraIso);
-      offlineStorage.marcarTimestampLocalStorage(key, agoraIso);
     }
 
     const tentarLibertarEspacoLS = () => {
@@ -503,121 +521,114 @@ function setLocal<T>(key: string, value: T): void {
 
     try {
       localStorage.setItem(key, serialized);
+      if (deveGravarIdbDireto) {
+        // Só atualizar timestamp do localStorage DEPOIS de gravação confirmada no localStorage!
+        offlineStorage.marcarTimestampLocalStorage(key, agoraIso);
+      }
     } catch (quotaErr) {
       console.warn(`[Storage] Quota localStorage excedida na chave ${key}, aplicando limpeza preventiva, IndexedDB e cache primária em memória:`, quotaErr);
 
-      let persistedToLocalStorage = false;
+      let persistedFullToLocalStorage = false;
       tentarLibertarEspacoLS();
       try {
         localStorage.setItem(key, serialized);
-        persistedToLocalStorage = true;
+        persistedFullToLocalStorage = true;
+        if (deveGravarIdbDireto) {
+          offlineStorage.marcarTimestampLocalStorage(key, agoraIso);
+        }
       } catch {}
 
-      if (!persistedToLocalStorage && Array.isArray(value) && (key === STORAGE_KEYS.FUNCIONARIOS || key === STORAGE_KEYS.ALUNOS)) {
-        const entityType = key === STORAGE_KEYS.FUNCIONARIOS ? 'funcionario' : 'aluno';
-        const slimmed = value.map((item: any) => {
-          if (item && item.id && typeof item.fotoUrl === 'string' && item.fotoUrl.length > 2048 && item.fotoUrl !== '__idb_media__') {
-            offlineStorage.definirMidiaEmCache(entityType, item.id, item.fotoUrl);
-            offlineStorage.salvarMidia(entityType, item.id, item.fotoUrl, item.atualizadoEm);
-            return { ...item, fotoUrl: '__idb_media__' };
-          }
-          return item;
-        });
-        try {
-          const slimSer = JSON.stringify(slimmed);
-          localStorage.setItem(key, slimSer);
-          setCachedLocalEntry(key, slimSer, slimmed, false);
-          persistedToLocalStorage = true;
-        } catch {
+      // Se a cópia completa não coube no localStorage, salvar versão compacta APENAS no localStorage
+      // mantendo RAM (memoryPrimary) e IndexedDB com 100% dos dados originais e SEM marcar timestamp falso!
+      if (!persistedFullToLocalStorage) {
+        setCachedLocalEntry(key, serialized, value, true);
+
+        if (Array.isArray(value) && (key === STORAGE_KEYS.FUNCIONARIOS || key === STORAGE_KEYS.ALUNOS)) {
+          const entityType = key === STORAGE_KEYS.FUNCIONARIOS ? 'funcionario' : 'aluno';
+          const slimmed = value.map((item: any) => {
+            if (item && item.id && typeof item.fotoUrl === 'string' && item.fotoUrl.length > 2048 && item.fotoUrl !== '__idb_media__') {
+              offlineStorage.definirMidiaEmCache(entityType, item.id, item.fotoUrl);
+              offlineStorage.salvarMidia(entityType, item.id, item.fotoUrl, item.atualizadoEm);
+              return { ...item, fotoUrl: '__idb_media__' };
+            }
+            return item;
+          });
           try {
-            localStorage.removeItem(STORAGE_KEYS.AUDITORIA);
-            removeCachedLocalEntry(STORAGE_KEYS.AUDITORIA);
             const slimSer = JSON.stringify(slimmed);
             localStorage.setItem(key, slimSer);
-            setCachedLocalEntry(key, slimSer, slimmed, false);
-            persistedToLocalStorage = true;
-          } catch {}
-        }
-      } else if (!persistedToLocalStorage && Array.isArray(value) && key === STORAGE_KEYS.BIBLIOTECA) {
-        const slimBib = value.map((item: any) => {
-          if (item && typeof item === 'object' && item.tipoRecurso !== 'Link') {
-            return { ...item, url: '__idb_pdf__', arquivoUrl: '__idb_pdf__' };
+          } catch {
+            try {
+              localStorage.removeItem(STORAGE_KEYS.AUDITORIA);
+              removeCachedLocalEntry(STORAGE_KEYS.AUDITORIA);
+              localStorage.setItem(key, JSON.stringify(slimmed));
+            } catch {}
           }
-          return item;
-        });
-        try {
-          const slimSer = JSON.stringify(slimBib);
-          localStorage.setItem(key, slimSer);
-          setCachedLocalEntry(key, slimSer, slimBib, false);
-          persistedToLocalStorage = true;
-        } catch {}
-      } else if (!persistedToLocalStorage && Array.isArray(value) && key === STORAGE_KEYS.ESCOLAS) {
-        const slimEscolas = value.map((item: any) => {
-          if (!item || !item.id) return item;
-          const copia = { ...item };
-          ([
-            'logotipo',
-            'logotipoUrl',
-            'assinaturaDiretorUrl',
-            'assinaturaSubdiretorPedagogicoUrl',
-            'assinaturaSubdiretorAdministrativoUrl'
-          ] as const).forEach((campo) => {
-            const val = copia[campo];
-            if (typeof val === 'string' && val.length > 2048 && val !== '__idb_media__') {
-              offlineStorage.definirMidiaEmCache('escola', item.id, val, campo);
-              offlineStorage.salvarMidia('escola', item.id, val, item.atualizadoEm, campo);
-              copia[campo] = '__idb_media__';
+        } else if (Array.isArray(value) && key === STORAGE_KEYS.BIBLIOTECA) {
+          const slimBib = value.map((item: any) => {
+            if (item && typeof item === 'object' && item.tipoRecurso !== 'Link') {
+              return { ...item, url: '__idb_pdf__', arquivoUrl: '__idb_pdf__' };
             }
+            return item;
           });
-          return copia;
-        });
-        try {
-          const slimSer = JSON.stringify(slimEscolas);
-          localStorage.setItem(key, slimSer);
-          setCachedLocalEntry(key, slimSer, slimEscolas, false);
-          persistedToLocalStorage = true;
-        } catch {}
-      } else if (!persistedToLocalStorage && key === STORAGE_KEYS.CONFIGURACAO_SISTEMA && value && typeof value === 'object') {
-        const cfg: any = value;
-        if (typeof cfg.insigniaNacionalUrl === 'string' && cfg.insigniaNacionalUrl.length > 2048 && cfg.insigniaNacionalUrl !== '__idb_media__' && cfg.insigniaNacionalUrl !== '[CHUNKED]') {
-          offlineStorage.definirMidiaEmCache('config', 'sistema', cfg.insigniaNacionalUrl, 'insigniaNacionalUrl');
-          offlineStorage.definirMidiaEmCache('config', 'global', cfg.insigniaNacionalUrl, 'insigniaNacionalUrl');
-          offlineStorage.salvarMidia('config', 'sistema', cfg.insigniaNacionalUrl, cfg.atualizadoEm, 'insigniaNacionalUrl');
-          offlineStorage.salvarMidia('config', 'global', cfg.insigniaNacionalUrl, cfg.atualizadoEm, 'insigniaNacionalUrl');
           try {
-            const slimCfg = { ...cfg, insigniaNacionalUrl: '__idb_media__' };
-            const slimSer = JSON.stringify(slimCfg);
-            localStorage.setItem(key, slimSer);
-            setCachedLocalEntry(key, slimSer, slimCfg, false);
-            persistedToLocalStorage = true;
+            localStorage.setItem(key, JSON.stringify(slimBib));
           } catch {}
-        }
-      } else if (!persistedToLocalStorage && key === STORAGE_KEYS.CURRENT_USER && value && typeof value === 'object') {
-        const u: any = value;
-        if (u.id && typeof u.fotoUrl === 'string' && u.fotoUrl.length > 2048 && u.fotoUrl !== '__idb_media__') {
-          offlineStorage.definirMidiaEmCache('funcionario', u.id, u.fotoUrl);
-          offlineStorage.salvarMidia('funcionario', u.id, u.fotoUrl, u.atualizadoEm);
+        } else if (Array.isArray(value) && key === STORAGE_KEYS.ESCOLAS) {
+          const slimEscolas = value.map((item: any) => {
+            if (!item || !item.id) return item;
+            const copia = { ...item };
+            ([
+              'logotipo',
+              'logotipoUrl',
+              'assinaturaDiretorUrl',
+              'assinaturaSubdiretorPedagogicoUrl',
+              'assinaturaSubdiretorAdministrativoUrl'
+            ] as const).forEach((campo) => {
+              const val = copia[campo];
+              if (typeof val === 'string' && val.length > 2048 && val !== '__idb_media__') {
+                offlineStorage.definirMidiaEmCache('escola', item.id, val, campo);
+                offlineStorage.salvarMidia('escola', item.id, val, item.atualizadoEm, campo);
+                copia[campo] = '__idb_media__';
+              }
+            });
+            return copia;
+          });
           try {
-            const slimUser = { ...u, fotoUrl: '__idb_media__' };
-            const slimSer = JSON.stringify(slimUser);
-            localStorage.setItem(key, slimSer);
-            setCachedLocalEntry(key, slimSer, slimUser, false);
-            persistedToLocalStorage = true;
+            localStorage.setItem(key, JSON.stringify(slimEscolas));
           } catch {}
+        } else if (key === STORAGE_KEYS.CONFIGURACAO_SISTEMA && value && typeof value === 'object') {
+          const cfg: any = value;
+          if (typeof cfg.insigniaNacionalUrl === 'string' && cfg.insigniaNacionalUrl.length > 2048 && cfg.insigniaNacionalUrl !== '__idb_media__' && cfg.insigniaNacionalUrl !== '[CHUNKED]') {
+            offlineStorage.definirMidiaEmCache('config', 'sistema', cfg.insigniaNacionalUrl, 'insigniaNacionalUrl');
+            offlineStorage.definirMidiaEmCache('config', 'global', cfg.insigniaNacionalUrl, 'insigniaNacionalUrl');
+            offlineStorage.salvarMidia('config', 'sistema', cfg.insigniaNacionalUrl, cfg.atualizadoEm, 'insigniaNacionalUrl');
+            offlineStorage.salvarMidia('config', 'global', cfg.insigniaNacionalUrl, cfg.atualizadoEm, 'insigniaNacionalUrl');
+            try {
+              const slimCfg = { ...cfg, insigniaNacionalUrl: '__idb_media__' };
+              localStorage.setItem(key, JSON.stringify(slimCfg));
+            } catch {}
+          }
+        } else if (key === STORAGE_KEYS.CURRENT_USER && value && typeof value === 'object') {
+          const u: any = value;
+          if (u.id && typeof u.fotoUrl === 'string' && u.fotoUrl.length > 2048 && u.fotoUrl !== '__idb_media__') {
+            offlineStorage.definirMidiaEmCache('funcionario', u.id, u.fotoUrl);
+            offlineStorage.salvarMidia('funcionario', u.id, u.fotoUrl, u.atualizadoEm);
+            try {
+              const slimUser = { ...u, fotoUrl: '__idb_media__' };
+              localStorage.setItem(key, JSON.stringify(slimUser));
+            } catch {}
+          }
         }
-      }
-
-      if (!persistedToLocalStorage) {
-        // Garantir que getCachedLocal devolva sempre o dado completo em RAM + IndexedDB nesta sessão (sem perder dados)
-        setCachedLocalEntry(key, serialized, value, true);
       }
       offlineStorage.registarMutacao('Armazenamento', 'ATUALIZAR', `Preservação no IndexedDB para a chave: ${key}`, 'Sistema');
     }
 
-    // Notificar motor de persistência offline para espelhamento em IndexedDB
+    // Notificar motor de persistência offline apenas se ainda não foi gravado diretamente no IndexedDB
     try {
       if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('sge_local_write', { detail: { key, timestamp: agoraIso } }));
+        window.dispatchEvent(
+          new CustomEvent('sge_local_write', { detail: { key, timestamp: agoraIso, skipMirror: deveGravarIdbDireto } })
+        );
       }
     } catch {
       // noop
@@ -2315,9 +2326,9 @@ export const dbService = {
     dbService.registarLog('Atualização da Instituição', `Dados da escola ${escola.nomeOficial} atualizados.`);
   },
   salvarEscolas: (escolas: Escola[]) => {
-    setLocal(STORAGE_KEYS.ESCOLAS, escolas);
-    offlineStorage.gravarChaveNoIndexedDB(STORAGE_KEYS.ESCOLAS, JSON.stringify(escolas));
-    firebaseSyncEngine.salvarEscolasLote(escolas);
+    const comTs = escolas.map(e => ({ ...e, atualizadoEm: bumpIsoTimestamp(e.atualizadoEm) }));
+    setLocal(STORAGE_KEYS.ESCOLAS, comTs);
+    firebaseSyncEngine.salvarEscolasLote(comTs);
   },
 
   // Operações do Administrador Geral: Criar, Suspender, Reativar, Eliminar Escolas
@@ -5002,7 +5013,7 @@ export const dbService = {
     const alunoComTimestamp: Aluno = {
       ...aluno,
       fotoUrl: fotoResolvida,
-      atualizadoEm: new Date().toISOString()
+      atualizadoEm: bumpIsoTimestamp(existing?.atualizadoEm || aluno.atualizadoEm)
     };
     const idx = alunos.findIndex(a => a.id === alunoComTimestamp.id);
     if (idx >= 0) alunos[idx] = alunoComTimestamp;
@@ -5938,20 +5949,23 @@ export const dbService = {
       const k = n.id || `${n.avaliacaoId}_${n.alunoId}`;
       const prev = mapExist.get(k);
       const avObj = avalMap.get(n.avaliacaoId);
-      const mudou =
-        !prev ||
-        prev.valorNota !== n.valorNota ||
-        prev.conceitoIniciacao !== n.conceitoIniciacao ||
-        prev.dataLancamento !== n.dataLancamento ||
-        prev.origemNota !== n.origemNota ||
-        JSON.stringify(prev.notaAdministrativaInfo || null) !== JSON.stringify(n.notaAdministrativaInfo || null);
-
-      const itemFinal: NotaEstudante = {
+      const candidatoSemSync = {
         ...n,
         id: n.id || `nota-${n.avaliacaoId}-${n.alunoId}`,
         escolaId: n.escolaId || prev?.escolaId || avObj?.escolaId || escolaAtiva?.id || undefined,
-        anoLectivo: n.anoLectivo || prev?.anoLectivo || avObj?.anoLectivo || escolaAtiva?.anoLectivoActivo || undefined,
-        atualizadoEm: mudou ? agora : (n.atualizadoEm || prev?.atualizadoEm || agora)
+        anoLectivo: n.anoLectivo || prev?.anoLectivo || avObj?.anoLectivo || escolaAtiva?.anoLectivoActivo || undefined
+      };
+      const mudou =
+        !prev ||
+        prev.valorNota !== candidatoSemSync.valorNota ||
+        prev.conceitoIniciacao !== candidatoSemSync.conceitoIniciacao ||
+        prev.dataLancamento !== candidatoSemSync.dataLancamento ||
+        prev.origemNota !== candidatoSemSync.origemNota ||
+        semCamposSync(prev) !== semCamposSync(candidatoSemSync);
+
+      const itemFinal: NotaEstudante = {
+        ...candidatoSemSync,
+        atualizadoEm: mudou ? bumpIsoTimestamp(prev?.atualizadoEm || n.atualizadoEm) : (n.atualizadoEm || prev?.atualizadoEm || agora)
       };
       mapExist.set(k, itemFinal);
       if (mudou) {
@@ -6032,27 +6046,31 @@ export const dbService = {
           : (cand.id && indexById.has(cand.id) ? indexById.get(cand.id)! : -1);
       const prev = foundIdx >= 0 ? merged[foundIdx] : undefined;
 
+      const candComId: NotaTrimestralConsolidada = {
+        ...cand,
+        id: cand.id || prev?.id || `${cand.alunoId}_${cand.disciplinaId}_${cand.trimestre}_${anoNorm || 'padrao'}`
+      };
+
       const mudou =
         !prev ||
-        prev.mac !== cand.mac ||
-        prev.npp !== cand.npp ||
-        prev.npt !== cand.npt ||
-        prev.provaTrimestral !== cand.provaTrimestral ||
-        prev.mediaTrimestral !== cand.mediaTrimestral ||
-        prev.notaFinal !== cand.notaFinal ||
-        prev.notaExame !== cand.notaExame ||
-        prev.comportamentoNota !== cand.comportamentoNota ||
-        prev.comportamentoConceito !== cand.comportamentoConceito ||
-        prev.assiduidadeConceito !== cand.assiduidadeConceito ||
-        prev.faltas !== cand.faltas ||
-        prev.validadaPelaDirecao !== cand.validadaPelaDirecao ||
-        prev.origemNota !== cand.origemNota ||
-        JSON.stringify(prev.notaAdministrativaInfo || null) !== JSON.stringify(cand.notaAdministrativaInfo || null);
+        prev.mac !== candComId.mac ||
+        prev.npp !== candComId.npp ||
+        prev.npt !== candComId.npt ||
+        prev.provaTrimestral !== candComId.provaTrimestral ||
+        prev.mediaTrimestral !== candComId.mediaTrimestral ||
+        prev.notaFinal !== candComId.notaFinal ||
+        prev.notaExame !== candComId.notaExame ||
+        prev.comportamentoNota !== candComId.comportamentoNota ||
+        prev.comportamentoConceito !== candComId.comportamentoConceito ||
+        prev.assiduidadeConceito !== candComId.assiduidadeConceito ||
+        prev.faltas !== candComId.faltas ||
+        prev.validadaPelaDirecao !== candComId.validadaPelaDirecao ||
+        prev.origemNota !== candComId.origemNota ||
+        semCamposSync(prev) !== semCamposSync(candComId);
 
       const finalItem: NotaTrimestralConsolidada = {
-        ...cand,
-        id: cand.id || prev?.id || `${cand.alunoId}_${cand.disciplinaId}_${cand.trimestre}_${anoNorm || 'padrao'}`,
-        atualizadoEm: mudou ? agora : (cand.atualizadoEm || prev?.atualizadoEm || agora)
+        ...candComId,
+        atualizadoEm: mudou ? bumpIsoTimestamp(prev?.atualizadoEm || cand.atualizadoEm) : (cand.atualizadoEm || prev?.atualizadoEm || agora)
       };
 
       if (foundIdx >= 0) {

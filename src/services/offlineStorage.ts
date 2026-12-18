@@ -232,6 +232,7 @@ class OfflineStorageEngine {
 
     // Espelhamento automático em tempo real de qualquer chave escrita no localStorage para IndexedDB
     window.addEventListener('sge_local_write', (event: any) => {
+      if (event?.detail?.skipMirror) return;
       const key = event?.detail?.key;
       if (typeof key === 'string' && key.startsWith('sge_')) {
         this.agendarEspelhamentoChave(key);
@@ -356,9 +357,9 @@ class OfflineStorageEngine {
         const tLs = lsTsMap[k] ? Date.parse(lsTsMap[k]) || 0 : 0;
         const drainedAtRaw = typeof localStorage !== 'undefined' ? localStorage.getItem('sge_pending_queue_drained_at') : null;
         const tDrained = drainedAtRaw ? Date.parse(drainedAtRaw) || 0 : 0;
-        // Só sobrescreve o IndexedDB se não houver versão mais recente já guardada no IndexedDB
-        if (tIdb > tLs + 500 && k !== 'sge_pending_sync_queue') continue;
-        if (k === 'sge_pending_sync_queue' && tIdb > Math.max(tLs, tDrained) + 500 && val === '[]') continue;
+        // Só sobrescreve o IndexedDB se não houver versão mais recente (ou com timestamp válido) já guardada no IndexedDB
+        if ((tIdb > tLs + 500 || (tIdb > 0 && tLs === 0)) && k !== 'sge_pending_sync_queue') continue;
+        if (k === 'sge_pending_sync_queue' && (tIdb > Math.max(tLs, tDrained) + 500 || (tIdb > 0 && tLs === 0 && tDrained === 0)) && val === '[]') continue;
         pendentesParaGravar.push({ key: k, value: val, updatedAt: lsTsMap[k] || now });
       }
       if (pendentesParaGravar.length === 0) return;
@@ -948,7 +949,16 @@ class OfflineStorageEngine {
                 rec.value !== 'null';
               const tIdb = rec.updatedAt ? Date.parse(rec.updatedAt) || 0 : 0;
               const tLs = lsTimestamps[rec.key] ? Date.parse(lsTimestamps[rec.key]) || 0 : 0;
-              const idbMaisRecente = tIdb > tLs + 500 && rec.value !== curVal;
+              const lsTemPlaceholderMidia =
+                typeof curVal === 'string' &&
+                (curVal.includes('__idb_media__') || curVal.includes('__idb_pdf__')) &&
+                typeof rec.value === 'string' &&
+                !rec.value.includes('__idb_media__') &&
+                !rec.value.includes('__idb_pdf__') &&
+                tIdb >= tLs - 2000;
+              const idbMaisRecente =
+                ((tIdb > tLs + 500) || (tIdb > 0 && tLs === 0) || lsTemPlaceholderMidia) &&
+                rec.value !== curVal;
 
               if ((isEmptyLocal && recTemConteudo) || (idbMaisRecente && rec.value)) {
                 try {
@@ -1644,57 +1654,72 @@ class OfflineStorageEngine {
     } catch {}
   }
 
+  private lastPendingTsMs = 0;
+
+  private gerarTimestampMonotonicoIso(): string {
+    const now = Date.now();
+    this.lastPendingTsMs = now > this.lastPendingTsMs ? now : this.lastPendingTsMs + 1;
+    return new Date(this.lastPendingTsMs).toISOString();
+  }
+
   private persistirPendencias(list: PendingSyncItem[], lastAddedItem?: PendingSyncItem): void {
     const cleanList = this.sanitizarListaPendencias(list);
     this.pendingQueueMemory = cleanList;
     this.pendingQueueMemoryPrimary = false;
-    const nowIso = new Date().toISOString();
+    const nowIso = this.gerarTimestampMonotonicoIso();
     const serialized = JSON.stringify(cleanList);
     this.pendingQueueRawCache = serialized;
     this.mirrorQueue.delete('sge_pending_sync_queue');
-    this.marcarTimestampLocalStorage('sge_pending_sync_queue', nowIso);
-    if (typeof localStorage !== 'undefined') {
+
+    // Gravar primeiro a versão completa no IndexedDB (capacidade muito superior ao localStorage)
+    this.gravarChaveNoIndexedDB('sge_pending_sync_queue', serialized, nowIso).catch(() => {});
+
+    // Atualizar o marcador de drenagem imediatamente apenas quando há novos itens;
+    // quando a fila fica vazia, só gravar drained_at se o localStorage realmente aceitar '[]'
+    if (typeof localStorage !== 'undefined' && cleanList.length > 0) {
       try {
-        if (cleanList.length === 0) {
-          localStorage.setItem('sge_pending_queue_drained_at', nowIso);
-        } else {
-          localStorage.removeItem('sge_pending_queue_drained_at');
-        }
+        localStorage.removeItem('sge_pending_queue_drained_at');
       } catch {}
     }
-    this.gravarChaveNoIndexedDB('sge_pending_sync_queue', serialized, nowIso).catch(() => {});
+
+    let persistedFullLs = false;
     try {
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem('sge_pending_sync_queue', serialized);
+        persistedFullLs = true;
       }
     } catch {
-      // Libertar espaço de metadados/logs não-críticos e tentar novamente antes de compactar ou manter em RAM+IDB
+      // Libertar espaço de metadados/logs não-críticos e tentar novamente
       this.libertarEspacoLocalStorage();
-      let persistedLs = false;
       try {
         if (typeof localStorage !== 'undefined') {
           localStorage.setItem('sge_pending_sync_queue', serialized);
-          persistedLs = true;
+          persistedFullLs = true;
         }
       } catch {}
-      if (!persistedLs) {
-        try {
-          const ultraSlim = cleanList.map(p => ({
-            ...p,
-            dados: this.slimDadosParaFila(p.entidade, p.docId || p.dados?.id, p.dados)
-          }));
-          this.pendingQueueMemory = ultraSlim;
-          const slimJson = JSON.stringify(ultraSlim);
-          this.pendingQueueRawCache = slimJson;
-          this.gravarChaveNoIndexedDB('sge_pending_sync_queue', slimJson, nowIso).catch(() => {});
-          if (typeof localStorage !== 'undefined') {
-            localStorage.setItem('sge_pending_sync_queue', slimJson);
-          }
-        } catch {
-          this.pendingQueueMemoryPrimary = true;
-        }
-      }
     }
+
+    if (persistedFullLs) {
+      // Só atualizar timestamp do localStorage e drained_at DEPOIS de gravação confirmada!
+      this.marcarTimestampLocalStorage('sge_pending_sync_queue', nowIso);
+      if (typeof localStorage !== 'undefined' && cleanList.length === 0) {
+        try {
+          localStorage.setItem('sge_pending_queue_drained_at', nowIso);
+        } catch {}
+      }
+    } else if (typeof localStorage !== 'undefined') {
+      // Falha de quota no localStorage: manter fila COMPLETA em RAM + IndexedDB sem envenenar sge_ls_timestamps
+      this.pendingQueueMemoryPrimary = true;
+      try {
+        const ultraSlim = cleanList.map(p => ({
+          ...p,
+          dados: this.slimDadosParaFila(p.entidade, p.docId || p.dados?.id, p.dados)
+        }));
+        const slimJson = JSON.stringify(ultraSlim);
+        localStorage.setItem('sge_pending_sync_queue', slimJson);
+      } catch {}
+    }
+
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('sge_pending_sync_changed', { detail: { total: cleanList.length, item: lastAddedItem } }));
     }
@@ -1757,11 +1782,11 @@ class OfflineStorageEngine {
     docId?: string,
     extraColecoes?: string[],
     autorRole?: string
-  ): void {
+  ): string | null {
     try {
       const resolvedDocId = String(docId || dados?.id || '').trim();
       const entidadeNorm = String(entidade || '').toLowerCase().trim();
-      if (!entidadeNorm || !resolvedDocId) return;
+      if (!entidadeNorm || !resolvedDocId) return null;
 
       let list = this.obterPendencias();
 
@@ -1782,13 +1807,15 @@ class OfflineStorageEngine {
       list = list.filter(p => !(p.entidade.toLowerCase() === entidadeNorm && (p.docId || p.dados?.id) === resolvedDocId));
 
       const dadosCompactados = this.slimDadosParaFila(entidadeNorm, resolvedDocId, dados);
+      const tsIso = this.gerarTimestampMonotonicoIso();
+      const pendId = `pend-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
 
       const item: PendingSyncItem = {
-        id: `pend-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+        id: pendId,
         entidade: entidadeNorm,
         docId: resolvedDocId,
         acao,
-        timestamp: new Date().toISOString(),
+        timestamp: tsIso,
         descricao,
         dados: dadosCompactados,
         extraColecoes,
@@ -1796,8 +1823,10 @@ class OfflineStorageEngine {
       };
       list.push(item);
       this.persistirPendencias(list, item);
+      return pendId;
     } catch (e) {
       console.warn('[SGE Offline] Erro ao adicionar pendência de sincronização:', e);
+      return null;
     }
   }
 
@@ -1811,8 +1840,9 @@ class OfflineStorageEngine {
       extraColecoes?: string[];
       autorRole?: string;
     }>
-  ): void {
-    if (!Array.isArray(itens) || itens.length === 0) return;
+  ): Record<string, string> {
+    const criados: Record<string, string> = {};
+    if (!Array.isArray(itens) || itens.length === 0) return criados;
     try {
       let resolvedRole: string | undefined;
       if (typeof localStorage !== 'undefined') {
@@ -1833,7 +1863,7 @@ class OfflineStorageEngine {
         map.set(k, p);
       }
 
-      const nowIso = new Date().toISOString();
+      const nowIso = this.gerarTimestampMonotonicoIso();
       const baseTs = Date.now();
       let ultimoItem: PendingSyncItem | undefined;
 
@@ -1842,8 +1872,9 @@ class OfflineStorageEngine {
         const resolvedDocId = entrada.docId || entrada.dados?.id;
         const key = `${entidadeNorm}::${resolvedDocId || `${baseTs}-${idx}`}`;
         const dadosCompactados = this.slimDadosParaFila(entidadeNorm, resolvedDocId, entrada.dados);
+        const pendId = `pend-${baseTs}-${idx}-${Math.random().toString(36).substring(2, 6)}`;
         const item: PendingSyncItem = {
-          id: `pend-${baseTs}-${idx}-${Math.random().toString(36).substring(2, 6)}`,
+          id: pendId,
           entidade: entidadeNorm,
           docId: resolvedDocId,
           acao: entrada.acao,
@@ -1853,6 +1884,9 @@ class OfflineStorageEngine {
           extraColecoes: entrada.extraColecoes,
           autorRole: entrada.autorRole || resolvedRole
         };
+        if (resolvedDocId) {
+          criados[resolvedDocId] = pendId;
+        }
         map.delete(key);
         map.set(key, item);
         ultimoItem = item;
@@ -1862,6 +1896,7 @@ class OfflineStorageEngine {
     } catch (e) {
       console.warn('[SGE Offline] Erro ao adicionar pendências em lote:', e);
     }
+    return criados;
   }
 
   public removerPendenciaPorDocumento(entidade: string, docId: string): void {
@@ -1898,8 +1933,8 @@ class OfflineStorageEngine {
           const composite = `${ent}::${dId}`;
           if (docKeyMap.has(composite)) {
             const limite = docKeyMap.get(composite);
-            // Só remove se não foi substituído por uma mutação ainda mais recente
-            if (!limite || !p.timestamp || p.timestamp <= limite) {
+            // Só remove se for estritamente anterior à confirmação (mutação exata já removida por idSet)
+            if (!limite || !p.timestamp || p.timestamp < limite) {
               return false;
             }
           }

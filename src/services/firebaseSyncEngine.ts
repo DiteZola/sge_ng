@@ -184,17 +184,27 @@ function sanitizarParaFirestore<T extends Record<string, any>>(obj: T): Record<s
   return (res && typeof res === 'object' && !Array.isArray(res)) ? res : {};
 }
 
+function bumpIsoTimestamp(prevIso?: string): string {
+  const now = Date.now();
+  const prev = prevIso ? Date.parse(prevIso) : NaN;
+  const nextMs = !isNaN(prev) && prev >= now ? prev + 1 : now;
+  return new Date(nextMs).toISOString();
+}
+
 function persistirJsonComFallback<T>(storageKey: string, value: T, serializedInput?: string): boolean {
-  const nowIso = new Date().toISOString();
+  const nowIso = bumpIsoTimestamp();
   const serialized = serializedInput ?? JSON.stringify(value);
   setCachedLocalEntry(storageKey, serialized, value, false);
+  // Gravar primeiro a cópia completa no IndexedDB
   offlineStorage.gravarChaveNoIndexedDB(storageKey, serialized, nowIso).catch(() => {});
-  offlineStorage.marcarTimestampLocalStorage(storageKey, nowIso);
   if (typeof localStorage === 'undefined') return true;
   try {
     localStorage.setItem(storageKey, serialized);
+    // Só atualizar timestamp do localStorage DEPOIS de gravação confirmada!
+    offlineStorage.marcarTimestampLocalStorage(storageKey, nowIso);
     return true;
   } catch {
+    // Falha de quota no localStorage: manter cópia completa em RAM + IndexedDB sem envenenar sge_ls_timestamps
     setCachedLocalEntry(storageKey, serialized, value, true);
     return false;
   }
@@ -675,13 +685,14 @@ class FirebaseSyncEngine {
   ): Promise<boolean> {
     if (!docId) return false;
 
+    const novoAtualizadoEm = bumpIsoTimestamp(dados.atualizadoEm);
     const dadosComId = {
       ...dados,
       id: dados.id || docId,
-      atualizadoEm: dados.atualizadoEm || new Date().toISOString()
+      atualizadoEm: novoAtualizadoEm
     };
     // Enfileira sincronamente ANTES de qualquer await (protege contra fecho imediato do separador)
-    offlineStorage.adicionarPendencia(
+    const pendId = offlineStorage.adicionarPendencia(
       colecao,
       'ATUALIZAR',
       descricao || `Alteração em ${colecao} (${docId})`,
@@ -700,6 +711,9 @@ class FirebaseSyncEngine {
       payload = sanitizarParaFirestore(dadosComId);
     }
     payload.sincronizadoEm = new Date().toISOString();
+    if (pendId) {
+      payload._mutId = pendId;
+    }
 
     if (this.canUseFirestore() && firestoreDb) {
       try {
@@ -723,7 +737,10 @@ class FirebaseSyncEngine {
         const allSucceeded = results.every((r) => r.status === 'fulfilled');
 
         if (allSucceeded) {
-          offlineStorage.removerPendenciasEmLote([], [{ entidade: colecao, docId, timestampLimite: timestampEnfileirado }]);
+          offlineStorage.removerPendenciasEmLote(
+            pendId ? [pendId] : [],
+            [{ entidade: colecao, docId, timestampLimite: timestampEnfileirado }]
+          );
           this.registrarIdsSincronizados(colecao, [docId]);
           this.wasOfflineBefore = false;
           this.ultimaSincronizacao = new Date().toLocaleTimeString('pt-AO');
@@ -758,21 +775,29 @@ class FirebaseSyncEngine {
   public async gravarLoteDireto(
     colecao: string,
     itens: Array<{ id: string; dados: Record<string, any> }>,
-    extraColecoes?: string[]
+    extraColecoes?: string[],
+    options?: { preserveTimestamps?: boolean }
   ): Promise<boolean> {
     if (!itens || itens.length === 0) return true;
 
     const agora = new Date().toISOString();
+    const preserveTs = Boolean(options?.preserveTimestamps);
     const itensComTimestamp = itens
       .filter((item) => Boolean(item && item.id))
       .map((item) => ({
         id: item.id,
-        dados: { ...item.dados, id: item.dados.id || item.id, atualizadoEm: item.dados.atualizadoEm || agora }
+        dados: {
+          ...item.dados,
+          id: item.dados.id || item.id,
+          atualizadoEm: preserveTs
+            ? (item.dados.atualizadoEm || agora)
+            : bumpIsoTimestamp(item.dados.atualizadoEm)
+        }
       }));
     if (itensComTimestamp.length === 0) return true;
 
     // CRÍTICO: Enfileirar sincronamente ANTES de qualquer await (protege contra rede fraca/instável ou fecho imediato da aba)
-    offlineStorage.adicionarPendenciasEmLote(
+    const pendIdsByDoc = offlineStorage.adicionarPendenciasEmLote(
       itensComTimestamp.map((item) => ({
         entidade: colecao,
         acao: 'ATUALIZAR',
@@ -795,6 +820,9 @@ class FirebaseSyncEngine {
       itensComTimestamp.map(async (item) => {
         const payload = await this.prepararPayloadComLimiteDeTamanho(item.dados, colecao);
         payload.sincronizadoEm = agora;
+        if (pendIdsByDoc[item.id]) {
+          payload._mutId = pendIdsByDoc[item.id];
+        }
         return {
           id: item.id,
           dadosOriginais: item.dados,
@@ -866,13 +894,13 @@ class FirebaseSyncEngine {
                 }
               }
               const res = await withTimeout(Promise.allSettled(tasks), 12000);
-              if (res !== FIRESTORE_TIMEOUT_TOKEN && res[0].status === 'fulfilled') {
+              if (res !== FIRESTORE_TIMEOUT_TOKEN && res.every((r) => r.status === 'fulfilled')) {
                 syncedIds.push(entry.id);
                 return true;
               }
               throw res === FIRESTORE_TIMEOUT_TOKEN
                 ? new Error('Timeout individual')
-                : (res[0].status === 'rejected' ? res[0].reason : new Error('Falha de escrita'));
+                : (res[0].status === 'rejected' ? res[0].reason : new Error('Falha de escrita espelho'));
             })
           );
           indivResults.forEach((r) => {
@@ -885,8 +913,9 @@ class FirebaseSyncEngine {
     }
 
     if (syncedIds.length > 0) {
+      const confirmedPendIds = syncedIds.map(id => pendIdsByDoc[id]).filter(Boolean);
       offlineStorage.removerPendenciasEmLote(
-        [],
+        confirmedPendIds,
         syncedIds.map(id => ({ entidade: colecao, docId: id, timestampLimite: timestampLoteQueue }))
       );
       this.registrarIdsSincronizados(colecao, syncedIds);
@@ -1168,9 +1197,11 @@ class FirebaseSyncEngine {
                 const dadosAjustados = {
                   ...p.dados,
                   id: p.dados.id || dId,
-                  sincronizadoEm: new Date().toISOString()
+                  sincronizadoEm: new Date().toISOString(),
+                  _mutId: p.id
                 };
                 const payload = await this.prepararPayloadComLimiteDeTamanho(dadosAjustados, grp.col);
+                payload._mutId = p.id;
                 let approxBytes = 2048;
                 try {
                   approxBytes = JSON.stringify(payload).length * (1 + (grp.extraColecoes?.length || 0));
@@ -1442,6 +1473,7 @@ class FirebaseSyncEngine {
                       }
                       const payload = await this.prepararPayloadComLimiteDeTamanho(dadosAjustados, col);
                       payload.sincronizadoEm = new Date().toISOString();
+                      payload._mutId = p.id;
                       const setTasks = [setDoc(doc(firestoreDb!, col, docId), payload, { merge: true })];
                       if (p.extraColecoes) {
                         for (const ec of p.extraColecoes) {
@@ -1835,7 +1867,7 @@ class FirebaseSyncEngine {
       if (id) mapRemote.set(id, r);
     }
 
-    // Reconciliar pendências apenas quando confirmadas no servidor (!fromCache) com timestamp real >= mutação local
+    // Reconciliar pendências de upsert SOMENTE com confirmação exata (_mutId === p.id) para impedir perda por desvio de relógio
     if (!fromCache && pendentes.length > 0) {
       const reconciledPendIds: string[] = [];
       const reconciledDocKeys: Array<{ entidade: string; docId: string; timestampLimite?: string }> = [];
@@ -1854,18 +1886,11 @@ class FirebaseSyncEngine {
           continue;
         }
         const remoteDoc = mapRemote.get(pDocId);
-        if (remoteDoc) {
-          const tRemoteAtu = remoteDoc.atualizadoEm ? Date.parse(String(remoteDoc.atualizadoEm)) : NaN;
-          const tRemoteSync = remoteDoc.sincronizadoEm ? Date.parse(String(remoteDoc.sincronizadoEm)) : NaN;
-          const tRemote = !isNaN(tRemoteAtu) ? tRemoteAtu : tRemoteSync;
-          const tPendDados = p.dados?.atualizadoEm ? Date.parse(String(p.dados.atualizadoEm)) : NaN;
-          const tPend = !isNaN(tPendDados) ? tPendDados : (p.timestamp ? Date.parse(String(p.timestamp)) : NaN);
-          if (!isNaN(tRemote) && !isNaN(tPend) && tRemote >= tPend) {
-            reconciledPendIds.push(p.id);
-            reconciledDocKeys.push({ entidade: colecao, docId: pDocId, timestampLimite: p.timestamp });
-            pendingUpsertIds.delete(pDocId);
-            pendingByDocId.delete(pDocId);
-          }
+        if (remoteDoc && remoteDoc._mutId && remoteDoc._mutId === p.id) {
+          reconciledPendIds.push(p.id);
+          reconciledDocKeys.push({ entidade: colecao, docId: pDocId, timestampLimite: p.timestamp });
+          pendingUpsertIds.delete(pDocId);
+          pendingByDocId.delete(pDocId);
         }
       }
       if (reconciledPendIds.length > 0) {
@@ -1953,9 +1978,7 @@ class FirebaseSyncEngine {
             return item;
           });
           try {
-            const slimSer = JSON.stringify(slimmed);
-            localStorage.setItem(storageKey, slimSer);
-            setCachedLocalEntry(storageKey, slimSer, slimmed, false);
+            localStorage.setItem(storageKey, JSON.stringify(slimmed));
           } catch {}
         }
       }
@@ -2050,6 +2073,7 @@ class FirebaseSyncEngine {
           const jaSincronizouAntes = localStorage.getItem(`sge_remote_synced_${colecao}`) === 'true';
           if (remotos.length > 0 || removedIds.size > 0 || (!snapshot.metadata.fromCache && jaSincronizouAntes)) {
             const rawBefore = getCachedRawMarker(storageKey);
+            let orfaosParaSubir: T[] = [];
             const aplicados = this.aplicarSnapshotArray(
               storageKey,
               colecao,
@@ -2057,8 +2081,28 @@ class FirebaseSyncEngine {
               snapshot.metadata.fromCache,
               filterValid,
               preserveFieldFn,
-              getIdFn
+              getIdFn,
+              (lista) => {
+                orfaosParaSubir = lista;
+              }
             );
+            if (!snapshot.metadata.fromCache && orfaosParaSubir.length > 0 && this.canUseFirestore()) {
+              const pendAtuais = new Set(
+                offlineStorage.obterPendencias()
+                  .filter(p => (p.entidade || '').toLowerCase() === colecao.toLowerCase())
+                  .map(p => p.docId || p.dados?.id)
+                  .filter(Boolean)
+              );
+              const novosParaSubir = orfaosParaSubir
+                .filter(item => {
+                  const id = getIdFn(item);
+                  return Boolean(id) && !pendAtuais.has(id);
+                })
+                .map(item => ({ id: getIdFn(item), dados: item }));
+              if (novosParaSubir.length > 0) {
+                this.gravarLoteDireto(colecao, novosParaSubir, undefined, { preserveTimestamps: true }).catch(() => {});
+              }
+            }
             const rawAfter = getCachedRawMarker(storageKey);
             if (rawBefore !== rawAfter || removedIds.size > 0) {
               if (afterApply) afterApply(aplicados);
@@ -2946,7 +2990,7 @@ class FirebaseSyncEngine {
   }
 
   public async salvarConfiguracaoSistema(config: ConfiguracaoSistema): Promise<boolean> {
-    const cfgAtualizada = { ...config, atualizadoEm: config.atualizadoEm || new Date().toISOString() };
+    const cfgAtualizada = { ...config, atualizadoEm: bumpIsoTimestamp(config.atualizadoEm) };
     if (cfgAtualizada.insigniaNacionalUrl && cfgAtualizada.insigniaNacionalUrl !== '__idb_media__' && cfgAtualizada.insigniaNacionalUrl !== '[CHUNKED]') {
       offlineStorage.definirMidiaEmCache('config', 'global', cfgAtualizada.insigniaNacionalUrl, 'insigniaNacionalUrl');
       offlineStorage.definirMidiaEmCache('config', 'sistema', cfgAtualizada.insigniaNacionalUrl, 'insigniaNacionalUrl');
@@ -3023,7 +3067,7 @@ class FirebaseSyncEngine {
           .map(v => ({ id: getId(v), dados: v }))
           .filter(entry => Boolean(entry.id));
         if (lote.length > 0) {
-          await this.gravarLoteDireto(colecao, lote, options?.extraColecoes);
+          await this.gravarLoteDireto(colecao, lote, options?.extraColecoes, { preserveTimestamps: true });
         }
       }
       return aplicados;
@@ -3043,7 +3087,7 @@ class FirebaseSyncEngine {
           .map(v => ({ id: getId(v), dados: v }))
           .filter(entry => Boolean(entry.id));
         if (lote.length > 0) {
-          const pushedOk = await this.gravarLoteDireto(colecao, lote, options?.extraColecoes);
+          const pushedOk = await this.gravarLoteDireto(colecao, lote, options?.extraColecoes, { preserveTimestamps: true });
           if (pushedOk) {
             try {
               localStorage.setItem(`sge_remote_synced_${colecao}`, 'true');
@@ -3112,11 +3156,16 @@ class FirebaseSyncEngine {
       }
 
       if (missingButUnsynced.length > 0) {
+        const agoraUpload = new Date().toISOString();
         const lote = missingButUnsynced.map(([k, v]) => ({
           id: k,
-          dados: wrapForUploadFn ? wrapForUploadFn(k, v) : (typeof v === 'object' && v !== null ? { ...v, id: v.id || k } : { id: k, valor: v })
+          dados: wrapForUploadFn
+            ? wrapForUploadFn(k, v)
+            : (typeof v === 'object' && v !== null
+                ? { ...v, id: v.id || k, atualizadoEm: v.atualizadoEm || agoraUpload }
+                : { id: k, valor: v, atualizadoEm: agoraUpload })
         }));
-        await this.gravarLoteDireto(colecao, lote);
+        await this.gravarLoteDireto(colecao, lote, undefined, { preserveTimestamps: true });
         lote.forEach(item => remoteKeys.add(item.id));
       }
 
