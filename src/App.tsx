@@ -298,6 +298,46 @@ export default function App() {
   }, []);
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const activeTabRef = useRef<NavTab>(activeTab);
+  const isHandlingPopStateRef = useRef(false);
+
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !isAuthenticated) return;
+
+    const handlePopState = () => {
+      if (activeTabRef.current !== 'dashboard') {
+        isHandlingPopStateRef.current = true;
+        setActiveTab('dashboard');
+        setMobileMenuOpen(false);
+        setTimeout(() => {
+          isHandlingPopStateRef.current = false;
+        }, 0);
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [isAuthenticated, setActiveTab]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !isAuthenticated) return;
+    if (isHandlingPopStateRef.current) return;
+    try {
+      const currentState = window.history.state as { sgeTab?: string } | null;
+      if (activeTab !== 'dashboard') {
+        if (currentState?.sgeTab !== activeTab) {
+          window.history.pushState({ ...(currentState || {}), sgeTab: activeTab }, '');
+        }
+      } else if (!currentState || currentState.sgeTab !== 'dashboard') {
+        window.history.replaceState({ ...(currentState || {}), sgeTab: 'dashboard' }, '');
+      }
+    } catch {}
+  }, [activeTab, isAuthenticated]);
   const [integrity, setIntegrity] = useState<SystemIntegrityStatus>(verificarIntegridadeSistema());
   const [showSetupModal, setShowSetupModal] = useState<boolean>(false);
   const [showTourModal, setShowTourModal] = useState<boolean>(false);

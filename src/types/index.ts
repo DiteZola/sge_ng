@@ -1661,6 +1661,7 @@ export interface ConfiguracaoPassesEscola {
   estiloTarja: 'gradiente' | 'solido' | 'elegante_dourado' | 'minimalista';
   formatoLayout?: 'classico_horizontal' | 'moderno_faixa' | 'vertical_cracha' | 'bicolor_institucional' | 'minimalista_med';
   tipoFundo?: 'solido' | 'gradiente_suave' | 'marca_dagua';
+  opacidadeMarcaDagua?: number; // 0 a 100 (%)
   mostrarVerso: boolean;
   regrasVerso: string[];
   elementos: ElementoPasseConfig[];
@@ -1710,6 +1711,7 @@ export interface ConfiguracaoPassesFuncionariosEscola {
   estiloTarja: 'gradiente' | 'solido' | 'elegante_dourado' | 'minimalista';
   formatoLayout?: 'classico_horizontal' | 'moderno_faixa' | 'vertical_cracha' | 'bicolor_institucional' | 'minimalista_med';
   tipoFundo?: 'solido' | 'gradiente_suave' | 'marca_dagua';
+  opacidadeMarcaDagua?: number; // 0 a 100 (%)
   mostrarVerso: boolean;
   regrasVerso: string[];
   elementos: ElementoPasseFuncionarioConfig[];

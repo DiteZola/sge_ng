@@ -1430,6 +1430,27 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
                         <option value="gradiente_suave">Gradiente Suave da Escola</option>
                         <option value="marca_dagua">Com Marca d'Água do Logótipo</option>
                       </select>
+                      {(passConfig.tipoFundo === 'marca_dagua' || escola.usarLogoFundoPasse) && (
+                        <div className="mt-2 space-y-1">
+                          <div className="flex items-center justify-between text-[10px] font-bold text-gray-700 dark:text-slate-300 tabular-nums">
+                            <span>Opacidade da Marca d'Água</span>
+                            <span className="text-blue-700 dark:text-blue-400">
+                              {Math.max(0, Math.min(100, Number(passConfig.opacidadeMarcaDagua ?? 12)))}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={100}
+                            step={1}
+                            value={Math.max(0, Math.min(100, Number(passConfig.opacidadeMarcaDagua ?? 12)))}
+                            onChange={(e) =>
+                              setPassConfig(prev => ({ ...prev, opacidadeMarcaDagua: Number(e.target.value) }))
+                            }
+                            className="w-full accent-blue-600 cursor-pointer h-1.5"
+                          />
+                        </div>
+                      )}
                     </div>
 
                     <div>
@@ -1727,7 +1748,7 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
                     <SchoolPassCard
                       aluno={alunoExemplo}
                       turma={turmaExemplo}
-                      escola={escola}
+                      escola={{ ...escola, usarLogoFundoPasse: passConfig.tipoFundo === 'marca_dagua' }}
                       passConfig={passConfig}
                       configSistema={configSistema}
                       visualizacao={previewFaceModal}
@@ -1951,6 +1972,27 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
                         <option value="gradiente_suave">Gradiente Suave da Escola</option>
                         <option value="marca_dagua">Com Marca d'Água do Logótipo</option>
                       </select>
+                      {(staffPassConfig.tipoFundo === 'marca_dagua' || escola.usarLogoFundoPasse) && (
+                        <div className="mt-2 space-y-1">
+                          <div className="flex items-center justify-between text-[10px] font-bold text-gray-700 dark:text-slate-300 tabular-nums">
+                            <span>Opacidade da Marca d'Água</span>
+                            <span className="text-blue-700 dark:text-blue-400">
+                              {Math.max(0, Math.min(100, Number(staffPassConfig.opacidadeMarcaDagua ?? 12)))}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={100}
+                            step={1}
+                            value={Math.max(0, Math.min(100, Number(staffPassConfig.opacidadeMarcaDagua ?? 12)))}
+                            onChange={(e) =>
+                              setStaffPassConfig(prev => ({ ...prev, opacidadeMarcaDagua: Number(e.target.value) }))
+                            }
+                            className="w-full accent-blue-600 cursor-pointer h-1.5"
+                          />
+                        </div>
+                      )}
                     </div>
 
                     <div>
@@ -2219,7 +2261,7 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
                   <div className={staffPassConfig.orientacao === 'vertical' || staffPassConfig.formatoLayout === 'vertical_cracha' ? 'w-[260px]' : 'w-[340px]'}>
                     <StaffPassCard
                       funcionario={funcionarioExemplo}
-                      escola={escola}
+                      escola={{ ...escola, usarLogoFundoPasse: staffPassConfig.tipoFundo === 'marca_dagua' }}
                       passConfig={staffPassConfig}
                       configSistema={configSistema}
                       atribuicoes={atribuicoesEscola}

@@ -33,6 +33,16 @@ export interface ProgressoLancamentoDocente {
   nppPct: number | null;
   nptPct: number;
   examePct: number | null;
+  macMedia: number | null;
+  nppMedia: number | null;
+  nptMedia: number | null;
+  exameMedia: number | null;
+  maiorNota: number | null;
+  menorNota: number | null;
+  mediaGeral: number | null;
+  escalaMaxima: number;
+  maiorComponente: { label: string; pct: number; cor: string } | null;
+  menorComponente: { label: string; pct: number; cor: string } | null;
 }
 
 function normalizarTrimestreNum(val?: string | number): '1' | '2' | '3' {
@@ -44,6 +54,13 @@ function normalizarTrimestreNum(val?: string | number): '1' | '2' | '3' {
 function isClasseTerminalExame(classe?: string): boolean {
   const limpa = String(classe || '').replace(/[^0-9]/g, '');
   return limpa === '6' || limpa === '9' || limpa === '12' || limpa === '13';
+}
+
+function isClasseEscala10(classe?: string): boolean {
+  const norm = String(classe || '').trim().toLowerCase();
+  if (norm.includes('inicia')) return true;
+  const num = parseInt(norm.replace(/[^0-9]/g, ''), 10);
+  return !Number.isNaN(num) && num >= 1 && num <= 6;
 }
 
 function classificarTipoAvaliacao(av: AvaliacaoCriada): 'NPP' | 'NPT' | 'EXAME' | 'MAC' {
@@ -99,7 +116,17 @@ export function calcularProgressoLancamentoDocente(
       nppAtivo,
       nppPct: nppAtivo ? 0 : null,
       nptPct: 0,
-      examePct: null
+      examePct: null,
+      macMedia: null,
+      nppMedia: null,
+      nptMedia: null,
+      exameMedia: null,
+      maiorNota: null,
+      menorNota: null,
+      mediaGeral: null,
+      escalaMaxima: 20,
+      maiorComponente: null,
+      menorComponente: null
     };
   }
 
@@ -118,13 +145,15 @@ export function calcularProgressoLancamentoDocente(
     turmasById.set(t.id, t);
   }
 
-  // Indexar notas individuais por avaliacaoId -> Set de alunoId
-  const alunosComNotaPorAvaliacao = new Map<string, Set<string>>();
+  // Indexar notas individuais por avaliacaoId -> Map de alunoId -> number[]
+  const notasPorAvaliacao = new Map<string, Map<string, number[]>>();
   for (const ne of notasEstudantes || []) {
     if (ne.valorNota === undefined || ne.valorNota === null) continue;
-    const set = alunosComNotaPorAvaliacao.get(ne.avaliacaoId) || new Set<string>();
-    set.add(ne.alunoId);
-    alunosComNotaPorAvaliacao.set(ne.avaliacaoId, set);
+    const mapAl = notasPorAvaliacao.get(ne.avaliacaoId) || new Map<string, number[]>();
+    const arr = mapAl.get(ne.alunoId) || [];
+    arr.push(Number(ne.valorNota));
+    mapAl.set(ne.alunoId, arr);
+    notasPorAvaliacao.set(ne.avaliacaoId, mapAl);
   }
 
   let esperadoMAC = 0;
@@ -136,12 +165,23 @@ export function calcularProgressoLancamentoDocente(
   let esperadoExame = 0;
   let lancadoExame = 0;
 
+  const scoresMAC: number[] = [];
+  const scoresNPP: number[] = [];
+  const scoresNPT: number[] = [];
+  const scoresExame: number[] = [];
+  const todasNotasValidas: number[] = [];
+  let temAlgumaEscala20 = false;
+
   for (const par of pares) {
+    const turmaObj = turmasById.get(par.turmaId);
+    if (!isClasseEscala10(turmaObj?.classe || par.classe)) {
+      temAlgumaEscala20 = true;
+    }
+
     const alunosTurma = alunosPorTurma.get(par.turmaId) || [];
     const totalAlunos = alunosTurma.length;
     if (totalAlunos === 0) continue;
 
-    const turmaObj = turmasById.get(par.turmaId);
     const notasPar = (notasConsolidadas || []).filter(
       (n) =>
         n.turmaId === par.turmaId &&
@@ -163,20 +203,26 @@ export function calcularProgressoLancamentoDocente(
         (!anoAtivo || !av.anoLectivo || av.anoLectivo.trim() === anoAtivo)
     );
 
-    const alunosAvalMAC = new Set<string>();
-    const alunosAvalNPP = new Set<string>();
-    const alunosAvalNPT = new Set<string>();
-    const alunosAvalExame = new Set<string>();
+    const valsAvalMAC = new Map<string, number[]>();
+    const valsAvalNPP = new Map<string, number[]>();
+    const valsAvalNPT = new Map<string, number[]>();
+    const valsAvalExame = new Map<string, number[]>();
 
     for (const av of avalsPar) {
       const cat = classificarTipoAvaliacao(av);
-      const setAlunos = alunosComNotaPorAvaliacao.get(av.id);
-      if (!setAlunos) continue;
-      setAlunos.forEach((aid) => {
-        if (cat === 'NPP') alunosAvalNPP.add(aid);
-        else if (cat === 'NPT') alunosAvalNPT.add(aid);
-        else if (cat === 'EXAME') alunosAvalExame.add(aid);
-        else alunosAvalMAC.add(aid);
+      const mapAlunos = notasPorAvaliacao.get(av.id);
+      if (!mapAlunos) continue;
+      const target =
+        cat === 'NPP'
+          ? valsAvalNPP
+          : cat === 'NPT'
+            ? valsAvalNPT
+            : cat === 'EXAME'
+              ? valsAvalExame
+              : valsAvalMAC;
+      mapAlunos.forEach((vals, aid) => {
+        const cur = target.get(aid) || [];
+        target.set(aid, cur.concat(vals));
       });
     }
 
@@ -190,7 +236,7 @@ export function calcularProgressoLancamentoDocente(
     const requerExame =
       (trimestreAtivo === '3' && isClasseTerminalExame(turmaObj?.classe || par.classe)) ||
       temExameHorario ||
-      alunosAvalExame.size > 0 ||
+      valsAvalExame.size > 0 ||
       notasPar.some((n) => n.notaExame !== undefined && n.notaExame !== null && n.notaExame > 0);
 
     esperadoMAC += totalAlunos;
@@ -200,29 +246,81 @@ export function calcularProgressoLancamentoDocente(
 
     for (const aluno of alunosTurma) {
       const nc = notaPorAluno.get(aluno.id);
+      const macVals = valsAvalMAC.get(aluno.id) || [];
       const macLancado = Boolean(
-        alunosAvalMAC.has(aluno.id) || (nc && (nc.mac > 0 || nc.validadaPelaDirecao))
+        macVals.length > 0 || (nc && (nc.mac > 0 || nc.validadaPelaDirecao))
       );
-      if (macLancado) lancadoMAC += 1;
-
-      if (nppAtivo) {
-        const nppLancado = Boolean(
-          alunosAvalNPP.has(aluno.id) ||
-            (nc && nc.npp !== undefined && nc.npp !== null && nc.npp > 0)
-        );
-        if (nppLancado) lancadoNPP += 1;
+      if (macLancado) {
+        lancadoMAC += 1;
+        const v =
+          nc && nc.mac > 0
+            ? Number(nc.mac)
+            : macVals.length > 0
+              ? macVals.reduce((s, x) => s + x, 0) / macVals.length
+              : 0;
+        if (v > 0) {
+          scoresMAC.push(v);
+          todasNotasValidas.push(v);
+        }
       }
 
-      const nptVal = nc ? (nc.npt ?? nc.provaTrimestral ?? 0) : 0;
-      const nptLancado = Boolean(alunosAvalNPT.has(aluno.id) || nptVal > 0);
-      if (nptLancado) lancadoNPT += 1;
+      if (nppAtivo) {
+        const nppVals = valsAvalNPP.get(aluno.id) || [];
+        const nppLancado = Boolean(
+          nppVals.length > 0 ||
+            (nc && nc.npp !== undefined && nc.npp !== null && nc.npp > 0)
+        );
+        if (nppLancado) {
+          lancadoNPP += 1;
+          const v =
+            nc && nc.npp !== undefined && nc.npp !== null && nc.npp > 0
+              ? Number(nc.npp)
+              : nppVals.length > 0
+                ? nppVals.reduce((s, x) => s + x, 0) / nppVals.length
+                : 0;
+          if (v > 0) {
+            scoresNPP.push(v);
+            todasNotasValidas.push(v);
+          }
+        }
+      }
+
+      const nptVals = valsAvalNPT.get(aluno.id) || [];
+      const nptVal = nc ? Number(nc.npt ?? nc.provaTrimestral ?? 0) : 0;
+      const nptLancado = Boolean(nptVals.length > 0 || nptVal > 0);
+      if (nptLancado) {
+        lancadoNPT += 1;
+        const v =
+          nptVal > 0
+            ? nptVal
+            : nptVals.length > 0
+              ? nptVals.reduce((s, x) => s + x, 0) / nptVals.length
+              : 0;
+        if (v > 0) {
+          scoresNPT.push(v);
+          todasNotasValidas.push(v);
+        }
+      }
 
       if (requerExame) {
+        const exVals = valsAvalExame.get(aluno.id) || [];
         const exLancado = Boolean(
-          alunosAvalExame.has(aluno.id) ||
+          exVals.length > 0 ||
             (nc && nc.notaExame !== undefined && nc.notaExame !== null && nc.notaExame > 0)
         );
-        if (exLancado) lancadoExame += 1;
+        if (exLancado) {
+          lancadoExame += 1;
+          const v =
+            nc && nc.notaExame !== undefined && nc.notaExame !== null && nc.notaExame > 0
+              ? Number(nc.notaExame)
+              : exVals.length > 0
+                ? exVals.reduce((s, x) => s + x, 0) / exVals.length
+                : 0;
+          if (v > 0) {
+            scoresExame.push(v);
+            todasNotasValidas.push(v);
+          }
+        }
       }
     }
   }
@@ -237,14 +335,38 @@ export function calcularProgressoLancamentoDocente(
   const examePct =
     esperadoExame > 0 ? Math.min(100, Math.round((lancadoExame / esperadoExame) * 100)) : null;
 
-  const componentes = [macPct, nptPct];
-  if (nppAtivo && nppPct !== null) componentes.push(nppPct);
-  if (examePct !== null) componentes.push(examePct);
+  const itensComp: Array<{ label: string; pct: number; cor: string }> = [
+    { label: 'MAC', pct: macPct, cor: '#10b981' }
+  ];
+  if (nppAtivo && nppPct !== null) {
+    itensComp.push({ label: 'NPP', pct: nppPct, cor: '#0ea5e9' });
+  }
+  itensComp.push({ label: 'NPT', pct: nptPct, cor: '#8b5cf6' });
+  if (examePct !== null) {
+    itensComp.push({ label: 'Exame', pct: examePct, cor: '#f59e0b' });
+  }
 
   const geralPct =
-    componentes.length > 0
-      ? Math.round(componentes.reduce((acc, v) => acc + v, 0) / componentes.length)
+    itensComp.length > 0
+      ? Math.round(itensComp.reduce((acc, v) => acc + v.pct, 0) / itensComp.length)
       : 0;
+
+  const calcMedia = (arr: number[]): number | null =>
+    arr.length > 0 ? Number((arr.reduce((s, x) => s + x, 0) / arr.length).toFixed(1)) : null;
+
+  const macMedia = calcMedia(scoresMAC);
+  const nppMedia = nppAtivo ? calcMedia(scoresNPP) : null;
+  const nptMedia = calcMedia(scoresNPT);
+  const exameMedia = examePct !== null ? calcMedia(scoresExame) : null;
+  const mediaGeral = calcMedia(todasNotasValidas);
+  const maiorNota =
+    todasNotasValidas.length > 0 ? Number(Math.max(...todasNotasValidas).toFixed(1)) : null;
+  const menorNota =
+    todasNotasValidas.length > 0 ? Number(Math.min(...todasNotasValidas).toFixed(1)) : null;
+
+  const ordenados = [...itensComp].sort((a, b) => b.pct - a.pct);
+  const maiorComponente = ordenados[0] || null;
+  const menorComponente = ordenados[ordenados.length - 1] || null;
 
   const status: ProgressoLancamentoDocente['status'] =
     geralPct >= 100 ? 'Concluído' : geralPct > 0 ? 'Em Andamento' : 'Pendente';
@@ -257,6 +379,16 @@ export function calcularProgressoLancamentoDocente(
     nppAtivo,
     nppPct,
     nptPct,
-    examePct
+    examePct,
+    macMedia,
+    nppMedia,
+    nptMedia,
+    exameMedia,
+    maiorNota,
+    menorNota,
+    mediaGeral,
+    escalaMaxima: temAlgumaEscala20 ? 20 : 10,
+    maiorComponente,
+    menorComponente
   };
 }

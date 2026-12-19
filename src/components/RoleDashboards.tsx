@@ -76,7 +76,7 @@ import {
   calcularDividaRealPropinas,
   normalizarMovimentosReceita
 } from '../utils/financialAnalytics';
-import { calcularProgressoLancamentoDocente } from '../utils/teacherProgressHelper';
+import { CORES_AVALIACAO, GradeLaunchStatusSection } from './GradeLaunchWaveCard';
 
 export interface DesempenhoDisciplinaDash {
   disciplinaId: string;
@@ -610,101 +610,23 @@ export const SubdiretorPedagogicoDashboard: React.FC<SharedRoleDashboardProps> =
       </div>
 
       {/* PRIORIDADE 3: Estado de Cumprimento do Lançamento de Notas por Professor */}
-      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs p-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
-          <div>
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center space-x-2">
-              <BarChart3 className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-              <span>Cumprimento de Lançamento de Notas (Trimestre {escola.trimestreActivo})</span>
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Acompanhamento de todas as provas confirmadas ({escola.nppAtivo !== false ? 'MAC + NPP + NPT' : 'MAC + NPT (NPP desativada)'}).
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={onEnviarLembreteNotas}
-              className="px-3 py-1.5 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-800 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-800 rounded-lg text-xs font-bold flex items-center space-x-1.5 cursor-pointer whitespace-nowrap"
-            >
-              <Send className="h-3.5 w-3.5" />
-              <span>Cobrar Pautas</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('avaliacoes')}
-              className="text-xs font-bold text-blue-700 dark:text-blue-400 hover:underline cursor-pointer whitespace-nowrap"
-            >
-              Abrir MAC →
-            </button>
-          </div>
-        </div>
-
-        {professoresEscola.length === 0 ? (
-          <div className="p-5 bg-slate-50 dark:bg-slate-800/60 border border-dashed border-slate-200 dark:border-slate-700 rounded-xl text-center text-xs text-slate-500 dark:text-slate-400">
-            Nenhum professor registado nesta escola até ao momento.
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {professoresEscola.map((prof, idx) => {
-              const prog = calcularProgressoLancamentoDocente({
-                professor: prof,
-                escola,
-                atribuicoes,
-                alunos,
-                turmas,
-                notasConsolidadas,
-                avaliacoes: dadosCalculoProgresso.avaliacoes,
-                notasEstudantes: dadosCalculoProgresso.notasEstudantes,
-                regrasMAC: dadosCalculoProgresso.regrasMAC,
-                horariosProvas: dadosCalculoProgresso.horariosProvas
-              });
-
-              return (
-                <div key={`${prof.id}-${idx}`} className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <h4 className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">{prof.nomeCompleto}</h4>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{prof.cargo || 'Professor'}</p>
-                    </div>
-                    <span className={`px-2 py-0.5 text-[10px] font-bold rounded-md border shrink-0 ${
-                      prog.status === 'Concluído'
-                        ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
-                        : prog.status === 'Em Andamento'
-                          ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
-                          : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-600'
-                    }`}>
-                      {prog.status}
-                    </span>
-                  </div>
-                  <div className="mt-2.5 flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
-                    <span>{prog.atribuicoesCount} atribuição(ões)</span>
-                    <span className="font-bold text-slate-900 dark:text-white">{prog.geralPct}%</span>
-                  </div>
-                  <div className="w-full bg-slate-200 dark:bg-slate-700 h-1.5 rounded-full mt-1.5 overflow-hidden">
-                    <div
-                      className={`h-full rounded-full ${prog.status === 'Concluído' ? 'bg-emerald-600' : prog.geralPct > 0 ? 'bg-amber-500' : 'bg-slate-300 dark:bg-slate-600'}`}
-                      style={{ width: `${prog.geralPct}%` }}
-                    />
-                  </div>
-                  {prog.atribuicoesCount > 0 && (
-                    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] font-semibold tabular-nums text-slate-600 dark:text-slate-300">
-                      <span className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">MAC {prog.macPct}%</span>
-                      {prog.nppAtivo && prog.nppPct !== null && (
-                        <span className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">NPP {prog.nppPct}%</span>
-                      )}
-                      <span className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">NPT {prog.nptPct}%</span>
-                      {prog.examePct !== null && (
-                        <span className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">Exame {prog.examePct}%</span>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
+      <GradeLaunchStatusSection
+        escola={escola}
+        professoresEscola={professoresEscola}
+        atribuicoes={atribuicoes}
+        alunos={alunos}
+        turmas={turmas}
+        notasConsolidadas={notasConsolidadas}
+        avaliacoes={dadosCalculoProgresso.avaliacoes}
+        notasEstudantes={dadosCalculoProgresso.notasEstudantes}
+        regrasMAC={dadosCalculoProgresso.regrasMAC}
+        horariosProvas={dadosCalculoProgresso.horariosProvas}
+        gradPrefix="subped"
+        titulo={`Cumprimento de Lançamento de Notas (Trimestre ${escola.trimestreActivo})`}
+        onEnviarLembreteNotas={onEnviarLembreteNotas}
+        onAbrirAvaliacoes={() => onNavigate('avaliacoes')}
+        labelAbrirAvaliacoes="Abrir MAC →"
+      />
 
       {/* PRIORIDADE 4: Disciplinas em Destaque vs Menor Rendimento + Gráficos */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -846,12 +768,24 @@ export const SubdiretorAdministrativoDashboard: React.FC<SharedRoleDashboardProp
   alunos,
   turmas,
   funcionarios,
+  notasConsolidadas,
+  atribuicoes,
+  professoresEscola,
   mensagens,
   recibos,
   configSistema,
   resumoAssiduidadeAlunos,
   onNavigate
 }) => {
+  const dadosCalculoProgresso = useMemo(
+    () => ({
+      avaliacoes: dbService.getAvaliacoes(escola.id, escola.anoLectivoActivo || ''),
+      notasEstudantes: dbService.getNotas(escola.id, escola.anoLectivoActivo || ''),
+      regrasMAC: dbService.obterRegrasMAC(),
+      horariosProvas: dbService.getHorariosProvas(escola.id, escola.anoLectivoActivo || '')
+    }),
+    [escola.id, escola.anoLectivoActivo, notasConsolidadas]
+  );
   const transacoes = useMemo(
     () => dbService.getTransacoesFinanceiras(escola.id, escola.anoLectivoActivo),
     [escola.id, escola.anoLectivoActivo]
@@ -1296,6 +1230,23 @@ export const SubdiretorAdministrativoDashboard: React.FC<SharedRoleDashboardProp
 
         <RecentNoticesCard mensagens={mensagens} onNavigateComunicacao={() => onNavigate('comunicacao')} />
       </div>
+
+      {/* Estado de Cumprimento do Lançamento de Notas (Comparativo Ondulado) */}
+      <GradeLaunchStatusSection
+        escola={escola}
+        professoresEscola={professoresEscola}
+        atribuicoes={atribuicoes}
+        alunos={alunos}
+        turmas={turmas}
+        notasConsolidadas={notasConsolidadas}
+        avaliacoes={dadosCalculoProgresso.avaliacoes}
+        notasEstudantes={dadosCalculoProgresso.notasEstudantes}
+        regrasMAC={dadosCalculoProgresso.regrasMAC}
+        horariosProvas={dadosCalculoProgresso.horariosProvas}
+        gradPrefix="subadm"
+        onAbrirAvaliacoes={podeVerModulo('avaliacoes') ? () => onNavigate('avaliacoes') : undefined}
+        labelAbrirAvaliacoes="Ver Lançamento →"
+      />
     </div>
   );
 };
@@ -1617,6 +1568,9 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
       const nppMedia = nppAtivo ? calcMedia(scoresNPP) : null;
       const nptMedia = calcMedia(scoresNPT);
       const exameMedia = requerExame ? calcMedia(scoresExame) : null;
+      const todasNotasPar = [...scoresMAC, ...scoresNPP, ...scoresNPT, ...scoresExame];
+      const maiorNota = todasNotasPar.length > 0 ? Number(Math.max(...todasNotasPar).toFixed(1)) : null;
+      const menorNota = todasNotasPar.length > 0 ? Number(Math.min(...todasNotasPar).toFixed(1)) : null;
 
       return {
         atribuicao: at,
@@ -1639,6 +1593,8 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
         nppMedia,
         nptMedia,
         exameMedia,
+        maiorNota,
+        menorNota,
         requerExame
       };
     });
@@ -2024,23 +1980,49 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
                   }
                 ];
                 const tema = paletas[idx % paletas.length];
-                const temDados = item.macPct > 0 || item.provasPct > 0;
+                const temDados = item.macPct > 0 || item.nptPct > 0 || (item.nppPct ?? 0) > 0 || (item.examePct ?? 0) > 0;
                 const fase = (idx % 3) * 4;
                 const serieCard = temDados
                   ? [
-                      { k: 'i', a: Math.max(12, Math.round(item.macPct * 0.45)), b: Math.max(8, Math.round(item.provasPct * 0.35)) },
-                      { k: 'mac', a: Math.max(14, item.macPct), b: Math.max(10, item.nppPct ?? Math.round(item.provasPct * 0.6)) },
-                      { k: 'npt', a: Math.max(14, Math.round((item.macPct + item.nptPct) / 2)), b: Math.max(12, item.nptPct) },
-                      { k: 'fim', a: Math.max(14, item.geralPct), b: Math.max(10, item.requerExame ? (item.examePct ?? item.provasPct) : item.provasPct) }
+                      {
+                        k: 'i',
+                        mac: Math.max(8, Math.round(item.macPct * 0.48)),
+                        npp: Math.max(6, Math.round((item.nppPct ?? 0) * 0.45)),
+                        npt: Math.max(6, Math.round(item.nptPct * 0.42)),
+                        exame: Math.max(6, Math.round((item.examePct ?? 0) * 0.4))
+                      },
+                      {
+                        k: 'm',
+                        mac: Math.max(8, Math.round(item.macPct * 0.85)),
+                        npp: Math.max(6, Math.round((item.nppPct ?? 0) * 0.78)),
+                        npt: Math.max(6, Math.round(item.nptPct * 0.72)),
+                        exame: Math.max(6, Math.round((item.examePct ?? 0) * 0.68))
+                      },
+                      {
+                        k: 'p',
+                        mac: Math.max(8, Math.round(item.macPct * 0.74)),
+                        npp: Math.max(6, Math.round((item.nppPct ?? 0) * 0.92)),
+                        npt: Math.max(6, Math.round(item.nptPct * 0.88)),
+                        exame: Math.max(6, Math.round((item.examePct ?? 0) * 0.82))
+                      },
+                      {
+                        k: 'f',
+                        mac: Math.max(6, item.macPct),
+                        npp: Math.max(6, item.nppPct ?? 0),
+                        npt: Math.max(6, item.nptPct),
+                        exame: Math.max(6, item.examePct ?? 0)
+                      }
                     ]
                   : [
-                      { k: '1', a: 16 + fase, b: 10 },
-                      { k: '2', a: 28 - fase, b: 18 + Math.round(fase / 2) },
-                      { k: '3', a: 20 + Math.round(fase / 2), b: 26 - fase },
-                      { k: '4', a: 30 - Math.round(fase / 2), b: 16 + fase }
+                      { k: '1', mac: 16 + fase, npp: 12, npt: 10, exame: 8 },
+                      { k: '2', mac: 24 - fase, npp: 18 + Math.round(fase / 2), npt: 15, exame: 10 },
+                      { k: '3', mac: 18 + Math.round(fase / 2), npp: 22 - fase, npt: 19, exame: 12 },
+                      { k: '4', mac: 26 - Math.round(fase / 2), npp: 16 + fase, npt: 14, exame: 9 }
                     ];
-                const gradA = `profCardWaveA_${idx}`;
-                const gradB = `profCardWaveB_${idx}`;
+                const gMac = `profCardMac_${idx}`;
+                const gNpp = `profCardNpp_${idx}`;
+                const gNpt = `profCardNpt_${idx}`;
+                const gEx = `profCardEx_${idx}`;
 
                 return (
                   <div
@@ -2048,38 +2030,66 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
                     className={`relative overflow-hidden p-3.5 rounded-xl border ${tema.cardBorder} bg-white dark:bg-slate-800/70 hover:bg-slate-50/90 dark:hover:bg-slate-800 transition-colors`}
                   >
                     <div
-                      className="absolute inset-x-0 bottom-0 h-[72%] pointer-events-none select-none opacity-28 dark:opacity-25"
+                      className="absolute inset-x-0 bottom-0 h-[72%] pointer-events-none select-none opacity-38 dark:opacity-32"
                       aria-hidden="true"
                     >
                       <ResponsiveContainer width="100%" height="100%">
                         <AreaChart data={serieCard} margin={{ top: 4, right: 0, left: 0, bottom: 0 }}>
                           <defs>
-                            <linearGradient id={gradA} x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="5%" stopColor={tema.prim} stopOpacity={0.75} />
-                              <stop offset="95%" stopColor={tema.prim} stopOpacity={0.04} />
+                            <linearGradient id={gMac} x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="5%" stopColor={CORES_AVALIACAO.MAC} stopOpacity={0.55} />
+                              <stop offset="95%" stopColor={CORES_AVALIACAO.MAC} stopOpacity={0.03} />
                             </linearGradient>
-                            <linearGradient id={gradB} x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="5%" stopColor={tema.sec} stopOpacity={0.65} />
-                              <stop offset="95%" stopColor={tema.sec} stopOpacity={0.04} />
+                            <linearGradient id={gNpp} x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="5%" stopColor={CORES_AVALIACAO.NPP} stopOpacity={0.5} />
+                              <stop offset="95%" stopColor={CORES_AVALIACAO.NPP} stopOpacity={0.03} />
+                            </linearGradient>
+                            <linearGradient id={gNpt} x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="5%" stopColor={CORES_AVALIACAO.NPT} stopOpacity={0.52} />
+                              <stop offset="95%" stopColor={CORES_AVALIACAO.NPT} stopOpacity={0.03} />
+                            </linearGradient>
+                            <linearGradient id={gEx} x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="5%" stopColor={CORES_AVALIACAO.EXAME} stopOpacity={0.5} />
+                              <stop offset="95%" stopColor={CORES_AVALIACAO.EXAME} stopOpacity={0.03} />
                             </linearGradient>
                           </defs>
                           <YAxis hide domain={[0, 100]} />
                           <Area
                             type="monotone"
-                            dataKey="a"
-                            stroke={tema.prim}
-                            strokeWidth={1.75}
-                            fill={`url(#${gradA})`}
+                            dataKey="mac"
+                            stroke={CORES_AVALIACAO.MAC}
+                            strokeWidth={2}
+                            fill={`url(#${gMac})`}
                             isAnimationActive={false}
                           />
+                          {nppAtivo && (
+                            <Area
+                              type="monotone"
+                              dataKey="npp"
+                              stroke={CORES_AVALIACAO.NPP}
+                              strokeWidth={1.8}
+                              fill={`url(#${gNpp})`}
+                              isAnimationActive={false}
+                            />
+                          )}
                           <Area
                             type="monotone"
-                            dataKey="b"
-                            stroke={tema.sec}
-                            strokeWidth={1.5}
-                            fill={`url(#${gradB})`}
+                            dataKey="npt"
+                            stroke={CORES_AVALIACAO.NPT}
+                            strokeWidth={2}
+                            fill={`url(#${gNpt})`}
                             isAnimationActive={false}
                           />
+                          {item.requerExame && (
+                            <Area
+                              type="monotone"
+                              dataKey="exame"
+                              stroke={CORES_AVALIACAO.EXAME}
+                              strokeWidth={1.8}
+                              fill={`url(#${gEx})`}
+                              isAnimationActive={false}
+                            />
+                          )}
                         </AreaChart>
                       </ResponsiveContainer>
                     </div>
@@ -2101,20 +2111,43 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
                           <span className="text-xs font-mono font-black text-slate-950 dark:text-white tabular-nums block">
                             {item.geralPct}%
                           </span>
-                          <span className="text-[10px] font-semibold text-slate-700 dark:text-slate-300 tabular-nums block">
-                            MAC {item.macPct}% · Provas {item.provasPct}%
+                        </div>
+                      </div>
+                      <div className="mt-2 flex flex-wrap items-center gap-1 text-[10px] font-bold tabular-nums">
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100">
+                          <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: CORES_AVALIACAO.MAC }} />
+                          MAC {item.macPct}%
+                        </span>
+                        {nppAtivo && item.nppPct !== null && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100">
+                            <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: CORES_AVALIACAO.NPP }} />
+                            NPP {item.nppPct}%
+                          </span>
+                        )}
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100">
+                          <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: CORES_AVALIACAO.NPT }} />
+                          NPT {item.nptPct}%
+                        </span>
+                        {item.requerExame && item.examePct !== null && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100">
+                            <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: CORES_AVALIACAO.EXAME }} />
+                            Exame {item.examePct}%
+                          </span>
+                        )}
+                      </div>
+                      {item.maiorNota !== null && item.menorNota !== null && (
+                        <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] font-bold tabular-nums">
+                          <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300 bg-emerald-50/90 dark:bg-emerald-950/60 px-1.5 py-0.5 rounded border border-emerald-200/70 dark:border-emerald-800/60">
+                            <TrendingUp className="h-2.5 w-2.5 shrink-0" />
+                            <span>Maior: {item.maiorNota.toFixed(1)}/{item.escalaMaxima}</span>
+                          </span>
+                          <span className="inline-flex items-center gap-1 text-rose-700 dark:text-rose-300 bg-rose-50/90 dark:bg-rose-950/60 px-1.5 py-0.5 rounded border border-rose-200/70 dark:border-rose-800/60">
+                            <TrendingDown className="h-2.5 w-2.5 shrink-0" />
+                            <span>Menor: {item.menorNota.toFixed(1)}/{item.escalaMaxima}</span>
                           </span>
                         </div>
-                      </div>
-                      <div className="mt-2.5 grid grid-cols-2 gap-1.5">
-                        <div className="h-1.5 rounded-full bg-slate-200/80 dark:bg-slate-700/80 overflow-hidden" title={`MAC: ${item.macPct}%`}>
-                          <div className={`h-full ${tema.barPrim} rounded-full transition-all`} style={{ width: `${item.macPct}%` }} />
-                        </div>
-                        <div className="h-1.5 rounded-full bg-slate-200/80 dark:bg-slate-700/80 overflow-hidden" title={`Provas do Período: ${item.provasPct}%`}>
-                          <div className={`h-full ${tema.barSec} rounded-full transition-all`} style={{ width: `${item.provasPct}%` }} />
-                        </div>
-                      </div>
-                      <div className="mt-3 pt-2.5 border-t border-slate-200/90 dark:border-slate-700/80 flex items-center justify-between text-xs">
+                      )}
+                      <div className="mt-2.5 pt-2 border-t border-slate-200/90 dark:border-slate-700/80 flex items-center justify-between text-xs">
                         <button
                           type="button"
                           onClick={() => onNavigate('avaliacoes')}
@@ -2321,6 +2354,12 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
                                 Exame Final não exigido para esta classe/período.
                               </div>
                             )}
+                            {item.maiorNota !== null && item.menorNota !== null && (
+                              <div className="pt-1.5 mt-1 border-t border-slate-800 flex items-center justify-between gap-3 text-[11px] font-bold tabular-nums">
+                                <span className="text-emerald-300">Maior: {item.maiorNota.toFixed(1)}/{item.escalaMaxima}</span>
+                                <span className="text-rose-300">Menor: {item.menorNota.toFixed(1)}/{item.escalaMaxima}</span>
+                              </div>
+                            )}
                           </div>
                         </div>
                       );
@@ -2434,11 +2473,23 @@ export const SecretariaDashboard: React.FC<SharedRoleDashboardProps> = ({
   currentUser,
   alunos,
   turmas,
+  atribuicoes,
+  notasConsolidadas,
+  professoresEscola,
   mensagens,
   recibos,
   configSistema,
   onNavigate
 }) => {
+  const dadosCalculoProgresso = useMemo(
+    () => ({
+      avaliacoes: dbService.getAvaliacoes(escola.id, escola.anoLectivoActivo || ''),
+      notasEstudantes: dbService.getNotas(escola.id, escola.anoLectivoActivo || ''),
+      regrasMAC: dbService.obterRegrasMAC(),
+      horariosProvas: dbService.getHorariosProvas(escola.id, escola.anoLectivoActivo || '')
+    }),
+    [escola.id, escola.anoLectivoActivo, notasConsolidadas]
+  );
   const visibilidadeUsuario = useMemo(
     () => dbService.getVisibilidadeEfetivaUsuario(currentUser, escola),
     [currentUser, escola]
@@ -2698,6 +2749,23 @@ export const SecretariaDashboard: React.FC<SharedRoleDashboardProps> = ({
 
         <RecentNoticesCard mensagens={mensagens} onNavigateComunicacao={() => onNavigate('comunicacao')} />
       </div>
+
+      {/* Estado de Cumprimento do Lançamento de Notas (Comparativo Ondulado) */}
+      <GradeLaunchStatusSection
+        escola={escola}
+        professoresEscola={professoresEscola}
+        atribuicoes={atribuicoes}
+        alunos={alunos}
+        turmas={turmas}
+        notasConsolidadas={notasConsolidadas}
+        avaliacoes={dadosCalculoProgresso.avaliacoes}
+        notasEstudantes={dadosCalculoProgresso.notasEstudantes}
+        regrasMAC={dadosCalculoProgresso.regrasMAC}
+        horariosProvas={dadosCalculoProgresso.horariosProvas}
+        gradPrefix="sec"
+        onAbrirAvaliacoes={podeVerModulo('avaliacoes') ? () => onNavigate('avaliacoes') : undefined}
+        labelAbrirAvaliacoes="Ver Lançamento →"
+      />
     </div>
   );
 };

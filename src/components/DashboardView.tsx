@@ -101,7 +101,7 @@ import {
   isSegundoCiclo
 } from '../services/academicHierarchyService';
 import { ordenarClassesMED } from '../utils/enrollmentProgression';
-import { calcularProgressoLancamentoDocente } from '../utils/teacherProgressHelper';
+import { GradeLaunchStatusSection } from './GradeLaunchWaveCard';
 import { DocumentExpiryBanner } from './DocumentExpiryBanner';
 import { avaliarEstadoDocumento, getDataValidadeAluno } from '../utils/documentExpiryHelper';
 import {
@@ -3241,12 +3241,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => onNavigate('direcao')}
+                onClick={() => onNavigate('alunos')}
                 style={uiDesignMode === 'moderno_hub' ? { backgroundColor: hubCorDestaque } : undefined}
                 className="px-3.5 py-2 text-xs font-black text-white bg-blue-700 hover:bg-blue-800 rounded-xl shadow-xs transition-colors flex items-center space-x-1.5 cursor-pointer whitespace-nowrap shrink-0"
               >
-                <ShieldCheck className="h-4 w-4 text-amber-300 shrink-0" />
-                <span>Direção & Homologação</span>
+                <Users className="h-4 w-4 text-amber-300 shrink-0" />
+                <span>Alunos</span>
               </button>
               <button
                 type="button"
@@ -3482,91 +3482,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
 
           {/* CONTROLO ACADÉMICO IMEDIATO: FECHO DE PAUTAS POR PROFESSOR */}
-          <div className="bg-white dark:bg-slate-900 rounded-xl border border-gray-200 dark:border-slate-800 shadow-xs p-5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
-              <div>
-                <h3 className="text-sm font-bold text-gray-900 dark:text-white flex items-center space-x-2">
-                  <BarChart3 className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-                  <span>Estado de Cumprimento do Lançamento de Notas (Trimestre {escola.trimestreActivo})</span>
-                </h3>
-                <p className="text-xs text-gray-500 dark:text-slate-400">
-                  Contabilização completa de todas as avaliações e provas confirmadas ({escola.nppAtivo !== false ? 'MAC + NPP + NPT' : 'MAC + NPT · NPP desativada nas configurações'}).
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => onNavigate('avaliacoes')}
-                className="text-xs font-bold text-blue-700 dark:text-blue-400 hover:underline cursor-pointer self-start sm:self-auto"
-              >
-                Ir para Lançamento de Notas →
-              </button>
-            </div>
-
-            {professoresEscola.length === 0 ? (
-              <div className="p-5 bg-slate-50 dark:bg-slate-800/50 border border-dashed border-gray-200 dark:border-slate-700 rounded-xl text-center text-xs text-gray-500 dark:text-slate-400">
-                Nenhum professor registado nesta escola até ao momento.
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {professoresEscola.map((prof, idx) => {
-                  const prog = calcularProgressoLancamentoDocente({
-                    professor: prof,
-                    escola,
-                    atribuicoes,
-                    alunos,
-                    turmas,
-                    notasConsolidadas,
-                    avaliacoes: avaliacoesTodasDash,
-                    notasEstudantes: notasIndividuaisTodasDash,
-                    regrasMAC: regrasMACDash,
-                    horariosProvas: horariosProvasDash
-                  });
-
-                  return (
-                    <div key={`${prof.id}-${prof.escolaId || ''}-${idx}`} className="p-3.5 rounded-xl border border-gray-200 dark:border-slate-700 bg-gray-50/70 dark:bg-slate-800/60">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <h4 className="text-xs font-bold text-gray-900 dark:text-white truncate">{prof.nomeCompleto}</h4>
-                          <p className="text-[11px] text-gray-500 dark:text-slate-400 truncate">{prof.cargo || 'Professor'}</p>
-                        </div>
-                        <span className={`px-2 py-0.5 text-[10px] font-bold rounded-full border shrink-0 ${
-                          prog.status === 'Concluído'
-                            ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-700'
-                            : prog.status === 'Em Andamento'
-                              ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border-amber-300 dark:border-amber-700'
-                              : 'bg-gray-100 dark:bg-slate-700 text-gray-600 dark:text-slate-300 border-gray-300 dark:border-slate-600'
-                        }`}>
-                          {prog.status}
-                        </span>
-                      </div>
-                      <div className="mt-3 flex items-center justify-between text-[11px] text-gray-600 dark:text-slate-400 tabular-nums">
-                        <span>Atribuições: {prog.atribuicoesCount}</span>
-                        <span className="font-semibold text-gray-900 dark:text-white">{prog.geralPct}% Lançado</span>
-                      </div>
-                      <div className="w-full bg-gray-200 dark:bg-slate-700 h-1.5 rounded-full mt-1.5 overflow-hidden">
-                        <div
-                          className={`h-full ${prog.status === 'Concluído' ? 'bg-emerald-600' : prog.geralPct > 0 ? 'bg-amber-500' : 'bg-gray-300 dark:bg-slate-600'} rounded-full`}
-                          style={{ width: `${prog.geralPct}%` }}
-                        />
-                      </div>
-                      {prog.atribuicoesCount > 0 && (
-                        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] font-semibold tabular-nums text-gray-600 dark:text-slate-300">
-                          <span className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700">MAC {prog.macPct}%</span>
-                          {prog.nppAtivo && prog.nppPct !== null && (
-                            <span className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700">NPP {prog.nppPct}%</span>
-                          )}
-                          <span className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700">NPT {prog.nptPct}%</span>
-                          {prog.examePct !== null && (
-                            <span className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700">Exame {prog.examePct}%</span>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+          <GradeLaunchStatusSection
+            escola={escola}
+            professoresEscola={professoresEscola}
+            atribuicoes={atribuicoes}
+            alunos={alunos}
+            turmas={turmas}
+            notasConsolidadas={notasConsolidadas}
+            avaliacoes={avaliacoesTodasDash}
+            notasEstudantes={notasIndividuaisTodasDash}
+            regrasMAC={regrasMACDash}
+            horariosProvas={horariosProvasDash}
+            gradPrefix="dir"
+            onAbrirAvaliacoes={() => onNavigate('avaliacoes')}
+          />
 
           {/* DESTAQUE PEDAGÓGICO: MELHORES VS PIORES DISCIPLINAS */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

@@ -122,9 +122,9 @@ export const SchoolPassCard: React.FC<SchoolPassCardProps> = ({
   const logoEscolaUrl = (escola.logotipoUrl || escola.logotipo || '').trim();
   const logoValido = logoEscolaUrl && logoEscolaUrl !== '__idb_media__' && logoEscolaUrl !== '[CHUNKED]' ? logoEscolaUrl : '';
   const usarMarcaAguaLogo =
-    escola.usarLogoFundoPasse !== undefined
-      ? Boolean(escola.usarLogoFundoPasse)
-      : tipoFundo === 'marca_dagua';
+    tipoFundo === 'marca_dagua' || Boolean(escola.usarLogoFundoPasse);
+  const opacidadeMarcaDaguaPct = Math.max(0, Math.min(100, Number(passConfig.opacidadeMarcaDagua ?? 12)));
+  const opacidadeMarcaDagua = opacidadeMarcaDaguaPct / 100;
   const encarregadoNome = aluno.encarregadoNome || aluno.nomeEncarregado || '';
   const contactoEmergencia = aluno.encarregadoTelefone || aluno.telefoneEncarregado || aluno.telefone || '';
 
@@ -210,20 +210,21 @@ export const SchoolPassCard: React.FC<SchoolPassCardProps> = ({
           }`}
           style={backgroundStyle}
         >
-          {/* Marca de água opcional (ativada/desativada pela Direção) */}
-          {usarMarcaAguaLogo && logoValido && (
+          {/* Marca de água opcional em imagem única ocupando todo o passe */}
+          {usarMarcaAguaLogo && logoValido && opacidadeMarcaDagua > 0 && (
             <img
               src={logoValido}
               alt=""
               aria-hidden="true"
-              className="pointer-events-none select-none absolute inset-0 m-auto h-28 w-28 object-contain opacity-[0.07]"
+              className="pointer-events-none select-none absolute inset-0 w-full h-full object-cover object-center z-0"
+              style={{ opacity: opacidadeMarcaDagua, ...printColorExact }}
             />
           )}
 
           {/* Faixa lateral para formato moderno_faixa */}
           {formato === 'moderno_faixa' && (
             <div
-              className="absolute left-0 top-0 bottom-0 w-2"
+              className="absolute left-0 top-0 bottom-0 w-2 z-[5]"
               style={{
                 background: `linear-gradient(180deg, ${corPrimaria} 0%, ${corSecundaria} 100%)`,
                 ...printColorExact
@@ -234,7 +235,7 @@ export const SchoolPassCard: React.FC<SchoolPassCardProps> = ({
           {/* Cabeçalho Institucional */}
           {formato === 'bicolor_institucional' ? (
             <div
-              className="-mx-2 -mt-2 px-2.5 py-1.5 mb-1 flex items-center justify-between gap-1.5"
+              className="-mx-2 -mt-2 px-2.5 py-1.5 mb-1 flex items-center justify-between gap-1.5 relative z-10"
               style={{
                 backgroundColor: corPrimaria,
                 color: corTextoTarja,
@@ -465,7 +466,7 @@ export const SchoolPassCard: React.FC<SchoolPassCardProps> = ({
       {/* VERSO DO PASSE (REGRAS E AVISOS) */}
       {(visualizacao === 'verso' || visualizacao === 'ambos') && (passConfig.mostrarVerso !== false || visualizacao === 'verso') && (
         <div
-          className={`p-2.5 bg-gray-50 relative flex flex-col justify-between flex-1 text-[8px] leading-tight text-gray-800 ${
+          className={`p-2.5 bg-gray-50 relative overflow-hidden flex flex-col justify-between flex-1 text-[8px] leading-tight text-gray-800 ${
             visualizacao === 'ambos' ? 'border-t border-dashed' : ''
           }`}
           style={{
@@ -473,7 +474,16 @@ export const SchoolPassCard: React.FC<SchoolPassCardProps> = ({
             ...printColorExact
           }}
         >
-          <div>
+          {usarMarcaAguaLogo && logoValido && opacidadeMarcaDagua > 0 && (
+            <img
+              src={logoValido}
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none select-none absolute inset-0 w-full h-full object-cover object-center z-0"
+              style={{ opacity: opacidadeMarcaDagua, ...printColorExact }}
+            />
+          )}
+          <div className="relative z-10">
             <div
               className="text-center font-black uppercase text-[8.5px] border-b pb-1"
               style={{ color: corPrimaria, borderColor: `${corPrimaria}35`, ...printColorExact }}
@@ -487,7 +497,7 @@ export const SchoolPassCard: React.FC<SchoolPassCardProps> = ({
             </ul>
           </div>
 
-          <div className="pt-1.5 border-t border-gray-200 flex items-center justify-between text-[7.5px] mt-1">
+          <div className="relative z-10 pt-1.5 border-t border-gray-200 flex items-center justify-between text-[7.5px] mt-1">
             <div>
               <span>Emissão: <strong>{dataEmissao}</strong></span>
             </div>
