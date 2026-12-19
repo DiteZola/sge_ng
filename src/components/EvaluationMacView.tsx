@@ -3716,10 +3716,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                         <tr key={aluno.id} className="text-center font-medium hover:bg-gray-50">
                           <td className="p-2 border-r border-gray-300">{idx + 1}</td>
                           <td className="p-1.5 sm:p-2 border-r border-gray-300 text-left font-bold text-gray-900">
-                            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-                              <AlunoFotoMiniatura aluno={aluno} compacto className="print:hidden" />
-                              <span className="text-[11px] sm:text-xs leading-tight break-words">{aluno.nomeCompleto}</span>
-                            </div>
+                            <span className="text-[11px] sm:text-xs leading-tight break-words">{aluno.nomeCompleto}</span>
                           </td>
                           <td className="p-2 border-r border-gray-300">{aluno.genero}</td>
                           <td className="p-2 border-r border-gray-300 text-gray-600 font-mono text-[10px]">

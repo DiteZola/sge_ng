@@ -160,7 +160,10 @@ function sanitizarValorFirestore(val: any, depth: number = 0): any {
     const arr: any[] = [];
     for (const item of val) {
       const cleaned = sanitizarValorFirestore(item, depth + 1);
-      if (cleaned !== undefined) arr.push(cleaned);
+      if (cleaned !== undefined) {
+        // Firestore rejeita arrays aninhados (invalid-argument); serializar de forma segura
+        arr.push(Array.isArray(cleaned) ? JSON.stringify(cleaned) : cleaned);
+      }
     }
     return arr;
   }
@@ -168,6 +171,7 @@ function sanitizarValorFirestore(val: any, depth: number = 0): any {
   if (typeof val === 'object') {
     const clean: Record<string, any> = {};
     for (const [k, v] of Object.entries(val)) {
+      if (!k || (k.startsWith('__') && k.endsWith('__'))) continue;
       const cleaned = sanitizarValorFirestore(v, depth + 1);
       if (cleaned !== undefined) {
         clean[k] = cleaned;
@@ -236,6 +240,9 @@ class FirebaseSyncEngine {
   private queueMutationSeq = 0;
   private retryAttemptCount = 0;
   private lastBackgroundPullTs = 0;
+  private lastRemoteToastTs = 0;
+  private initialOpenNotified = false;
+  private readonly REMOTE_NOTIFY_INTERVAL_MS = 10 * 60 * 1000;
   private wasOfflineBefore = false;
   private lastConnectivityCheckTs = 0;
   private connectivityCheckPromise: Promise<boolean> | null = null;
@@ -653,6 +660,17 @@ class FirebaseSyncEngine {
             } catch {
               delete payload[k];
             }
+          }
+        }
+      }
+      // Salvaguarda rígida final: garantir que nenhum campo não-essencial ultrapasse 1MB no Firestore
+      if (JSON.stringify(payload).length > 950000) {
+        for (const [k, v] of Object.entries(payload)) {
+          if (k === 'id' || k === 'escolaId' || k === 'atualizadoEm' || k === '_mutId') continue;
+          if (typeof v === 'string' && v.length > 180000) {
+            payload[k] = v.startsWith('data:image') ? '' : v.slice(0, 120000);
+          } else if (Array.isArray(v) && v.length > 150) {
+            payload[k] = v.slice(-150);
           }
         }
       }
@@ -1178,12 +1196,42 @@ class FirebaseSyncEngine {
           const totalTrabalho = pendentes.length;
           let processadosRonda = invalidPendIds.length;
 
-          const deveDescartarErro = (msg: string, acao: string, _tentativas: number): boolean => {
+          const deveDescartarErro = (msg: string, acao: string, tentativas: number): boolean => {
             const lower = (msg || '').toLowerCase();
-            // Apenas descartar remoção quando o documento já não existe no servidor;
-            // NUNCA descartar mutações de utilizador por falhas de rede fraca, timeout ou limite de tentativas
+            // Remoção de documento já inexistente no servidor pode sair da fila
             if (acao === 'ELIMINAR' && lower.includes('not-found')) return true;
+            // Erro permanente de schema/argumento inválido após 3 tentativas -> mover para quarentena local (sem perder dados)
+            if (
+              tentativas >= 3 &&
+              (lower.includes('invalid-argument') || lower.includes('nested arrays') || lower.includes('longer than 1048487'))
+            ) {
+              return true;
+            }
             return false;
+          };
+
+          const arquivarQuarentenaLocal = (pItem: typeof pendentes[number], motivo: string) => {
+            try {
+              if (typeof localStorage === 'undefined') return;
+              const raw = localStorage.getItem('sge_sync_quarantine');
+              const lista = raw ? JSON.parse(raw) : [];
+              const arr = Array.isArray(lista) ? lista : [];
+              arr.unshift({ ...pItem, motivoQuarentena: motivo, arquivadoEm: new Date().toISOString() });
+              localStorage.setItem('sge_sync_quarantine', JSON.stringify(arr.slice(0, 50)));
+            } catch {}
+          };
+
+          const sanitizarPayloadEmergencia = (dadosObj: Record<string, any>, fallbackId: string): Record<string, any> => {
+            const limpo = sanitizarParaFirestore(dadosObj || {});
+            limpo.id = limpo.id || fallbackId;
+            limpo.atualizadoEm = limpo.atualizadoEm || new Date().toISOString();
+            limpo.sincronizadoEm = new Date().toISOString();
+            for (const [k, v] of Object.entries(limpo)) {
+              if (typeof v === 'string' && v.length > 200000) {
+                limpo[k] = v.startsWith('data:image') ? '' : v.slice(0, 100000);
+              }
+            }
+            return limpo;
           };
 
           // 1) Processar grupos padrão em lotes enxutos (<= 16 ops e <= 550KB por batch) removendo da fila imediatamente após cada commit
@@ -1211,6 +1259,7 @@ class FirebaseSyncEngine {
                 const tent = (p.tentativas || 0) + 1;
                 const msg = String(prepErr?.message || prepErr || 'prep-error');
                 if (deveDescartarErro(msg, p.acao || 'ATUALIZAR', tent)) {
+                  if ((p.acao || 'ATUALIZAR') !== 'ELIMINAR') arquivarQuarentenaLocal(p, msg);
                   syncedPendIds.push(p.id);
                   offlineStorage.removerPendenciasEmLote([p.id], [{ entidade: grp.col, docId: dId, timestampLimite: p.timestamp }]);
                 } else {
@@ -1302,11 +1351,38 @@ class FirebaseSyncEngine {
                         r === FIRESTORE_TIMEOUT_TOKEN
                           ? 'timeout'
                           : String((r[0].status === 'rejected' && (r[0].reason?.code || r[0].reason?.message)) || 'erro');
+                      const lowerReason = reasonMsg.toLowerCase();
+                      if (
+                        r !== FIRESTORE_TIMEOUT_TOKEN &&
+                        r[0].status === 'rejected' &&
+                        (lowerReason.includes('invalid-argument') || lowerReason.includes('nested arrays') || lowerReason.includes('longer than'))
+                      ) {
+                        try {
+                          const emergPayload = sanitizarPayloadEmergencia(entry.payload, entry.docId);
+                          emergPayload._mutId = entry.pend.id;
+                          const rEmerg = await withTimeout(setDoc(doc(firestoreDb!, grp.col, entry.docId), emergPayload, { merge: true }), 10000);
+                          if (rEmerg !== FIRESTORE_TIMEOUT_TOKEN) {
+                            syncedPendIds.push(entry.pend.id);
+                            chunkSyncedIds.push(entry.pend.id);
+                            chunkDocKeys.push({ entidade: grp.col, docId: entry.docId, timestampLimite: entry.pend.timestamp });
+                            syncedDocKeys.push({ entidade: grp.col, docId: entry.docId, timestampLimite: entry.pend.timestamp });
+                            this.registrarIdsSincronizados(grp.col, [entry.docId]);
+                            totalSyncedCount++;
+                            return true;
+                          }
+                        } catch (emergErr) {
+                          console.warn(`[SGE Firebase Sync] Falha na recuperação de schema em ${grp.col}/${entry.docId}:`, emergErr);
+                        }
+                      }
                       if (r !== FIRESTORE_TIMEOUT_TOKEN && r[0].status === 'rejected') {
                         this.registrarErroPermissao(r[0].reason);
                       }
+                      console.warn(`[SGE Firebase Sync] Pendência ${grp.col}/${entry.docId} falhou (${reasonMsg}), tentativa ${(entry.pend.tentativas || 0) + 1}`);
                       const novasTentativas = (entry.pend.tentativas || 0) + 1;
                       if (deveDescartarErro(reasonMsg, entry.pend.acao || 'ATUALIZAR', novasTentativas)) {
+                        if ((entry.pend.acao || 'ATUALIZAR') !== 'ELIMINAR') {
+                          arquivarQuarentenaLocal(entry.pend, reasonMsg);
+                        }
                         syncedPendIds.push(entry.pend.id);
                         chunkSyncedIds.push(entry.pend.id);
                         chunkDocKeys.push({ entidade: grp.col, docId: entry.docId, timestampLimite: entry.pend.timestamp });
@@ -1369,6 +1445,9 @@ class FirebaseSyncEngine {
                 const colE = (pItem.entidade || '').toLowerCase();
                 const dIdE = pItem.docId || pItem.dados?.id;
                 if (deveDescartarErro(msg, pItem.acao || 'ATUALIZAR', tent)) {
+                  if ((pItem.acao || 'ATUALIZAR') !== 'ELIMINAR') {
+                    arquivarQuarentenaLocal(pItem, msg);
+                  }
                   syncedPendIds.push(pItem.id);
                   fatiaSyncedIds.push(pItem.id);
                   if (colE && dIdE) {
@@ -1721,11 +1800,11 @@ class FirebaseSyncEngine {
         this.processarPendenciasOffline().catch(() => {});
       }
       const isAuth = typeof localStorage !== 'undefined' && localStorage.getItem('sge_authenticated') === 'true';
-      if (isAuth && Date.now() - this.lastBackgroundPullTs > 60000) {
+      if (isAuth && Date.now() - this.lastBackgroundPullTs > this.REMOTE_NOTIFY_INTERVAL_MS) {
         if (!this.escutasAtivas) {
           this.iniciarCicloInicialOnline().catch(() => {});
         } else {
-          this.puxarTudoDoFirebase(false).catch(() => {});
+          this.puxarTudoDoFirebase(false, false, { silent: true }).catch(() => {});
         }
       }
     }, 10000);
@@ -1741,9 +1820,9 @@ class FirebaseSyncEngine {
             this.processarPendenciasOffline();
           }
           const isAuth = typeof localStorage !== 'undefined' && localStorage.getItem('sge_authenticated') === 'true';
-          if (isAuth && Date.now() - this.lastBackgroundPullTs > 25000) {
+          if (isAuth && Date.now() - this.lastBackgroundPullTs > this.REMOTE_NOTIFY_INTERVAL_MS) {
             this.iniciarEscutasEmTempoReal();
-            this.puxarTudoDoFirebase(false).catch(() => {});
+            this.puxarTudoDoFirebase(false, false, { silent: true }).catch(() => {});
           }
         }
       });
@@ -3192,7 +3271,11 @@ class FirebaseSyncEngine {
   /**
    * Download Ultra-Rápido em 3 Ondas Paralelas (com deduplicação de concorrência)
    */
-  public async puxarTudoDoFirebase(forceReload: boolean = false, aguardarSecundarias: boolean = false): Promise<{ sucesso: boolean; mensagem: string }> {
+  public async puxarTudoDoFirebase(
+    forceReload: boolean = false,
+    aguardarSecundarias: boolean = false,
+    options?: { manual?: boolean; silent?: boolean }
+  ): Promise<{ sucesso: boolean; mensagem: string }> {
     if (!this.canUseFirestore() || !firestoreDb) {
       return { sucesso: false, mensagem: 'Modo offline: utilizando dados guardados no dispositivo.' };
     }
@@ -3206,10 +3289,16 @@ class FirebaseSyncEngine {
       return this.pullPromise;
     }
 
+    const isManual = Boolean(options?.manual);
+    const isInitialOpen = !this.initialOpenNotified;
+    const isSilent = Boolean(options?.silent) || (!isManual && !isInitialOpen);
+
     const executePull = async (): Promise<{ sucesso: boolean; mensagem: string }> => {
       try {
-        this.emSincronizacao = true;
-        this.atualizarProgresso(18, 'A carregar dados essenciais do Firebase...');
+        if (!isSilent) {
+          this.emSincronizacao = true;
+          this.atualizarProgresso(18, 'A carregar dados essenciais do Firebase...');
+        }
 
         // ============================================================
         // ONDA 1 (CRÍTICA): Configuração, Escolas, Funcionários e Users em paralelo
@@ -3306,7 +3395,9 @@ class FirebaseSyncEngine {
         ]);
 
         this.reconciliarDiretoresLocal(true);
-        this.atualizarProgresso(55, 'A sincronizar turmas, alunos e pautas...');
+        if (!isSilent) {
+          this.atualizarProgresso(55, 'A sincronizar turmas, alunos e pautas...');
+        }
         this.agendarNotificacaoRemota(true);
 
         // ============================================================
@@ -3358,8 +3449,10 @@ class FirebaseSyncEngine {
         // Sistema 100% operacional imediatamente após Onda 2; Onda 3 sincroniza em segundo plano sem bloquear o arranque
         this.lastBackgroundPullTs = Date.now();
         this.ultimaSincronizacao = new Date().toLocaleTimeString('pt-AO');
-        this.emSincronizacao = false;
-        this.atualizarProgresso(100, 'Sistema pronto! A concluir módulos complementares em segundo plano...');
+        if (!isSilent) {
+          this.emSincronizacao = false;
+          this.atualizarProgresso(100, 'Sistema pronto! A concluir módulos complementares em segundo plano...');
+        }
         this.notificarStatus();
         this.agendarNotificacaoRemota(true);
 
@@ -3474,7 +3567,15 @@ class FirebaseSyncEngine {
           await this.backgroundWavePromise;
         }
 
-        if (typeof window !== 'undefined') {
+        const agoraTs = Date.now();
+        const deveNotificarRemoto =
+          isManual ||
+          isInitialOpen ||
+          agoraTs - this.lastRemoteToastTs >= this.REMOTE_NOTIFY_INTERVAL_MS;
+
+        if (typeof window !== 'undefined' && deveNotificarRemoto) {
+          this.initialOpenNotified = true;
+          this.lastRemoteToastTs = agoraTs;
           window.dispatchEvent(new CustomEvent('sge_sync_notificacao', {
             detail: {
               sucesso: true,
@@ -3487,8 +3588,10 @@ class FirebaseSyncEngine {
         return { sucesso: true, mensagem: 'Dados remotos sincronizados com sucesso!' };
       } catch (err: any) {
         console.warn('[SGE Firebase Sync] Falha ao descarregar dados remotos:', err);
-        this.emSincronizacao = false;
-        this.atualizarProgresso(0, 'Falha ao descarregar dados do Firestore.');
+        if (!isSilent) {
+          this.emSincronizacao = false;
+          this.atualizarProgresso(0, 'Falha ao descarregar dados do Firestore.');
+        }
         return { sucesso: false, mensagem: err?.message || 'Falha ao descarregar dados do Firestore' };
       } finally {
         this.pullPromise = null;
@@ -3644,7 +3747,7 @@ class FirebaseSyncEngine {
           ]);
 
           // 4. Descarregar estado reconciliado completo do Firestore
-          await this.puxarTudoDoFirebase(true, true);
+          await this.puxarTudoDoFirebase(true, true, { manual: true });
         }
 
         await offlineStorage.sincronizar();

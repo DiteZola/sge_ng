@@ -643,17 +643,22 @@ export default function App() {
       }, 350);
     }
 
+    let lastNotifCheckTs = 0;
     const handleRemoteUpdate = () => {
       if (!ativo) return;
       recarregarDados();
-      const escAtiva = dbService.getEscolaAtiva();
-      const usrAtivo = dbService.getCurrentUser();
-      if (usrAtivo && usrAtivo.id && escAtiva?.id) {
-        setTimeout(() => {
-          if (!ativo) return;
-          notificationService.verificarNovidadesRemotas(escAtiva.id, usrAtivo);
-          notificationService.sincronizarAgendaComServiceWorker(escAtiva, usrAtivo).catch(() => {});
-        }, 120);
+      const now = Date.now();
+      if (now - lastNotifCheckTs > 15000) {
+        lastNotifCheckTs = now;
+        const escAtiva = dbService.getEscolaAtiva();
+        const usrAtivo = dbService.getCurrentUser();
+        if (usrAtivo && usrAtivo.id && escAtiva?.id) {
+          setTimeout(() => {
+            if (!ativo) return;
+            notificationService.verificarNovidadesRemotas(escAtiva.id, usrAtivo);
+            notificationService.sincronizarAgendaComServiceWorker(escAtiva, usrAtivo).catch(() => {});
+          }, 250);
+        }
       }
       if (dbService.temAdminGeral()) {
         setTemAdminGeral(true);
@@ -742,14 +747,24 @@ export default function App() {
     };
   }, [recarregarDados, setActiveTab]);
 
-  // Pré-carregamento silencioso e automático de TODOS os módulos no dispositivo (sem consentimento), sem competir com o TTI inicial
+  // Pré-carregamento silencioso e leve dos módulos após estabilização do arranque (sem travar abertura nem troca de módulos)
   useEffect(() => {
     let ativo = true;
     let preloadEmCurso = false;
     let nextIdx = 0;
 
+    const conexaoLenta = () => {
+      try {
+        const conn = (navigator as any)?.connection;
+        if (!conn) return false;
+        return Boolean(conn.saveData || conn.effectiveType === 'slow-2g' || conn.effectiveType === '2g');
+      } catch {
+        return false;
+      }
+    };
+
     const precarregarModulosOffline = () => {
-      if (!ativo || preloadEmCurso) return;
+      if (!ativo || preloadEmCurso || conexaoLenta()) return;
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
       if (nextIdx >= PRELOAD_MODULE_IMPORTERS.length) {
         notificationService.warmOfflineCache();
@@ -757,10 +772,10 @@ export default function App() {
       }
 
       preloadEmCurso = true;
-      const BATCH_SIZE = 5;
+      const BATCH_SIZE = 2;
 
       const runBatch = () => {
-        if (!ativo || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+        if (!ativo || (typeof navigator !== 'undefined' && !navigator.onLine) || conexaoLenta()) {
           preloadEmCurso = false;
           return;
         }
@@ -773,21 +788,22 @@ export default function App() {
         nextIdx += slice.length;
         Promise.allSettled(slice.map((fn) => (fn ? fn().catch(() => null) : Promise.resolve(null)))).finally(() => {
           if (!ativo) return;
-          if (nextIdx % 10 === 0 || nextIdx >= PRELOAD_MODULE_IMPORTERS.length) {
-            notificationService.warmOfflineCache();
+          if (typeof (window as any).requestIdleCallback === 'function') {
+            (window as any).requestIdleCallback(() => setTimeout(runBatch, 250), { timeout: 2500 });
+          } else {
+            setTimeout(runBatch, 300);
           }
-          setTimeout(runBatch, 60);
         });
       };
 
       if (typeof (window as any).requestIdleCallback === 'function') {
-        (window as any).requestIdleCallback(() => runBatch(), { timeout: 1000 });
+        (window as any).requestIdleCallback(() => runBatch(), { timeout: 2500 });
       } else {
-        setTimeout(runBatch, 60);
+        setTimeout(runBatch, 300);
       }
     };
 
-    const delayMs = isAuthenticated ? 500 : 900;
+    const delayMs = isAuthenticated ? 3500 : 5000;
     const startTimer = setTimeout(precarregarModulosOffline, delayMs);
     window.addEventListener('online', precarregarModulosOffline);
     window.addEventListener('sge_rede_status_changed', precarregarModulosOffline);
