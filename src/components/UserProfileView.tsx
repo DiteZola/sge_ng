@@ -20,16 +20,21 @@ import {
   Moon,
   Monitor,
   Plus,
-  Trash2
+  Trash2,
+  PenTool,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import {
   Funcionario,
   Escola,
   FormacaoAcademicaExtra,
-  CampoPersonalizadoFuncionario
+  CampoPersonalizadoFuncionario,
+  AjusteAssinaturaDocumento,
+  TipoDocumentoAssinaturaEscola
 } from '../types';
 import { dbService } from '../services/storage';
-import { processarFotoUpload } from '../utils/imageCompressor';
+import { processarFotoUpload, processarAssinaturaUpload } from '../utils/imageCompressor';
 import { firebaseSyncEngine } from '../services/firebaseSyncEngine';
 import { cryptoService } from '../services/cryptoService';
 import { useTheme, ThemeMode } from '../services/themeService';
@@ -95,6 +100,16 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
   const [contactoEmergenciaNome, setContactoEmergenciaNome] = useState(currentUser.contactoEmergenciaNome || '');
   const [contactoEmergenciaTelefone, setContactoEmergenciaTelefone] = useState(currentUser.contactoEmergenciaTelefone || '');
   const [fotoUrl, setFotoUrl] = useState(currentUser.fotoUrl || '');
+  const [assinaturaDigitalUrl, setAssinaturaDigitalUrl] = useState(currentUser.assinaturaDigitalUrl || '');
+  const [assinaturaAtiva, setAssinaturaAtiva] = useState(currentUser.assinaturaAtiva !== false);
+  const [assinaturaAlturaPx, setAssinaturaAlturaPx] = useState<number>(currentUser.assinaturaAlturaPx ?? 48);
+  const [assinaturaLarguraPx, setAssinaturaLarguraPx] = useState<number>(currentUser.assinaturaLarguraPx ?? 148);
+  const [assinaturaOffsetYPx, setAssinaturaOffsetYPx] = useState<number>(currentUser.assinaturaOffsetYPx ?? 0);
+  const [assinaturaPorDocumento, setAssinaturaPorDocumento] = useState<Partial<Record<TipoDocumentoAssinaturaEscola, AjusteAssinaturaDocumento>>>(
+    currentUser.assinaturaPorDocumento || {}
+  );
+  const [comprimindoAssinatura, setComprimindoAssinatura] = useState(false);
+  const [mostrarAjustesPorDoc, setMostrarAjustesPorDoc] = useState(false);
 
   // Senha
   const [senhaAtual, setSenhaAtual] = useState('');
@@ -154,7 +169,62 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
     setContactoEmergenciaNome(currentUser.contactoEmergenciaNome || '');
     setContactoEmergenciaTelefone(currentUser.contactoEmergenciaTelefone || '');
     setFotoUrl(currentUser.fotoUrl || '');
+    setAssinaturaDigitalUrl(currentUser.assinaturaDigitalUrl || '');
+    setAssinaturaAtiva(currentUser.assinaturaAtiva !== false);
+    setAssinaturaAlturaPx(currentUser.assinaturaAlturaPx ?? 48);
+    setAssinaturaLarguraPx(currentUser.assinaturaLarguraPx ?? 148);
+    setAssinaturaOffsetYPx(currentUser.assinaturaOffsetYPx ?? 0);
+    setAssinaturaPorDocumento(currentUser.assinaturaPorDocumento || {});
   }, [currentUser]);
+
+  const DOCUMENTOS_ASSINATURA: { id: TipoDocumentoAssinaturaEscola; nome: string; compact?: boolean }[] = [
+    { id: 'boletim_oficial', nome: 'Boletins de Notas' },
+    { id: 'passes_estudante', nome: 'Passes dos Estudantes', compact: true },
+    { id: 'passes_funcionario', nome: 'Passes dos Funcionários', compact: true },
+    { id: 'pautas', nome: 'Pautas Trimestrais e Finais' },
+    { id: 'certificado', nome: 'Certificados Finais' },
+    { id: 'declaracao', nome: 'Declarações de Aproveitamento / Frequência' },
+    { id: 'ficha_presencas', nome: 'Mapas & Fichas de Presença / Faltas' },
+    { id: 'ficha_funcionario', nome: 'Fichas & Avaliação de Funcionários' },
+    { id: 'estoque_limpeza', nome: 'Mapas de Material de Limpeza' },
+    { id: 'despacho_ata_direcao', nome: 'Despachos, Atas & Comissões' }
+  ];
+
+  const handleAssinaturaUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setComprimindoAssinatura(true);
+    setMensagemErro(null);
+    setMensagemSucesso(null);
+    try {
+      const res = await processarAssinaturaUpload(file, 480);
+      if (res.sucesso && res.dataUrl) {
+        setAssinaturaDigitalUrl(res.dataUrl);
+        setAssinaturaAtiva(true);
+      } else {
+        setMensagemErro(res.erro || 'Não foi possível processar a imagem da assinatura.');
+      }
+    } catch {
+      setMensagemErro('Erro ao carregar a imagem da assinatura.');
+    } finally {
+      setComprimindoAssinatura(false);
+      e.target.value = '';
+    }
+  };
+
+  const atualizarAjusteDoc = (
+    docId: TipoDocumentoAssinaturaEscola,
+    campo: keyof AjusteAssinaturaDocumento,
+    valor: boolean | number
+  ) => {
+    setAssinaturaPorDocumento(prev => ({
+      ...prev,
+      [docId]: {
+        ...(prev[docId] || {}),
+        [campo]: valor
+      }
+    }));
+  };
 
   const handleSalvarPerfil = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -264,7 +334,13 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
         doencasCronicas: doencasCronicas.trim() || undefined,
         contactoEmergenciaNome: contactoEmergenciaNome.trim() || undefined,
         contactoEmergenciaTelefone: contactoEmergenciaTelefone.trim() || undefined,
-        fotoUrl: fotoUrl.trim()
+        fotoUrl: fotoUrl.trim(),
+        assinaturaDigitalUrl: assinaturaDigitalUrl.trim(),
+        assinaturaAtiva,
+        assinaturaAlturaPx,
+        assinaturaLarguraPx,
+        assinaturaOffsetYPx,
+        assinaturaPorDocumento
       };
 
       if (novaSenha) {
@@ -280,11 +356,41 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
       
       if (resultado.sucesso && resultado.usuarioAtualizado) {
         const usuarioPersistido = resultado.usuarioAtualizado;
+
+        // Sincronizar assinatura da direção na ficha da escola quando o utilizador ocupa cargo diretivo
+        const cargosDirecao: Record<string, { urlKey: 'assinaturaDiretorUrl' | 'assinaturaSubdiretorPedagogicoUrl' | 'assinaturaSubdiretorAdministrativoUrl'; cfgKey: 'assinaturaDiretorConfig' | 'assinaturaSubdiretorPedagogicoConfig' | 'assinaturaSubdiretorAdministrativoConfig' }> = {
+          DiretorGeral: { urlKey: 'assinaturaDiretorUrl', cfgKey: 'assinaturaDiretorConfig' },
+          SubdiretorPedagogico: { urlKey: 'assinaturaSubdiretorPedagogicoUrl', cfgKey: 'assinaturaSubdiretorPedagogicoConfig' },
+          SubdiretorAdministrativo: { urlKey: 'assinaturaSubdiretorAdministrativoUrl', cfgKey: 'assinaturaSubdiretorAdministrativoConfig' },
+          SubdirectorAdministrativo: { urlKey: 'assinaturaSubdiretorAdministrativoUrl', cfgKey: 'assinaturaSubdiretorAdministrativoConfig' }
+        };
+        const mapCargo = cargosDirecao[currentUser.role];
+        if (mapCargo) {
+          const escolaAlvo = escola || (currentUser.escolaId ? dbService.getEscolaPorId(currentUser.escolaId) : undefined) || dbService.getEscolaAtiva();
+          if (escolaAlvo) {
+            const logoNorm = (escolaAlvo.logotipoUrl || (escolaAlvo as { logotipo?: string }).logotipo || '').trim();
+            const sigLimpa = assinaturaDigitalUrl.trim();
+            const sigParaEscola = sigLimpa && sigLimpa !== logoNorm ? sigLimpa : '';
+            const escolaAtualizada: Escola = {
+              ...escolaAlvo,
+              [mapCargo.urlKey]: sigParaEscola,
+              [mapCargo.cfgKey]: {
+                ativa: assinaturaAtiva,
+                alturaPx: assinaturaAlturaPx,
+                larguraPx: assinaturaLarguraPx,
+                offsetYPx: assinaturaOffsetYPx
+              },
+              atualizadoEm: new Date().toISOString()
+            };
+            dbService.salvarEscola(escolaAtualizada);
+          }
+        }
+
         await firebaseSyncEngine.salvarPerfilUsuario(usuarioPersistido);
         (onProfileUpdated || onSalvarPerfil)?.(usuarioPersistido);
         window.dispatchEvent(new CustomEvent('sge_dados_atualizados_remoto'));
 
-        setMensagemSucesso('Dados completos do perfil e ficha de funcionário atualizados com sucesso!');
+        setMensagemSucesso('Dados completos do perfil, assinatura digital e ficha de funcionário atualizados com sucesso!');
         setSenhaAtual('');
         setNovaSenha('');
         setConfirmarSenha('');
@@ -1225,6 +1331,212 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
               )}
             </div>
           </div>
+        </div>
+
+        {/* Assinatura Digital Pessoal (Todos os Utilizadores) */}
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-xs space-y-4">
+          <div className="border-b border-slate-100 dark:border-slate-800 pb-3 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center space-x-2">
+                <PenTool className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                <span>Assinatura Digital Pessoal</span>
+              </h2>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Carregue a sua assinatura (recomendado PNG transparente) para usar nos documentos que assina. Pode ajustar dimensões, posição e ativar/desativar por documento.
+              </p>
+            </div>
+            <label className="inline-flex items-center space-x-2 text-xs font-bold text-slate-800 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 px-3 py-1.5 rounded-lg cursor-pointer shrink-0">
+              <input
+                type="checkbox"
+                checked={assinaturaAtiva}
+                onChange={(e) => setAssinaturaAtiva(e.target.checked)}
+                className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+              />
+              <span>{assinaturaAtiva ? 'Ativa nos documentos' : 'Desativada'}</span>
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-center">
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center justify-center space-x-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold cursor-pointer transition-colors">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{comprimindoAssinatura ? 'A processar...' : assinaturaDigitalUrl ? 'Substituir Assinatura' : 'Carregar Assinatura'}</span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/*"
+                    className="hidden"
+                    disabled={comprimindoAssinatura}
+                    onChange={handleAssinaturaUpload}
+                  />
+                </label>
+                {assinaturaDigitalUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setAssinaturaDigitalUrl('')}
+                    className="inline-flex items-center space-x-1 px-3 py-2 text-xs font-bold text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 rounded-lg hover:bg-red-100 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Remover</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="space-y-2 pt-1">
+                <div>
+                  <div className="flex justify-between text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                    <span>Altura padrão</span>
+                    <span>{assinaturaAlturaPx}px</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={18}
+                    max={96}
+                    value={assinaturaAlturaPx}
+                    onChange={(e) => setAssinaturaAlturaPx(Number(e.target.value))}
+                    className="w-full accent-indigo-600 cursor-pointer"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                    <span>Comprimento (Largura) padrão</span>
+                    <span>{assinaturaLarguraPx}px</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={50}
+                    max={240}
+                    value={assinaturaLarguraPx}
+                    onChange={(e) => setAssinaturaLarguraPx(Number(e.target.value))}
+                    className="w-full accent-indigo-600 cursor-pointer"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                    <span>Posição vertical padrão</span>
+                    <span>{assinaturaOffsetYPx}px</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-30}
+                    max={24}
+                    value={assinaturaOffsetYPx}
+                    onChange={(e) => setAssinaturaOffsetYPx(Number(e.target.value))}
+                    className="w-full accent-indigo-600 cursor-pointer"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-slate-50 border border-dashed border-slate-300 dark:border-slate-700 rounded-xl p-6 flex flex-col items-center justify-center min-h-[140px]">
+              <div className="relative inline-flex flex-col items-center justify-center min-w-[200px] py-2">
+                <p className="text-[11px] font-bold text-slate-900 relative z-0">{currentUser.cargo || 'O Signatário'}</p>
+                <div className="w-44 border-b border-slate-800 mt-6 relative z-0" />
+                <p className="text-[11px] font-bold text-slate-900 mt-1 relative z-0">{nomeCompleto || currentUser.nomeCompleto}</p>
+                {assinaturaDigitalUrl && assinaturaAtiva && (
+                  <img
+                    src={assinaturaDigitalUrl}
+                    alt="Pré-visualização da assinatura"
+                    style={{
+                      height: `${assinaturaAlturaPx}px`,
+                      maxWidth: `${assinaturaLarguraPx}px`,
+                      width: 'auto',
+                      transform: `translate(-50%, calc(-55% + ${assinaturaOffsetYPx}px))`
+                    }}
+                    className="pointer-events-none absolute left-1/2 top-1/2 object-contain z-10 mix-blend-multiply"
+                  />
+                )}
+              </div>
+              {!assinaturaDigitalUrl && (
+                <p className="text-[10px] text-slate-500 mt-3">Sem assinatura carregada — pré-visualização da linha de assinatura</p>
+              )}
+              {assinaturaDigitalUrl && !assinaturaAtiva && (
+                <p className="text-[10px] text-amber-600 font-semibold mt-3">Assinatura carregada, mas desativada globalmente</p>
+              )}
+            </div>
+          </div>
+
+          <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setMostrarAjustesPorDoc(prev => !prev)}
+              className="w-full flex items-center justify-between text-left px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold text-slate-800 dark:text-slate-200 cursor-pointer"
+            >
+              <span>Ajustar e ativar/desativar por tipo de documento ({DOCUMENTOS_ASSINATURA.length} tipos)</span>
+              {mostrarAjustesPorDoc ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+            </button>
+
+            {mostrarAjustesPorDoc && (
+              <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-3">
+                {DOCUMENTOS_ASSINATURA.map(doc => {
+                  const cfg = assinaturaPorDocumento[doc.id] || {};
+                  const ativaDoc = cfg.ativa !== false;
+                  const altDoc = cfg.alturaPx ?? (doc.compact ? Math.min(assinaturaAlturaPx, 36) : assinaturaAlturaPx);
+                  const largDoc = cfg.larguraPx ?? (doc.compact ? Math.min(assinaturaLarguraPx, 110) : assinaturaLarguraPx);
+                  const offDoc = cfg.offsetYPx ?? assinaturaOffsetYPx;
+                  return (
+                    <div key={doc.id} className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/40 space-y-2">
+                      <label className="flex items-center justify-between gap-2 cursor-pointer">
+                        <span className="text-[11px] font-bold text-slate-800 dark:text-slate-200">{doc.nome}</span>
+                        <input
+                          type="checkbox"
+                          checked={ativaDoc}
+                          onChange={(e) => atualizarAjusteDoc(doc.id, 'ativa', e.target.checked)}
+                          className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                        />
+                      </label>
+                      {ativaDoc && (
+                        <div className="space-y-1.5 pt-1 border-t border-slate-200/70 dark:border-slate-700/70">
+                          <div>
+                            <div className="flex justify-between text-[10px] text-slate-600 dark:text-slate-400">
+                              <span>Altura</span><span>{altDoc}px</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={doc.compact ? 14 : 18}
+                              max={doc.compact ? 72 : 96}
+                              value={altDoc}
+                              onChange={(e) => atualizarAjusteDoc(doc.id, 'alturaPx', Number(e.target.value))}
+                              className="w-full accent-indigo-600 cursor-pointer"
+                            />
+                          </div>
+                          <div>
+                            <div className="flex justify-between text-[10px] text-slate-600 dark:text-slate-400">
+                              <span>Comprimento</span><span>{largDoc}px</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={doc.compact ? 40 : 50}
+                              max={doc.compact ? 180 : 240}
+                              value={largDoc}
+                              onChange={(e) => atualizarAjusteDoc(doc.id, 'larguraPx', Number(e.target.value))}
+                              className="w-full accent-indigo-600 cursor-pointer"
+                            />
+                          </div>
+                          <div>
+                            <div className="flex justify-between text-[10px] text-slate-600 dark:text-slate-400">
+                              <span>Posição vertical</span><span>{offDoc}px</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={-30}
+                              max={24}
+                              value={offDoc}
+                              onChange={(e) => atualizarAjusteDoc(doc.id, 'offsetYPx', Number(e.target.value))}
+                              className="w-full accent-indigo-600 cursor-pointer"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+          <p className="text-[10px] text-slate-500 dark:text-slate-400">
+            Clique em <strong>Guardar Alterações</strong> no fundo da página para gravar e sincronizar a sua assinatura digital.
+          </p>
         </div>
 
         {/* Segurança e Alteração de Palavra-passe */}

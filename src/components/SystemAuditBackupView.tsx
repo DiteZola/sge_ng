@@ -58,6 +58,7 @@ import { DocumentTemplateConfigModal } from './DocumentTemplateConfigModal';
 import { PDF_DOCUMENT_DEFINITIONS } from '../utils/documentTemplateResolver';
 import { avaliarExpressaoNota } from '../services/macEngine';
 import { comprimirImagemBase64 } from '../utils/imageOptimizer';
+import { processarAssinaturaUpload } from '../utils/imageCompressor';
 import {
   enforceHttpsTransport,
   getTransportSecurityInfo,
@@ -915,7 +916,7 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
     }
   };
 
-  const handleAssinaturaCargoUpload = (
+  const handleAssinaturaCargoUpload = async (
     cargoKey: 'assinaturaDiretorUrl' | 'assinaturaSubdiretorPedagogicoUrl' | 'assinaturaSubdiretorAdministrativoUrl',
     cargoLabel: string,
     e: React.ChangeEvent<HTMLInputElement>
@@ -927,23 +928,40 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
       e.target.value = '';
       return;
     }
-    const reader = new FileReader();
-    reader.onload = async (evt) => {
-      const base64 = evt.target?.result as string;
-      if (!base64) return;
-      const base64Otimizado = await comprimirImagemBase64(base64, 420, 0.86);
-      const escolaAtualizada: Escola = {
-        ...escolaData,
-        [cargoKey]: base64Otimizado,
-        atualizadoEm: new Date().toISOString()
-      };
-      dbService.salvarEscola(escolaAtualizada);
-      setEscolaData(escolaAtualizada);
-      if (onAtualizarEscola) onAtualizarEscola(escolaAtualizada);
-      notificar(`Assinatura de ${cargoLabel} carregada, gravada e sincronizada automaticamente.`);
+    const res = await processarAssinaturaUpload(file, 480);
+    if (!res.sucesso || !res.dataUrl) {
+      notificarErro(res.erro || 'Não foi possível processar a imagem da assinatura.');
+      e.target.value = '';
+      return;
+    }
+    const escolaAtualizada: Escola = {
+      ...escolaData,
+      [cargoKey]: res.dataUrl,
+      atualizadoEm: new Date().toISOString()
     };
-    reader.readAsDataURL(file);
+    dbService.salvarEscola(escolaAtualizada);
+    setEscolaData(escolaAtualizada);
+    if (onAtualizarEscola) onAtualizarEscola(escolaAtualizada);
+    notificar(`Assinatura de ${cargoLabel} carregada (transparência preservada), gravada e sincronizada.`);
     e.target.value = '';
+  };
+
+  const handleAjusteAssinaturaCargo = (
+    cfgKey: 'assinaturaDiretorConfig' | 'assinaturaSubdiretorPedagogicoConfig' | 'assinaturaSubdiretorAdministrativoConfig',
+    campo: 'alturaPx' | 'larguraPx' | 'offsetYPx',
+    valor: number
+  ) => {
+    const escolaAtualizada: Escola = {
+      ...escolaData,
+      [cfgKey]: {
+        ...(escolaData[cfgKey] || {}),
+        [campo]: valor
+      },
+      atualizadoEm: new Date().toISOString()
+    };
+    dbService.salvarEscola(escolaAtualizada);
+    setEscolaData(escolaAtualizada);
+    if (onAtualizarEscola) onAtualizarEscola(escolaAtualizada);
   };
 
   const handleRemoverAssinaturaCargo = (
@@ -3871,27 +3889,38 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
               {([
                 {
                   key: 'assinaturaDiretorUrl' as const,
+                  cfgKey: 'assinaturaDiretorConfig' as const,
                   label: 'Diretor Geral',
                   cargoTexto: 'O Director',
                   nomeTexto: escolaData.diretorGeralNome || 'Diretor(a) Geral',
-                  url: escolaData.assinaturaDiretorUrl
+                  url: escolaData.assinaturaDiretorUrl,
+                  cfg: escolaData.assinaturaDiretorConfig
                 },
                 {
                   key: 'assinaturaSubdiretorPedagogicoUrl' as const,
+                  cfgKey: 'assinaturaSubdiretorPedagogicoConfig' as const,
                   label: 'Subdiretor Pedagógico',
                   cargoTexto: 'O Subdirector Pedagógico',
                   nomeTexto: escolaData.subdiretorPedagogicoNome || 'Subdiretor(a) Pedagógico(a)',
-                  url: escolaData.assinaturaSubdiretorPedagogicoUrl
+                  url: escolaData.assinaturaSubdiretorPedagogicoUrl,
+                  cfg: escolaData.assinaturaSubdiretorPedagogicoConfig
                 },
                 {
                   key: 'assinaturaSubdiretorAdministrativoUrl' as const,
+                  cfgKey: 'assinaturaSubdiretorAdministrativoConfig' as const,
                   label: 'Subdiretor Administrativo',
                   cargoTexto: 'O Subdirector Administrativo',
                   nomeTexto: escolaData.subdiretorAdministrativoNome || escolaData.subdirectorAdministrativoNome || 'Subdiretor(a) Administrativo(a)',
-                  url: escolaData.assinaturaSubdiretorAdministrativoUrl
+                  url: escolaData.assinaturaSubdiretorAdministrativoUrl,
+                  cfg: escolaData.assinaturaSubdiretorAdministrativoConfig
                 }
               ]).map((sig) => {
-                const urlValida = sig.url && sig.url !== '__idb_media__' && sig.url !== '[CHUNKED]' ? sig.url : '';
+                const logoNorm = (escolaData.logotipoUrl || (escolaData as { logotipo?: string }).logotipo || '').trim();
+                const urlTrim = (sig.url || '').trim();
+                const urlValida = urlTrim && urlTrim !== logoNorm && urlTrim !== '__idb_media__' && urlTrim !== '[CHUNKED]' ? urlTrim : '';
+                const alturaPx = sig.cfg?.alturaPx ?? 48;
+                const larguraPx = sig.cfg?.larguraPx ?? 148;
+                const offsetYPx = sig.cfg?.offsetYPx ?? 0;
                 return (
                   <div key={sig.key} className="p-4 rounded-2xl border border-gray-200 bg-slate-50/70 space-y-3 flex flex-col justify-between">
                     <div className="space-y-2">
@@ -3912,12 +3941,65 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
                             <img
                               src={urlValida}
                               alt={`Assinatura ${sig.label}`}
-                              className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-[58%] h-12 max-w-[140px] object-contain z-10 mix-blend-multiply"
+                              style={{
+                                height: `${alturaPx}px`,
+                                maxWidth: `${larguraPx}px`,
+                                width: 'auto',
+                                transform: `translate(-50%, calc(-58% + ${offsetYPx}px))`
+                              }}
+                              className="pointer-events-none absolute left-1/2 top-1/2 object-contain z-10 mix-blend-multiply"
                               referrerPolicy="no-referrer"
                             />
                           )}
                         </div>
                       </div>
+
+                      {urlValida && (
+                        <div className="bg-white border border-slate-200 rounded-xl p-2.5 space-y-1.5">
+                          <div>
+                            <div className="flex justify-between text-[10px] font-bold text-gray-700">
+                              <span>Altura</span>
+                              <span>{alturaPx}px</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={18}
+                              max={96}
+                              value={alturaPx}
+                              onChange={(e) => handleAjusteAssinaturaCargo(sig.cfgKey, 'alturaPx', Number(e.target.value))}
+                              className="w-full accent-indigo-600 cursor-pointer"
+                            />
+                          </div>
+                          <div>
+                            <div className="flex justify-between text-[10px] font-bold text-gray-700">
+                              <span>Comprimento</span>
+                              <span>{larguraPx}px</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={50}
+                              max={240}
+                              value={larguraPx}
+                              onChange={(e) => handleAjusteAssinaturaCargo(sig.cfgKey, 'larguraPx', Number(e.target.value))}
+                              className="w-full accent-indigo-600 cursor-pointer"
+                            />
+                          </div>
+                          <div>
+                            <div className="flex justify-between text-[10px] font-bold text-gray-700">
+                              <span>Posição vertical</span>
+                              <span>{offsetYPx}px</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={-30}
+                              max={24}
+                              value={offsetYPx}
+                              onChange={(e) => handleAjusteAssinaturaCargo(sig.cfgKey, 'offsetYPx', Number(e.target.value))}
+                              className="w-full accent-indigo-600 cursor-pointer"
+                            />
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -3926,7 +4008,7 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
                         <span>{urlValida ? 'Substituir' : 'Carregar Assinatura'}</span>
                         <input
                           type="file"
-                          accept="image/*"
+                          accept="image/png,image/jpeg,image/webp,image/*"
                           onChange={(e) => handleAssinaturaCargoUpload(sig.key, sig.label, e)}
                           className="hidden"
                         />

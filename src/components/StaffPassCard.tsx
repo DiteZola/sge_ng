@@ -543,6 +543,9 @@ export const StaffPassCard: React.FC<StaffPassCardProps> = ({
                   nomeAssinante={nomeDiretorCompleto}
                   assinaturaUrlOverride={passConfig.assinaturaDiretorUrl}
                   chancelaAtiva={passConfig.chancelaDigitalAtiva !== false}
+                  alturaPx={passConfig.assinaturaAlturaPx}
+                  larguraPx={passConfig.assinaturaLarguraPx}
+                  offsetYPx={passConfig.assinaturaOffsetYPx}
                   compact
                   textColor={corTextoCorpo}
                   labelClassName="text-[6.5px] font-bold uppercase leading-[1.1] whitespace-normal break-words max-w-full relative z-0"

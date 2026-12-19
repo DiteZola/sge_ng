@@ -27,7 +27,7 @@ import {
 } from 'lucide-react';
 import { downloadHtmlDocument } from '../utils/curriculoAngola';
 import { downloadElementAsPdf, imprimirElementoDiretamente } from '../utils/pdfGenerator';
-import { processarFotoUpload } from '../utils/imageCompressor';
+import { processarFotoUpload, processarAssinaturaUpload } from '../utils/imageCompressor';
 import { OfficialQrCode, gerarPayloadQrEstudante } from '../utils/qrCodeUtils';
 import { obterNomeDiretorGeral, obterTituloDiretorGeral } from '../utils/directorHelper';
 import {
@@ -506,22 +506,40 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
       })
     };
 
-    dbService.salvarConfiguracaoPasses(escola.id, configAtualizada);
+    const logoNorm = (escola.logotipoUrl || (escola as { logotipo?: string }).logotipo || '').trim();
+    const limparSig = (url?: string) => {
+      const t = (url || '').trim();
+      return t && t !== logoNorm && t !== '__idb_media__' && t !== '[CHUNKED]' ? t : '';
+    };
+    const sigConfigLimpa =
+      configAtualizada.assinaturaDiretorUrl === undefined
+        ? undefined
+        : limparSig(configAtualizada.assinaturaDiretorUrl);
+    const configFinal: ConfiguracaoPassesEscola = {
+      ...configAtualizada,
+      assinaturaDiretorUrl: sigConfigLimpa
+    };
+    const sigEscolaFinal =
+      sigConfigLimpa === undefined
+        ? limparSig(escola.assinaturaDiretorUrl)
+        : sigConfigLimpa;
+
+    dbService.salvarConfiguracaoPasses(escola.id, configFinal);
     const escolaAtualizada: Escola = {
       ...escola,
-      corPrimaria: configAtualizada.corPrimaria,
-      corSecundaria: configAtualizada.corSecundaria,
-      corFundoPasses: configAtualizada.corFundoFrente,
-      configuracaoPasses: configAtualizada,
-      usarLogoFundoPasse: configAtualizada.tipoFundo === 'marca_dagua',
-      assinaturaDiretorUrl: configAtualizada.assinaturaDiretorUrl || escola.assinaturaDiretorUrl
+      corPrimaria: configFinal.corPrimaria,
+      corSecundaria: configFinal.corSecundaria,
+      corFundoPasses: configFinal.corFundoFrente,
+      configuracaoPasses: configFinal,
+      usarLogoFundoPasse: configFinal.tipoFundo === 'marca_dagua',
+      assinaturaDiretorUrl: sigEscolaFinal
     };
     if (onSalvarEscola) {
       onSalvarEscola(escolaAtualizada);
     }
     dbService.salvarEscola(escolaAtualizada);
 
-    setPassConfig(configAtualizada);
+    setPassConfig(configFinal);
     setConfigSalvaSucesso(true);
     setTimeout(() => {
       setConfigSalvaSucesso(false);
@@ -543,19 +561,37 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
       })
     };
 
-    dbService.salvarConfiguracaoPassesFuncionarios(escola.id, configAtualizada);
+    const logoNorm = (escola.logotipoUrl || (escola as { logotipo?: string }).logotipo || '').trim();
+    const limparSig = (url?: string) => {
+      const t = (url || '').trim();
+      return t && t !== logoNorm && t !== '__idb_media__' && t !== '[CHUNKED]' ? t : '';
+    };
+    const sigConfigLimpa =
+      configAtualizada.assinaturaDiretorUrl === undefined
+        ? undefined
+        : limparSig(configAtualizada.assinaturaDiretorUrl);
+    const configFinal: ConfiguracaoPassesFuncionariosEscola = {
+      ...configAtualizada,
+      assinaturaDiretorUrl: sigConfigLimpa
+    };
+    const sigEscolaFinal =
+      sigConfigLimpa === undefined
+        ? limparSig(escola.assinaturaDiretorUrl)
+        : sigConfigLimpa;
+
+    dbService.salvarConfiguracaoPassesFuncionarios(escola.id, configFinal);
     const escolaAtualizada: Escola = {
       ...escola,
-      configuracaoPassesFuncionarios: configAtualizada,
-      usarLogoFundoPasse: configAtualizada.tipoFundo === 'marca_dagua',
-      assinaturaDiretorUrl: configAtualizada.assinaturaDiretorUrl || escola.assinaturaDiretorUrl
+      configuracaoPassesFuncionarios: configFinal,
+      usarLogoFundoPasse: configFinal.tipoFundo === 'marca_dagua',
+      assinaturaDiretorUrl: sigEscolaFinal
     };
     if (onSalvarEscola) {
       onSalvarEscola(escolaAtualizada);
     }
     dbService.salvarEscola(escolaAtualizada);
 
-    setStaffPassConfig(configAtualizada);
+    setStaffPassConfig(configFinal);
     setStaffConfigSalvaSucesso(true);
     setTimeout(() => {
       setStaffConfigSalvaSucesso(false);
@@ -1629,60 +1665,135 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Upload da Assinatura do Diretor Geral */}
-                  <div className="pt-2 border-t border-gray-200 dark:border-slate-700">
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="block text-[11px] font-bold text-gray-800 dark:text-slate-200">
-                        Assinatura Digitalizada do Director Geral
-                      </label>
-                      <label className="flex items-center space-x-1.5 text-[11px] text-gray-700 dark:text-slate-300 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={passConfig.chancelaDigitalAtiva !== false}
-                          onChange={(e) => setPassConfig(prev => ({ ...prev, chancelaDigitalAtiva: e.target.checked }))}
-                          className="rounded text-blue-600"
-                        />
-                        <span>Chancela activa</span>
-                      </label>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-3">
-                      <label className="cursor-pointer px-3 py-1.5 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 border border-blue-300 dark:border-blue-800 text-blue-800 dark:text-blue-200 rounded-lg text-xs font-bold flex items-center space-x-1.5 transition-colors">
-                        <Upload className="h-3.5 w-3.5" />
-                        <span>Carregar Imagem de Assinatura</span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={async (e) => {
-                            const file = e.target.files?.[0];
-                            if (file) {
-                              const res = await processarFotoUpload(file, 360, 0.82);
-                              if (res.sucesso && res.dataUrl) {
-                                setPassConfig(prev => ({ ...prev, assinaturaDiretorUrl: res.dataUrl }));
-                              }
-                            }
-                            e.target.value = '';
-                          }}
-                        />
-                      </label>
-                      {Boolean((passConfig.assinaturaDiretorUrl || escola.assinaturaDiretorUrl)?.trim()) && (
-                        <div className="flex items-center space-x-2 bg-white px-2 py-1 rounded border border-gray-300">
-                          <img
-                            src={passConfig.assinaturaDiretorUrl || escola.assinaturaDiretorUrl}
-                            alt="Assinatura Diretor"
-                            className="h-7 w-auto max-w-[80px] object-contain"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setPassConfig(prev => ({ ...prev, assinaturaDiretorUrl: undefined }))}
-                            className="text-[10px] text-red-600 hover:underline font-bold"
-                          >
-                            Remover
-                          </button>
+                  {/* Upload e Ajuste da Assinatura do Diretor Geral */}
+                  {(() => {
+                    const logoNorm = (escola.logotipoUrl || (escola as { logotipo?: string }).logotipo || '').trim();
+                    const sigBruta = passConfig.assinaturaDiretorUrl === undefined ? (escola.assinaturaDiretorUrl || '') : passConfig.assinaturaDiretorUrl;
+                    const sigTrim = (sigBruta || '').trim();
+                    const sigPreview = sigTrim && sigTrim !== logoNorm && sigTrim !== '__idb_media__' && sigTrim !== '[CHUNKED]' ? sigTrim : '';
+                    const alturaVal = passConfig.assinaturaAlturaPx ?? 32;
+                    const larguraVal = passConfig.assinaturaLarguraPx ?? 96;
+                    const offsetYVal = passConfig.assinaturaOffsetYPx ?? 0;
+
+                    return (
+                      <div className="pt-2 border-t border-gray-200 dark:border-slate-700 space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <label className="block text-[11px] font-bold text-gray-800 dark:text-slate-200">
+                            Assinatura Digital do Director Geral
+                          </label>
+                          <label className="flex items-center space-x-1.5 text-[11px] text-gray-700 dark:text-slate-300 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={passConfig.chancelaDigitalAtiva !== false}
+                              onChange={(e) => setPassConfig(prev => ({ ...prev, chancelaDigitalAtiva: e.target.checked }))}
+                              className="rounded text-blue-600"
+                            />
+                            <span>Assinatura activa</span>
+                          </label>
                         </div>
-                      )}
-                    </div>
-                  </div>
+                        <p className="text-[10px] text-gray-500 dark:text-slate-400">
+                          Carregue apenas a rubrica/assinatura (recomendado PNG com fundo transparente). O logotipo da escola nunca é usado neste campo.
+                        </p>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <label className="cursor-pointer px-3 py-1.5 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 border border-blue-300 dark:border-blue-800 text-blue-800 dark:text-blue-200 rounded-lg text-xs font-bold flex items-center space-x-1.5 transition-colors">
+                            <Upload className="h-3.5 w-3.5" />
+                            <span>{sigPreview ? 'Substituir Assinatura' : 'Carregar Assinatura'}</span>
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp,image/*"
+                              className="hidden"
+                              onChange={async (e) => {
+                                const file = e.target.files?.[0];
+                                if (file) {
+                                  const res = await processarAssinaturaUpload(file, 480);
+                                  if (res.sucesso && res.dataUrl) {
+                                    setPassConfig(prev => ({ ...prev, assinaturaDiretorUrl: res.dataUrl }));
+                                  }
+                                }
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+                          {sigPreview && (
+                            <button
+                              type="button"
+                              onClick={() => setPassConfig(prev => ({ ...prev, assinaturaDiretorUrl: '' }))}
+                              className="px-2.5 py-1.5 text-[11px] text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 rounded-lg hover:bg-red-100 font-bold cursor-pointer"
+                            >
+                              Remover
+                            </button>
+                          )}
+                        </div>
+
+                        {sigPreview && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 rounded-lg p-3">
+                            <div className="space-y-2">
+                              <div>
+                                <div className="flex justify-between text-[10px] font-bold text-gray-700 dark:text-slate-300">
+                                  <span>Altura</span>
+                                  <span>{alturaVal}px</span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={14}
+                                  max={72}
+                                  value={alturaVal}
+                                  onChange={(e) => setPassConfig(prev => ({ ...prev, assinaturaAlturaPx: Number(e.target.value) }))}
+                                  className="w-full accent-blue-600 cursor-pointer"
+                                />
+                              </div>
+                              <div>
+                                <div className="flex justify-between text-[10px] font-bold text-gray-700 dark:text-slate-300">
+                                  <span>Comprimento (Largura)</span>
+                                  <span>{larguraVal}px</span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={40}
+                                  max={180}
+                                  value={larguraVal}
+                                  onChange={(e) => setPassConfig(prev => ({ ...prev, assinaturaLarguraPx: Number(e.target.value) }))}
+                                  className="w-full accent-blue-600 cursor-pointer"
+                                />
+                              </div>
+                              <div>
+                                <div className="flex justify-between text-[10px] font-bold text-gray-700 dark:text-slate-300">
+                                  <span>Posição Vertical</span>
+                                  <span>{offsetYVal}px</span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={-24}
+                                  max={20}
+                                  value={offsetYVal}
+                                  onChange={(e) => setPassConfig(prev => ({ ...prev, assinaturaOffsetYPx: Number(e.target.value) }))}
+                                  className="w-full accent-blue-600 cursor-pointer"
+                                />
+                              </div>
+                            </div>
+                            <div className="flex flex-col items-center justify-center rounded border border-dashed border-gray-300 dark:border-slate-600 bg-slate-50/80 p-3 min-h-[96px]">
+                              <div className="relative flex flex-col items-center justify-center w-full">
+                                <span className="text-[9px] font-bold text-gray-800 relative z-0">O Director</span>
+                                <div className="w-28 border-b border-gray-700 mt-5 relative z-0" />
+                                <img
+                                  src={sigPreview}
+                                  alt="Pré-visualização Assinatura"
+                                  style={{
+                                    height: `${alturaVal}px`,
+                                    maxWidth: `${larguraVal}px`,
+                                    width: 'auto',
+                                    transform: `translate(-50%, calc(-50% + ${offsetYVal}px))`
+                                  }}
+                                  className="pointer-events-none absolute left-1/2 top-1/2 object-contain z-10 mix-blend-multiply"
+                                />
+                              </div>
+                              <span className="text-[9px] text-gray-500 mt-2">Pré-visualização no passe</span>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* 3. Seleção de Informações a Incluir */}
@@ -2144,59 +2255,134 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
                   </div>
 
                   {/* Assinatura Digitalizada */}
-                  <div className="pt-2 border-t border-gray-200 dark:border-slate-700">
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="block text-[11px] font-bold text-gray-800 dark:text-slate-200">
-                        Assinatura Digitalizada do Director Geral
-                      </label>
-                      <label className="flex items-center space-x-1.5 text-[11px] text-gray-700 dark:text-slate-300 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={staffPassConfig.chancelaDigitalAtiva !== false}
-                          onChange={(e) => setStaffPassConfig(prev => ({ ...prev, chancelaDigitalAtiva: e.target.checked }))}
-                          className="rounded text-blue-600"
-                        />
-                        <span>Chancela activa</span>
-                      </label>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-3">
-                      <label className="cursor-pointer px-3 py-1.5 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 border border-blue-300 dark:border-blue-800 text-blue-800 dark:text-blue-200 rounded-lg text-xs font-bold flex items-center space-x-1.5 transition-colors">
-                        <Upload className="h-3.5 w-3.5" />
-                        <span>Carregar Assinatura</span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={async (e) => {
-                            const file = e.target.files?.[0];
-                            if (file) {
-                              const res = await processarFotoUpload(file, 360, 0.82);
-                              if (res.sucesso && res.dataUrl) {
-                                setStaffPassConfig(prev => ({ ...prev, assinaturaDiretorUrl: res.dataUrl }));
-                              }
-                            }
-                            e.target.value = '';
-                          }}
-                        />
-                      </label>
-                      {Boolean((staffPassConfig.assinaturaDiretorUrl || escola.assinaturaDiretorUrl)?.trim()) && (
-                        <div className="flex items-center space-x-2 bg-white px-2 py-1 rounded border border-gray-300">
-                          <img
-                            src={staffPassConfig.assinaturaDiretorUrl || escola.assinaturaDiretorUrl}
-                            alt="Assinatura Diretor"
-                            className="h-7 w-auto max-w-[80px] object-contain"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setStaffPassConfig(prev => ({ ...prev, assinaturaDiretorUrl: undefined }))}
-                            className="text-[10px] text-red-600 hover:underline font-bold cursor-pointer"
-                          >
-                            Remover
-                          </button>
+                  {(() => {
+                    const logoNorm = (escola.logotipoUrl || (escola as { logotipo?: string }).logotipo || '').trim();
+                    const sigBruta = staffPassConfig.assinaturaDiretorUrl === undefined ? (escola.assinaturaDiretorUrl || '') : staffPassConfig.assinaturaDiretorUrl;
+                    const sigTrim = (sigBruta || '').trim();
+                    const sigPreview = sigTrim && sigTrim !== logoNorm && sigTrim !== '__idb_media__' && sigTrim !== '[CHUNKED]' ? sigTrim : '';
+                    const alturaVal = staffPassConfig.assinaturaAlturaPx ?? 32;
+                    const larguraVal = staffPassConfig.assinaturaLarguraPx ?? 96;
+                    const offsetYVal = staffPassConfig.assinaturaOffsetYPx ?? 0;
+
+                    return (
+                      <div className="pt-2 border-t border-gray-200 dark:border-slate-700 space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <label className="block text-[11px] font-bold text-gray-800 dark:text-slate-200">
+                            Assinatura Digital do Director Geral
+                          </label>
+                          <label className="flex items-center space-x-1.5 text-[11px] text-gray-700 dark:text-slate-300 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={staffPassConfig.chancelaDigitalAtiva !== false}
+                              onChange={(e) => setStaffPassConfig(prev => ({ ...prev, chancelaDigitalAtiva: e.target.checked }))}
+                              className="rounded text-blue-600"
+                            />
+                            <span>Assinatura activa</span>
+                          </label>
                         </div>
-                      )}
-                    </div>
-                  </div>
+                        <p className="text-[10px] text-gray-500 dark:text-slate-400">
+                          Carregue apenas a rubrica/assinatura (recomendado PNG transparente). O logotipo da escola nunca é usado neste campo.
+                        </p>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <label className="cursor-pointer px-3 py-1.5 bg-blue-50 dark:bg-blue-950/60 hover:bg-blue-100 border border-blue-300 dark:border-blue-800 text-blue-800 dark:text-blue-200 rounded-lg text-xs font-bold flex items-center space-x-1.5 transition-colors">
+                            <Upload className="h-3.5 w-3.5" />
+                            <span>{sigPreview ? 'Substituir Assinatura' : 'Carregar Assinatura'}</span>
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp,image/*"
+                              className="hidden"
+                              onChange={async (e) => {
+                                const file = e.target.files?.[0];
+                                if (file) {
+                                  const res = await processarAssinaturaUpload(file, 480);
+                                  if (res.sucesso && res.dataUrl) {
+                                    setStaffPassConfig(prev => ({ ...prev, assinaturaDiretorUrl: res.dataUrl }));
+                                  }
+                                }
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+                          {sigPreview && (
+                            <button
+                              type="button"
+                              onClick={() => setStaffPassConfig(prev => ({ ...prev, assinaturaDiretorUrl: '' }))}
+                              className="px-2.5 py-1.5 text-[11px] text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 rounded-lg hover:bg-red-100 font-bold cursor-pointer"
+                            >
+                              Remover
+                            </button>
+                          )}
+                        </div>
+
+                        {sigPreview && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 rounded-lg p-3">
+                            <div className="space-y-2">
+                              <div>
+                                <div className="flex justify-between text-[10px] font-bold text-gray-700 dark:text-slate-300">
+                                  <span>Altura</span>
+                                  <span>{alturaVal}px</span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={14}
+                                  max={72}
+                                  value={alturaVal}
+                                  onChange={(e) => setStaffPassConfig(prev => ({ ...prev, assinaturaAlturaPx: Number(e.target.value) }))}
+                                  className="w-full accent-blue-600 cursor-pointer"
+                                />
+                              </div>
+                              <div>
+                                <div className="flex justify-between text-[10px] font-bold text-gray-700 dark:text-slate-300">
+                                  <span>Comprimento (Largura)</span>
+                                  <span>{larguraVal}px</span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={40}
+                                  max={180}
+                                  value={larguraVal}
+                                  onChange={(e) => setStaffPassConfig(prev => ({ ...prev, assinaturaLarguraPx: Number(e.target.value) }))}
+                                  className="w-full accent-blue-600 cursor-pointer"
+                                />
+                              </div>
+                              <div>
+                                <div className="flex justify-between text-[10px] font-bold text-gray-700 dark:text-slate-300">
+                                  <span>Posição Vertical</span>
+                                  <span>{offsetYVal}px</span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={-24}
+                                  max={20}
+                                  value={offsetYVal}
+                                  onChange={(e) => setStaffPassConfig(prev => ({ ...prev, assinaturaOffsetYPx: Number(e.target.value) }))}
+                                  className="w-full accent-blue-600 cursor-pointer"
+                                />
+                              </div>
+                            </div>
+                            <div className="flex flex-col items-center justify-center rounded border border-dashed border-gray-300 dark:border-slate-600 bg-slate-50/80 p-3 min-h-[96px]">
+                              <div className="relative flex flex-col items-center justify-center w-full">
+                                <span className="text-[9px] font-bold text-gray-800 relative z-0">O Director</span>
+                                <div className="w-28 border-b border-gray-700 mt-5 relative z-0" />
+                                <img
+                                  src={sigPreview}
+                                  alt="Pré-visualização Assinatura"
+                                  style={{
+                                    height: `${alturaVal}px`,
+                                    maxWidth: `${larguraVal}px`,
+                                    width: 'auto',
+                                    transform: `translate(-50%, calc(-50% + ${offsetYVal}px))`
+                                  }}
+                                  className="pointer-events-none absolute left-1/2 top-1/2 object-contain z-10 mix-blend-multiply"
+                                />
+                              </div>
+                              <span className="text-[9px] text-gray-500 mt-2">Pré-visualização no passe</span>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* 3. Seleção de Informações a Incluir no Passe do Funcionário */}

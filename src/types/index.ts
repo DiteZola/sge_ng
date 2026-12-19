@@ -123,8 +123,11 @@ export interface Escola {
   configuracaoPasses?: ConfiguracaoPassesEscola;
   configuracaoPassesFuncionarios?: ConfiguracaoPassesFuncionariosEscola;
   assinaturaDiretorUrl?: string; // Assinatura digitalizada do Diretor Geral
+  assinaturaDiretorConfig?: AjusteAssinaturaDocumento;
   assinaturaSubdiretorPedagogicoUrl?: string; // Assinatura digitalizada do Subdiretor Pedagógico
+  assinaturaSubdiretorPedagogicoConfig?: AjusteAssinaturaDocumento;
   assinaturaSubdiretorAdministrativoUrl?: string; // Assinatura digitalizada do Subdiretor Administrativo
+  assinaturaSubdiretorAdministrativoConfig?: AjusteAssinaturaDocumento;
   assinaturasDocumentosConfig?: Partial<
     Record<
       TipoDocumentoAssinaturaEscola,
@@ -132,6 +135,9 @@ export interface Escola {
         diretorGeral?: boolean;
         subdiretorPedagogico?: boolean;
         subdiretorAdministrativo?: boolean;
+        ajusteDiretor?: AjusteAssinaturaDocumento;
+        ajusteSubPed?: AjusteAssinaturaDocumento;
+        ajusteSubAdm?: AjusteAssinaturaDocumento;
       }
     >
   >;
@@ -171,6 +177,13 @@ export interface Escola {
   // Configuração de classes dependentes cujas notas integram os certificados das classes finais (ex: 6ª -> 2ª, 4ª, 6ª)
   certificadoClassesConfig?: Record<string, CertificadoClasseConfig>;
   atualizadoEm?: string;
+}
+
+export interface AjusteAssinaturaDocumento {
+  ativa?: boolean;
+  alturaPx?: number;
+  larguraPx?: number;
+  offsetYPx?: number;
 }
 
 export type TipoDocumentoAssinaturaEscola =
@@ -558,6 +571,13 @@ export interface Funcionario {
   contactoEmergenciaNome?: string;
   contactoEmergenciaTelefone?: string;
   atestadoMedicoData?: string;
+  // Assinatura Digital Pessoal (configurável por todos os utilizadores)
+  assinaturaDigitalUrl?: string;
+  assinaturaAtiva?: boolean;
+  assinaturaAlturaPx?: number;
+  assinaturaLarguraPx?: number;
+  assinaturaOffsetYPx?: number;
+  assinaturaPorDocumento?: Partial<Record<TipoDocumentoAssinaturaEscola, AjusteAssinaturaDocumento>>;
   password?: string;
   role: UserRole;
   statusConta?: 'Ativa' | 'Suspensa' | 'Pendente';
@@ -1669,6 +1689,9 @@ export interface ConfiguracaoPassesEscola {
   orientacao: 'horizontal' | 'vertical';
   chancelaDigitalAtiva: boolean;
   assinaturaDiretorUrl?: string; // Assinatura digitalizada do diretor
+  assinaturaAlturaPx?: number;
+  assinaturaLarguraPx?: number;
+  assinaturaOffsetYPx?: number;
   tamanhoFoto?: 'padrao' | 'grande' | 'maximo'; // Tamanho ampliado da foto 3x4
   passesFuncionarios?: ConfiguracaoPassesFuncionariosEscola;
   atualizadoEm?: string;
@@ -1719,6 +1742,9 @@ export interface ConfiguracaoPassesFuncionariosEscola {
   orientacao: 'horizontal' | 'vertical';
   chancelaDigitalAtiva: boolean;
   assinaturaDiretorUrl?: string;
+  assinaturaAlturaPx?: number;
+  assinaturaLarguraPx?: number;
+  assinaturaOffsetYPx?: number;
   tamanhoFoto?: 'padrao' | 'grande' | 'maximo';
   validadeAnos?: 1 | 2 | 3 | 4 | 5;
   modoValidade?: 'anos_letivos' | 'anos_civis' | 'manual';

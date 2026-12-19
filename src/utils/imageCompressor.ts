@@ -138,3 +138,79 @@ export async function processarFotoUpload(
     reader.readAsDataURL(file);
   });
 }
+
+/**
+ * Processa uma imagem de assinatura digital preservando transparência (PNG).
+ */
+export async function processarAssinaturaUpload(
+  file: File,
+  maxDimensao = 480
+): Promise<ImageProcessingResult> {
+  if (!file) {
+    return { sucesso: false, erro: 'Nenhum ficheiro selecionado.' };
+  }
+  if (!file.type.startsWith('image/')) {
+    return { sucesso: false, erro: 'Selecione uma imagem válida (preferencialmente PNG transparente).' };
+  }
+  if (file.size > LIMITE_MAX_BYTES) {
+    const tamanhoMb = (file.size / (1024 * 1024)).toFixed(1);
+    return {
+      sucesso: false,
+      erro: `A imagem selecionada possui ${tamanhoMb} MB, excedendo o limite de 10 MB.`
+    };
+  }
+
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onerror = () => resolve({ sucesso: false, erro: 'Falha ao ler o ficheiro.' });
+    reader.onload = (e) => {
+      const src = e.target?.result;
+      if (typeof src !== 'string') {
+        resolve({ sucesso: false, erro: 'Erro na leitura da imagem.' });
+        return;
+      }
+      const img = new Image();
+      img.onerror = () => resolve({ sucesso: false, erro: 'Não foi possível decodificar a assinatura.' });
+      img.onload = () => {
+        try {
+          let { width, height } = img;
+          if (width > maxDimensao || height > maxDimensao) {
+            if (width > height) {
+              height = Math.round((height * maxDimensao) / width);
+              width = maxDimensao;
+            } else {
+              width = Math.round((width * maxDimensao) / height);
+              height = maxDimensao;
+            }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(width, 40);
+          canvas.height = Math.max(height, 20);
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve({ sucesso: true, dataUrl: src, largura: img.width, altura: img.height });
+            return;
+          }
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+          const dataUrl = canvas.toDataURL('image/png');
+          resolve({
+            sucesso: true,
+            dataUrl,
+            tamanhoOriginalBytes: file.size,
+            tamanhoComprimidoBytes: Math.round((dataUrl.length * 3) / 4),
+            largura: canvas.width,
+            altura: canvas.height
+          });
+        } catch {
+          resolve({ sucesso: true, dataUrl: src, largura: img.width, altura: img.height });
+        }
+      };
+      img.src = src;
+    };
+    reader.readAsDataURL(file);
+  });
+}

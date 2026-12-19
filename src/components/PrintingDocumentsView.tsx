@@ -5821,7 +5821,10 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                             escola={escola}
                             passConfig={{
                               ...staffPassConfig,
-                              assinaturaDiretorUrl: staffPassConfig.assinaturaDiretorUrl || escola.assinaturaDiretorUrl
+                              assinaturaDiretorUrl:
+                                staffPassConfig.assinaturaDiretorUrl === undefined
+                                  ? escola.assinaturaDiretorUrl
+                                  : staffPassConfig.assinaturaDiretorUrl
                             }}
                             configSistema={configSistema}
                             atribuicoes={atribuicoes || []}
@@ -5924,7 +5927,10 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                             escola={escola}
                             passConfig={{
                               ...passConfig,
-                              assinaturaDiretorUrl: passConfig.assinaturaDiretorUrl || escola.assinaturaDiretorUrl
+                              assinaturaDiretorUrl:
+                                passConfig.assinaturaDiretorUrl === undefined
+                                  ? escola.assinaturaDiretorUrl
+                                  : passConfig.assinaturaDiretorUrl
                             }}
                             configSistema={configSistema}
                             visualizacao={passVisualizacao}
