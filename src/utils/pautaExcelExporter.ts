@@ -373,7 +373,14 @@ export function buildPautaGeralWorksheet(params: PautaGeralExcelParams): {
       : `PAUTA GERAL FINAL — ${turma.classe} (${turma.nome})`;
   const subtitulo = `Ano Lectivo: ${anoLectivo} | Turma: ${turma.nome} | Turno: ${turma.turno || '—'} | Sala: ${turma.sala || '—'} | Escala: 0–${escalaInfo.escalaMaxima} (Aprovação >= ${notaAprov})`;
 
-  const { nextRow0: headerRow0, merges } = buildInstitutionalBanner(ws, escola, titulo, subtitulo, totalCols);
+  const { nextRow0: afterBanner0, merges } = buildInstitutionalBanner(ws, escola, titulo, subtitulo, totalCols);
+  const discLegendRow0 = afterBanner0 - 1;
+  const listaDiscsTexto = discs.map((d) => `${d.sigla ? `${d.sigla.toUpperCase()} - ` : ''}${d.nome}`).join(' | ');
+  setCell(ws, discLegendRow0, 0, strCell(`Disciplinas (${discs.length}): ${listaDiscsTexto}`));
+  if (totalCols > 1) {
+    merges.push({ s: { r: discLegendRow0, c: 0 }, e: { r: discLegendRow0, c: totalCols - 1 } });
+  }
+  const headerRow0 = discLegendRow0 + 2;
   headers.forEach((h, c0) => setCell(ws, headerRow0, c0, strCell(h)));
 
   const dataStartRow0 = headerRow0 + 1;
@@ -620,6 +627,28 @@ export function buildPautaGeralWorksheet(params: PautaGeralExcelParams): {
   merges.push({ s: { r: rowMediaGeral0, c: 0 }, e: { r: rowMediaGeral0, c: 1 } });
   const mediaGeralTurma = totalAvaliadosFallback > 0 ? Math.round(somaMediasTurma / totalAvaliadosFallback) : 0;
   setCell(ws, rowMediaGeral0, valCol, formulaNumCell(`IFERROR(ROUND(AVERAGE(${medL}${firstExcelR}:${medL}${lastExcelR}),0),0)`, mediaGeralTurma, '0'));
+
+  // Quadro de Estatística Consolidada por Disciplina (Fórmulas Excel reais)
+  curRow0 = appendDisciplineStatsWorksheetBlock(ws, merges, curRow0, totalCols, discs, firstDiscCol0, firstExcelR, lastExcelR, notaAprov, alunosOrdenados.map((aluno) =>
+    discs.map((d) => {
+      const v = resolverValorPautaGeralExcel(
+        notasConsolidadas,
+        aluno.id,
+        d,
+        pautaSubTipo,
+        pautaTrimestre,
+        isClasseFinal(turma.classe, regraVigente),
+        regraVigente,
+        turma.classe,
+        provaProfessorAtiva,
+        turma,
+        avaliacoes,
+        notasAvaliacoes
+      );
+      if (v === undefined || v === null || Number.isNaN(Number(v))) return null;
+      return pautaSubTipo === 'geral_final' ? Math.round(Number(v)) : Math.round(Number(v) * 10) / 10;
+    })
+  ));
 
   const colWidths = [
     6, // Nº
@@ -1317,11 +1346,397 @@ export function exportarPautaTrimestralComFormulasExcel(params: PautaTrimestralA
   XLSX.writeFile(wb, fname);
 }
 
+export interface PautaConsolidadaClasseExcelParams {
+  escola: Escola;
+  classe: string;
+  turmas: Turma[];
+  alunos: Aluno[];
+  disciplinas: Disciplina[];
+  notasConsolidadas: NotaTrimestralConsolidada[];
+  avaliacoes?: AvaliacaoCriada[];
+  notasAvaliacoes?: NotaEstudante[];
+  periodo: '1' | '2' | '3' | 'anual';
+  anoLectivo: string;
+  regraVigente?: RegraCalculoMAC;
+  provaProfessorAtiva?: boolean;
+}
+
+function appendDisciplineStatsWorksheetBlock(
+  ws: XLSX.WorkSheet,
+  merges: XLSX.Range[],
+  startRow0: number,
+  totalCols: number,
+  discs: Disciplina[],
+  firstDiscCol0: number,
+  firstExcelR: number,
+  lastExcelR: number,
+  notaAprov: number,
+  matrizNotasPorAluno: Array<Array<number | null>>
+): number {
+  let r0 = startRow0 + 1;
+  setCell(ws, r0, 0, strCell('ESTATÍSTICA CONSOLIDADA POR DISCIPLINA (TODAS AS DISCIPLINAS DA PAUTA)'));
+  merges.push({ s: { r: r0, c: 0 }, e: { r: r0, c: Math.min(Math.max(8, totalCols - 1), totalCols - 1) } });
+  r0++;
+
+  const statsHeaders = [
+    'Disciplina',
+    'Sigla',
+    'Avaliados',
+    'Positivas',
+    '% Aprov.',
+    'Negativas',
+    '% Reprov.',
+    'Média',
+    'Máx.',
+    'Mín.'
+  ];
+  statsHeaders.forEach((h, i) => setCell(ws, r0, i, strCell(h)));
+  r0++;
+
+  const firstStatR = r0 + 1;
+  let totAval = 0;
+  let totPos = 0;
+  let totNeg = 0;
+  let somaPonderada = 0;
+  let globalMax: number | null = null;
+  let globalMin: number | null = null;
+
+  discs.forEach((d, dIdx) => {
+    const colL = colLetter(firstDiscCol0 + dIdx);
+    const excelR = r0 + 1;
+    const vals = matrizNotasPorAluno
+      .map((row) => row[dIdx])
+      .filter((v): v is number => typeof v === 'number' && !Number.isNaN(v));
+    const aval = vals.length;
+    const pos = vals.filter((v) => v >= notaAprov).length;
+    const neg = aval - pos;
+    const med = aval > 0 ? Math.round((vals.reduce((a, b) => a + b, 0) / aval) * 10) / 10 : 0;
+    const maxV = aval > 0 ? Math.max(...vals) : 0;
+    const minV = aval > 0 ? Math.min(...vals) : 0;
+
+    totAval += aval;
+    totPos += pos;
+    totNeg += neg;
+    somaPonderada += vals.reduce((a, b) => a + b, 0);
+    if (aval > 0) {
+      globalMax = globalMax === null ? maxV : Math.max(globalMax, maxV);
+      globalMin = globalMin === null ? minV : Math.min(globalMin, minV);
+    }
+
+    setCell(ws, r0, 0, strCell(d.nome));
+    setCell(ws, r0, 1, strCell((d.sigla || d.nome.slice(0, 4)).toUpperCase()));
+    setCell(ws, r0, 2, formulaNumCell(`COUNT(${colL}${firstExcelR}:${colL}${lastExcelR})`, aval, '0'));
+    setCell(ws, r0, 3, formulaNumCell(`COUNTIF(${colL}${firstExcelR}:${colL}${lastExcelR},">="&${notaAprov})`, pos, '0'));
+    setCell(ws, r0, 4, percentFormulaCell(`IF(C${excelR}>0,D${excelR}/C${excelR},0)`, aval > 0 ? pos / aval : 0));
+    setCell(ws, r0, 5, formulaNumCell(`COUNTIF(${colL}${firstExcelR}:${colL}${lastExcelR},"<"&${notaAprov})`, neg, '0'));
+    setCell(ws, r0, 6, percentFormulaCell(`IF(C${excelR}>0,F${excelR}/C${excelR},0)`, aval > 0 ? neg / aval : 0));
+    setCell(ws, r0, 7, formulaNumCell(`IFERROR(ROUND(AVERAGE(${colL}${firstExcelR}:${colL}${lastExcelR}),1),0)`, med, '0.0'));
+    setCell(ws, r0, 8, formulaNumCell(`IF(C${excelR}>0,MAX(${colL}${firstExcelR}:${colL}${lastExcelR}),0)`, maxV, '0.0'));
+    setCell(ws, r0, 9, formulaNumCell(`IF(C${excelR}>0,MIN(${colL}${firstExcelR}:${colL}${lastExcelR}),0)`, minV, '0.0'));
+    r0++;
+  });
+
+  if (discs.length > 0) {
+    const lastStatR = r0;
+    const totalR = r0 + 1;
+    const medGlobal = totAval > 0 ? Math.round((somaPonderada / totAval) * 10) / 10 : 0;
+    setCell(ws, r0, 0, strCell('CONSOLIDADO GLOBAL'));
+    setCell(ws, r0, 1, strCell(`${discs.length} DISC.`));
+    setCell(ws, r0, 2, formulaNumCell(`SUM(C${firstStatR}:C${lastStatR})`, totAval, '0'));
+    setCell(ws, r0, 3, formulaNumCell(`SUM(D${firstStatR}:D${lastStatR})`, totPos, '0'));
+    setCell(ws, r0, 4, percentFormulaCell(`IF(C${totalR}>0,D${totalR}/C${totalR},0)`, totAval > 0 ? totPos / totAval : 0));
+    setCell(ws, r0, 5, formulaNumCell(`SUM(F${firstStatR}:F${lastStatR})`, totNeg, '0'));
+    setCell(ws, r0, 6, percentFormulaCell(`IF(C${totalR}>0,F${totalR}/C${totalR},0)`, totAval > 0 ? totNeg / totAval : 0));
+    setCell(ws, r0, 7, formulaNumCell(`IFERROR(ROUND(SUMPRODUCT(C${firstStatR}:C${lastStatR},H${firstStatR}:H${lastStatR})/SUM(C${firstStatR}:C${lastStatR}),1),0)`, medGlobal, '0.0'));
+    setCell(ws, r0, 8, formulaNumCell(`IF(C${totalR}>0,MAX(I${firstStatR}:I${lastStatR}),0)`, globalMax ?? 0, '0.0'));
+    setCell(ws, r0, 9, formulaNumCell(`IF(C${totalR}>0,MIN(J${firstStatR}:J${lastStatR}),0)`, globalMin ?? 0, '0.0'));
+    r0++;
+  }
+
+  return r0;
+}
+
+/**
+ * Constrói uma única folha Excel consolidando várias turmas e várias disciplinas
+ * da mesma classe numa só pauta, com fórmulas reais e estatística consolidada de todas as disciplinas.
+ */
+export function buildPautaConsolidadaClasseWorksheet(params: PautaConsolidadaClasseExcelParams): {
+  ws: XLSX.WorkSheet;
+  sheetName: string;
+  stats: {
+    matriculados: number;
+    avaliados: number;
+    aprovados: number;
+    recurso: number;
+    reprovados: number;
+    mediaTurma: number;
+  };
+} {
+  const {
+    escola,
+    classe,
+    turmas,
+    alunos,
+    disciplinas,
+    notasConsolidadas,
+    avaliacoes,
+    notasAvaliacoes,
+    periodo,
+    anoLectivo,
+    regraVigente,
+    provaProfessorAtiva = true
+  } = params;
+
+  const turmaRef = turmas[0];
+  const escalaInfo = obterInformacaoEscala(classe, turmaRef?.nivelEnsino);
+  const notaAprov = escalaInfo.notaAprovacao;
+  const ehIniciacao = (classe || '').toLowerCase().includes('inicia');
+  const ehAnual = periodo === 'anual';
+  const subTipo: 'geral_final' | 'trimestral' = ehAnual ? 'geral_final' : 'trimestral';
+  const triStr = ehAnual ? '1' : periodo;
+
+  const turmaById = new Map<string, Turma>();
+  turmas.forEach((t) => turmaById.set(t.id, t));
+
+  const discs = disciplinas.length > 0 ? disciplinas : [{ id: 'geral', nome: 'Média Geral', sigla: 'GER' } as Disciplina];
+  const fixedLeftHeaders = ['Nº', 'Proc. Nº', 'Nome Completo do Estudante', 'Turma', 'Gênero'];
+  const discHeaders = discs.map((d) => d.nome);
+  const rightHeaders = ['Pos.', 'Neg.', 'Média', 'Comportamento', 'Observação / Resultado'];
+  const headers = [...fixedLeftHeaders, ...discHeaders, ...rightHeaders];
+  const totalCols = Math.max(headers.length, 10);
+
+  const firstDiscCol0 = fixedLeftHeaders.length;
+  const lastDiscCol0 = firstDiscCol0 + discs.length - 1;
+  const posCol0 = lastDiscCol0 + 1;
+  const negCol0 = lastDiscCol0 + 2;
+  const medCol0 = lastDiscCol0 + 3;
+  const compCol0 = lastDiscCol0 + 4;
+  const obsCol0 = lastDiscCol0 + 5;
+
+  const firstDiscL = colLetter(firstDiscCol0);
+  const lastDiscL = colLetter(lastDiscCol0);
+  const genL = colLetter(4);
+  const posL = colLetter(posCol0);
+  const negL = colLetter(negCol0);
+  const medL = colLetter(medCol0);
+  const obsL = colLetter(obsCol0);
+
+  const ws: XLSX.WorkSheet = {};
+  const turmasDesc = turmas.map((t) => t.nome).join(', ') || '—';
+  const periodoDesc = ehAnual ? 'ANUAL CONSOLIDADA' : `${periodo}º TRIMESTRE`;
+  const titulo = `PAUTA CONSOLIDADA DA ${classe.toUpperCase()} CLASSE (${periodoDesc})`;
+  const subtitulo = `Ano Lectivo: ${anoLectivo} | Turmas: ${turmasDesc} | Escala: 0–${escalaInfo.escalaMaxima} (Aprovação >= ${notaAprov})`;
+
+  const { nextRow0: afterBanner0, merges } = buildInstitutionalBanner(ws, escola, titulo, subtitulo, totalCols);
+  const discLegendRow0 = afterBanner0 - 1;
+  const listaDiscsTexto = discs.map((d) => `${d.sigla ? `${d.sigla.toUpperCase()} - ` : ''}${d.nome}`).join(' | ');
+  setCell(ws, discLegendRow0, 0, strCell(`Disciplinas Incluídas (${discs.length}): ${listaDiscsTexto}`));
+  merges.push({ s: { r: discLegendRow0, c: 0 }, e: { r: discLegendRow0, c: totalCols - 1 } });
+
+  const headerRow0 = discLegendRow0 + 2;
+  headers.forEach((h, c0) => setCell(ws, headerRow0, c0, strCell(h)));
+
+  const dataStartRow0 = headerRow0 + 1;
+  const firstExcelR = dataStartRow0 + 1;
+  let curRow0 = dataStartRow0;
+
+  const alunosOrdenados = [...alunos].sort((a, b) => {
+    const tA = turmaById.get(a.turmaId)?.nome || '';
+    const tB = turmaById.get(b.turmaId)?.nome || '';
+    if (tA !== tB) return tA.localeCompare(tB, 'pt', { numeric: true });
+    return (a.nomeCompleto || '').trim().localeCompare((b.nomeCompleto || '').trim(), 'pt', { sensitivity: 'base' });
+  });
+
+  let totalAvaliados = 0;
+  let aprovados = 0;
+  let recurso = 0;
+  let reprovados = 0;
+  let somaMedias = 0;
+  const matrizNotas: Array<Array<number | null>> = [];
+
+  alunosOrdenados.forEach((aluno, idx) => {
+    const excelR = curRow0 + 1;
+    const tAluno = turmaById.get(aluno.turmaId) || turmaRef;
+    setCell(ws, curRow0, 0, numCell(idx + 1, '0'));
+    setCell(ws, curRow0, 1, strCell(aluno.numeroProcesso || aluno.codigoMatricula || '—'));
+    setCell(ws, curRow0, 2, strCell(aluno.nomeCompleto));
+    setCell(ws, curRow0, 3, strCell(tAluno?.nome || '—'));
+    setCell(ws, curRow0, 4, strCell(aluno.genero === 'F' ? 'F' : 'M'));
+
+    let somaAluno = 0;
+    let countAluno = 0;
+    let posAluno = 0;
+    let negAluno = 0;
+    const mediasAluno: Array<number | null> = [];
+
+    discs.forEach((d, dIdx) => {
+      const c0 = firstDiscCol0 + dIdx;
+      const valorRaw = resolverValorPautaGeralExcel(
+        notasConsolidadas,
+        aluno.id,
+        d,
+        subTipo,
+        triStr,
+        isClasseFinal(tAluno?.classe || classe, regraVigente),
+        regraVigente,
+        tAluno?.classe || classe,
+        provaProfessorAtiva,
+        tAluno,
+        avaliacoes,
+        notasAvaliacoes
+      );
+
+      if (valorRaw !== undefined && valorRaw !== null && !Number.isNaN(Number(valorRaw))) {
+        const notaArred = ehAnual ? Math.round(Number(valorRaw)) : Math.round(Number(valorRaw) * 10) / 10;
+        setCell(ws, curRow0, c0, numCell(notaArred, ehAnual ? '0' : '0.0'));
+        somaAluno += notaArred;
+        countAluno++;
+        mediasAluno.push(notaArred);
+        if (notaArred >= notaAprov) posAluno++;
+        else negAluno++;
+      } else {
+        mediasAluno.push(null);
+      }
+    });
+    matrizNotas.push(mediasAluno);
+
+    const mediaAluno = countAluno > 0 ? Math.round(somaAluno / countAluno) : 0;
+    if (countAluno > 0) {
+      totalAvaliados++;
+      somaMedias += mediaAluno;
+    }
+
+    setCell(ws, curRow0, posCol0, formulaNumCell(`COUNTIF(${firstDiscL}${excelR}:${lastDiscL}${excelR},">="&${notaAprov})`, posAluno, '0'));
+    setCell(ws, curRow0, negCol0, formulaNumCell(`COUNTIF(${firstDiscL}${excelR}:${lastDiscL}${excelR},"<"&${notaAprov})`, negAluno, '0'));
+    setCell(
+      ws,
+      curRow0,
+      medCol0,
+      formulaNumCell(`IF(COUNT(${firstDiscL}${excelR}:${lastDiscL}${excelR})>0,ROUND(AVERAGE(${firstDiscL}${excelR}:${lastDiscL}${excelR}),0),0)`, mediaAluno, '0')
+    );
+
+    const notasComp = notasConsolidadas
+      .filter((n) => n.alunoId === aluno.id && typeof n.comportamentoNota === 'number' && n.comportamentoNota > 0)
+      .map((n) => n.comportamentoNota as number);
+    const compTexto = notasComp.length > 0
+      ? converterComportamentoParaConceito(notasComp.reduce((a, b) => a + b, 0) / notasComp.length, escalaInfo.escalaMaxima)
+      : (aluno.comportamentoConceito || '—');
+    setCell(ws, curRow0, compCol0, strCell(compTexto));
+
+    const obsCalc = obterObservacaoPautaGeral(mediasAluno, tAluno?.classe || classe, aluno.estado, regraVigente);
+    if (obsCalc.categoria === 'Aprovado') aprovados++;
+    else if (obsCalc.categoria === 'Recurso') recurso++;
+    else if (obsCalc.categoria === 'Reprovado') reprovados++;
+
+    const statusFixo = aluno.estado === 'Desistente' || aluno.estado === 'Transferido';
+    const obsFormula = statusFixo
+      ? `"${obsCalc.texto}"`
+      : ehIniciacao
+        ? `IF(COUNT(${firstDiscL}${excelR}:${lastDiscL}${excelR})=0,"Sem Notas","Avaliação Qualitativa")`
+        : `IF(COUNT(${firstDiscL}${excelR}:${lastDiscL}${excelR})=0,"Sem Notas",IF(${negL}${excelR}=0,IF(${genL}${excelR}="F","Aprovada","Aprovado"),IF(${negL}${excelR}<=2,"Apto Recurso",IF(${genL}${excelR}="F","Reprovada","Reprovado"))))`;
+    setCell(ws, curRow0, obsCol0, formulaStrCell(obsFormula, obsCalc.texto));
+    curRow0++;
+  });
+
+  const lastExcelR = Math.max(firstExcelR, curRow0);
+
+  if (alunosOrdenados.length > 0) {
+    const mediaRow0 = curRow0;
+    setCell(ws, mediaRow0, 2, strCell('MÉDIA GERAL POR DISCIPLINA / CLASSE'));
+    discs.forEach((_, dIdx) => {
+      const c0 = firstDiscCol0 + dIdx;
+      const colL = colLetter(c0);
+      const decDisc = ehAnual ? 0 : 1;
+      const vals = matrizNotas.map((r) => r[dIdx]).filter((v): v is number => typeof v === 'number');
+      const medDisc = vals.length > 0
+        ? (ehAnual ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 10) / 10)
+        : 0;
+      setCell(
+        ws,
+        mediaRow0,
+        c0,
+        formulaNumCell(`IFERROR(ROUND(AVERAGE(${colL}${firstExcelR}:${colL}${lastExcelR}),${decDisc}),0)`, medDisc, decDisc === 0 ? '0' : '0.0')
+      );
+    });
+    const medClasse = totalAvaliados > 0 ? Math.round(somaMedias / totalAvaliados) : 0;
+    setCell(ws, mediaRow0, medCol0, formulaNumCell(`IFERROR(ROUND(AVERAGE(${medL}${firstExcelR}:${medL}${lastExcelR}),0),0)`, medClasse, '0'));
+    setCell(ws, mediaRow0, posCol0, formulaNumCell(`SUM(${posL}${firstExcelR}:${posL}${lastExcelR})`, 0, '0'));
+    setCell(ws, mediaRow0, negCol0, formulaNumCell(`SUM(${negL}${firstExcelR}:${negL}${lastExcelR})`, 0, '0'));
+    curRow0++;
+  }
+
+  // Resumo Global da Classe
+  curRow0++;
+  setCell(ws, curRow0, 0, strCell('RESUMO GLOBAL DA CLASSE (FÓRMULAS EXCEL)'));
+  merges.push({ s: { r: curRow0, c: 0 }, e: { r: curRow0, c: 3 } });
+  curRow0++;
+
+  const valC = 2;
+  const valL = colLetter(valC);
+  const rMat0 = curRow0++;
+  const rAval0 = curRow0++;
+  const rApr0 = curRow0++;
+  const rPApr0 = curRow0++;
+  const rRec0 = curRow0++;
+  const rRep0 = curRow0++;
+  const rPRep0 = curRow0++;
+  const rMed0 = curRow0++;
+
+  const addResumo = (r: number, label: string, cell: XLSX.CellObject) => {
+    setCell(ws, r, 0, strCell(label));
+    merges.push({ s: { r, c: 0 }, e: { r, c: 1 } });
+    setCell(ws, r, valC, cell);
+  };
+
+  addResumo(rMat0, 'Total de Estudantes Matriculados', formulaNumCell(`COUNTA(C${firstExcelR}:C${lastExcelR})`, alunosOrdenados.length, '0'));
+  addResumo(rAval0, 'Estudantes Avaliados Efectivos', formulaNumCell(`COUNTIF(${obsL}${firstExcelR}:${obsL}${lastExcelR},"<>Sem Notas")`, totalAvaliados, '0'));
+  addResumo(rApr0, 'Aprovados (Transitam)', formulaNumCell(`COUNTIF(${obsL}${firstExcelR}:${obsL}${lastExcelR},"Aprovad*")`, aprovados, '0'));
+  addResumo(rPApr0, '% de Aprovação da Classe', percentFormulaCell(`IF(${valL}${rAval0 + 1}>0,${valL}${rApr0 + 1}/${valL}${rAval0 + 1},0)`, totalAvaliados > 0 ? aprovados / totalAvaliados : 0));
+  addResumo(rRec0, 'Aptos para Recurso', formulaNumCell(`COUNTIF(${obsL}${firstExcelR}:${obsL}${lastExcelR},"*Recurso*")`, recurso, '0'));
+  addResumo(rRep0, 'Não Transitam / Reprovados', formulaNumCell(`COUNTIF(${obsL}${firstExcelR}:${obsL}${lastExcelR},"Reprovad*")`, reprovados, '0'));
+  addResumo(rPRep0, '% de Insucesso / Reprovação', percentFormulaCell(`IF(${valL}${rAval0 + 1}>0,(${valL}${rRec0 + 1}+${valL}${rRep0 + 1})/${valL}${rAval0 + 1},0)`, totalAvaliados > 0 ? (recurso + reprovados) / totalAvaliados : 0));
+  const mediaGeralClasse = totalAvaliados > 0 ? Math.round(somaMedias / totalAvaliados) : 0;
+  addResumo(rMed0, 'Média Geral da Classe', formulaNumCell(`IFERROR(ROUND(AVERAGE(${medL}${firstExcelR}:${medL}${lastExcelR}),0),0)`, mediaGeralClasse, '0'));
+
+  // Estatística Consolidada por Disciplina
+  curRow0 = appendDisciplineStatsWorksheetBlock(ws, merges, curRow0, totalCols, discs, firstDiscCol0, firstExcelR, lastExcelR, notaAprov, matrizNotas);
+
+  const colWidths = [
+    6,
+    16,
+    34,
+    14,
+    9,
+    ...discs.map((d) => Math.max(14, Math.min(28, d.nome.length + 3))),
+    8,
+    8,
+    10,
+    16,
+    20
+  ];
+  finalizeSheetRange(ws, curRow0, totalCols, colWidths, merges);
+
+  return {
+    ws,
+    sheetName: `Consol_${classe}`,
+    stats: {
+      matriculados: alunosOrdenados.length,
+      avaliados: totalAvaliados,
+      aprovados,
+      recurso,
+      reprovados,
+      mediaTurma: mediaGeralClasse
+    }
+  };
+}
+
 export interface PautaBatchItem {
   id: string;
   label: string;
   sublabel?: string;
   turma: Turma;
+  turmasDaClasse?: Turma[];
+  classeConsolidada?: string;
   disciplina?: Disciplina;
   disciplinas: Disciplina[];
   alunos: Aluno[];
@@ -1332,7 +1747,7 @@ export interface PautaBatchItem {
 export interface PautasLoteExcelParams {
   escola: Escola;
   anoLectivo: string;
-  modo: 'geral_final' | 'trimestral' | 'disciplina';
+  modo: 'geral_final' | 'trimestral' | 'disciplina' | 'consolidada_classe';
   trimestre?: '1' | '2' | '3' | 'anual';
   provaProfessorAtiva: boolean;
   notasConsolidadas: NotaTrimestralConsolidada[];
@@ -1417,6 +1832,23 @@ export function exportarPautasLoteExcel(params: PautasLoteExcelParams): { totalF
           regraVigente: item.regraVigente
         });
       }
+    } else if (modo === 'consolidada_classe') {
+      const clLabel = item.classeConsolidada || item.turma.classe || 'Classe';
+      rawTabName = `Consol ${clLabel} ${trimestre === 'anual' ? 'Anual' : `${trimestre}T`}`;
+      built = buildPautaConsolidadaClasseWorksheet({
+        escola,
+        classe: clLabel,
+        turmas: item.turmasDaClasse && item.turmasDaClasse.length > 0 ? item.turmasDaClasse : [item.turma],
+        alunos: item.alunos,
+        disciplinas: item.disciplinas,
+        notasConsolidadas,
+        avaliacoes,
+        notasAvaliacoes,
+        periodo: trimestre,
+        anoLectivo: anoItem,
+        regraVigente: item.regraVigente,
+        provaProfessorAtiva
+      });
     } else {
       rawTabName =
         modo === 'trimestral'
@@ -1440,13 +1872,25 @@ export function exportarPautasLoteExcel(params: PautasLoteExcelParams): { totalF
 
     const sheetName = sanitizeExcelSheetName(rawTabName, usedSheetNames);
     builtSheets.push({ sheetName, ws: built.ws });
+    const discListaResumo =
+      modo === 'disciplina'
+        ? (item.disciplina?.nome || 'Disciplina')
+        : item.disciplinas.length > 0
+          ? item.disciplinas.map((d) => d.nome).join(', ')
+          : 'Sem disciplinas configuradas';
     resumoRows.push({
       ordem: idx + 1,
       sheetName,
-      classe: item.turma.classe || '—',
-      turma: item.turma.nome || '—',
-      disciplina: modo === 'disciplina' ? (item.disciplina?.nome || 'Disciplina') : 'Todas (Geral)',
-      turno: item.turma.turno || '—',
+      classe: item.classeConsolidada || item.turma.classe || '—',
+      turma:
+        modo === 'consolidada_classe' && item.turmasDaClasse && item.turmasDaClasse.length > 0
+          ? item.turmasDaClasse.map((t) => t.nome).join(', ')
+          : (item.turma.nome || '—'),
+      disciplina: discListaResumo,
+      turno:
+        modo === 'consolidada_classe' && item.turmasDaClasse && item.turmasDaClasse.length > 1
+          ? Array.from(new Set(item.turmasDaClasse.map((t) => t.turno).filter(Boolean))).join('/') || '—'
+          : (item.turma.turno || '—'),
       matriculados: built.stats.matriculados,
       avaliados: built.stats.avaliados,
       aprovados: built.stats.aprovados,
@@ -1462,8 +1906,8 @@ export function exportarPautasLoteExcel(params: PautasLoteExcelParams): { totalF
     'Nº',
     'Folha (Aba)',
     'Classe',
-    'Turma',
-    'Disciplina',
+    'Turma(s)',
+    'Disciplina(s)',
     'Turno',
     'Matriculados',
     'Avaliados',
@@ -1478,9 +1922,11 @@ export function exportarPautasLoteExcel(params: PautasLoteExcelParams): { totalF
       ? 'PAUTAS GERAIS FINAIS CONSOLIDADAS'
       : modo === 'trimestral'
         ? `PAUTAS TRIMESTRAIS (${trimestre}º TRIMESTRE)`
-        : trimestre === 'anual'
-          ? 'PAUTAS ANUAIS POR DISCIPLINA'
-          : `PAUTAS POR DISCIPLINA (${trimestre}º TRIMESTRE)`;
+        : modo === 'consolidada_classe'
+          ? `PAUTAS CONSOLIDADAS POR CLASSE (${trimestre === 'anual' ? 'ANUAL' : `${trimestre}º TRIMESTRE`})`
+          : trimestre === 'anual'
+            ? 'PAUTAS ANUAIS POR DISCIPLINA'
+            : `PAUTAS POR DISCIPLINA (${trimestre}º TRIMESTRE)`;
 
   const { nextRow0: headerRow0, merges } = buildInstitutionalBanner(
     wsResumo,
@@ -1549,7 +1995,7 @@ export function exportarPautasLoteExcel(params: PautasLoteExcelParams): { totalF
     wsResumo,
     r0,
     headersResumo.length,
-    [5, 24, 10, 14, 24, 12, 13, 11, 11, 10, 10, 12, 9],
+    [5, 24, 12, 18, 42, 12, 13, 11, 11, 10, 10, 12, 9],
     merges
   );
   XLSX.utils.book_append_sheet(wb, wsResumo, 'Resumo_Lote');
@@ -1563,9 +2009,11 @@ export function exportarPautasLoteExcel(params: PautasLoteExcelParams): { totalF
       ? 'Geral_Final'
       : modo === 'trimestral'
         ? `${trimestre}Trimestre`
-        : trimestre === 'anual'
-          ? 'Disciplinas_Anual'
-          : `Disciplinas_${trimestre}T`;
+        : modo === 'consolidada_classe'
+          ? `Consolidada_Classe_${trimestre === 'anual' ? 'Anual' : `${trimestre}T`}`
+          : trimestre === 'anual'
+            ? 'Disciplinas_Anual'
+            : `Disciplinas_${trimestre}T`;
   const baseName = nomeArquivoBase || `Pautas_Lote_${sufixoModo}_${sanitizeFilenamePart(escola.sigla || escola.nomeOficial || 'Escola')}_${sanitizeFilenamePart(anoLectivo)}`;
   const nomeFicheiro = baseName.endsWith('.xlsx') ? baseName : `${baseName}.xlsx`;
   XLSX.writeFile(wb, nomeFicheiro);

@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useState, useEffect, useCallback } from 'react';
 import {
   X,
   FileSpreadsheet,
@@ -8,7 +8,8 @@ import {
   Loader2,
   CheckCircle2,
   AlertCircle,
-  Filter
+  Filter,
+  BookOpen
 } from 'lucide-react';
 import {
   Aluno,
@@ -29,6 +30,8 @@ import { exportarPautasLoteExcel, PautaBatchItem } from '../utils/pautaExcelExpo
 import { exportarPautasLotePdf } from '../utils/pautaBatchPdfExporter';
 import { obterNomeDiretorGeral, obterNomeSubdiretorPedagogico } from '../utils/directorHelper';
 
+type ModoPautaLote = 'geral_final' | 'trimestral' | 'disciplina' | 'consolidada_classe';
+
 export interface BatchPautasExportModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -43,7 +46,7 @@ export interface BatchPautasExportModalProps {
   atribuicoes?: AtribuicaoDocente[];
   regrasMAC?: RegraCalculoMAC[];
   anoLectivo?: string;
-  initialModo?: 'geral_final' | 'trimestral' | 'disciplina';
+  initialModo?: ModoPautaLote;
   initialTrimestre?: '1' | '2' | '3' | 'anual';
   provaProfessorAtiva?: boolean;
 }
@@ -68,6 +71,12 @@ function normDisc(nome?: string): string {
     .trim();
 }
 
+function siglaFallback(nome: string): string {
+  const palavras = (nome || 'DISC').trim().split(/\s+/).filter(p => p.length > 2 || nome.length <= 6);
+  if (palavras.length >= 2) return palavras.slice(0, 3).map(p => p[0]).join('').toUpperCase();
+  return (nome || 'DISC').slice(0, 5).toUpperCase();
+}
+
 export const BatchPautasExportModal: React.FC<BatchPautasExportModalProps> = ({
   isOpen,
   onClose,
@@ -88,6 +97,15 @@ export const BatchPautasExportModal: React.FC<BatchPautasExportModalProps> = ({
 }) => {
   const anoEfetivo = anoLectivo || escola.anoLectivoActivo || '';
   const isProfessor = currentUser?.role === 'Professor';
+
+  const disciplinasEfetivas = useMemo(() => {
+    if (disciplinas && disciplinas.length > 0) return disciplinas;
+    try {
+      return dbService.getDisciplinas ? dbService.getDisciplinas(escola.id, anoEfetivo) : [];
+    } catch {
+      return [];
+    }
+  }, [disciplinas, escola.id, anoEfetivo]);
 
   const atribuicoesEfetivas = useMemo(() => {
     if (atribuicoes && atribuicoes.length > 0) return atribuicoes;
@@ -117,16 +135,17 @@ export const BatchPautasExportModal: React.FC<BatchPautasExportModalProps> = ({
 
   const podeExportarPautaGeral = !isProfessor || turmasCoordenadasIds.size > 0;
 
-  const [modo, setModo] = useState<'geral_final' | 'trimestral' | 'disciplina'>(() => {
+  const [modo, setModo] = useState<ModoPautaLote>(() => {
     if (isProfessor && turmasCoordenadasIds.size === 0) return 'disciplina';
     return initialModo || (isProfessor ? 'disciplina' : 'geral_final');
   });
   const [trimestre, setTrimestre] = useState<'1' | '2' | '3' | 'anual'>(() => {
     if (initialTrimestre) return initialTrimestre;
-    return modo === 'disciplina' ? '1' : '1';
+    return modo === 'consolidada_classe' ? 'anual' : '1';
   });
   const [classeFiltro, setClasseFiltro] = useState<string>('TODAS');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [selectedDiscIds, setSelectedDiscIds] = useState<Set<string>>(new Set());
   const [isExporting, setIsExporting] = useState<'excel' | 'pdf' | null>(null);
   const [feedback, setFeedback] = useState<{ tipo: 'ok' | 'erro'; msg: string } | null>(null);
 
@@ -149,7 +168,7 @@ export const BatchPautasExportModal: React.FC<BatchPautasExportModalProps> = ({
     }
   }, [regrasMAC]);
 
-  const obterRegra = (turma: Turma): RegraCalculoMAC | undefined => {
+  const obterRegra = useCallback((turma: Turma): RegraCalculoMAC | undefined => {
     const clNorm = normalizarClasse(turma.classe || '');
     const triStr = trimestre !== 'anual' ? `${trimestre}º Trimestre` : '';
     return (
@@ -158,7 +177,66 @@ export const BatchPautasExportModal: React.FC<BatchPautasExportModalProps> = ({
       regrasEfetivas.find(r => r.nivelEnsino === turma.nivelEnsino) ||
       regrasEfetivas[0]
     );
-  };
+  }, [regrasEfetivas, trimestre]);
+
+  // Resolver disciplinas da turma com fallback para notas/avaliações/atribuições reais
+  const resolverDisciplinasTurma = useCallback((turma: Turma): Disciplina[] => {
+    const map = new Map<string, Disciplina>();
+    const addDisc = (d?: Disciplina | null) => {
+      if (!d || !d.nome) return;
+      const key = normDisc(d.nome) || d.id;
+      if (!map.has(key)) map.set(key, d);
+    };
+
+    getDisciplinasDaTurma(disciplinasEfetivas, turma).forEach(addDisc);
+
+    // Completar com disciplinas realmente atribuídas ou com notas/avaliações lançadas para esta turma
+    const alunosTurmaIds = new Set(alunos.filter(a => a.turmaId === turma.id).map(a => a.id));
+    const discById = new Map(disciplinasEfetivas.map(d => [d.id, d]));
+    const discByNorm = new Map(disciplinasEfetivas.map(d => [normDisc(d.nome), d]));
+
+    const registerRef = (id?: string, nome?: string) => {
+      if (id && discById.has(id)) {
+        addDisc(discById.get(id));
+        return;
+      }
+      const nKey = normDisc(nome);
+      if (nKey && discByNorm.has(nKey)) {
+        addDisc(discByNorm.get(nKey));
+        return;
+      }
+      if (nome && nome.trim().length >= 2) {
+        addDisc({
+          id: id || `ref-${nKey}`,
+          escolaId: escola.id,
+          nome: nome.trim(),
+          sigla: siglaFallback(nome.trim()),
+          nivelEnsino: turma.nivelEnsino,
+          classes: [turma.classe],
+          cargaHorariaSemanal: 0,
+          obrigatoria: true
+        } as Disciplina);
+      }
+    };
+
+    atribuicoesEfetivas
+      .filter(at => at.turmaId === turma.id)
+      .forEach(at => registerRef(at.disciplinaId, (at as any).disciplinaNome));
+
+    avaliacoes
+      .filter(av => av.turmaId === turma.id)
+      .forEach(av => registerRef(av.disciplinaId, av.disciplinaNome));
+
+    notasConsolidadas
+      .filter(nc => (nc.turmaId === turma.id || alunosTurmaIds.has(nc.alunoId)))
+      .forEach(nc => registerRef(nc.disciplinaId, nc.disciplinaNome));
+
+    if (map.size === 0) {
+      disciplinasEfetivas.forEach(addDisc);
+    }
+
+    return Array.from(map.values()).sort((a, b) => a.nome.localeCompare(b.nome, 'pt', { sensitivity: 'base' }));
+  }, [disciplinasEfetivas, alunos, atribuicoesEfetivas, avaliacoes, notasConsolidadas, escola.id]);
 
   // Construir a lista de pautas elegíveis conforme o perfil (Direção, Secretaria ou Professor)
   const itensDisponiveis: PautaBatchItem[] = useMemo(() => {
@@ -181,16 +259,56 @@ export const BatchPautasExportModal: React.FC<BatchPautasExportModalProps> = ({
       return (a.nome || '').localeCompare(b.nome || '', 'pt', { numeric: true });
     });
 
+    if (modo === 'consolidada_classe') {
+      const gruposPorClasse = new Map<string, Turma[]>();
+      turmasOrdenadas.forEach(t => {
+        const cl = normalizarClasse(t.classe || 'Geral');
+        if (!gruposPorClasse.has(cl)) gruposPorClasse.set(cl, []);
+        gruposPorClasse.get(cl)!.push(t);
+      });
+
+      const classesOrd = ordenarClassesMED(Array.from(gruposPorClasse.keys()));
+      classesOrd.forEach(cl => {
+        const ts = gruposPorClasse.get(cl) || [];
+        if (ts.length === 0) return;
+        const turmaIds = new Set(ts.map(t => t.id));
+        const alunosClasse = alunos.filter(a => turmaIds.has(a.turmaId));
+        const discMap = new Map<string, Disciplina>();
+        ts.forEach(t => {
+          resolverDisciplinasTurma(t).forEach(d => {
+            const k = normDisc(d.nome) || d.id;
+            if (!discMap.has(k)) discMap.set(k, d);
+          });
+        });
+        const discsClasse = Array.from(discMap.values()).sort((a, b) =>
+          a.nome.localeCompare(b.nome, 'pt', { sensitivity: 'base' })
+        );
+
+        list.push({
+          id: `classe::${cl}`,
+          label: `${cl} Classe — Consolidada (${ts.length} turma${ts.length > 1 ? 's' : ''}: ${ts.map(t => t.nome).join(', ')})`,
+          sublabel: `${alunosClasse.length} aluno(s) · ${discsClasse.length} disciplina(s)`,
+          turma: ts[0],
+          turmasDaClasse: ts,
+          classeConsolidada: cl,
+          disciplinas: discsClasse,
+          alunos: alunosClasse,
+          regraVigente: obterRegra(ts[0])
+        });
+      });
+      return list;
+    }
+
     turmasOrdenadas.forEach(turma => {
       const alunosTurma = alunos.filter(a => a.turmaId === turma.id);
-      const discsTurma = getDisciplinasDaTurma(disciplinas, turma);
+      const discsTurma = resolverDisciplinasTurma(turma);
       const regra = obterRegra(turma);
 
       if (modo === 'disciplina') {
         const ehCoordenadorTurma = Boolean(currentUser && turma.coordenadorId === currentUser.id);
         const discsElegiveis = isProfessor && currentUser && !ehCoordenadorTurma
           ? getDisciplinasPermitidasProfessor(
-              disciplinas,
+              disciplinasEfetivas,
               turma,
               atribuicoesEfetivas,
               currentUser.id,
@@ -221,10 +339,13 @@ export const BatchPautasExportModal: React.FC<BatchPautasExportModalProps> = ({
           });
         });
       } else {
+        const resumoDiscs = discsTurma.length > 0
+          ? discsTurma.slice(0, 4).map(d => d.sigla || d.nome.slice(0, 4)).join(', ') + (discsTurma.length > 4 ? ` +${discsTurma.length - 4}` : '')
+          : 'Sem disciplinas';
         list.push({
           id: turma.id,
           label: `${turma.classe} • Turma ${turma.nome}`,
-          sublabel: `${alunosTurma.length} aluno(s) · ${discsTurma.length} disc. · Turno: ${turma.turno || '—'}`,
+          sublabel: `${alunosTurma.length} aluno(s) · ${discsTurma.length} disc. (${resumoDiscs}) · Turno: ${turma.turno || '—'}`,
           turma,
           disciplinas: discsTurma,
           alunos: alunosTurma,
@@ -243,21 +364,38 @@ export const BatchPautasExportModal: React.FC<BatchPautasExportModalProps> = ({
     horariosEfetivos,
     currentUser,
     alunos,
-    disciplinas,
+    disciplinasEfetivas,
     avaliacoes,
     trimestre,
-    regrasEfetivas
+    resolverDisciplinasTurma,
+    obterRegra
   ]);
 
   const classesDisponiveis = useMemo(() => {
-    const unicas = Array.from(new Set(itensDisponiveis.map(it => normalizarClasse(it.turma.classe || '')).filter(Boolean)));
+    const unicas = Array.from(
+      new Set(itensDisponiveis.map(it => normalizarClasse(it.classeConsolidada || it.turma.classe || '')).filter(Boolean))
+    );
     return ordenarClassesMED(unicas);
   }, [itensDisponiveis]);
 
   const itensFiltrados = useMemo(() => {
     if (classeFiltro === 'TODAS') return itensDisponiveis;
-    return itensDisponiveis.filter(it => normalizarClasse(it.turma.classe || '') === classeFiltro);
+    return itensDisponiveis.filter(it => normalizarClasse(it.classeConsolidada || it.turma.classe || '') === classeFiltro);
   }, [itensDisponiveis, classeFiltro]);
+
+  // Todas as disciplinas disponíveis para seleção no modo consolidada_classe
+  const disciplinasDisponiveisConsolidada = useMemo(() => {
+    if (modo !== 'consolidada_classe') return [];
+    const map = new Map<string, Disciplina>();
+    itensFiltrados.forEach(it => {
+      if (!selectedIds.has(it.id) && selectedIds.size > 0) return;
+      it.disciplinas.forEach(d => {
+        const k = normDisc(d.nome) || d.id;
+        if (!map.has(k)) map.set(k, d);
+      });
+    });
+    return Array.from(map.values()).sort((a, b) => a.nome.localeCompare(b.nome, 'pt', { sensitivity: 'base' }));
+  }, [modo, itensFiltrados, selectedIds]);
 
   // Selecionar automaticamente todas as pautas filtradas ao abrir ou trocar de modo/filtro
   useEffect(() => {
@@ -265,10 +403,29 @@ export const BatchPautasExportModal: React.FC<BatchPautasExportModalProps> = ({
     setSelectedIds(new Set(itensFiltrados.map(i => i.id)));
   }, [isOpen, modo, classeFiltro, itensDisponiveis.length]);
 
+  // Pré-selecionar todas as disciplinas quando entrar no modo consolidada_classe
+  useEffect(() => {
+    if (!isOpen || modo !== 'consolidada_classe') return;
+    const allKeys = new Set<string>();
+    itensFiltrados.forEach(it => it.disciplinas.forEach(d => allKeys.add(normDisc(d.nome) || d.id)));
+    setSelectedDiscIds(allKeys);
+  }, [isOpen, modo, classeFiltro, itensDisponiveis.length]);
+
   if (!isOpen) return null;
 
-  const itensSelecionados = itensFiltrados.filter(it => selectedIds.has(it.id));
-  const todosSelecionados = itensFiltrados.length > 0 && itensSelecionados.length === itensFiltrados.length;
+  const itensSelecionadosBase = itensFiltrados.filter(it => selectedIds.has(it.id));
+  const itensSelecionados: PautaBatchItem[] = modo === 'consolidada_classe'
+    ? itensSelecionadosBase.map(it => {
+        const filtradas = it.disciplinas.filter(d => selectedDiscIds.has(normDisc(d.nome) || d.id));
+        return {
+          ...it,
+          disciplinas: filtradas.length > 0 ? filtradas : it.disciplinas
+        };
+      })
+    : itensSelecionadosBase;
+
+  const todosSelecionados = itensFiltrados.length > 0 && itensSelecionadosBase.length === itensFiltrados.length;
+  const semDisciplinaNoConsolidado = modo === 'consolidada_classe' && selectedDiscIds.size === 0;
 
   const toggleItem = (id: string) => {
     setSelectedIds(prev => {
@@ -287,8 +444,17 @@ export const BatchPautasExportModal: React.FC<BatchPautasExportModalProps> = ({
     }
   };
 
+  const toggleDisciplina = (discKey: string) => {
+    setSelectedDiscIds(prev => {
+      const next = new Set(prev);
+      if (next.has(discKey)) next.delete(discKey);
+      else next.add(discKey);
+      return next;
+    });
+  };
+
   const handleExportarExcel = () => {
-    if (itensSelecionados.length === 0) return;
+    if (itensSelecionados.length === 0 || semDisciplinaNoConsolidado) return;
     setIsExporting('excel');
     setFeedback(null);
     setTimeout(() => {
@@ -317,39 +483,37 @@ export const BatchPautasExportModal: React.FC<BatchPautasExportModalProps> = ({
     }, 30);
   };
 
-  const handleExportarPdf = () => {
-    if (itensSelecionados.length === 0) return;
+  const handleExportarPdf = async () => {
+    if (itensSelecionados.length === 0 || semDisciplinaNoConsolidado) return;
     setIsExporting('pdf');
     setFeedback(null);
-    setTimeout(() => {
-      try {
-        const funcs = dbService.getFuncionarios ? dbService.getFuncionarios(escola.id) : [];
-        const nomeDiretor = obterNomeDiretorGeral(escola, funcs);
-        const nomeSubdiretor = obterNomeSubdiretorPedagogico(escola, funcs);
-        const res = exportarPautasLotePdf({
-          escola,
-          anoLectivo: anoEfetivo,
-          modo,
-          trimestre: modo === 'geral_final' ? 'anual' : trimestre,
-          provaProfessorAtiva,
-          notasConsolidadas,
-          avaliacoes,
-          notasAvaliacoes,
-          itens: itensSelecionados,
-          nomeDiretor,
-          nomeSubdiretor
-        });
-        setFeedback({
-          tipo: 'ok',
-          msg: `PDF único transferido com sucesso (${res.totalPautas} pauta(s) em ${res.totalPaginas} página(s)).`
-        });
-      } catch (err: any) {
-        console.error('Erro ao exportar pautas em lote PDF:', err);
-        setFeedback({ tipo: 'erro', msg: 'Não foi possível gerar o ficheiro PDF único.' });
-      } finally {
-        setIsExporting(null);
-      }
-    }, 30);
+    try {
+      const funcs = dbService.getFuncionarios ? dbService.getFuncionarios(escola.id) : [];
+      const nomeDiretor = obterNomeDiretorGeral(escola, funcs);
+      const nomeSubdiretor = obterNomeSubdiretorPedagogico(escola, funcs);
+      const res = await exportarPautasLotePdf({
+        escola,
+        anoLectivo: anoEfetivo,
+        modo,
+        trimestre: modo === 'geral_final' ? 'anual' : trimestre,
+        provaProfessorAtiva,
+        notasConsolidadas,
+        avaliacoes,
+        notasAvaliacoes,
+        itens: itensSelecionados,
+        nomeDiretor,
+        nomeSubdiretor
+      });
+      setFeedback({
+        tipo: 'ok',
+        msg: `PDF único transferido com sucesso (${res.totalPautas} pauta(s) em ${res.totalPaginas} página(s)).`
+      });
+    } catch (err: any) {
+      console.error('Erro ao exportar pautas em lote PDF:', err);
+      setFeedback({ tipo: 'erro', msg: 'Não foi possível gerar o ficheiro PDF único.' });
+    } finally {
+      setIsExporting(null);
+    }
   };
 
   return (
@@ -362,7 +526,7 @@ export const BatchPautasExportModal: React.FC<BatchPautasExportModalProps> = ({
               Baixar Várias Pautas num Único Ficheiro
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Exporte todas as pautas selecionadas em um único Excel (.xlsx com várias folhas) ou em um único PDF oficial.
+              Com insígnia oficial, nomes das disciplinas, continuação limpa e estatística consolidada por disciplina.
             </p>
           </div>
           <button
@@ -383,16 +547,18 @@ export const BatchPautasExportModal: React.FC<BatchPautasExportModalProps> = ({
               <select
                 value={modo}
                 onChange={(e) => {
-                  const val = e.target.value as 'geral_final' | 'trimestral' | 'disciplina';
+                  const val = e.target.value as ModoPautaLote;
                   setModo(val);
                   if (val === 'trimestral' && trimestre === 'anual') setTrimestre('1');
+                  if (val === 'consolidada_classe') setTrimestre('anual');
                 }}
                 className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-semibold text-slate-900 dark:text-slate-100"
               >
                 {podeExportarPautaGeral && (
                   <>
-                    <option value="geral_final">Pauta Geral / Final</option>
-                    <option value="trimestral">Pauta Trimestral Oficial</option>
+                    <option value="geral_final">Pauta Geral / Final (por Turma)</option>
+                    <option value="trimestral">Pauta Trimestral Oficial (por Turma)</option>
+                    <option value="consolidada_classe">Consolidada por Classe (Várias Disciplinas)</option>
                   </>
                 )}
                 <option value="disciplina">Por Disciplina</option>
@@ -410,7 +576,9 @@ export const BatchPautasExportModal: React.FC<BatchPautasExportModalProps> = ({
                   <option value="1">1º Trimestre</option>
                   <option value="2">2º Trimestre</option>
                   <option value="3">3º Trimestre</option>
-                  {modo === 'disciplina' && <option value="anual">Anual Completo</option>}
+                  {(modo === 'disciplina' || modo === 'consolidada_classe') && (
+                    <option value="anual">Anual Completo</option>
+                  )}
                 </select>
               </div>
             )}
@@ -445,10 +613,59 @@ export const BatchPautasExportModal: React.FC<BatchPautasExportModalProps> = ({
               {itensSelecionados.length} de {itensFiltrados.length} pauta(s) selecionada(s)
             </span>
           </div>
+
+          {/* Seleção explícita de disciplinas para Pauta Consolidada por Classe */}
+          {modo === 'consolidada_classe' && disciplinasDisponiveisConsolidada.length > 0 && (
+            <div className="pt-2 border-t border-slate-200 dark:border-slate-700 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                  <BookOpen className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" />
+                  Disciplinas incluídas na mesma pauta ({selectedDiscIds.size}/{disciplinasDisponiveisConsolidada.length})
+                </span>
+                <div className="flex items-center gap-2 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDiscIds(new Set(disciplinasDisponiveisConsolidada.map(d => normDisc(d.nome) || d.id)))}
+                    className="font-bold text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
+                  >
+                    Selecionar todas
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDiscIds(new Set())}
+                    className="font-bold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:underline cursor-pointer"
+                  >
+                    Limpar
+                  </button>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto pr-1">
+                {disciplinasDisponiveisConsolidada.map(disc => {
+                  const key = normDisc(disc.nome) || disc.id;
+                  const active = selectedDiscIds.has(key);
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => toggleDisciplina(key)}
+                      className={`px-2 py-1 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-emerald-700 text-white border-emerald-700'
+                          : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {active ? <CheckSquare className="h-3 w-3" /> : <Square className="h-3 w-3" />}
+                      <span>{disc.sigla ? `${disc.sigla.toUpperCase()} — ` : ''}{disc.nome}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Lista de pautas */}
-        <div className="flex-1 overflow-y-auto px-5 py-3 space-y-1.5 min-h-[180px]">
+        <div className="flex-1 overflow-y-auto px-5 py-3 space-y-1.5 min-h-[160px]">
           {itensFiltrados.length === 0 ? (
             <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-slate-200 dark:border-slate-700 rounded-xl">
               Nenhuma pauta disponível para este perfil e filtro.
@@ -517,7 +734,7 @@ export const BatchPautasExportModal: React.FC<BatchPautasExportModalProps> = ({
             <button
               type="button"
               onClick={handleExportarExcel}
-              disabled={itensSelecionados.length === 0 || isExporting !== null}
+              disabled={itensSelecionados.length === 0 || semDisciplinaNoConsolidado || isExporting !== null}
               className="px-4 py-2 text-xs font-black text-emerald-950 bg-emerald-100 hover:bg-emerald-200 border border-emerald-400 rounded-xl inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               {isExporting === 'excel' ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileSpreadsheet className="h-4 w-4 text-emerald-800" />}
@@ -526,7 +743,7 @@ export const BatchPautasExportModal: React.FC<BatchPautasExportModalProps> = ({
             <button
               type="button"
               onClick={handleExportarPdf}
-              disabled={itensSelecionados.length === 0 || isExporting !== null}
+              disabled={itensSelecionados.length === 0 || semDisciplinaNoConsolidado || isExporting !== null}
               className="px-4 py-2 text-xs font-black text-white bg-emerald-700 hover:bg-emerald-800 rounded-xl inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xs disabled:opacity-50"
             >
               {isExporting === 'pdf' ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileDown className="h-4 w-4" />}

@@ -18,12 +18,16 @@ import {
   obterInformacaoEscala,
   obterObservacaoPautaGeral
 } from '../services/macEngine';
+import {
+  DEFAULT_INSIGNIA_SVG_DATA_URL,
+  obterInsigniaGlobalAdminGeral
+} from '../constants/insignia';
 import { PautaBatchItem } from './pautaExcelExporter';
 
 export interface PautasLotePdfParams {
   escola: Escola;
   anoLectivo: string;
-  modo: 'geral_final' | 'trimestral' | 'disciplina';
+  modo: 'geral_final' | 'trimestral' | 'disciplina' | 'consolidada_classe';
   trimestre?: '1' | '2' | '3' | 'anual';
   provaProfessorAtiva: boolean;
   notasConsolidadas: NotaTrimestralConsolidada[];
@@ -142,6 +146,61 @@ function shortDiscHeader(d: Disciplina): string {
   return (d.nome || 'DISC').slice(0, 5).toUpperCase();
 }
 
+let cachedInsigniaPng: { src: string; dataUrl: string } | null = null;
+
+function rasterizeImageToPng(src: string, size = 128, timeoutMs = 2000): Promise<string | null> {
+  return new Promise((resolve) => {
+    if (typeof window === 'undefined' || typeof Image === 'undefined') {
+      resolve(null);
+      return;
+    }
+    let settled = false;
+    const done = (val: string | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(val);
+    };
+    const timer = setTimeout(() => done(null), timeoutMs);
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return done(null);
+        const ratio = Math.min(size / (img.naturalWidth || size), size / (img.naturalHeight || size));
+        const dw = (img.naturalWidth || size) * ratio;
+        const dh = (img.naturalHeight || size) * ratio;
+        ctx.drawImage(img, (size - dw) / 2, (size - dh) / 2, dw, dh);
+        done(canvas.toDataURL('image/png'));
+      } catch {
+        done(null);
+      }
+    };
+    img.onerror = () => done(null);
+    img.src = src;
+  });
+}
+
+async function carregarInsigniaPngDataUrl(): Promise<string | null> {
+  const customSrc = obterInsigniaGlobalAdminGeral();
+  const preferredSrc = customSrc || DEFAULT_INSIGNIA_SVG_DATA_URL;
+  if (cachedInsigniaPng && cachedInsigniaPng.src === preferredSrc) {
+    return cachedInsigniaPng.dataUrl;
+  }
+  let png = await rasterizeImageToPng(preferredSrc, 128, 2000);
+  if (!png && preferredSrc !== DEFAULT_INSIGNIA_SVG_DATA_URL) {
+    png = await rasterizeImageToPng(DEFAULT_INSIGNIA_SVG_DATA_URL, 128, 1500);
+  }
+  if (png) {
+    cachedInsigniaPng = { src: preferredSrc, dataUrl: png };
+  }
+  return png;
+}
+
 interface TableColumnDef {
   label: string;
   width: number;
@@ -157,48 +216,125 @@ interface PautaComputedStats {
   mediaTurma: number;
 }
 
+interface DisciplinaConsolidatedStat {
+  sigla: string;
+  nome: string;
+  avaliados: number;
+  positivas: number;
+  negativas: number;
+  pctAprov: number;
+  pctReprov: number;
+  media: number;
+  max: number | null;
+  min: number | null;
+}
+
 interface PautaComputedTable {
   titulo: string;
   subtitulo: string;
+  disciplinaLegenda?: string;
   columns: TableColumnDef[];
   rows: string[][];
   stats: PautaComputedStats;
+  statsDisciplinas?: DisciplinaConsolidatedStat[];
   notaAprovacao: number;
 }
 
-function drawBanner(pdf: jsPDF, escola: Escola, titulo: string, subtitulo: string, pageW: number, marginX: number): number {
-  let y = 10;
+function drawBanner(
+  pdf: jsPDF,
+  escola: Escola,
+  titulo: string,
+  subtitulo: string,
+  pageW: number,
+  marginX: number,
+  insigniaPng?: string | null,
+  disciplinaLegenda?: string
+): number {
+  let y = 7;
+
+  if (insigniaPng) {
+    const imgSize = 11;
+    try {
+      pdf.addImage(insigniaPng, 'PNG', pageW / 2 - imgSize / 2, y, imgSize, imgSize);
+      y += imgSize + 3.2;
+    } catch {
+      y += 2;
+    }
+  } else {
+    y = 10;
+  }
+
   pdf.setTextColor(15, 23, 42);
   pdf.setFont('helvetica', 'bold');
-  pdf.setFontSize(8.5);
+  pdf.setFontSize(8.2);
   pdf.text('REPUBLICA DE ANGOLA', pageW / 2, y, { align: 'center' });
-  y += 3.8;
-  pdf.setFontSize(7.5);
+  y += 3.5;
+  pdf.setFontSize(7.2);
   pdf.setFont('helvetica', 'normal');
   const gov = escola.governoProvincial || `GOVERNO PROVINCIAL DE ${(escola.provincia || 'ANGOLA').toUpperCase()}`;
   pdf.text(pdfSafe(gov).toUpperCase(), pageW / 2, y, { align: 'center' });
-  y += 3.6;
+  y += 3.4;
   const nomeEscola = (escola.nomeOficial || escola.nome || 'INSTITUICAO DE ENSINO').toUpperCase();
   pdf.setFont('helvetica', 'bold');
-  pdf.setFontSize(9.5);
+  pdf.setFontSize(9.2);
   pdf.text(pdfSafe(nomeEscola), pageW / 2, y, { align: 'center' });
-  y += 4.6;
+  y += 4.3;
 
   // Faixa de título da pauta
   pdf.setFillColor(241, 245, 249);
   pdf.setDrawColor(148, 163, 184);
   pdf.setLineWidth(0.25);
-  pdf.rect(marginX, y - 3.3, pageW - marginX * 2, 10.2, 'FD');
+  pdf.rect(marginX, y - 3.1, pageW - marginX * 2, 9.8, 'FD');
   pdf.setTextColor(15, 23, 42);
   pdf.setFont('helvetica', 'bold');
-  pdf.setFontSize(9);
+  pdf.setFontSize(8.8);
   pdf.text(truncText(pdf, titulo, pageW - marginX * 2 - 4), pageW / 2, y + 0.5, { align: 'center' });
   pdf.setFont('helvetica', 'normal');
-  pdf.setFontSize(7.2);
+  pdf.setFontSize(7.0);
   pdf.setTextColor(51, 65, 85);
-  pdf.text(truncText(pdf, subtitulo, pageW - marginX * 2 - 4), pageW / 2, y + 4.8, { align: 'center' });
+  pdf.text(truncText(pdf, subtitulo, pageW - marginX * 2 - 4), pageW / 2, y + 4.6, { align: 'center' });
 
-  return y + 9.2;
+  let nextY = y + 8.3;
+
+  // Legenda explícita das disciplinas (sigla + nome completo) apenas na 1.ª folha da pauta
+  if (disciplinaLegenda && disciplinaLegenda.trim().length > 0) {
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(6.2);
+    const maxW = pageW - marginX * 2 - 4;
+    const linhas = pdf.splitTextToSize(pdfSafe(disciplinaLegenda), maxW) as string[];
+    const boxH = Math.max(4.8, linhas.length * 2.9 + 2.2);
+    pdf.setFillColor(248, 250, 252);
+    pdf.setDrawColor(203, 213, 225);
+    pdf.setLineWidth(0.18);
+    pdf.rect(marginX, nextY - 0.6, pageW - marginX * 2, boxH, 'FD');
+    pdf.setTextColor(30, 41, 59);
+    linhas.forEach((ln, i) => {
+      pdf.text(ln, marginX + 2, nextY + 2.2 + i * 2.9);
+    });
+    nextY += boxH + 0.8;
+  }
+
+  return nextY;
+}
+
+/**
+ * Barra discreta de continuação para páginas seguintes da MESMA pauta.
+ * Não repete a insígnia nem o cabeçalho institucional do documento.
+ */
+function drawContinuationBar(
+  pdf: jsPDF,
+  tituloCurto: string,
+  pageW: number,
+  marginX: number
+): number {
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(7.0);
+  pdf.setTextColor(71, 85, 105);
+  pdf.text(truncText(pdf, `Continuacao - ${tituloCurto}`, pageW - marginX * 2), marginX, 9.5);
+  pdf.setDrawColor(203, 213, 225);
+  pdf.setLineWidth(0.2);
+  pdf.line(marginX, 11, pageW - marginX, 11);
+  return 12.8;
 }
 
 function drawTableHeader(
@@ -225,6 +361,174 @@ function drawTableHeader(
   }
 }
 
+function computeDisciplineStats(
+  discs: Disciplina[],
+  matrizNotas: Array<Array<number | null>>,
+  notaAprov: number
+): DisciplinaConsolidatedStat[] {
+  return discs.map((d, dIdx) => {
+    const vals = matrizNotas
+      .map((row) => row[dIdx])
+      .filter((v): v is number => typeof v === 'number' && !Number.isNaN(v));
+    const avaliados = vals.length;
+    const positivas = vals.filter((v) => v >= notaAprov).length;
+    const negativas = avaliados - positivas;
+    const media = avaliados > 0 ? Math.round((vals.reduce((a, b) => a + b, 0) / avaliados) * 10) / 10 : 0;
+    const max = avaliados > 0 ? Math.max(...vals) : null;
+    const min = avaliados > 0 ? Math.min(...vals) : null;
+    return {
+      sigla: shortDiscHeader(d),
+      nome: d.nome || 'Disciplina',
+      avaliados,
+      positivas,
+      negativas,
+      pctAprov: avaliados > 0 ? Math.round((positivas / avaliados) * 100) : 0,
+      pctReprov: avaliados > 0 ? Math.round((negativas / avaliados) * 100) : 0,
+      media,
+      max,
+      min
+    };
+  });
+}
+
+function formatarLegendaDisciplinas(discs: Disciplina[]): string {
+  if (!discs.length) return '';
+  return `Disciplinas (${discs.length}): ` + discs.map((d) => `${shortDiscHeader(d)} - ${pdfSafe(d.nome)}`).join('  |  ');
+}
+
+function drawDisciplineStatsTable(
+  pdf: jsPDF,
+  statsDisciplinas: DisciplinaConsolidatedStat[],
+  tituloPauta: string,
+  marginX: number,
+  usableW: number,
+  pageW: number,
+  bottomLimit: number,
+  startY: number
+): number {
+  let y = startY;
+  const cols: TableColumnDef[] = [
+    { label: 'Sigla', width: 18 },
+    { label: 'Disciplina', width: usableW - (18 + 20 + 22 + 22 + 22 + 22 + 22 + 20 + 20), align: 'left' },
+    { label: 'Aval.', width: 20 },
+    { label: 'Positivas', width: 22 },
+    { label: '% Aprov.', width: 22 },
+    { label: 'Negativas', width: 22 },
+    { label: '% Reprov.', width: 22 },
+    { label: 'Media', width: 22 },
+    { label: 'Max.', width: 20 },
+    { label: 'Min.', width: 20 }
+  ];
+  const headerH = 5.6;
+  const rowH = 5.0;
+
+  if (y + 16 + headerH + rowH * Math.min(3, statsDisciplinas.length + 1) > bottomLimit) {
+    pdf.addPage();
+    y = drawContinuationBar(pdf, `${tituloPauta} (Estatistica Consolidada)`, pageW, marginX);
+  } else {
+    y += 4;
+  }
+
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(7.2);
+  pdf.setTextColor(15, 23, 42);
+  pdf.text('QUADRO DE ESTATISTICA CONSOLIDADA POR DISCIPLINA', marginX, y + 3);
+  y += 4.6;
+
+  drawTableHeader(pdf, cols, marginX, y, headerH, 6.4);
+  y += headerH;
+
+  let tAval = 0;
+  let tPos = 0;
+  let tNeg = 0;
+  let somaPonderada = 0;
+  let gMax = Number.NEGATIVE_INFINITY;
+  let gMin = Number.POSITIVE_INFINITY;
+
+  statsDisciplinas.forEach((st, idx) => {
+    if (y + rowH > bottomLimit) {
+      pdf.addPage();
+      y = drawContinuationBar(pdf, `${tituloPauta} (Estatistica Consolidada)`, pageW, marginX);
+      drawTableHeader(pdf, cols, marginX, y, headerH, 6.4);
+      y += headerH;
+    }
+    tAval += st.avaliados;
+    tPos += st.positivas;
+    tNeg += st.negativas;
+    somaPonderada += st.media * st.avaliados;
+    if (st.max !== null && st.max > gMax) gMax = st.max;
+    if (st.min !== null && st.min < gMin) gMin = st.min;
+
+    const vals = [
+      st.sigla,
+      st.nome,
+      String(st.avaliados),
+      String(st.positivas),
+      `${st.pctAprov}%`,
+      String(st.negativas),
+      `${st.pctReprov}%`,
+      st.avaliados > 0 ? st.media.toFixed(1) : '-',
+      st.max !== null ? st.max.toFixed(1) : '-',
+      st.min !== null ? st.min.toFixed(1) : '-'
+    ];
+    if (idx % 2 === 1) {
+      pdf.setFillColor(248, 250, 252);
+      pdf.rect(marginX, y, usableW, rowH, 'F');
+    }
+    pdf.setDrawColor(203, 213, 225);
+    pdf.setLineWidth(0.14);
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(6.5);
+    let x = marginX;
+    cols.forEach((col, cIdx) => {
+      pdf.rect(x, y, col.width, rowH, 'S');
+      if (cIdx === 4) pdf.setTextColor(4, 120, 87);
+      else if (cIdx === 6) pdf.setTextColor(190, 18, 60);
+      else pdf.setTextColor(15, 23, 42);
+      const tx = col.align === 'left' ? x + 1.2 : x + col.width / 2;
+      pdf.text(truncText(pdf, vals[cIdx], col.width - 1.6), tx, y + rowH * 0.68, { align: col.align || 'center' });
+      x += col.width;
+    });
+    y += rowH;
+  });
+
+  // Linha de CONSOLIDADO GLOBAL
+  if (y + rowH > bottomLimit) {
+    pdf.addPage();
+    y = drawContinuationBar(pdf, `${tituloPauta} (Estatistica Consolidada)`, pageW, marginX);
+  }
+  const pctAprG = tAval > 0 ? `${Math.round((tPos / tAval) * 100)}%` : '0%';
+  const pctRepG = tAval > 0 ? `${Math.round((tNeg / tAval) * 100)}%` : '0%';
+  const medGlobal = tAval > 0 ? (somaPonderada / tAval).toFixed(1) : '-';
+  const gVals = [
+    `${statsDisciplinas.length} DISC.`,
+    'CONSOLIDADO GLOBAL (TODAS AS DISCIPLINAS)',
+    String(tAval),
+    String(tPos),
+    pctAprG,
+    String(tNeg),
+    pctRepG,
+    medGlobal,
+    Number.isFinite(gMax) ? gMax.toFixed(1) : '-',
+    Number.isFinite(gMin) ? gMin.toFixed(1) : '-'
+  ];
+  pdf.setFillColor(226, 232, 240);
+  pdf.rect(marginX, y, usableW, rowH + 0.4, 'FD');
+  pdf.setDrawColor(148, 163, 184);
+  pdf.setLineWidth(0.18);
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(6.5);
+  pdf.setTextColor(15, 23, 42);
+  let x = marginX;
+  cols.forEach((col, cIdx) => {
+    pdf.rect(x, y, col.width, rowH + 0.4, 'S');
+    const tx = col.align === 'left' ? x + 1.2 : x + col.width / 2;
+    pdf.text(truncText(pdf, gVals[cIdx], col.width - 1.6), tx, y + (rowH + 0.4) * 0.68, { align: col.align || 'center' });
+    x += col.width;
+  });
+  return y + rowH + 0.4;
+}
+
 function computePautaTable(
   item: PautaBatchItem,
   params: PautasLotePdfParams,
@@ -233,19 +537,19 @@ function computePautaTable(
   const { escola, modo, trimestre = '1', provaProfessorAtiva, notasConsolidadas, avaliacoes = [], notasAvaliacoes = [] } = params;
   const turma = item.turma;
   const anoItem = turma.anoLectivo || params.anoLectivo || escola.anoLectivoActivo || '';
-  const escalaInfo = obterInformacaoEscala(turma.classe, turma.nivelEnsino);
+  const escalaInfo = obterInformacaoEscala(item.classeConsolidada || turma.classe, turma.nivelEnsino);
   const notaAprov = escalaInfo.notaAprovacao;
-  const ehFinal = isClasseFinal(turma.classe, item.regraVigente);
-  const ehIniciacao = (turma.classe || '').toLowerCase().includes('inicia');
-  const alunosOrdenados: Aluno[] = [...item.alunos].sort((a, b) =>
-    (a.nomeCompleto || '').trim().localeCompare((b.nomeCompleto || '').trim(), 'pt', { sensitivity: 'base' })
-  );
+  const ehFinal = isClasseFinal(item.classeConsolidada || turma.classe, item.regraVigente);
+  const ehIniciacao = (item.classeConsolidada || turma.classe || '').toLowerCase().includes('inicia');
 
   if (modo === 'disciplina') {
     const disc = item.disciplina;
     const ehAnual = trimestre === 'anual';
     const triStr = (ehAnual ? '1' : trimestre) as '1' | '2' | '3';
     const triNum = Number(triStr);
+    const alunosOrdenados: Aluno[] = [...item.alunos].sort((a, b) =>
+      (a.nomeCompleto || '').trim().localeCompare((b.nomeCompleto || '').trim(), 'pt', { sensitivity: 'base' })
+    );
 
     const headers: Array<{ label: string; w: number; align?: 'left' | 'center' }> = ehAnual
       ? [
@@ -383,7 +687,7 @@ function computePautaTable(
 
     return {
       titulo: `PAUTA DE ${(disc?.nome || 'DISCIPLINA').toUpperCase()} - ${ehAnual ? 'ANUAL' : `${triNum}o TRIMESTRE`} (${turma.classe} ${turma.nome})`,
-      subtitulo: `Ano Lectivo: ${anoItem} | Turno: ${turma.turno || '-'} | Sala: ${turma.sala || '-'} | Escala: 0-${escalaInfo.escalaMaxima} (Aprov. >= ${notaAprov})`,
+      subtitulo: `Disciplina: ${disc?.nome || 'Disciplina'} | Ano Lectivo: ${anoItem} | Turno: ${turma.turno || '-'} | Sala: ${turma.sala || '-'} | Escala: 0-${escalaInfo.escalaMaxima} (Aprov. >= ${notaAprov})`,
       columns,
       rows,
       stats: {
@@ -398,17 +702,32 @@ function computePautaTable(
     };
   }
 
-  // Modo geral_final ou trimestral
-  const discs = item.disciplinas.length > 0 ? item.disciplinas : [{ id: 'geral', nome: 'Media', sigla: 'MED' } as Disciplina];
+  // Modo geral_final, trimestral ou consolidada_classe
+  const ehConsolidada = modo === 'consolidada_classe';
+  const turmasLista = ehConsolidada && item.turmasDaClasse && item.turmasDaClasse.length > 0 ? item.turmasDaClasse : [turma];
+  const turmaById = new Map<string, Turma>();
+  turmasLista.forEach((t) => turmaById.set(t.id, t));
+
+  const alunosOrdenados: Aluno[] = [...item.alunos].sort((a, b) => {
+    if (ehConsolidada) {
+      const tA = turmaById.get(a.turmaId)?.nome || '';
+      const tB = turmaById.get(b.turmaId)?.nome || '';
+      if (tA !== tB) return tA.localeCompare(tB, 'pt', { numeric: true });
+    }
+    return (a.nomeCompleto || '').trim().localeCompare((b.nomeCompleto || '').trim(), 'pt', { sensitivity: 'base' });
+  });
+
+  const discs = item.disciplinas.length > 0 ? item.disciplinas : [{ id: 'geral', nome: 'Media Geral', sigla: 'MED' } as Disciplina];
   const fixedNo = 8;
-  const fixedProc = 19;
-  const fixedNome = Math.max(46, Math.min(70, 96 - discs.length * 2));
-  const fixedGen = 8;
-  const fixedPos = 9;
-  const fixedNeg = 9;
-  const fixedMed = 11;
-  const fixedObs = 24;
-  const fixedSum = fixedNo + fixedProc + fixedNome + fixedGen + fixedPos + fixedNeg + fixedMed + fixedObs;
+  const fixedProc = 18;
+  const fixedTurma = ehConsolidada ? 16 : 0;
+  const fixedNome = Math.max(42, Math.min(66, 92 - discs.length * 2 - (ehConsolidada ? 6 : 0)));
+  const fixedGen = 7.5;
+  const fixedPos = 8.5;
+  const fixedNeg = 8.5;
+  const fixedMed = 10;
+  const fixedObs = 22;
+  const fixedSum = fixedNo + fixedProc + fixedTurma + fixedNome + fixedGen + fixedPos + fixedNeg + fixedMed + fixedObs;
   const discColW = Math.max(8, (usableW - fixedSum) / discs.length);
   const rawTotal = fixedSum + discColW * discs.length;
   const k = usableW / rawTotal;
@@ -416,7 +735,8 @@ function computePautaTable(
   const columns: TableColumnDef[] = [
     { label: 'No', width: fixedNo * k },
     { label: 'Proc.', width: fixedProc * k },
-    { label: 'Nome Completo do Estudante', width: fixedNome * k, align: 'left' },
+    ...(ehConsolidada ? [{ label: 'Turma', width: fixedTurma * k }] : []),
+    { label: 'Nome Completo do Estudante', width: fixedNome * k, align: 'left' as const },
     { label: 'G', width: fixedGen * k },
     ...discs.map(d => ({ label: shortDiscHeader(d), width: discColW * k })),
     { label: 'Pos', width: fixedPos * k },
@@ -425,7 +745,7 @@ function computePautaTable(
     { label: 'Observacao', width: fixedObs * k }
   ];
 
-  const isTri = modo === 'trimestral';
+  const isTri = modo === 'trimestral' || (ehConsolidada && trimestre !== 'anual');
   const triTarget = (isTri && trimestre !== 'anual' ? trimestre : '1') as '1' | '2' | '3';
 
   let avaliados = 0;
@@ -433,8 +753,10 @@ function computePautaTable(
   let recurso = 0;
   let reprovados = 0;
   let somaMed = 0;
+  const matrizNotas: Array<Array<number | null>> = [];
 
   const rows = alunosOrdenados.map((aluno, idx) => {
+    const tAluno = turmaById.get(aluno.turmaId) || turma;
     const vals: Array<number | null> = [];
     let somaAluno = 0;
     let countAluno = 0;
@@ -444,12 +766,12 @@ function computePautaTable(
     discs.forEach(d => {
       const matching = notasConsolidadas.filter(nc => nc.alunoId === aluno.id && matchDisc(nc, d));
       const obterMt = (tStr: '1' | '2' | '3', nc?: NotaTrimestralConsolidada): number | undefined => {
-        const mv = macAoVivo(aluno.id, d, tStr, turma, avaliacoes, notasAvaliacoes, item.regraVigente);
+        const mv = macAoVivo(aluno.id, d, tStr, tAluno, avaliacoes, notasAvaliacoes, item.regraVigente);
         const macNum = mv !== undefined ? mv : (typeof nc?.mac === 'number' ? nc.mac : undefined);
         const nppNum = provaProfessorAtiva && typeof nc?.npp === 'number' ? nc.npp : undefined;
         const nptNum = extrairNpt(nc);
         if (macNum !== undefined || nppNum !== undefined || nptNum !== undefined) {
-          return calcularNotaTrimestralDinamica(macNum ?? 0, nppNum, nptNum, item.regraVigente, Number(tStr), turma.classe, provaProfessorAtiva).mediaTrimestral;
+          return calcularNotaTrimestralDinamica(macNum ?? 0, nppNum, nptNum, item.regraVigente, Number(tStr), tAluno.classe, provaProfessorAtiva).mediaTrimestral;
         }
         return nc ? (typeof nc.mediaTrimestral === 'number' ? nc.mediaTrimestral : nc.notaFinal) : undefined;
       };
@@ -468,7 +790,7 @@ function computePautaTable(
         const avail = [m1, m2, m3].filter((v): v is number => typeof v === 'number' && !Number.isNaN(v));
         if (avail.length > 0) {
           const ex = ehFinal ? (n3?.notaExame ?? matching.find(m => typeof m.notaExame === 'number')?.notaExame) : undefined;
-          valor = calcularMediaFinal3Trimestre(m1 ?? null, m2 ?? null, m3 ?? null, ex, item.regraVigente, turma.classe).mediaFinal;
+          valor = calcularMediaFinal3Trimestre(m1 ?? null, m2 ?? null, m3 ?? null, ex, item.regraVigente, tAluno.classe).mediaFinal;
         }
       }
 
@@ -484,12 +806,13 @@ function computePautaTable(
       }
     });
 
+    matrizNotas.push(vals);
     const medAluno = countAluno > 0 ? Math.round(somaAluno / countAluno) : 0;
     if (countAluno > 0) {
       avaliados++;
       somaMed += medAluno;
     }
-    const obsCalc = obterObservacaoPautaGeral(vals, turma.classe, aluno.estado, item.regraVigente);
+    const obsCalc = obterObservacaoPautaGeral(vals, tAluno.classe, aluno.estado, item.regraVigente);
     if (obsCalc.categoria === 'Aprovado') aprovados++;
     else if (obsCalc.categoria === 'Recurso') recurso++;
     else if (obsCalc.categoria === 'Reprovado') reprovados++;
@@ -497,6 +820,7 @@ function computePautaTable(
     return [
       String(idx + 1),
       aluno.numeroProcesso || aluno.codigoMatricula || '-',
+      ...(ehConsolidada ? [tAluno.nome || '-'] : []),
       aluno.nomeCompleto,
       aluno.genero === 'F' ? 'F' : 'M',
       ...vals.map(v => (v === null ? '-' : (isTri ? v.toFixed(1) : String(v)))),
@@ -507,11 +831,22 @@ function computePautaTable(
     ];
   });
 
-  return {
-    titulo: isTri
+  const turmasDesc = turmasLista.map(t => t.nome).join(', ');
+  const clLabel = item.classeConsolidada || turma.classe || '';
+  const titulo = ehConsolidada
+    ? `PAUTA CONSOLIDADA DA ${clLabel.toUpperCase()} CLASSE - ${isTri ? `${triTarget}o TRIMESTRE` : 'ANUAL'}`
+    : isTri
       ? `PAUTA OFICIAL DO ${triTarget}o TRIMESTRE - ${turma.classe} (${turma.nome})`
-      : `PAUTA GERAL FINAL HOMOLOGADA - ${turma.classe} (${turma.nome})`,
-    subtitulo: `Ano Lectivo: ${anoItem} | Turno: ${turma.turno || '-'} | Sala: ${turma.sala || '-'} | Escala: 0-${escalaInfo.escalaMaxima} (Aprov. >= ${notaAprov})`,
+      : `PAUTA GERAL FINAL HOMOLOGADA - ${turma.classe} (${turma.nome})`;
+
+  const subtitulo = ehConsolidada
+    ? `Ano Lectivo: ${anoItem} | Turmas: ${turmasDesc} | Disciplinas: ${discs.length} | Escala: 0-${escalaInfo.escalaMaxima} (Aprov. >= ${notaAprov})`
+    : `Ano Lectivo: ${anoItem} | Turno: ${turma.turno || '-'} | Sala: ${turma.sala || '-'} | Disciplinas: ${discs.length} | Escala: 0-${escalaInfo.escalaMaxima} (Aprov. >= ${notaAprov})`;
+
+  return {
+    titulo,
+    subtitulo,
+    disciplinaLegenda: formatarLegendaDisciplinas(discs),
     columns,
     rows,
     stats: {
@@ -522,16 +857,22 @@ function computePautaTable(
       reprovados,
       mediaTurma: avaliados > 0 ? Math.round(somaMed / avaliados) : 0
     },
+    statsDisciplinas: computeDisciplineStats(discs, matrizNotas, notaAprov),
     notaAprovacao: notaAprov
   };
 }
 
 /**
  * Gera e descarrega um ÚNICO ficheiro PDF (A4 Paisagem, vetorial e rápido)
- * contendo todas as pautas selecionadas com capa de resumo quando há múltiplas pautas.
+ * com insígnia oficial, legenda completa das disciplinas, sem repetir cabeçalho
+ * em folhas de continuação e com quadro de estatística consolidada por disciplina.
  */
-export function exportarPautasLotePdf(params: PautasLotePdfParams): { totalPautas: number; totalPaginas: number; nomeFicheiro: string } {
+export async function exportarPautasLotePdf(
+  params: PautasLotePdfParams
+): Promise<{ totalPautas: number; totalPaginas: number; nomeFicheiro: string }> {
   const { escola, anoLectivo, modo, trimestre = '1', itens, nomeDiretor, nomeSubdiretor, nomeArquivoBase } = params;
+  const insigniaPng = await carregarInsigniaPngDataUrl();
+
   const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
   const pageW = pdf.internal.pageSize.getWidth();
   const pageH = pdf.internal.pageSize.getHeight();
@@ -551,9 +892,11 @@ export function exportarPautasLotePdf(params: PautasLotePdfParams): { totalPauta
         ? 'PAUTAS GERAIS FINAIS'
         : modo === 'trimestral'
           ? `PAUTAS DO ${trimestre}o TRIMESTRE`
-          : trimestre === 'anual'
-            ? 'PAUTAS ANUAIS POR DISCIPLINA'
-            : `PAUTAS POR DISCIPLINA (${trimestre}o TRIMESTRE)`;
+          : modo === 'consolidada_classe'
+            ? `PAUTAS CONSOLIDADAS POR CLASSE (${trimestre === 'anual' ? 'ANUAL' : `${trimestre}o TRIMESTRE`})`
+            : trimestre === 'anual'
+              ? 'PAUTAS ANUAIS POR DISCIPLINA'
+              : `PAUTAS POR DISCIPLINA (${trimestre}o TRIMESTRE)`;
 
     let y = drawBanner(
       pdf,
@@ -561,34 +904,35 @@ export function exportarPautasLotePdf(params: PautasLotePdfParams): { totalPauta
       `INDICE CONSOLIDADO - ${modoLabel}`,
       `Ano Lectivo: ${anoLectivo || escola.anoLectivoActivo || '-'} | Total de Pautas: ${computedTables.length} | Emitido em: ${new Date().toLocaleDateString('pt-AO')}`,
       pageW,
-      marginX
+      marginX,
+      insigniaPng
     );
 
     const idxCols: TableColumnDef[] = [
-      { label: 'No', width: 10 },
-      { label: 'Classe', width: 22 },
-      { label: 'Turma', width: 28 },
-      { label: 'Disciplina', width: 70, align: 'left' },
-      { label: 'Turno', width: 24 },
-      { label: 'Matr.', width: 18 },
-      { label: 'Aval.', width: 18 },
-      { label: 'Aprov.', width: 18 },
-      { label: '% Aprov.', width: 22 },
-      { label: 'Rec.', width: 16 },
-      { label: 'Repr.', width: 17 },
-      { label: 'Media', width: usableW - (10 + 22 + 28 + 70 + 24 + 18 + 18 + 18 + 22 + 16 + 17) }
+      { label: 'No', width: 9 },
+      { label: 'Classe', width: 18 },
+      { label: 'Turma(s)', width: 28 },
+      { label: 'Disciplina(s)', width: 82, align: 'left' },
+      { label: 'Turno', width: 20 },
+      { label: 'Matr.', width: 16 },
+      { label: 'Aval.', width: 16 },
+      { label: 'Aprov.', width: 16 },
+      { label: '% Aprov.', width: 20 },
+      { label: 'Rec.', width: 15 },
+      { label: 'Repr.', width: 16 },
+      { label: 'Media', width: usableW - (9 + 18 + 28 + 82 + 20 + 16 + 16 + 16 + 20 + 15 + 16) }
     ];
 
     const rowH = 6.2;
-    drawTableHeader(pdf, idxCols, marginX, y, rowH, 7.2);
+    drawTableHeader(pdf, idxCols, marginX, y, rowH, 7.0);
     y += rowH;
 
     let tMat = 0, tAval = 0, tApr = 0, tRec = 0, tRep = 0;
     computedTables.forEach(({ item, table }, idx) => {
       if (y + rowH > bottomLimit) {
         pdf.addPage();
-        y = drawBanner(pdf, escola, `INDICE CONSOLIDADO (CONT.) - ${modoLabel}`, `Ano Lectivo: ${anoLectivo}`, pageW, marginX);
-        drawTableHeader(pdf, idxCols, marginX, y, rowH, 7.2);
+        y = drawContinuationBar(pdf, `INDICE CONSOLIDADO - ${modoLabel}`, pageW, marginX);
+        drawTableHeader(pdf, idxCols, marginX, y, rowH, 7.0);
         y += rowH;
       }
       const s = table.stats;
@@ -598,11 +942,21 @@ export function exportarPautasLotePdf(params: PautasLotePdfParams): { totalPauta
       tRec += s.recurso;
       tRep += s.reprovados;
       const pct = s.avaliados > 0 ? `${Math.round((s.aprovados / s.avaliados) * 100)}%` : '0%';
+      const discTexto =
+        modo === 'disciplina'
+          ? (item.disciplina?.nome || 'Disciplina')
+          : item.disciplinas.length > 0
+            ? `${item.disciplinas.length}: ${item.disciplinas.map(d => shortDiscHeader(d) + ' (' + d.nome + ')').join(', ')}`
+            : 'Sem disciplinas';
+      const turmaTexto =
+        modo === 'consolidada_classe' && item.turmasDaClasse && item.turmasDaClasse.length > 0
+          ? item.turmasDaClasse.map(t => t.nome).join(', ')
+          : (item.turma.nome || '-');
       const vals = [
         String(idx + 1),
-        item.turma.classe || '-',
-        item.turma.nome || '-',
-        modo === 'disciplina' ? (item.disciplina?.nome || 'Disciplina') : 'Todas (Pauta Geral)',
+        item.classeConsolidada || item.turma.classe || '-',
+        turmaTexto,
+        discTexto,
         item.turma.turno || '-',
         String(s.matriculados),
         String(s.avaliados),
@@ -619,7 +973,7 @@ export function exportarPautasLotePdf(params: PautasLotePdfParams): { totalPauta
       pdf.setDrawColor(203, 213, 225);
       pdf.setLineWidth(0.15);
       pdf.setFont('helvetica', 'normal');
-      pdf.setFontSize(7.2);
+      pdf.setFontSize(6.6);
       pdf.setTextColor(15, 23, 42);
       let x = marginX;
       idxCols.forEach((col, cIdx) => {
@@ -637,7 +991,7 @@ export function exportarPautasLotePdf(params: PautasLotePdfParams): { totalPauta
     pdf.setFillColor(226, 232, 240);
     pdf.rect(marginX, y, usableW, rowH, 'FD');
     pdf.setFont('helvetica', 'bold');
-    pdf.setFontSize(7.2);
+    pdf.setFontSize(7.0);
     let x = marginX;
     idxCols.forEach((col, cIdx) => {
       pdf.rect(x, y, col.width, rowH, 'S');
@@ -653,12 +1007,22 @@ export function exportarPautasLotePdf(params: PautasLotePdfParams): { totalPauta
   computedTables.forEach(({ table }, pautaIdx) => {
     if (pautaIdx > 0) pdf.addPage();
     const isDense = table.columns.length > 14;
-    const headerFont = isDense ? 5.6 : 6.8;
-    const bodyFont = isDense ? 5.8 : 6.8;
-    const headerH = isDense ? 6.0 : 6.6;
-    const rowH = isDense ? 5.1 : 5.7;
+    const headerFont = isDense ? 5.6 : 6.7;
+    const bodyFont = isDense ? 5.8 : 6.7;
+    const headerH = isDense ? 6.0 : 6.5;
+    const rowH = isDense ? 5.0 : 5.6;
 
-    let y = drawBanner(pdf, escola, table.titulo, table.subtitulo, pageW, marginX);
+    // Cabeçalho completo com insígnia e legenda das disciplinas apenas na 1.ª folha da pauta
+    let y = drawBanner(
+      pdf,
+      escola,
+      table.titulo,
+      table.subtitulo,
+      pageW,
+      marginX,
+      insigniaPng,
+      table.disciplinaLegenda
+    );
     drawTableHeader(pdf, table.columns, marginX, y, headerH, headerFont);
     y += headerH;
 
@@ -666,13 +1030,14 @@ export function exportarPautasLotePdf(params: PautasLotePdfParams): { totalPauta
       pdf.setFont('helvetica', 'italic');
       pdf.setFontSize(8);
       pdf.setTextColor(100, 116, 139);
-      pdf.text('Sem estudantes matriculados nesta turma.', pageW / 2, y + 8, { align: 'center' });
+      pdf.text('Sem estudantes matriculados nesta selecao.', pageW / 2, y + 8, { align: 'center' });
       y += 14;
     } else {
       table.rows.forEach((rowVals, rIdx) => {
         if (y + rowH > bottomLimit) {
+          // Folha de continuação: SEM repetir cabeçalho institucional nem insígnia
           pdf.addPage();
-          y = drawBanner(pdf, escola, `${table.titulo} (CONT.)`, table.subtitulo, pageW, marginX);
+          y = drawContinuationBar(pdf, table.titulo, pageW, marginX);
           drawTableHeader(pdf, table.columns, marginX, y, headerH, headerFont);
           y += headerH;
         }
@@ -688,7 +1053,6 @@ export function exportarPautasLotePdf(params: PautasLotePdfParams): { totalPauta
         table.columns.forEach((col, cIdx) => {
           pdf.rect(x, y, col.width, rowH, 'S');
           const txt = rowVals[cIdx] ?? '';
-          // Destaque sutil para negativas/aprovados
           if (cIdx === table.columns.length - 1) {
             const low = txt.toLowerCase();
             if (low.includes('aprovad')) pdf.setTextColor(4, 120, 87);
@@ -706,30 +1070,50 @@ export function exportarPautasLotePdf(params: PautasLotePdfParams): { totalPauta
       });
     }
 
-    // Bloco resumo estatístico + linhas de assinatura
+    // Bloco resumo estatístico global
     const s = table.stats;
-    if (y + 24 > bottomLimit) {
+    if (y + 13 > bottomLimit) {
       pdf.addPage();
-      y = drawBanner(pdf, escola, `${table.titulo} - RESUMO`, table.subtitulo, pageW, marginX);
+      y = drawContinuationBar(pdf, `${table.titulo} (Resumo)`, pageW, marginX);
     }
-    y += 3.5;
+    y += 3.2;
     const pctApr = s.avaliados > 0 ? Math.round((s.aprovados / s.avaliados) * 100) : 0;
     const pctRep = s.avaliados > 0 ? Math.round(((s.reprovados + s.recurso) / s.avaliados) * 100) : 0;
     pdf.setFillColor(241, 245, 249);
     pdf.setDrawColor(148, 163, 184);
     pdf.setLineWidth(0.2);
-    pdf.rect(marginX, y, usableW, 7.2, 'FD');
+    pdf.rect(marginX, y, usableW, 6.8, 'FD');
     pdf.setFont('helvetica', 'bold');
-    pdf.setFontSize(7.1);
+    pdf.setFontSize(7.0);
     pdf.setTextColor(15, 23, 42);
     pdf.text(
-      `Resumo: Matriculados: ${s.matriculados}  |  Avaliados: ${s.avaliados}  |  Aprovados: ${s.aprovados} (${pctApr}%)  |  Recurso: ${s.recurso}  |  Reprovados: ${s.reprovados} (${pctRep}%)  |  Media da Turma: ${s.mediaTurma}`,
+      `Resumo Geral: Matriculados: ${s.matriculados}  |  Avaliados: ${s.avaliados}  |  Aprovados: ${s.aprovados} (${pctApr}%)  |  Recurso: ${s.recurso}  |  Reprovados: ${s.reprovados} (${pctRep}%)  |  Media Geral: ${s.mediaTurma}`,
       pageW / 2,
-      y + 4.8,
+      y + 4.5,
       { align: 'center' }
     );
+    y += 7.2;
 
-    y += 15;
+    // Quadro de Estatística Consolidada por Disciplina (pautas gerais, trimestrais e consolidadas por classe)
+    if (table.statsDisciplinas && table.statsDisciplinas.length > 0) {
+      y = drawDisciplineStatsTable(
+        pdf,
+        table.statsDisciplinas,
+        table.titulo,
+        marginX,
+        usableW,
+        pageW,
+        bottomLimit,
+        y
+      );
+    }
+
+    // Linhas de assinatura
+    if (y + 18 > bottomLimit) {
+      pdf.addPage();
+      y = drawContinuationBar(pdf, `${table.titulo} (Assinaturas)`, pageW, marginX);
+    }
+    y += 12;
     pdf.setDrawColor(71, 85, 105);
     pdf.setLineWidth(0.25);
     const sigW = 62;
@@ -777,9 +1161,11 @@ export function exportarPautasLotePdf(params: PautasLotePdfParams): { totalPauta
       ? 'Geral_Final'
       : modo === 'trimestral'
         ? `${trimestre}Trimestre`
-        : trimestre === 'anual'
-          ? 'Disciplinas_Anual'
-          : `Disciplinas_${trimestre}T`;
+        : modo === 'consolidada_classe'
+          ? `Consolidada_Classe_${trimestre === 'anual' ? 'Anual' : `${trimestre}T`}`
+          : trimestre === 'anual'
+            ? 'Disciplinas_Anual'
+            : `Disciplinas_${trimestre}T`;
   const baseName = nomeArquivoBase || `Pautas_Lote_${sufixoModo}_${sanitizeFilename(escola.sigla || escola.nomeOficial || 'Escola')}_${sanitizeFilename(anoLectivo)}`;
   const nomeFicheiro = baseName.endsWith('.pdf') ? baseName : `${baseName}.pdf`;
   pdf.save(nomeFicheiro);
