@@ -793,7 +793,7 @@ export default function App() {
     let preloadEmCurso = false;
     let nextIdx = 0;
 
-    const conexaoLenta = () => {
+    const conexaoMuitoLenta = () => {
       try {
         const conn = (navigator as any)?.connection;
         if (!conn) return false;
@@ -803,8 +803,25 @@ export default function App() {
       }
     };
 
+    const conexao3g = () => {
+      try {
+        const conn = (navigator as any)?.connection;
+        return Boolean(conn && conn.effectiveType === '3g');
+      } catch {
+        return false;
+      }
+    };
+
+    const filaOcupada = () => {
+      try {
+        return offlineStorage.obterTotalPendentes() > 0 || firebaseSyncEngine.getStatus().emSincronizacao;
+      } catch {
+        return false;
+      }
+    };
+
     const precarregarModulosOffline = () => {
-      if (!ativo || preloadEmCurso || conexaoLenta()) return;
+      if (!ativo || preloadEmCurso || conexaoMuitoLenta() || filaOcupada()) return;
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
       if (nextIdx >= PRELOAD_MODULE_IMPORTERS.length) {
         notificationService.warmOfflineCache();
@@ -812,10 +829,9 @@ export default function App() {
       }
 
       preloadEmCurso = true;
-      const BATCH_SIZE = 2;
 
       const runBatch = () => {
-        if (!ativo || (typeof navigator !== 'undefined' && !navigator.onLine) || conexaoLenta()) {
+        if (!ativo || (typeof navigator !== 'undefined' && !navigator.onLine) || conexaoMuitoLenta() || filaOcupada()) {
           preloadEmCurso = false;
           return;
         }
@@ -824,14 +840,16 @@ export default function App() {
           notificationService.warmOfflineCache();
           return;
         }
-        const slice = PRELOAD_MODULE_IMPORTERS.slice(nextIdx, nextIdx + BATCH_SIZE);
+        const batchSize = conexao3g() ? 1 : 2;
+        const intervalGap = conexao3g() ? 450 : 250;
+        const slice = PRELOAD_MODULE_IMPORTERS.slice(nextIdx, nextIdx + batchSize);
         nextIdx += slice.length;
         Promise.allSettled(slice.map((fn) => (fn ? fn().catch(() => null) : Promise.resolve(null)))).finally(() => {
           if (!ativo) return;
           if (typeof (window as any).requestIdleCallback === 'function') {
-            (window as any).requestIdleCallback(() => setTimeout(runBatch, 250), { timeout: 2500 });
+            (window as any).requestIdleCallback(() => setTimeout(runBatch, intervalGap), { timeout: 2500 });
           } else {
-            setTimeout(runBatch, 300);
+            setTimeout(runBatch, intervalGap + 50);
           }
         });
       };
@@ -843,15 +861,24 @@ export default function App() {
       }
     };
 
+    const handleQueueChanged = (ev: Event) => {
+      const total = (ev as CustomEvent<{ total?: number }>).detail?.total;
+      if (total === 0) {
+        precarregarModulosOffline();
+      }
+    };
+
     const delayMs = isAuthenticated ? 3500 : 5000;
     const startTimer = setTimeout(precarregarModulosOffline, delayMs);
     window.addEventListener('online', precarregarModulosOffline);
     window.addEventListener('sge_rede_status_changed', precarregarModulosOffline);
+    window.addEventListener('sge_pending_sync_changed', handleQueueChanged);
     return () => {
       ativo = false;
       clearTimeout(startTimer);
       window.removeEventListener('online', precarregarModulosOffline);
       window.removeEventListener('sge_rede_status_changed', precarregarModulosOffline);
+      window.removeEventListener('sge_pending_sync_changed', handleQueueChanged);
     };
   }, [isAuthenticated]);
 

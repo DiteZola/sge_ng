@@ -1368,29 +1368,44 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
     );
 
     const maxClasse = Math.max(1, ...distribuicaoClasses.map(c => c.total));
-    let serieOnda: Array<{ label: string; total: number; masculino: number; feminino: number }> = [];
+    let serieOnda: Array<{
+      label: string;
+      total: number;
+      masculino: number;
+      feminino: number;
+      totalReal: number;
+      masculinoReal: number;
+      femininoReal: number;
+      pctM: number;
+      pctF: number;
+    }> = [];
     if (distribuicaoClasses.length >= 2) {
       serieOnda = distribuicaoClasses.map(c => ({
         label: c.classe,
         total: Math.round((c.total / maxClasse) * 100),
         masculino: Math.round((c.masculino / maxClasse) * 100),
-        feminino: Math.round((c.feminino / maxClasse) * 100)
+        feminino: Math.round((c.feminino / maxClasse) * 100),
+        totalReal: c.total,
+        masculinoReal: c.masculino,
+        femininoReal: c.feminino,
+        pctM: c.total > 0 ? Math.round((c.masculino / c.total) * 100) : 0,
+        pctF: c.total > 0 ? Math.round((c.feminino / c.total) * 100) : 0
       }));
     } else if (distribuicaoClasses.length === 1) {
       const c = distribuicaoClasses[0];
       const baseM = Math.round((c.masculino / maxClasse) * 100);
       const baseF = Math.round((c.feminino / maxClasse) * 100);
+      const cPctM = c.total > 0 ? Math.round((c.masculino / c.total) * 100) : 0;
+      const cPctF = c.total > 0 ? Math.round((c.feminino / c.total) * 100) : 0;
       serieOnda = [
-        { label: 'Ini', total: 58, masculino: Math.round(baseM * 0.65), feminino: Math.round(baseF * 0.65) },
-        { label: c.classe, total: 100, masculino: baseM, feminino: baseF },
-        { label: 'Fim', total: 72, masculino: Math.round(baseM * 0.8), feminino: Math.round(baseF * 0.8) }
+        { label: 'Início', total: 0, masculino: 0, feminino: 0, totalReal: 0, masculinoReal: 0, femininoReal: 0, pctM: 0, pctF: 0 },
+        { label: c.classe, total: 100, masculino: baseM, feminino: baseF, totalReal: c.total, masculinoReal: c.masculino, femininoReal: c.feminino, pctM: cPctM, pctF: cPctF },
+        { label: 'Total', total: 100, masculino: baseM, feminino: baseF, totalReal: c.total, masculinoReal: c.masculino, femininoReal: c.feminino, pctM: cPctM, pctF: cPctF }
       ];
     } else {
       serieOnda = [
-        { label: '1', total: 22, masculino: 12, feminino: 10 },
-        { label: '2', total: 35, masculino: 18, feminino: 17 },
-        { label: '3', total: 26, masculino: 13, feminino: 13 },
-        { label: '4', total: 38, masculino: 20, feminino: 18 }
+        { label: '1', total: 0, masculino: 0, feminino: 0, totalReal: 0, masculinoReal: 0, femininoReal: 0, pctM: 0, pctF: 0 },
+        { label: '2', total: 0, masculino: 0, feminino: 0, totalReal: 0, masculinoReal: 0, femininoReal: 0, pctM: 0, pctF: 0 }
       ];
     }
 
@@ -1888,233 +1903,271 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
         </div>
       )}
 
-      {/* PRIORIDADE 1: 4 KPIs Reais do Professor */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
-          <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Turmas Atribuídas</span>
-          <div className="text-2xl font-black text-slate-950 dark:text-white mt-1 tabular-nums">{turmasExibidas.length}</div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{minhasAtribuicoes.length} disciplina(s)/turma</div>
+      {/* PRIORIDADE 1: KPIs Reais do Professor + Distribuição de Estudantes por Classe de Ponta a Ponta */}
+      <div className="space-y-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+            <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Turmas Atribuídas</span>
+            <div className="text-2xl font-black text-slate-950 dark:text-white mt-1 tabular-nums">{turmasExibidas.length}</div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{minhasAtribuicoes.length} disciplina(s)/turma</div>
+          </div>
+          <div className="relative overflow-hidden bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+            {/* Gráfico ondulado decorativo/real de fundo com cores correspondentes (Presenças, Faltas Just. e Injust.) */}
+            <div className="absolute inset-x-0 bottom-0 h-[78%] pointer-events-none select-none opacity-35 dark:opacity-30" aria-hidden="true">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={minhaAssiduidadeStats.serieOnda} margin={{ top: 4, right: 0, left: 0, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="profAssidBgPres" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#10b981" stopOpacity={0.75} />
+                      <stop offset="95%" stopColor="#10b981" stopOpacity={0.05} />
+                    </linearGradient>
+                    <linearGradient id="profAssidBgJust" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.7} />
+                      <stop offset="95%" stopColor="#f59e0b" stopOpacity={0.04} />
+                    </linearGradient>
+                    <linearGradient id="profAssidBgInjust" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#f43f5e" stopOpacity={0.7} />
+                      <stop offset="95%" stopColor="#f43f5e" stopOpacity={0.04} />
+                    </linearGradient>
+                  </defs>
+                  <YAxis hide domain={[0, 100]} />
+                  <Area
+                    type="monotone"
+                    dataKey="presencas"
+                    stroke="#10b981"
+                    strokeWidth={1.75}
+                    fill="url(#profAssidBgPres)"
+                    isAnimationActive={false}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="justificadas"
+                    stroke="#f59e0b"
+                    strokeWidth={1.5}
+                    fill="url(#profAssidBgJust)"
+                    isAnimationActive={false}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="injustificadas"
+                    stroke="#f43f5e"
+                    strokeWidth={1.5}
+                    fill="url(#profAssidBgInjust)"
+                    isAnimationActive={false}
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+
+            <div className="relative z-10">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-700 dark:text-slate-200">Minha Assiduidade</span>
+                {minhaAssiduidadeStats.total > 0 && (
+                  <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+                    {minhaAssiduidadeStats.total} reg.
+                  </span>
+                )}
+              </div>
+              <div className="flex items-baseline gap-2 mt-1">
+                <span className="text-2xl font-black text-emerald-700 dark:text-emerald-400 tabular-nums">
+                  {minhaAssiduidadeStats.total > 0 ? `${minhaAssiduidadeStats.pctPresencas}%` : '—'}
+                </span>
+                {minhaAssiduidadeStats.total > 0 && (
+                  <span className="text-[11px] font-bold text-rose-600 dark:text-rose-400 tabular-nums">
+                    {minhaAssiduidadeStats.faltasTotal} falta(s) · {minhaAssiduidadeStats.pctFaltas}%
+                  </span>
+                )}
+              </div>
+              <div className="text-[11px] mt-0.5 tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                {minhaAssiduidadeStats.total > 0 ? (
+                  <>
+                    <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                      {minhaAssiduidadeStats.presencas} pres. ({minhaAssiduidadeStats.pctPresencas}%)
+                    </span>
+                    <span className="text-slate-400 dark:text-slate-500" aria-hidden="true">·</span>
+                    <span className="font-semibold text-amber-700 dark:text-amber-400">
+                      {minhaAssiduidadeStats.justificadas} just. ({minhaAssiduidadeStats.pctJustificadas}%)
+                    </span>
+                    <span className="text-slate-400 dark:text-slate-500" aria-hidden="true">·</span>
+                    <span className="font-semibold text-rose-700 dark:text-rose-400">
+                      {minhaAssiduidadeStats.injustificadas} inj. ({minhaAssiduidadeStats.pctInjustificadas}%)
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-slate-500 dark:text-slate-400">Sem presenças ou faltas marcadas</span>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
-        <div className="relative overflow-hidden bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
-          {/* Gráfico ondulado de distribuição por classe (Total, Masculino e Feminino) */}
-          <div className="absolute inset-x-0 bottom-0 h-[76%] pointer-events-none select-none opacity-35 dark:opacity-30" aria-hidden="true">
+
+        {/* Cartão amplo de ponta a ponta: Estudantes Lecionados + Distribuição por Classe */}
+        <div className="relative overflow-hidden bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+          <div className="px-4 pt-4 pb-2 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold text-slate-700 dark:text-slate-200">Estudantes Lecionados</span>
+                {estudantesLecionadosStats.distribuicaoClasses.length > 0 && (
+                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+                    · {estudantesLecionadosStats.distribuicaoClasses.length} classe(s)
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 mt-1">
+                <span className="text-2xl sm:text-3xl font-black text-emerald-700 dark:text-emerald-400 tabular-nums">
+                  {totalAlunosLecionados}
+                </span>
+                <div className="text-xs tabular-nums flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                  <span className="font-bold text-sky-700 dark:text-sky-400">
+                    Masculino: {estudantesLecionadosStats.masculino} ({estudantesLecionadosStats.pctM}%)
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">|</span>
+                  <span className="font-bold text-pink-700 dark:text-pink-400">
+                    Feminino: {estudantesLecionadosStats.feminino} ({estudantesLecionadosStats.pctF}%)
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" aria-hidden="true" />
+                Total por classe
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-sky-500" aria-hidden="true" />
+                Masculino
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-pink-500" aria-hidden="true" />
+                Feminino
+              </span>
+            </div>
+          </div>
+
+          {estudantesLecionadosStats.distribuicaoClasses.length > 0 ? (
+            <div className="px-4 pb-2.5 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2">
+              {estudantesLecionadosStats.distribuicaoClasses.map((c) => {
+                const pctClasse = totalAlunosLecionados > 0 ? Math.round((c.total / totalAlunosLecionados) * 100) : 0;
+                return (
+                  <div
+                    key={c.classe}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[11px] font-bold text-slate-800 dark:text-slate-100 truncate">{c.classe}</span>
+                      <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums shrink-0">{pctClasse}%</span>
+                    </div>
+                    <div className="text-[11px] font-black text-slate-900 dark:text-white tabular-nums mt-0.5">
+                      {c.total} <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">aluno(s)</span>
+                    </div>
+                    <div className="text-[10px] tabular-nums flex items-center gap-1.5 mt-0.5">
+                      <span className="font-semibold text-sky-700 dark:text-sky-400">M: {c.masculino}</span>
+                      <span className="text-slate-400 dark:text-slate-500" aria-hidden="true">·</span>
+                      <span className="font-semibold text-pink-700 dark:text-pink-400">F: {c.feminino}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="px-4 pb-2 text-xs text-slate-500 dark:text-slate-400">
+              Sem estudantes alocados nas turmas sob sua docência.
+            </div>
+          )}
+
+          {/* Gráfico ondulado detalhado de ponta a ponta */}
+          <div className="w-full h-36 sm:h-40 pt-1 pb-2 px-1">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={estudantesLecionadosStats.serieOnda} margin={{ top: 4, right: 0, left: 0, bottom: 0 }}>
+              <AreaChart data={estudantesLecionadosStats.serieOnda} margin={{ top: 8, right: 16, left: 16, bottom: 2 }}>
                 <defs>
                   <linearGradient id="profEstudBgTotal" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#10b981" stopOpacity={0.75} />
-                    <stop offset="95%" stopColor="#10b981" stopOpacity={0.05} />
+                    <stop offset="5%" stopColor="#10b981" stopOpacity={0.48} />
+                    <stop offset="95%" stopColor="#10b981" stopOpacity={0.04} />
                   </linearGradient>
                   <linearGradient id="profEstudBgMasc" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#0ea5e9" stopOpacity={0.75} />
-                    <stop offset="95%" stopColor="#0ea5e9" stopOpacity={0.04} />
+                    <stop offset="5%" stopColor="#0ea5e9" stopOpacity={0.42} />
+                    <stop offset="95%" stopColor="#0ea5e9" stopOpacity={0.03} />
                   </linearGradient>
                   <linearGradient id="profEstudBgFem" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#ec4899" stopOpacity={0.75} />
-                    <stop offset="95%" stopColor="#ec4899" stopOpacity={0.04} />
+                    <stop offset="5%" stopColor="#ec4899" stopOpacity={0.42} />
+                    <stop offset="95%" stopColor="#ec4899" stopOpacity={0.03} />
                   </linearGradient>
                 </defs>
-                <YAxis hide domain={[0, 110]} />
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#94a3b8" strokeOpacity={0.2} />
+                <XAxis
+                  dataKey="label"
+                  tick={{ fontSize: 11, fill: '#64748b', fontWeight: 600 }}
+                  axisLine={false}
+                  tickLine={false}
+                  interval={0}
+                />
+                <YAxis hide domain={[0, 112]} />
+                <Tooltip
+                  cursor={{ stroke: '#10b981', strokeWidth: 1, strokeDasharray: '4 4' }}
+                  content={({ active, payload, label }) => {
+                    if (!active || !payload || payload.length === 0) return null;
+                    const row = payload[0]?.payload as {
+                      totalReal?: number;
+                      masculinoReal?: number;
+                      femininoReal?: number;
+                      pctM?: number;
+                      pctF?: number;
+                    } | undefined;
+                    if (!row) return null;
+                    return (
+                      <div className="bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-2 shadow-lg text-xs">
+                        <div className="font-bold text-slate-900 dark:text-white mb-1">{label}</div>
+                        <div className="space-y-0.5 tabular-nums">
+                          <div className="flex items-center justify-between gap-4 text-emerald-700 dark:text-emerald-400 font-semibold">
+                            <span>Total</span>
+                            <span>{row.totalReal ?? 0} aluno(s)</span>
+                          </div>
+                          <div className="flex items-center justify-between gap-4 text-sky-700 dark:text-sky-400 font-semibold">
+                            <span>Masculino</span>
+                            <span>{row.masculinoReal ?? 0} ({row.pctM ?? 0}%)</span>
+                          </div>
+                          <div className="flex items-center justify-between gap-4 text-pink-700 dark:text-pink-400 font-semibold">
+                            <span>Feminino</span>
+                            <span>{row.femininoReal ?? 0} ({row.pctF ?? 0}%)</span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  }}
+                />
                 <Area
                   type="monotone"
                   dataKey="total"
                   stroke="#10b981"
-                  strokeWidth={1.75}
+                  strokeWidth={2.2}
                   fill="url(#profEstudBgTotal)"
+                  dot={{ r: 3, fill: '#10b981', strokeWidth: 0 }}
+                  activeDot={{ r: 4.5, fill: '#10b981', stroke: '#ffffff', strokeWidth: 1.5 }}
                   isAnimationActive={false}
                 />
                 <Area
                   type="monotone"
                   dataKey="masculino"
                   stroke="#0ea5e9"
-                  strokeWidth={1.5}
+                  strokeWidth={2}
                   fill="url(#profEstudBgMasc)"
+                  dot={{ r: 2.5, fill: '#0ea5e9', strokeWidth: 0 }}
+                  activeDot={{ r: 4, fill: '#0ea5e9', stroke: '#ffffff', strokeWidth: 1.5 }}
                   isAnimationActive={false}
                 />
                 <Area
                   type="monotone"
                   dataKey="feminino"
                   stroke="#ec4899"
-                  strokeWidth={1.5}
+                  strokeWidth={2}
                   fill="url(#profEstudBgFem)"
+                  dot={{ r: 2.5, fill: '#ec4899', strokeWidth: 0 }}
+                  activeDot={{ r: 4, fill: '#ec4899', stroke: '#ffffff', strokeWidth: 1.5 }}
                   isAnimationActive={false}
                 />
               </AreaChart>
             </ResponsiveContainer>
-          </div>
-          <div className="relative z-10">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-slate-700 dark:text-slate-200">Estudantes Lecionados</span>
-              {estudantesLecionadosStats.distribuicaoClasses.length > 0 && (
-                <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
-                  {estudantesLecionadosStats.distribuicaoClasses.length} classe(s)
-                </span>
-              )}
-            </div>
-            <div className="text-2xl font-black text-emerald-700 dark:text-emerald-400 mt-1 tabular-nums">{totalAlunosLecionados}</div>
-            <div className="text-[11px] mt-0.5 tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <span className="font-bold text-sky-700 dark:text-sky-400">
-                M: {estudantesLecionadosStats.masculino} ({estudantesLecionadosStats.pctM}%)
-              </span>
-              <span className="text-slate-400 dark:text-slate-500" aria-hidden="true">·</span>
-              <span className="font-bold text-pink-700 dark:text-pink-400">
-                F: {estudantesLecionadosStats.feminino} ({estudantesLecionadosStats.pctF}%)
-              </span>
-            </div>
-            {estudantesLecionadosStats.distribuicaoClasses.length > 0 ? (
-              <div className="text-[10px] font-semibold text-slate-600 dark:text-slate-300 mt-1 truncate tabular-nums">
-                {estudantesLecionadosStats.distribuicaoClasses.map(c => `${c.classe}: ${c.total}`).join(' · ')}
-              </div>
-            ) : (
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Nas turmas sob sua docência</div>
-            )}
-          </div>
-        </div>
-        <div className="relative overflow-hidden bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
-          {/* Gráfico ondulado da carga semanal de aulas com destaque do dia de hoje */}
-          <div className="absolute inset-x-0 bottom-0 h-[76%] pointer-events-none select-none opacity-35 dark:opacity-30" aria-hidden="true">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={aulasDistribuicaoStats.serieOnda} margin={{ top: 4, right: 0, left: 0, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="profAulasKpiBgTempos" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.75} />
-                    <stop offset="95%" stopColor="#3b82f6" stopOpacity={0.05} />
-                  </linearGradient>
-                  <linearGradient id="profAulasKpiBgHoje" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#6366f1" stopOpacity={0.8} />
-                    <stop offset="95%" stopColor="#6366f1" stopOpacity={0.05} />
-                  </linearGradient>
-                </defs>
-                <YAxis hide domain={[0, 110]} />
-                <Area
-                  type="monotone"
-                  dataKey="tempos"
-                  stroke="#3b82f6"
-                  strokeWidth={1.75}
-                  fill="url(#profAulasKpiBgTempos)"
-                  isAnimationActive={false}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="turmas"
-                  stroke="#8b5cf6"
-                  strokeWidth={1.4}
-                  fill="url(#profAulasKpiBgHoje)"
-                  isAnimationActive={false}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-          <div className="relative z-10">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-slate-700 dark:text-slate-200">Aulas Hoje ({diaHoje})</span>
-              {meuHorario.length > 0 && (
-                <span className="text-[10px] font-semibold text-blue-700 dark:text-blue-400 tabular-nums">
-                  {aulasDistribuicaoStats.pctSemanalHoje}% da sem.
-                </span>
-              )}
-            </div>
-            <div className="flex items-baseline gap-2 mt-1">
-              <span className="text-2xl font-black text-blue-700 dark:text-blue-400 tabular-nums">{aulasHoje.length}</span>
-              {aulasHoje.length > 0 && (
-                <span className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-400 tabular-nums">
-                  {aulasDistribuicaoStats.turmasHojeCount} turma(s) · {aulasDistribuicaoStats.disciplinasHojeCount} disc.
-                </span>
-              )}
-            </div>
-            <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 tabular-nums truncate">
-              {aulasHoje.length > 0 && aulasDistribuicaoStats.primeiroTempo && aulasDistribuicaoStats.ultimoTempo
-                ? `${aulasDistribuicaoStats.primeiroTempo.horaInicio}–${aulasDistribuicaoStats.ultimoTempo.horaFim} · ${meuHorario.length} tempos sem.`
-                : `${meuHorario.length} tempos semanais no total`}
-            </div>
-          </div>
-        </div>
-        <div className="relative overflow-hidden bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
-          {/* Gráfico ondulado decorativo/real de fundo com cores correspondentes (Presenças, Faltas Just. e Injust.) */}
-          <div className="absolute inset-x-0 bottom-0 h-[78%] pointer-events-none select-none opacity-35 dark:opacity-30" aria-hidden="true">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={minhaAssiduidadeStats.serieOnda} margin={{ top: 4, right: 0, left: 0, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="profAssidBgPres" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#10b981" stopOpacity={0.75} />
-                    <stop offset="95%" stopColor="#10b981" stopOpacity={0.05} />
-                  </linearGradient>
-                  <linearGradient id="profAssidBgJust" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.7} />
-                    <stop offset="95%" stopColor="#f59e0b" stopOpacity={0.04} />
-                  </linearGradient>
-                  <linearGradient id="profAssidBgInjust" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#f43f5e" stopOpacity={0.7} />
-                    <stop offset="95%" stopColor="#f43f5e" stopOpacity={0.04} />
-                  </linearGradient>
-                </defs>
-                <YAxis hide domain={[0, 100]} />
-                <Area
-                  type="monotone"
-                  dataKey="presencas"
-                  stroke="#10b981"
-                  strokeWidth={1.75}
-                  fill="url(#profAssidBgPres)"
-                  isAnimationActive={false}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="justificadas"
-                  stroke="#f59e0b"
-                  strokeWidth={1.5}
-                  fill="url(#profAssidBgJust)"
-                  isAnimationActive={false}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="injustificadas"
-                  stroke="#f43f5e"
-                  strokeWidth={1.5}
-                  fill="url(#profAssidBgInjust)"
-                  isAnimationActive={false}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-
-          <div className="relative z-10">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-slate-700 dark:text-slate-200">Minha Assiduidade</span>
-              {minhaAssiduidadeStats.total > 0 && (
-                <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
-                  {minhaAssiduidadeStats.total} reg.
-                </span>
-              )}
-            </div>
-            <div className="flex items-baseline gap-2 mt-1">
-              <span className="text-2xl font-black text-emerald-700 dark:text-emerald-400 tabular-nums">
-                {minhaAssiduidadeStats.total > 0 ? `${minhaAssiduidadeStats.pctPresencas}%` : '—'}
-              </span>
-              {minhaAssiduidadeStats.total > 0 && (
-                <span className="text-[11px] font-bold text-rose-600 dark:text-rose-400 tabular-nums">
-                  {minhaAssiduidadeStats.faltasTotal} falta(s) · {minhaAssiduidadeStats.pctFaltas}%
-                </span>
-              )}
-            </div>
-            <div className="text-[11px] mt-0.5 tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              {minhaAssiduidadeStats.total > 0 ? (
-                <>
-                  <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                    {minhaAssiduidadeStats.presencas} pres. ({minhaAssiduidadeStats.pctPresencas}%)
-                  </span>
-                  <span className="text-slate-400 dark:text-slate-500" aria-hidden="true">·</span>
-                  <span className="font-semibold text-amber-700 dark:text-amber-400">
-                    {minhaAssiduidadeStats.justificadas} just. ({minhaAssiduidadeStats.pctJustificadas}%)
-                  </span>
-                  <span className="text-slate-400 dark:text-slate-500" aria-hidden="true">·</span>
-                  <span className="font-semibold text-rose-700 dark:text-rose-400">
-                    {minhaAssiduidadeStats.injustificadas} inj. ({minhaAssiduidadeStats.pctInjustificadas}%)
-                  </span>
-                </>
-              ) : (
-                <span className="text-slate-500 dark:text-slate-400">Sem presenças ou faltas marcadas</span>
-              )}
-            </div>
           </div>
         </div>
       </div>

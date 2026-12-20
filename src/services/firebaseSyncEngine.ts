@@ -14,7 +14,7 @@ import {
   Unsubscribe,
   deleteField
 } from "firebase/firestore";
-import { firestoreDb, reativarRedeFirestore } from "./firebaseClient";
+import { firestoreDb, isFirestoreAssertionError, reativarRedeFirestore } from "./firebaseClient";
 import { offlineStorage, base64ToBlob } from "./offlineStorage";
 import { getCachedLocal, getCachedRawMarker, invalidateLocalCache, setCachedLocalEntry } from "./localCache";
 import { Funcionario, ConfiguracaoSistema, Escola, Aluno, Turma, NotaTrimestralConsolidada, SolicitacaoApoioTecnico, Mensagem, DocumentoBiblioteca } from "../types";
@@ -366,11 +366,14 @@ class FirebaseSyncEngine {
 
       if (firestoreDb) {
         try {
-          await reativarRedeFirestore();
           const probe = await withTimeout(
             getDocFromServer(doc(firestoreDb, 'test', 'connection'))
               .then(() => true)
               .catch((err: any) => {
+                if (isFirestoreAssertionError(err)) {
+                  this.pararEscutasEmTempoReal();
+                  return false;
+                }
                 const code = String(err?.code || '').toLowerCase();
                 const msg = String(err?.message || '').toLowerCase();
                 // Qualquer resposta do servidor Firestore confirma que há internet ativa
@@ -487,6 +490,21 @@ class FirebaseSyncEngine {
     } catch {}
   }
 
+  private isConexaoLentaOuMovel(): boolean {
+    try {
+      const conn = (navigator as any)?.connection;
+      if (!conn) return false;
+      return Boolean(
+        conn.saveData ||
+        conn.effectiveType === 'slow-2g' ||
+        conn.effectiveType === '2g' ||
+        conn.effectiveType === '3g'
+      );
+    } catch {
+      return false;
+    }
+  }
+
   private async prepararPayloadComLimiteDeTamanho(dados: Record<string, any>, colecaoHint?: string): Promise<Record<string, any>> {
     const colLower = (colecaoHint || '').toLowerCase();
     const deveLimparSessaoApoio =
@@ -516,12 +534,12 @@ class FirebaseSyncEngine {
       payload.diretorGeralNome = '';
     }
 
-    // Se fotoUrl veio como Blob/File ou placeholder __idb_media__, recuperar/converter antes de sanitizar
+    // Se fotoUrl veio como Blob/File ou placeholder __idb_media__, recuperar/converter antes de sanitizar (com timeout curto para nunca travar a fila)
     const rawBlobFoto = (dados as any).fotoBlob ?? (typeof Blob !== 'undefined' && (dados as any).fotoUrl instanceof Blob ? (dados as any).fotoUrl : undefined);
     if (rawBlobFoto && typeof Blob !== 'undefined' && rawBlobFoto instanceof Blob) {
       try {
-        const b64 = await offlineStorage.converterFonteParaBase64Portatil(rawBlobFoto, 420, 0.78);
-        if (b64) payload.fotoUrl = b64;
+        const b64Res = await withTimeout(offlineStorage.converterFonteParaBase64Portatil(rawBlobFoto, 420, 0.78), 2500);
+        if (b64Res !== FIRESTORE_TIMEOUT_TOKEN && b64Res) payload.fotoUrl = b64Res;
       } catch {}
     }
 
@@ -550,11 +568,15 @@ class FirebaseSyncEngine {
 
         let recuperada = '';
         for (const tipo of ordemTipos) {
-          recuperada = await offlineStorage.obterMidia(tipo, mediaId, mk);
+          const midiaRes = await withTimeout(offlineStorage.obterMidia(tipo, mediaId, mk), 2000);
+          recuperada = midiaRes !== FIRESTORE_TIMEOUT_TOKEN ? midiaRes : '';
           if (!recuperada && tipo === 'config' && mk === 'insigniaNacionalUrl') {
-            recuperada =
-              (await offlineStorage.obterMidia('config', 'global', mk)) ||
-              (await offlineStorage.obterMidia('config', 'sistema', mk));
+            const globalRes = await withTimeout(offlineStorage.obterMidia('config', 'global', mk), 1500);
+            recuperada = globalRes !== FIRESTORE_TIMEOUT_TOKEN ? globalRes : '';
+            if (!recuperada) {
+              const sisRes = await withTimeout(offlineStorage.obterMidia('config', 'sistema', mk), 1500);
+              recuperada = sisRes !== FIRESTORE_TIMEOUT_TOKEN ? sisRes : '';
+            }
           }
           if (recuperada) break;
         }
@@ -578,16 +600,16 @@ class FirebaseSyncEngine {
       const val = payload[imgKey];
       if (typeof val === 'string' && val.startsWith('blob:')) {
         try {
-          const b64 = await offlineStorage.converterFonteParaBase64Portatil(val, 420, 0.78);
-          payload[imgKey] = b64 || '';
+          const b64Res = await withTimeout(offlineStorage.converterFonteParaBase64Portatil(val, 420, 0.78), 2500);
+          payload[imgKey] = b64Res !== FIRESTORE_TIMEOUT_TOKEN && b64Res ? b64Res : '';
         } catch {
           payload[imgKey] = '';
         }
       } else if (typeof val === 'string' && val.length > 130000 && (val.startsWith('data:image') || val.includes(';base64,'))) {
         try {
-          const comprimida = await comprimirImagemBase64(val, 420, 0.78);
-          if (comprimida && comprimida.length < val.length) {
-            payload[imgKey] = comprimida;
+          const compRes = await withTimeout(comprimirImagemBase64(val, 420, 0.78), 2500);
+          if (compRes !== FIRESTORE_TIMEOUT_TOKEN && compRes && compRes.length < val.length) {
+            payload[imgKey] = compRes;
           }
         } catch {}
       }
@@ -637,10 +659,24 @@ class FirebaseSyncEngine {
     };
 
     if (payload.configuracaoPasses && typeof payload.configuracaoPasses === 'object') {
-      payload.configuracaoPasses = await comprimirImagensRecursivo({ ...payload.configuracaoPasses }, 360, 0.75);
+      try {
+        const serPasses = JSON.stringify(payload.configuracaoPasses);
+        if (serPasses.length > 110000 || serPasses.includes('blob:')) {
+          payload.configuracaoPasses = await comprimirImagensRecursivo({ ...payload.configuracaoPasses }, 360, 0.75);
+        }
+      } catch {
+        payload.configuracaoPasses = await comprimirImagensRecursivo({ ...payload.configuracaoPasses }, 360, 0.75);
+      }
     }
     if (payload.configuracaoPassesFuncionarios && typeof payload.configuracaoPassesFuncionarios === 'object') {
-      payload.configuracaoPassesFuncionarios = await comprimirImagensRecursivo({ ...payload.configuracaoPassesFuncionarios }, 360, 0.75);
+      try {
+        const serPassesFunc = JSON.stringify(payload.configuracaoPassesFuncionarios);
+        if (serPassesFunc.length > 110000 || serPassesFunc.includes('blob:')) {
+          payload.configuracaoPassesFuncionarios = await comprimirImagensRecursivo({ ...payload.configuracaoPassesFuncionarios }, 360, 0.75);
+        }
+      } catch {
+        payload.configuracaoPassesFuncionarios = await comprimirImagensRecursivo({ ...payload.configuracaoPassesFuncionarios }, 360, 0.75);
+      }
     }
 
     if ((colecaoHint || '').toLowerCase() === 'biblioteca') {
@@ -1140,9 +1176,6 @@ class FirebaseSyncEngine {
 
       try {
         await offlineStorage.hidratarArmazenamentoDoIndexedDB();
-        if (this.wasOfflineBefore || this.retryAttemptCount > 0) {
-          await reativarRedeFirestore();
-        }
 
         const MAX_DRAIN_ROUNDS = 25;
         const failedInSession = new Set<string>();
@@ -1297,8 +1330,12 @@ class FirebaseSyncEngine {
               }
             }
 
-            const MAX_OPS_CHUNK = 16;
-            const MAX_BYTES_CHUNK = 550_000;
+            const conexaoLenta = this.isConexaoLentaOuMovel();
+            const MAX_OPS_CHUNK = conexaoLenta ? 6 : 10;
+            const MAX_BYTES_CHUNK = conexaoLenta ? 180_000 : 320_000;
+            const BATCH_TIMEOUT_MS = conexaoLenta ? 8500 : 10500;
+            const SUB_CONC = conexaoLenta ? 3 : 5;
+            const SUB_TIMEOUT_MS = conexaoLenta ? 8000 : 9500;
             const chunks: Array<typeof preparedAll> = [];
             let curChunk: typeof preparedAll = [];
             let curBytes = 0;
@@ -1334,7 +1371,7 @@ class FirebaseSyncEngine {
                     }
                   }
                 }
-                const batchRes = await withTimeout(batch.commit(), 16000);
+                const batchRes = await withTimeout(batch.commit(), BATCH_TIMEOUT_MS);
                 if (batchRes === FIRESTORE_TIMEOUT_TOKEN) {
                   throw new Error('Timeout no lote da fila offline');
                 }
@@ -1350,8 +1387,7 @@ class FirebaseSyncEngine {
                 this.registrarIdsSincronizados(grp.col, syncedIdsCol);
               } catch (batchErr: any) {
                 this.registrarErroPermissao(batchErr);
-                // Fallback em sub-lotes de 4 para não saturar as ligações Long Polling do navegador
-                const SUB_CONC = 4;
+                // Fallback rápido em paralelo controlado para não saturar Long Polling e não bloquear registos válidos
                 for (let subIdx = 0; subIdx < prepared.length; subIdx += SUB_CONC) {
                   const subPrepared = prepared.slice(subIdx, subIdx + SUB_CONC);
                   await Promise.allSettled(
@@ -1362,7 +1398,7 @@ class FirebaseSyncEngine {
                           tasks.push(setDoc(doc(firestoreDb!, ec, entry.docId), entry.payload, { merge: true }));
                         }
                       }
-                      const r = await withTimeout(Promise.allSettled(tasks), 13000);
+                      const r = await withTimeout(Promise.allSettled(tasks), SUB_TIMEOUT_MS);
                       if (r !== FIRESTORE_TIMEOUT_TOKEN && r[0].status === 'fulfilled') {
                         syncedPendIds.push(entry.pend.id);
                         chunkSyncedIds.push(entry.pend.id);
@@ -1736,10 +1772,6 @@ class FirebaseSyncEngine {
             this.retryAttemptCount = 0;
             this.agendarProcessamentoPendencias(false);
           } else {
-            // Sempre reativar rede Firestore após falha transitória para retomar o envio assim que a internet estabilizar
-            if (this.isOnline()) {
-              reativarRedeFirestore().catch(() => {});
-            }
             this.retryAttemptCount = Math.min(this.retryAttemptCount + 1, 5);
             this.agendarProcessamentoPendencias(true);
           }
@@ -1756,8 +1788,10 @@ class FirebaseSyncEngine {
 
     const tratarRetornoDeRede = async (tentativaExtra: number = 0) => {
       if (!this.isOnline()) return;
-      // Garantir que o SDK Firestore saia imediatamente de backoff/offline interno
-      await reativarRedeFirestore();
+      // Só reativar rede explicitamente se houve queda real para offline (com cooldown interno)
+      if (this.wasOfflineBefore) {
+        await reativarRedeFirestore(false);
+      }
       const temRedeReal = await this.verificarConectividadeReal(true);
       const temPendencias = offlineStorage.obterTotalPendentes() > 0;
       if (!temRedeReal) {
@@ -1782,9 +1816,13 @@ class FirebaseSyncEngine {
 
       const isAuth = typeof localStorage !== 'undefined' && localStorage.getItem('sge_authenticated') === 'true';
       try {
-        // Esvaziar sempre primeiro a fila offline antes de puxar alterações remotas
+        // Prioridade máxima: esvaziar totalmente a fila offline antes de puxar alterações remotas
         if (offlineStorage.obterTotalPendentes() > 0) {
           await this.processarPendenciasOffline();
+        }
+        if (offlineStorage.obterTotalPendentes() > 0) {
+          // Não disputar ligações HTTP/Long Polling com downloads em massa enquanto a fila ainda tem itens
+          return;
         }
         if (isAuth) {
           if (!this.escutasAtivas) {
@@ -1826,9 +1864,7 @@ class FirebaseSyncEngine {
         return;
       }
       if (offlineStorage.obterTotalPendentes() > 0 && !this.processingQueuePromise) {
-        reativarRedeFirestore()
-          .catch(() => {})
-          .finally(() => this.processarPendenciasOffline().catch(() => {}));
+        this.processarPendenciasOffline().catch(() => {});
       }
     };
 
@@ -1850,7 +1886,7 @@ class FirebaseSyncEngine {
       }
     } catch {}
 
-    // Verificação periódica inteligente (a cada 6s): quando há fila offline, procura internet ativamente e escoa até zerar
+    // Verificação periódica inteligente (a cada 4s): quando há fila offline, dá prioridade total de banda para escoar até zerar
     setInterval(async () => {
       if (!this.canUseFirestore()) {
         this.wasOfflineBefore = true;
@@ -1868,6 +1904,8 @@ class FirebaseSyncEngine {
             this.processarPendenciasOffline().catch(() => {});
           }
         }
+        // Evita downloads em massa concorrentes enquanto a fila offline ainda tem alterações para enviar
+        if (!apenasPermissao) return;
       } else if (this.wasOfflineBefore) {
         await tratarRetornoDeRede(0);
         return;
@@ -1880,7 +1918,7 @@ class FirebaseSyncEngine {
           this.puxarTudoDoFirebase(false, false, { silent: true }).catch(() => {});
         }
       }
-    }, 6000);
+    }, 4000);
 
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
@@ -2256,10 +2294,18 @@ class FirebaseSyncEngine {
             }
           }
         }, (err) => {
+          if (isFirestoreAssertionError(err)) {
+            this.pararEscutasEmTempoReal();
+            return;
+          }
           this.registrarErroPermissao(err);
         });
         this.unsubRealtime.push(unsub);
       } catch (e) {
+        if (isFirestoreAssertionError(e)) {
+          this.pararEscutasEmTempoReal();
+          return;
+        }
         console.warn(`[SGE Realtime] Falha ao iniciar escuta em ${colecao}:`, e);
       }
     };
@@ -2347,9 +2393,19 @@ class FirebaseSyncEngine {
             } catch {}
             this.agendarNotificacaoRemota();
           }
-        }, () => {});
+        }, (err) => {
+          if (isFirestoreAssertionError(err)) {
+            this.pararEscutasEmTempoReal();
+            return;
+          }
+          this.registrarErroPermissao(err);
+        });
         this.unsubRealtime.push(unsub);
-      } catch {}
+      } catch (e) {
+        if (isFirestoreAssertionError(e)) {
+          this.pararEscutasEmTempoReal();
+        }
+      }
     };
 
     registrarEscutaArray<Funcionario>(
@@ -2658,10 +2714,17 @@ class FirebaseSyncEngine {
     ];
 
     gruposSecundarios.forEach((registrarGrupo, idx) => {
-      const t = setTimeout(() => {
+      const tentarRegistrarGrupo = (tentativa: number) => {
         if (!this.escutasAtivas || !this.canUseFirestore() || !firestoreDb) return;
+        // Se ainda houver itens na fila offline, aguardar alguns segundos para não disputar Long Polling com o envio
+        if (offlineStorage.obterTotalPendentes() > 0 && tentativa < 8) {
+          const tRetry = setTimeout(() => tentarRegistrarGrupo(tentativa + 1), 2000);
+          this.secondaryListenerTimers.push(tRetry);
+          return;
+        }
         registrarGrupo();
-      }, 2400 + idx * 850);
+      };
+      const t = setTimeout(() => tentarRegistrarGrupo(0), 2400 + idx * 850);
       this.secondaryListenerTimers.push(t);
     });
   }

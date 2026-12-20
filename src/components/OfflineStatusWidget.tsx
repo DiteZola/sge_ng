@@ -175,7 +175,9 @@ export const OfflineStatusWidget: React.FC = () => {
     setIsSyncingNow(true);
     try {
       await firebaseSyncEngine.processarPendenciasOffline();
-      await firebaseSyncEngine.sincronizarTudoImediato();
+      if (offlineStorage.obterTotalPendentes() === 0) {
+        await firebaseSyncEngine.sincronizarTudoImediato();
+      }
       const isAdminGeral = dbService.getCurrentUser()?.role === 'AdminGeral';
       const pendsRestantes = offlineStorage.obterPendenciasVisiveis(isAdminGeral);
       setPendencias(pendsRestantes);

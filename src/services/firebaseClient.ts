@@ -7,8 +7,7 @@ import {
   setDoc,
   getDocFromServer,
   enableNetwork,
-  persistentLocalCache,
-  persistentMultipleTabManager,
+  memoryLocalCache,
   setLogLevel
 } from "firebase/firestore";
 import appletConfig from "../../firebase-applet-config.json";
@@ -39,12 +38,13 @@ if (getApps().length === 0) {
 }
 
 function criarFirestoreInstance(): Firestore {
+  // Usar memoryLocalCache() no SDK porque a persistência offline completa e a fila de mutações
+  // já são geridas pelo offlineStorage.ts (IndexedDB). Evita o bug interno ID ca9/b815 do
+  // persistentMultipleTabManager() com experimentalForceLongPolling no Firestore 12.19.0.
   const optionsWithCache = {
     experimentalForceLongPolling: true,
     ignoreUndefinedProperties: true,
-    localCache: persistentLocalCache({
-      tabManager: persistentMultipleTabManager()
-    })
+    localCache: memoryLocalCache()
   };
 
   const optionsFallback = {
@@ -170,26 +170,61 @@ export async function firestoreWriteWithLogging(
 }
 
 let firestoreBackendReachable = true;
+let houveEventoOfflineReal = false;
+let lastEnableNetworkTs = 0;
+let enableNetworkPromise: Promise<boolean> | null = null;
+let firestoreAssertionDetected = false;
 
-export function isFirestoreBackendReachable(): boolean {
-  return firestoreBackendReachable;
+export function isFirestoreAssertionError(err: unknown): boolean {
+  const msg = String((err as any)?.message || err || '');
+  return (
+    msg.includes('INTERNAL ASSERTION FAILED') ||
+    msg.includes('(ID: ca9)') ||
+    msg.includes('(ID: b815)')
+  );
 }
 
-export async function reativarRedeFirestore(): Promise<boolean> {
-  if (!firestoreDb || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+export function isFirestoreBackendReachable(): boolean {
+  return firestoreBackendReachable && !firestoreAssertionDetected;
+}
+
+export async function reativarRedeFirestore(force: boolean = false): Promise<boolean> {
+  if (firestoreAssertionDetected || !firestoreDb || (typeof navigator !== 'undefined' && !navigator.onLine)) {
     firestoreBackendReachable = false;
     return false;
   }
-  try {
-    await enableNetwork(firestoreDb);
+  // Evitar chamar enableNetwork() repetidamente enquanto o WatchStream já está ativo
+  // (causa INTERNAL ASSERTION FAILED ID ca9/b815 no Firestore JS SDK 12.19.0).
+  if (!force && !houveEventoOfflineReal) {
     return true;
-  } catch {
-    return false;
   }
+  if (Date.now() - lastEnableNetworkTs < 20000) {
+    return true;
+  }
+  if (enableNetworkPromise) {
+    return enableNetworkPromise;
+  }
+  lastEnableNetworkTs = Date.now();
+  houveEventoOfflineReal = false;
+  enableNetworkPromise = enableNetwork(firestoreDb)
+    .then(() => {
+      firestoreBackendReachable = true;
+      return true;
+    })
+    .catch((err) => {
+      if (isFirestoreAssertionError(err)) {
+        firestoreAssertionDetected = true;
+      }
+      return false;
+    })
+    .finally(() => {
+      enableNetworkPromise = null;
+    });
+  return enableNetworkPromise;
 }
 
 export async function testConnection(): Promise<boolean> {
-  if (!firestoreDb || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+  if (firestoreAssertionDetected || !firestoreDb || (typeof navigator !== 'undefined' && !navigator.onLine)) {
     firestoreBackendReachable = false;
     return false;
   }
@@ -199,6 +234,10 @@ export async function testConnection(): Promise<boolean> {
       getDocFromServer(doc(firestoreDb, 'test', 'connection'))
         .then(() => true)
         .catch((err: any) => {
+          if (isFirestoreAssertionError(err)) {
+            firestoreAssertionDetected = true;
+            return false;
+          }
           const code = String(err?.code || '').toLowerCase();
           const msg = String(err?.message || '').toLowerCase();
           // Se o servidor Firestore respondeu com permissão negada ou não encontrado, há internet real e ligação ativa
@@ -214,6 +253,9 @@ export async function testConnection(): Promise<boolean> {
     firestoreBackendReachable = result;
     return result;
   } catch (error) {
+    if (isFirestoreAssertionError(error)) {
+      firestoreAssertionDetected = true;
+    }
     firestoreBackendReachable = false;
     if (error instanceof Error && error.message.includes('the client is offline')) {
       console.warn('Firestore offline: operando com cache local persistente.');
@@ -227,9 +269,12 @@ export async function testConnection(): Promise<boolean> {
 if (typeof window !== 'undefined') {
   window.addEventListener('online', () => {
     firestoreBackendReachable = true;
-    void reativarRedeFirestore();
+    if (houveEventoOfflineReal) {
+      void reativarRedeFirestore(false);
+    }
   });
   window.addEventListener('offline', () => {
+    houveEventoOfflineReal = true;
     firestoreBackendReachable = false;
   });
   setTimeout(() => {
