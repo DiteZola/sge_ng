@@ -1323,6 +1323,65 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
     [currentUser.id, escola.id, escola.anoLectivoActivo]
   );
 
+  const turmasAtribuicoesStats = useMemo(() => {
+    const porTurma = turmasExibidas.map(t => {
+      const qtdAlunos = alunos.filter(a => a.turmaId === t.id).length;
+      const qtdDiscs = minhasAtribuicoes.filter(a => a.turmaId === t.id).length;
+      const qtdAulas = meuHorario.filter(h => h.turmaId === t.id).length;
+      return {
+        label: t.nome || t.classe || 'Turma',
+        alunosReal: qtdAlunos,
+        discsReal: qtdDiscs,
+        aulasReal: qtdAulas
+      };
+    });
+    const maxAlunos = Math.max(1, ...porTurma.map(p => p.alunosReal));
+    const maxDiscs = Math.max(1, ...porTurma.map(p => p.discsReal));
+    const maxAulas = Math.max(1, ...porTurma.map(p => p.aulasReal));
+
+    let serieOnda: Array<{
+      label: string;
+      alunos: number;
+      disciplinas: number;
+      aulas: number;
+    }> = [];
+
+    if (porTurma.length >= 2) {
+      serieOnda = porTurma.map(p => ({
+        label: p.label,
+        alunos: Math.round((p.alunosReal / maxAlunos) * 95),
+        disciplinas: Math.round((p.discsReal / maxDiscs) * 78),
+        aulas: Math.round((p.aulasReal / maxAulas) * 65)
+      }));
+    } else if (porTurma.length === 1) {
+      const p = porTurma[0];
+      const baseAl = Math.round((p.alunosReal / maxAlunos) * 92);
+      const baseDi = Math.round((p.discsReal / maxDiscs) * 74);
+      const baseAu = Math.round((p.aulasReal / maxAulas) * 60);
+      serieOnda = [
+        { label: 'Ini', alunos: Math.round(baseAl * 0.55), disciplinas: Math.round(baseDi * 0.45), aulas: Math.round(baseAu * 0.5) },
+        { label: p.label, alunos: baseAl, disciplinas: baseDi, aulas: baseAu },
+        { label: 'Fim', alunos: Math.round(baseAl * 0.72), disciplinas: Math.round(baseDi * 0.62), aulas: Math.round(baseAu * 0.68) }
+      ];
+    } else {
+      serieOnda = [
+        { label: 'T1', alunos: 24, disciplinas: 16, aulas: 12 },
+        { label: 'T2', alunos: 38, disciplinas: 26, aulas: 20 },
+        { label: 'T3', alunos: 28, disciplinas: 19, aulas: 15 },
+        { label: 'T4', alunos: 42, disciplinas: 30, aulas: 24 }
+      ];
+    }
+
+    const disciplinasUnicas = new Set(
+      minhasAtribuicoes.map(a => a.disciplinaId || a.disciplinaNome).filter(Boolean)
+    ).size;
+
+    return {
+      serieOnda,
+      disciplinasUnicas
+    };
+  }, [turmasExibidas, alunos, minhasAtribuicoes, meuHorario]);
+
   const estudantesLecionadosStats = useMemo(() => {
     const mapaUnicos = new Map<string, Aluno>();
     turmasExibidas.forEach(t => {
@@ -1906,10 +1965,73 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
       {/* PRIORIDADE 1: KPIs Reais do Professor + Distribuição de Estudantes por Classe de Ponta a Ponta */}
       <div className="space-y-3.5">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
-            <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Turmas Atribuídas</span>
-            <div className="text-2xl font-black text-slate-950 dark:text-white mt-1 tabular-nums">{turmasExibidas.length}</div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{minhasAtribuicoes.length} disciplina(s)/turma</div>
+          <div className="relative overflow-hidden bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+            {/* Gráfico ondulado colorido de fundo (Alunos, Disciplinas e Aulas por Turma Atribuída) */}
+            <div className="absolute inset-x-0 bottom-0 h-[78%] pointer-events-none select-none opacity-35 dark:opacity-30" aria-hidden="true">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={turmasAtribuicoesStats.serieOnda} margin={{ top: 4, right: 0, left: 0, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="profTurmasBgAlunos" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#6366f1" stopOpacity={0.75} />
+                      <stop offset="95%" stopColor="#6366f1" stopOpacity={0.05} />
+                    </linearGradient>
+                    <linearGradient id="profTurmasBgDiscs" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#10b981" stopOpacity={0.7} />
+                      <stop offset="95%" stopColor="#10b981" stopOpacity={0.04} />
+                    </linearGradient>
+                    <linearGradient id="profTurmasBgAulas" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.68} />
+                      <stop offset="95%" stopColor="#f59e0b" stopOpacity={0.04} />
+                    </linearGradient>
+                  </defs>
+                  <YAxis hide domain={[0, 110]} />
+                  <Area
+                    type="monotone"
+                    dataKey="alunos"
+                    stroke="#6366f1"
+                    strokeWidth={1.75}
+                    fill="url(#profTurmasBgAlunos)"
+                    isAnimationActive={false}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="disciplinas"
+                    stroke="#10b981"
+                    strokeWidth={1.5}
+                    fill="url(#profTurmasBgDiscs)"
+                    isAnimationActive={false}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="aulas"
+                    stroke="#f59e0b"
+                    strokeWidth={1.45}
+                    fill="url(#profTurmasBgAulas)"
+                    isAnimationActive={false}
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+            <div className="relative z-10">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-700 dark:text-slate-200">Turmas Atribuídas</span>
+                {turmasAtribuicoesStats.disciplinasUnicas > 0 && (
+                  <span className="text-[10px] font-semibold text-indigo-700 dark:text-indigo-400 tabular-nums">
+                    {turmasAtribuicoesStats.disciplinasUnicas} disc. única(s)
+                  </span>
+                )}
+              </div>
+              <div className="text-2xl font-black text-indigo-700 dark:text-indigo-400 mt-1 tabular-nums">{turmasExibidas.length}</div>
+              <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 mt-0.5 tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <span className="text-emerald-700 dark:text-emerald-400">{minhasAtribuicoes.length} atribuição(ões)</span>
+                {meuHorario.length > 0 && (
+                  <>
+                    <span className="text-slate-400 dark:text-slate-500" aria-hidden="true">·</span>
+                    <span className="text-amber-700 dark:text-amber-400">{meuHorario.length} tempos sem.</span>
+                  </>
+                )}
+              </div>
+            </div>
           </div>
           <div className="relative overflow-hidden bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
             {/* Gráfico ondulado decorativo/real de fundo com cores correspondentes (Presenças, Faltas Just. e Injust.) */}

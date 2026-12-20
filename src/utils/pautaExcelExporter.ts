@@ -275,6 +275,23 @@ function sanitizeFilenamePart(val: string): string {
     .replace(/^_+|_+$/g, '') || 'Documento';
 }
 
+export function sanitizeExcelSheetName(raw: string, usedNames: Set<string>): string {
+  const cleaned = (raw || 'Pauta')
+    .replace(/[:\\/?*\[\]]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 31) || 'Pauta';
+  let candidate = cleaned;
+  let counter = 2;
+  while (usedNames.has(candidate.toLowerCase())) {
+    const suffix = `_${counter}`;
+    candidate = `${cleaned.slice(0, 31 - suffix.length)}${suffix}`;
+    counter++;
+  }
+  usedNames.add(candidate.toLowerCase());
+  return candidate;
+}
+
 export interface PautaGeralExcelParams {
   escola: Escola;
   turma: Turma;
@@ -295,7 +312,18 @@ export interface PautaGeralExcelParams {
  * Disciplinas Positivas/Negativas, Média Individual, Observação (Aprovado/Recurso/Reprovado)
  * e Sumário Estatístico da Turma (Aprovados, % Aprovação, Insucesso, Média da Turma).
  */
-export function exportarPautaGeralExcel(params: PautaGeralExcelParams): void {
+export function buildPautaGeralWorksheet(params: PautaGeralExcelParams): {
+  ws: XLSX.WorkSheet;
+  sheetName: string;
+  stats: {
+    matriculados: number;
+    avaliados: number;
+    aprovados: number;
+    recurso: number;
+    reprovados: number;
+    mediaTurma: number;
+  };
+} {
   const {
     escola,
     turma,
@@ -608,10 +636,29 @@ export function exportarPautaGeralExcel(params: PautaGeralExcelParams): void {
 
   finalizeSheetRange(ws, curRow0, totalCols, colWidths, merges);
 
-  const wb = XLSX.utils.book_new();
   const sheetName = pautaSubTipo === 'trimestral' ? `Pauta_${pautaTrimestre}T` : 'Pauta_Geral';
-  XLSX.utils.book_append_sheet(wb, ws, sheetName);
+  return {
+    ws,
+    sheetName,
+    stats: {
+      matriculados: alunos.length,
+      avaliados: totalAvaliadosFallback,
+      aprovados: aprovadosFallback,
+      recurso: recursoFallback,
+      reprovados: reprovadosFallback,
+      mediaTurma: mediaGeralTurma
+    }
+  };
+}
 
+/**
+ * Exporta a Pauta Geral Final ou Trimestral em Excel (.xlsx) com fórmulas reais.
+ */
+export function exportarPautaGeralExcel(params: PautaGeralExcelParams): void {
+  const { ws, sheetName } = buildPautaGeralWorksheet(params);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, sheetName);
+  const { turma, pautaSubTipo, pautaTrimestre = '1', anoLectivo } = params;
   const fname = `Pauta_${pautaSubTipo === 'trimestral' ? `${pautaTrimestre}Trim_` : 'Geral_'}${sanitizeFilenamePart(turma.classe)}_${sanitizeFilenamePart(turma.nome)}_${sanitizeFilenamePart(anoLectivo)}.xlsx`;
   XLSX.writeFile(wb, fname);
 }
@@ -633,7 +680,18 @@ export interface PautaDisciplinaExcelParams {
  * Exporta a Pauta Anual da Disciplina (MAC, [NPP], NPT, MT1, MT2, MT3, Exame, MFD e Observação) em Excel (.xlsx)
  * com fórmulas dinâmicas de Média Final, Observação por Género e Sumário de Percentagens.
  */
-export function exportarPautaDisciplinaAnualExcel(params: PautaDisciplinaExcelParams): void {
+export function buildPautaDisciplinaAnualWorksheet(params: PautaDisciplinaExcelParams): {
+  ws: XLSX.WorkSheet;
+  sheetName: string;
+  stats: {
+    matriculados: number;
+    avaliados: number;
+    aprovados: number;
+    recurso: number;
+    reprovados: number;
+    mediaTurma: number;
+  };
+} {
   const {
     escola,
     turma,
@@ -884,8 +942,28 @@ export function exportarPautaDisciplinaAnualExcel(params: PautaDisciplinaExcelPa
 
   finalizeSheetRange(ws, curRow0, totalCols, colWidths, merges);
 
+  return {
+    ws,
+    sheetName: 'Pauta_Disciplina',
+    stats: {
+      matriculados: alunos.length,
+      avaliados: totalAvaliados,
+      aprovados,
+      recurso,
+      reprovados,
+      mediaTurma: medDisciplina
+    }
+  };
+}
+
+/**
+ * Exporta a Pauta Anual da Disciplina em Excel (.xlsx) com fórmulas reais.
+ */
+export function exportarPautaDisciplinaAnualExcel(params: PautaDisciplinaExcelParams): void {
+  const { ws, sheetName } = buildPautaDisciplinaAnualWorksheet(params);
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Pauta_Disciplina');
+  XLSX.utils.book_append_sheet(wb, ws, sheetName);
+  const { disciplina, turma, anoLectivo } = params;
   const fname = `Pauta_Disciplina_${sanitizeFilenamePart(disciplina?.nome || 'Disciplina')}_${sanitizeFilenamePart(turma.nome)}_${sanitizeFilenamePart(anoLectivo)}.xlsx`;
   XLSX.writeFile(wb, fname);
 }
@@ -908,7 +986,18 @@ export interface PautaTrimestralAvaliacaoExcelParams {
  * Exporta a Pauta Trimestral / Folha de Lançamento de MAC + NPP + PT + MT (+ Exame + MF)
  * em Excel (.xlsx) com fórmulas reais para cada avaliação, MAC, Média Trimestral, Média Final e Observação.
  */
-export function exportarPautaTrimestralComFormulasExcel(params: PautaTrimestralAvaliacaoExcelParams): void {
+export function buildPautaTrimestralComFormulasWorksheet(params: PautaTrimestralAvaliacaoExcelParams): {
+  ws: XLSX.WorkSheet;
+  sheetName: string;
+  stats: {
+    matriculados: number;
+    avaliados: number;
+    aprovados: number;
+    recurso: number;
+    reprovados: number;
+    mediaTurma: number;
+  };
+} {
   const {
     escola,
     turma,
@@ -1202,10 +1291,285 @@ export function exportarPautaTrimestralComFormulasExcel(params: PautaTrimestralA
 
   finalizeSheetRange(ws, curRow0, totalCols, colWidths, merges);
 
+  return {
+    ws,
+    sheetName: `Pauta_${trimestre}T`,
+    stats: {
+      matriculados: alunos.length,
+      avaliados: countAvaliados,
+      aprovados,
+      recurso: 0,
+      reprovados,
+      mediaTurma: medTurma
+    }
+  };
+}
+
+/**
+ * Exporta a Pauta Trimestral em Excel (.xlsx) com fórmulas reais.
+ */
+export function exportarPautaTrimestralComFormulasExcel(params: PautaTrimestralAvaliacaoExcelParams): void {
+  const { ws, sheetName } = buildPautaTrimestralComFormulasWorksheet(params);
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, `Pauta_${trimestre}T`);
+  XLSX.utils.book_append_sheet(wb, ws, sheetName);
+  const { turma, disciplina, trimestre, anoLectivo } = params;
   const fname = `Pauta_Oficial_${sanitizeFilenamePart(turma.nome)}_${sanitizeFilenamePart(disciplina?.nome || 'Disciplina')}_${trimestre}T_${sanitizeFilenamePart(anoLectivo)}.xlsx`;
   XLSX.writeFile(wb, fname);
+}
+
+export interface PautaBatchItem {
+  id: string;
+  label: string;
+  sublabel?: string;
+  turma: Turma;
+  disciplina?: Disciplina;
+  disciplinas: Disciplina[];
+  alunos: Aluno[];
+  avaliacoesDaTurma?: AvaliacaoCriada[];
+  regraVigente?: RegraCalculoMAC;
+}
+
+export interface PautasLoteExcelParams {
+  escola: Escola;
+  anoLectivo: string;
+  modo: 'geral_final' | 'trimestral' | 'disciplina';
+  trimestre?: '1' | '2' | '3' | 'anual';
+  provaProfessorAtiva: boolean;
+  notasConsolidadas: NotaTrimestralConsolidada[];
+  avaliacoes?: AvaliacaoCriada[];
+  notasAvaliacoes?: NotaEstudante[];
+  itens: PautaBatchItem[];
+  nomeArquivoBase?: string;
+}
+
+/**
+ * Exporta várias pautas (por turma ou por turma+disciplina) num ÚNICO ficheiro Excel (.xlsx),
+ * com uma folha de índice/resumo ("Resumo_Lote") e uma folha independente com fórmulas reais para cada pauta.
+ */
+export function exportarPautasLoteExcel(params: PautasLoteExcelParams): { totalFolhas: number; nomeFicheiro: string } {
+  const {
+    escola,
+    anoLectivo,
+    modo,
+    trimestre = '1',
+    provaProfessorAtiva,
+    notasConsolidadas,
+    avaliacoes = [],
+    notasAvaliacoes = [],
+    itens,
+    nomeArquivoBase
+  } = params;
+
+  const wb = XLSX.utils.book_new();
+  const usedSheetNames = new Set<string>(['resumo_lote']);
+
+  const resumoRows: Array<{
+    ordem: number;
+    sheetName: string;
+    classe: string;
+    turma: string;
+    disciplina: string;
+    turno: string;
+    matriculados: number;
+    avaliados: number;
+    aprovados: number;
+    recurso: number;
+    reprovados: number;
+    mediaTurma: number;
+  }> = [];
+
+  const builtSheets: Array<{ sheetName: string; ws: XLSX.WorkSheet }> = [];
+
+  itens.forEach((item, idx) => {
+    const anoItem = item.turma.anoLectivo || anoLectivo || escola.anoLectivoActivo || '';
+    let built: ReturnType<typeof buildPautaGeralWorksheet>;
+    let rawTabName = '';
+
+    if (modo === 'disciplina') {
+      const discSigla = item.disciplina?.sigla || (item.disciplina?.nome || 'Disc').slice(0, 10);
+      rawTabName = `${item.turma.classe} ${item.turma.nome} ${discSigla}`;
+      if (trimestre !== 'anual') {
+        const triNum = (Number(trimestre) || 1) as 1 | 2 | 3;
+        built = buildPautaTrimestralComFormulasWorksheet({
+          escola,
+          turma: item.turma,
+          disciplina: item.disciplina,
+          alunos: item.alunos,
+          avaliacoesDaTurma: item.avaliacoesDaTurma || [],
+          notasAvaliacoes,
+          notasConsolidadas,
+          trimestre: triNum,
+          regraVigente: item.regraVigente,
+          provaProfessorAtiva,
+          anoLectivo: anoItem
+        });
+      } else {
+        built = buildPautaDisciplinaAnualWorksheet({
+          escola,
+          turma: item.turma,
+          disciplina: item.disciplina,
+          alunos: item.alunos,
+          notasConsolidadas,
+          avaliacoes,
+          notasAvaliacoes,
+          anoLectivo: anoItem,
+          provaProfessorAtiva,
+          regraVigente: item.regraVigente
+        });
+      }
+    } else {
+      rawTabName =
+        modo === 'trimestral'
+          ? `${item.turma.classe} ${item.turma.nome} ${trimestre}T`
+          : `${item.turma.classe} ${item.turma.nome}`;
+      built = buildPautaGeralWorksheet({
+        escola,
+        turma: item.turma,
+        alunos: item.alunos,
+        disciplinas: item.disciplinas,
+        notasConsolidadas,
+        avaliacoes,
+        notasAvaliacoes,
+        pautaSubTipo: modo === 'trimestral' ? 'trimestral' : 'geral_final',
+        pautaTrimestre: trimestre === 'anual' ? '1' : trimestre,
+        anoLectivo: anoItem,
+        regraVigente: item.regraVigente,
+        provaProfessorAtiva
+      });
+    }
+
+    const sheetName = sanitizeExcelSheetName(rawTabName, usedSheetNames);
+    builtSheets.push({ sheetName, ws: built.ws });
+    resumoRows.push({
+      ordem: idx + 1,
+      sheetName,
+      classe: item.turma.classe || '—',
+      turma: item.turma.nome || '—',
+      disciplina: modo === 'disciplina' ? (item.disciplina?.nome || 'Disciplina') : 'Todas (Geral)',
+      turno: item.turma.turno || '—',
+      matriculados: built.stats.matriculados,
+      avaliados: built.stats.avaliados,
+      aprovados: built.stats.aprovados,
+      recurso: built.stats.recurso,
+      reprovados: built.stats.reprovados,
+      mediaTurma: built.stats.mediaTurma
+    });
+  });
+
+  // Folha executiva inicial com o índice de todas as pautas incluídas no ficheiro
+  const wsResumo: XLSX.WorkSheet = {};
+  const headersResumo = [
+    'Nº',
+    'Folha (Aba)',
+    'Classe',
+    'Turma',
+    'Disciplina',
+    'Turno',
+    'Matriculados',
+    'Avaliados',
+    'Aprovados',
+    '% Aprov.',
+    'Recurso',
+    'Reprovados',
+    'Média'
+  ];
+  const modoDesc =
+    modo === 'geral_final'
+      ? 'PAUTAS GERAIS FINAIS CONSOLIDADAS'
+      : modo === 'trimestral'
+        ? `PAUTAS TRIMESTRAIS (${trimestre}º TRIMESTRE)`
+        : trimestre === 'anual'
+          ? 'PAUTAS ANUAIS POR DISCIPLINA'
+          : `PAUTAS POR DISCIPLINA (${trimestre}º TRIMESTRE)`;
+
+  const { nextRow0: headerRow0, merges } = buildInstitutionalBanner(
+    wsResumo,
+    escola,
+    `ÍNDICE E RESUMO DO LOTE — ${modoDesc}`,
+    `Ano Lectivo: ${anoLectivo || escola.anoLectivoActivo || '—'} | Total de Pautas: ${resumoRows.length} | Gerado em: ${new Date().toLocaleDateString('pt-AO')}`,
+    headersResumo.length
+  );
+  headersResumo.forEach((h, c0) => setCell(wsResumo, headerRow0, c0, strCell(h)));
+
+  const firstR = headerRow0 + 2;
+  let r0 = headerRow0 + 1;
+  let totMat = 0;
+  let totAval = 0;
+  let totApr = 0;
+  let totRec = 0;
+  let totRep = 0;
+  resumoRows.forEach((row) => {
+    const excelR = r0 + 1;
+    totMat += row.matriculados;
+    totAval += row.avaliados;
+    totApr += row.aprovados;
+    totRec += row.recurso;
+    totRep += row.reprovados;
+    setCell(wsResumo, r0, 0, numCell(row.ordem, '0'));
+    setCell(wsResumo, r0, 1, strCell(row.sheetName));
+    setCell(wsResumo, r0, 2, strCell(row.classe));
+    setCell(wsResumo, r0, 3, strCell(row.turma));
+    setCell(wsResumo, r0, 4, strCell(row.disciplina));
+    setCell(wsResumo, r0, 5, strCell(row.turno));
+    setCell(wsResumo, r0, 6, numCell(row.matriculados, '0'));
+    setCell(wsResumo, r0, 7, numCell(row.avaliados, '0'));
+    setCell(wsResumo, r0, 8, numCell(row.aprovados, '0'));
+    setCell(
+      wsResumo,
+      r0,
+      9,
+      percentFormulaCell(`IF(H${excelR}>0,I${excelR}/H${excelR},0)`, row.avaliados > 0 ? row.aprovados / row.avaliados : 0)
+    );
+    setCell(wsResumo, r0, 10, numCell(row.recurso, '0'));
+    setCell(wsResumo, r0, 11, numCell(row.reprovados, '0'));
+    setCell(wsResumo, r0, 12, numCell(row.mediaTurma, '0'));
+    r0++;
+  });
+
+  if (resumoRows.length > 0) {
+    const lastR = r0;
+    const totalR = r0 + 1;
+    setCell(wsResumo, r0, 1, strCell('TOTAIS DO LOTE'));
+    setCell(wsResumo, r0, 6, formulaNumCell(`SUM(G${firstR}:G${lastR})`, totMat, '0'));
+    setCell(wsResumo, r0, 7, formulaNumCell(`SUM(H${firstR}:H${lastR})`, totAval, '0'));
+    setCell(wsResumo, r0, 8, formulaNumCell(`SUM(I${firstR}:I${lastR})`, totApr, '0'));
+    setCell(
+      wsResumo,
+      r0,
+      9,
+      percentFormulaCell(`IF(H${totalR}>0,I${totalR}/H${totalR},0)`, totAval > 0 ? totApr / totAval : 0)
+    );
+    setCell(wsResumo, r0, 10, formulaNumCell(`SUM(K${firstR}:K${lastR})`, totRec, '0'));
+    setCell(wsResumo, r0, 11, formulaNumCell(`SUM(L${firstR}:L${lastR})`, totRep, '0'));
+    setCell(wsResumo, r0, 12, formulaNumCell(`IFERROR(ROUND(AVERAGE(M${firstR}:M${lastR}),0),0)`, 0, '0'));
+    r0++;
+  }
+
+  finalizeSheetRange(
+    wsResumo,
+    r0,
+    headersResumo.length,
+    [5, 24, 10, 14, 24, 12, 13, 11, 11, 10, 10, 12, 9],
+    merges
+  );
+  XLSX.utils.book_append_sheet(wb, wsResumo, 'Resumo_Lote');
+
+  for (const s of builtSheets) {
+    XLSX.utils.book_append_sheet(wb, s.ws, s.sheetName);
+  }
+
+  const sufixoModo =
+    modo === 'geral_final'
+      ? 'Geral_Final'
+      : modo === 'trimestral'
+        ? `${trimestre}Trimestre`
+        : trimestre === 'anual'
+          ? 'Disciplinas_Anual'
+          : `Disciplinas_${trimestre}T`;
+  const baseName = nomeArquivoBase || `Pautas_Lote_${sufixoModo}_${sanitizeFilenamePart(escola.sigla || escola.nomeOficial || 'Escola')}_${sanitizeFilenamePart(anoLectivo)}`;
+  const nomeFicheiro = baseName.endsWith('.xlsx') ? baseName : `${baseName}.xlsx`;
+  XLSX.writeFile(wb, nomeFicheiro);
+  return { totalFolhas: builtSheets.length, nomeFicheiro };
 }
 
 export interface PautaJuriExcelItem {

@@ -90,6 +90,7 @@ import {
 import { handleStrictNumericKeyDown, handleStrictNumericPaste } from './StrictNumericInput';
 import { downloadElementAsPdf, imprimirElementoDiretamente } from '../utils/pdfGenerator';
 import { exportarPautaTrimestralComFormulasExcel } from '../utils/pautaExcelExporter';
+import { BatchPautasExportModal } from './BatchPautasExportModal';
 import { InsigniaAngola } from '../constants/insignia';
 import { OfficialSignatureStamp } from './OfficialSignatureStamp';
 import { 
@@ -1153,6 +1154,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
   // Estados e Funções de Exportação de Pautas em PDF Oficial (MED Angola)
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [pdfSuccessToast, setPdfSuccessToast] = useState<string | null>(null);
+  const [showBatchPautasModal, setShowBatchPautasModal] = useState(false);
 
   const juriTurmaAtiva = useMemo(() => {
     if (!turmaAtiva) return null;
@@ -2150,6 +2152,15 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
               >
                 <FileSpreadsheet className="h-4 w-4" />
                 <span>Exportar Excel (.xlsx)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowBatchPautasModal(true)}
+                className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-950 border border-indigo-300 font-bold rounded-lg transition-colors flex items-center space-x-1.5 shadow-2xs cursor-pointer text-xs whitespace-nowrap shrink-0"
+                title="Baixar várias pautas juntas num único Excel (várias folhas) ou PDF único"
+              >
+                <Layers className="h-4 w-4 text-indigo-700" />
+                <span>Pautas em Lote</span>
               </button>
             </div>
           </div>
@@ -3511,6 +3522,15 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                 <FileSpreadsheet className="h-4 w-4 text-emerald-700" />
                 <span>Baixar Pauta em Excel (.xlsx)</span>
               </button>
+              <button
+                type="button"
+                onClick={() => setShowBatchPautasModal(true)}
+                className="px-3.5 py-2 text-xs sm:text-sm font-bold text-indigo-950 bg-indigo-50 border border-indigo-300 rounded-xl hover:bg-indigo-100 inline-flex items-center space-x-1.5 shadow-2xs transition-colors cursor-pointer"
+                title="Baixar várias pautas juntas num único Excel (várias folhas) ou PDF único"
+              >
+                <Layers className="h-4 w-4 text-indigo-700" />
+                <span>Baixar Várias (Excel/PDF)</span>
+              </button>
 
               <button
                 type="button"
@@ -4688,6 +4708,26 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
             setRetificacaoSucessoMsg(msg);
             setTimeout(() => setRetificacaoSucessoMsg(null), 5000);
           }}
+        />
+      )}
+      {showBatchPautasModal && (
+        <BatchPautasExportModal
+          isOpen={showBatchPautasModal}
+          onClose={() => setShowBatchPautasModal(false)}
+          escola={escola}
+          currentUser={currentUser}
+          turmas={turmas}
+          disciplinas={disciplinas}
+          alunos={alunos}
+          notasConsolidadas={notasConsolidadas}
+          avaliacoes={avaliacoes}
+          notasAvaliacoes={notas}
+          atribuicoes={atribuicoesTodas}
+          regrasMAC={regrasMAC}
+          anoLectivo={escola.anoLectivoActivo}
+          initialModo="disciplina"
+          initialTrimestre={(String(selectedTrimestre || 1) as '1' | '2' | '3')}
+          provaProfessorAtiva={provaProfessorAtiva}
         />
       )}
     </div>

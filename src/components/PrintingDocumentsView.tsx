@@ -96,6 +96,7 @@ import {
 import { OfficialQrCode, gerarPayloadQrDocumento, gerarPayloadQrEstudante } from '../utils/qrCodeUtils';
 import { processarFotoUpload } from '../utils/imageCompressor';
 import { DocumentTemplateConfigModal } from './DocumentTemplateConfigModal';
+import { BatchPautasExportModal } from './BatchPautasExportModal';
 import { SchoolPassCard } from './SchoolPassCard';
 import {
   interpolarTextoDocumento,
@@ -317,6 +318,8 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
       'termos_exame'
     ];
   }, [isProfessor, currentUser?.role, turmasCoordenadasDocente.length]);
+
+  const [showBatchPautasModal, setShowBatchPautasModal] = useState(false);
 
   const [docType, setDocType] = useState<DocumentType>(() => {
     if (initialDocType && tiposDocsPermitidos.includes(initialDocType)) {
@@ -2436,6 +2439,18 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
               <FileSpreadsheet className="h-4 w-4 text-emerald-700" />
               <span>Excel (.xlsx)</span>
             </button>
+
+            {docType === 'pautas' && (
+              <button
+                type="button"
+                onClick={() => setShowBatchPautasModal(true)}
+                className="px-3 py-2 text-xs font-black text-indigo-950 bg-indigo-50 hover:bg-indigo-100 border border-indigo-300 rounded-xl transition-colors inline-flex items-center space-x-1.5 cursor-pointer shadow-2xs"
+                title="Baixar várias pautas juntas num único ficheiro Excel (várias folhas) ou PDF único"
+              >
+                <Layers className="h-4 w-4 text-indigo-700" />
+                <span>Pautas em Lote (Excel/PDF)</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -7314,6 +7329,27 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
             recarregarConfiguracoes();
             setPassConfig(dbService.obterConfiguracaoPasses(escola.id));
           }}
+        />
+      )}
+      {/* Modal de Exportação de Várias Pautas num Único Excel ou PDF */}
+      {showBatchPautasModal && (
+        <BatchPautasExportModal
+          isOpen={showBatchPautasModal}
+          onClose={() => setShowBatchPautasModal(false)}
+          escola={escola}
+          currentUser={currentUser}
+          turmas={turmas}
+          disciplinas={disciplinas}
+          alunos={alunos}
+          notasConsolidadas={notasConsolidadas}
+          avaliacoes={avaliacoesLocal}
+          notasAvaliacoes={notasAvaliacoesLocal}
+          atribuicoes={atribuicoes}
+          regrasMAC={regrasMAC}
+          anoLectivo={selectedAnoLectivo || escola.anoLectivoActivo}
+          initialModo={pautaSubTipo}
+          initialTrimestre={pautaSubTipo === 'disciplina' ? pautaDisciplinaPeriodo : pautaTrimestre}
+          provaProfessorAtiva={provaProfessorAtiva}
         />
       )}
     </div>
