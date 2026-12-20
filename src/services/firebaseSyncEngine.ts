@@ -2,6 +2,7 @@ import {
   collection, 
   doc, 
   getDoc, 
+  getDocFromServer,
   getDocs, 
   setDoc, 
   deleteDoc, 
@@ -13,7 +14,7 @@ import {
   Unsubscribe,
   deleteField
 } from "firebase/firestore";
-import { firestoreDb } from "./firebaseClient";
+import { firestoreDb, reativarRedeFirestore } from "./firebaseClient";
 import { offlineStorage, base64ToBlob } from "./offlineStorage";
 import { getCachedLocal, getCachedRawMarker, invalidateLocalCache, setCachedLocalEntry } from "./localCache";
 import { Funcionario, ConfiguracaoSistema, Escola, Aluno, Turma, NotaTrimestralConsolidada, SolicitacaoApoioTecnico, Mensagem, DocumentoBiblioteca } from "../types";
@@ -365,8 +366,22 @@ class FirebaseSyncEngine {
 
       if (firestoreDb) {
         try {
-          const probe = await withTimeout(getDoc(doc(firestoreDb, 'configuracao_sistema', 'global')), 7000);
-          if (probe !== FIRESTORE_TIMEOUT_TOKEN) {
+          await reativarRedeFirestore();
+          const probe = await withTimeout(
+            getDocFromServer(doc(firestoreDb, 'test', 'connection'))
+              .then(() => true)
+              .catch((err: any) => {
+                const code = String(err?.code || '').toLowerCase();
+                const msg = String(err?.message || '').toLowerCase();
+                // Qualquer resposta do servidor Firestore confirma que há internet ativa
+                if (code === 'permission-denied' || code === 'not-found' || msg.includes('missing or insufficient permissions')) {
+                  return true;
+                }
+                return false;
+              }),
+            6000
+          );
+          if (probe === true) {
             this.lastConnectivityCheckTs = Date.now();
             this.connectivityCheckPromise = null;
             return true;
@@ -416,10 +431,17 @@ class FirebaseSyncEngine {
       clearTimeout(this.pendingSyncTimer);
       this.pendingSyncTimer = null;
     }
-    const backoffDelays = [1500, 3500, 7000, 12000, 20000];
-    const delayMs = useBackoff
-      ? backoffDelays[Math.min(this.retryAttemptCount, backoffDelays.length - 1)]
-      : 450;
+    const backoffDelays = [1200, 2500, 4500, 7500, 10000];
+    const pendentes = offlineStorage.obterPendencias();
+    const apenasPermissaoNegada =
+      useBackoff &&
+      pendentes.length > 0 &&
+      pendentes.every(p => String(p.ultimoErro || '').toLowerCase().includes('permission-denied'));
+    const delayMs = apenasPermissaoNegada
+      ? 60000
+      : useBackoff
+        ? backoffDelays[Math.min(this.retryAttemptCount, backoffDelays.length - 1)]
+        : 350;
     this.pendingSyncTimer = setTimeout(() => {
       this.pendingSyncTimer = null;
       if (this.canUseFirestore() && offlineStorage.obterTotalPendentes() > 0) {
@@ -1118,6 +1140,9 @@ class FirebaseSyncEngine {
 
       try {
         await offlineStorage.hidratarArmazenamentoDoIndexedDB();
+        if (this.wasOfflineBefore || this.retryAttemptCount > 0) {
+          await reativarRedeFirestore();
+        }
 
         const MAX_DRAIN_ROUNDS = 25;
         const failedInSession = new Set<string>();
@@ -1711,6 +1736,10 @@ class FirebaseSyncEngine {
             this.retryAttemptCount = 0;
             this.agendarProcessamentoPendencias(false);
           } else {
+            // Sempre reativar rede Firestore após falha transitória para retomar o envio assim que a internet estabilizar
+            if (this.isOnline()) {
+              reativarRedeFirestore().catch(() => {});
+            }
             this.retryAttemptCount = Math.min(this.retryAttemptCount + 1, 5);
             this.agendarProcessamentoPendencias(true);
           }
@@ -1727,13 +1756,21 @@ class FirebaseSyncEngine {
 
     const tratarRetornoDeRede = async (tentativaExtra: number = 0) => {
       if (!this.isOnline()) return;
+      // Garantir que o SDK Firestore saia imediatamente de backoff/offline interno
+      await reativarRedeFirestore();
       const temRedeReal = await this.verificarConectividadeReal(true);
+      const temPendencias = offlineStorage.obterTotalPendentes() > 0;
       if (!temRedeReal) {
-        // Caso o evento 'online' tenha disparado milissegundos antes do DNS estabilizar, tentar novamente em 1.8s
-        if (tentativaExtra < 2) {
+        // Caso o ping HTTP tenha falhado por proxy/DNS em rede móvel lenta, tentar mesmo assim drenar a fila diretamente no Firestore
+        if (temPendencias && !this.processingQueuePromise && firestoreDb) {
+          this.processarPendenciasOffline().catch(() => {});
+        }
+        // Tentar novamente com intervalos progressivos até estabilizar a internet
+        const retryDelays = [1500, 2500, 4000, 6000];
+        if (tentativaExtra < retryDelays.length) {
           setTimeout(() => {
             if (this.isOnline()) tratarRetornoDeRede(tentativaExtra + 1);
-          }, 1800);
+          }, retryDelays[tentativaExtra]);
         }
         return;
       }
@@ -1745,7 +1782,10 @@ class FirebaseSyncEngine {
 
       const isAuth = typeof localStorage !== 'undefined' && localStorage.getItem('sge_authenticated') === 'true';
       try {
-        await this.processarPendenciasOffline();
+        // Esvaziar sempre primeiro a fila offline antes de puxar alterações remotas
+        if (offlineStorage.obterTotalPendentes() > 0) {
+          await this.processarPendenciasOffline();
+        }
         if (isAuth) {
           if (!this.escutasAtivas) {
             await this.iniciarCicloInicialOnline();
@@ -1771,6 +1811,30 @@ class FirebaseSyncEngine {
       window.dispatchEvent(new CustomEvent('sge_rede_status_changed', { detail: { online: false } }));
     });
 
+    // Quando uma nova mutação entra na fila offline estando online, iniciar drenagem imediata sem esperar pelo ciclo periódico
+    window.addEventListener('sge_pending_sync_changed', (ev: Event) => {
+      const detail = (ev as CustomEvent<{ total?: number; item?: unknown }>).detail;
+      if (detail && detail.item && (detail.total || 0) > 0 && this.canUseFirestore()) {
+        this.agendarProcessamentoPendencias(false);
+      }
+    });
+
+    const aoFocarApp = () => {
+      if (!this.canUseFirestore()) return;
+      if (this.wasOfflineBefore) {
+        tratarRetornoDeRede(0);
+        return;
+      }
+      if (offlineStorage.obterTotalPendentes() > 0 && !this.processingQueuePromise) {
+        reativarRedeFirestore()
+          .catch(() => {})
+          .finally(() => this.processarPendenciasOffline().catch(() => {}));
+      }
+    };
+
+    window.addEventListener('focus', aoFocarApp);
+    window.addEventListener('pageshow', aoFocarApp);
+
     // Monitorar alterações na qualidade/interface de rede (Wi-Fi / Dados Móveis)
     try {
       const navConn = (navigator as any).connection;
@@ -1786,18 +1850,27 @@ class FirebaseSyncEngine {
       }
     } catch {}
 
-    // Verificação periódica inteligente (a cada 10s): escoa fila offline mesmo em redes móveis/lentas sem bloquear no ping HTTP
+    // Verificação periódica inteligente (a cada 6s): quando há fila offline, procura internet ativamente e escoa até zerar
     setInterval(async () => {
       if (!this.canUseFirestore()) {
         this.wasOfflineBefore = true;
         return;
       }
-      if (this.wasOfflineBefore) {
+      const pendentesAgora = offlineStorage.obterPendencias();
+      if (pendentesAgora.length > 0) {
+        const apenasPermissao = pendentesAgora.every(p =>
+          String(p.ultimoErro || '').toLowerCase().includes('permission-denied')
+        );
+        if (!apenasPermissao && !this.processingQueuePromise) {
+          if (this.wasOfflineBefore) {
+            await tratarRetornoDeRede(0);
+          } else {
+            this.processarPendenciasOffline().catch(() => {});
+          }
+        }
+      } else if (this.wasOfflineBefore) {
         await tratarRetornoDeRede(0);
         return;
-      }
-      if (offlineStorage.obterTotalPendentes() > 0 && !this.processingQueuePromise) {
-        this.processarPendenciasOffline().catch(() => {});
       }
       const isAuth = typeof localStorage !== 'undefined' && localStorage.getItem('sge_authenticated') === 'true';
       if (isAuth && Date.now() - this.lastBackgroundPullTs > this.REMOTE_NOTIFY_INTERVAL_MS) {
@@ -1807,18 +1880,12 @@ class FirebaseSyncEngine {
           this.puxarTudoDoFirebase(false, false, { silent: true }).catch(() => {});
         }
       }
-    }, 10000);
+    }, 6000);
 
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible' && this.canUseFirestore()) {
-          if (this.wasOfflineBefore) {
-            tratarRetornoDeRede(0);
-            return;
-          }
-          if (offlineStorage.obterTotalPendentes() > 0 && !this.processingQueuePromise) {
-            this.processarPendenciasOffline();
-          }
+          aoFocarApp();
           const isAuth = typeof localStorage !== 'undefined' && localStorage.getItem('sge_authenticated') === 'true';
           if (isAuth && Date.now() - this.lastBackgroundPullTs > this.REMOTE_NOTIFY_INTERVAL_MS) {
             this.iniciarEscutasEmTempoReal();

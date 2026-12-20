@@ -6,6 +6,7 @@ import {
   doc, 
   setDoc,
   getDocFromServer,
+  enableNetwork,
   persistentLocalCache,
   persistentMultipleTabManager,
   setLogLevel
@@ -174,6 +175,19 @@ export function isFirestoreBackendReachable(): boolean {
   return firestoreBackendReachable;
 }
 
+export async function reativarRedeFirestore(): Promise<boolean> {
+  if (!firestoreDb || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+    firestoreBackendReachable = false;
+    return false;
+  }
+  try {
+    await enableNetwork(firestoreDb);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function testConnection(): Promise<boolean> {
   if (!firestoreDb || (typeof navigator !== 'undefined' && !navigator.onLine)) {
     firestoreBackendReachable = false;
@@ -182,7 +196,17 @@ export async function testConnection(): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
     const result = await Promise.race<boolean>([
-      getDocFromServer(doc(firestoreDb, 'test', 'connection')).then(() => true),
+      getDocFromServer(doc(firestoreDb, 'test', 'connection'))
+        .then(() => true)
+        .catch((err: any) => {
+          const code = String(err?.code || '').toLowerCase();
+          const msg = String(err?.message || '').toLowerCase();
+          // Se o servidor Firestore respondeu com permissão negada ou não encontrado, há internet real e ligação ativa
+          if (code === 'permission-denied' || code === 'not-found' || msg.includes('missing or insufficient permissions')) {
+            return true;
+          }
+          return false;
+        }),
       new Promise<boolean>((resolve) => {
         timer = setTimeout(() => resolve(false), 6000);
       })
@@ -203,6 +227,7 @@ export async function testConnection(): Promise<boolean> {
 if (typeof window !== 'undefined') {
   window.addEventListener('online', () => {
     firestoreBackendReachable = true;
+    void reativarRedeFirestore();
   });
   window.addEventListener('offline', () => {
     firestoreBackendReachable = false;

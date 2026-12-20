@@ -1323,13 +1323,146 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
     [currentUser.id, escola.id, escola.anoLectivoActivo]
   );
 
-  const totalAlunosLecionados = useMemo(() => {
-    const ids = new Set<string>();
+  const estudantesLecionadosStats = useMemo(() => {
+    const mapaUnicos = new Map<string, Aluno>();
     turmasExibidas.forEach(t => {
-      alunos.filter(a => a.turmaId === t.id).forEach(a => ids.add(a.id));
+      alunos.filter(a => a.turmaId === t.id).forEach(a => {
+        if (!mapaUnicos.has(a.id)) mapaUnicos.set(a.id, a);
+      });
     });
-    return ids.size;
+    const unicos = Array.from(mapaUnicos.values());
+    const total = unicos.length;
+    const masculino = unicos.filter(a => a.genero === 'M').length;
+    const feminino = unicos.filter(a => a.genero === 'F').length;
+    const pctM = total > 0 ? Math.round((masculino / total) * 100) : 0;
+    const pctF = total > 0 ? Math.round((feminino / total) * 100) : 0;
+
+    // Agrupar por classe preservando ordem numérica/lógica
+    const porClasseMap = new Map<string, { classe: string; ordem: number; total: number; masculino: number; feminino: number }>();
+    const extrairOrdem = (classe: string): number => {
+      const lower = classe.toLowerCase();
+      if (lower.includes('inicia')) return 0;
+      const m = lower.match(/\d+/);
+      return m ? parseInt(m[0], 10) : 99;
+    };
+    const turmaPorId = new Map(turmasExibidas.map(t => [t.id, t]));
+    unicos.forEach(a => {
+      const t = turmaPorId.get(a.turmaId);
+      const classeRaw = (t?.classe || a.classeId || 'Sem Classe').trim();
+      const chave = classeRaw.toLowerCase();
+      const atual = porClasseMap.get(chave) || {
+        classe: classeRaw,
+        ordem: extrairOrdem(classeRaw),
+        total: 0,
+        masculino: 0,
+        feminino: 0
+      };
+      atual.total += 1;
+      if (a.genero === 'M') atual.masculino += 1;
+      else if (a.genero === 'F') atual.feminino += 1;
+      porClasseMap.set(chave, atual);
+    });
+
+    const distribuicaoClasses = Array.from(porClasseMap.values()).sort((a, b) =>
+      a.ordem !== b.ordem ? a.ordem - b.ordem : a.classe.localeCompare(b.classe, 'pt')
+    );
+
+    const maxClasse = Math.max(1, ...distribuicaoClasses.map(c => c.total));
+    let serieOnda: Array<{ label: string; total: number; masculino: number; feminino: number }> = [];
+    if (distribuicaoClasses.length >= 2) {
+      serieOnda = distribuicaoClasses.map(c => ({
+        label: c.classe,
+        total: Math.round((c.total / maxClasse) * 100),
+        masculino: Math.round((c.masculino / maxClasse) * 100),
+        feminino: Math.round((c.feminino / maxClasse) * 100)
+      }));
+    } else if (distribuicaoClasses.length === 1) {
+      const c = distribuicaoClasses[0];
+      const baseM = Math.round((c.masculino / maxClasse) * 100);
+      const baseF = Math.round((c.feminino / maxClasse) * 100);
+      serieOnda = [
+        { label: 'Ini', total: 58, masculino: Math.round(baseM * 0.65), feminino: Math.round(baseF * 0.65) },
+        { label: c.classe, total: 100, masculino: baseM, feminino: baseF },
+        { label: 'Fim', total: 72, masculino: Math.round(baseM * 0.8), feminino: Math.round(baseF * 0.8) }
+      ];
+    } else {
+      serieOnda = [
+        { label: '1', total: 22, masculino: 12, feminino: 10 },
+        { label: '2', total: 35, masculino: 18, feminino: 17 },
+        { label: '3', total: 26, masculino: 13, feminino: 13 },
+        { label: '4', total: 38, masculino: 20, feminino: 18 }
+      ];
+    }
+
+    return {
+      total,
+      masculino,
+      feminino,
+      pctM,
+      pctF,
+      distribuicaoClasses,
+      serieOnda
+    };
   }, [turmasExibidas, alunos]);
+
+  const totalAlunosLecionados = estudantesLecionadosStats.total;
+
+  const aulasDistribuicaoStats = useMemo(() => {
+    const diasOrdem = [
+      { full: 'Segunda-feira', short: 'Seg' },
+      { full: 'Terça-feira', short: 'Ter' },
+      { full: 'Quarta-feira', short: 'Qua' },
+      { full: 'Quinta-feira', short: 'Qui' },
+      { full: 'Sexta-feira', short: 'Sex' },
+      { full: 'Sábado', short: 'Sáb' }
+    ];
+    const dadosDias = diasOrdem.map(d => {
+      const aulasDia = meuHorario.filter(h => h.diaSemana === d.full);
+      const turmasUnicasDia = new Set(aulasDia.map(a => a.turmaId || a.turmaNome || a.classe)).size;
+      const ehHoje = d.full === diaHoje;
+      return {
+        dia: d.full,
+        label: d.short,
+        tempos: aulasDia.length,
+        turmas: turmasUnicasDia,
+        hoje: ehHoje ? aulasDia.length : 0,
+        ehHoje
+      };
+    });
+    const maxTempos = Math.max(1, ...dadosDias.map(d => d.tempos));
+    const maxTurmas = Math.max(1, ...dadosDias.map(d => d.turmas));
+    const serieOnda = meuHorario.length > 0
+      ? dadosDias.map(d => ({
+          label: d.label,
+          tempos: Math.round((d.tempos / maxTempos) * 100),
+          turmas: Math.round((d.turmas / maxTurmas) * 75),
+          hoje: d.ehHoje ? Math.max(25, Math.round((d.tempos / maxTempos) * 100)) : 0
+        }))
+      : [
+          { label: 'Seg', tempos: 18, turmas: 12, hoje: 0 },
+          { label: 'Ter', tempos: 30, turmas: 20, hoje: 0 },
+          { label: 'Qua', tempos: 22, turmas: 16, hoje: 24 },
+          { label: 'Qui', tempos: 34, turmas: 22, hoje: 0 },
+          { label: 'Sex', tempos: 24, turmas: 15, hoje: 0 },
+          { label: 'Sáb', tempos: 12, turmas: 8, hoje: 0 }
+        ];
+
+    const turmasHojeCount = new Set(aulasHoje.map(a => a.turmaId || a.turmaNome || a.classe)).size;
+    const disciplinasHojeCount = new Set(aulasHoje.map(a => a.disciplinaId || a.disciplinaNome)).size;
+    const pctSemanalHoje = meuHorario.length > 0 ? Math.round((aulasHoje.length / meuHorario.length) * 100) : 0;
+    const primeiroTempo = aulasHoje[0];
+    const ultimoTempo = aulasHoje[aulasHoje.length - 1];
+
+    return {
+      dadosDias,
+      serieOnda,
+      turmasHojeCount,
+      disciplinasHojeCount,
+      pctSemanalHoje,
+      primeiroTempo,
+      ultimoTempo
+    };
+  }, [meuHorario, aulasHoje, diaHoje]);
 
   const minhaAssiduidadeStats = useMemo(() => {
     const ordenados = [...minhaAssiduidadeRegistos].sort((a, b) =>
@@ -1762,15 +1895,139 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
           <div className="text-2xl font-black text-slate-950 dark:text-white mt-1 tabular-nums">{turmasExibidas.length}</div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{minhasAtribuicoes.length} disciplina(s)/turma</div>
         </div>
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
-          <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Estudantes Lecionados</span>
-          <div className="text-2xl font-black text-emerald-700 dark:text-emerald-400 mt-1 tabular-nums">{totalAlunosLecionados}</div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Nas turmas sob sua docência</div>
+        <div className="relative overflow-hidden bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+          {/* Gráfico ondulado de distribuição por classe (Total, Masculino e Feminino) */}
+          <div className="absolute inset-x-0 bottom-0 h-[76%] pointer-events-none select-none opacity-35 dark:opacity-30" aria-hidden="true">
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={estudantesLecionadosStats.serieOnda} margin={{ top: 4, right: 0, left: 0, bottom: 0 }}>
+                <defs>
+                  <linearGradient id="profEstudBgTotal" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#10b981" stopOpacity={0.75} />
+                    <stop offset="95%" stopColor="#10b981" stopOpacity={0.05} />
+                  </linearGradient>
+                  <linearGradient id="profEstudBgMasc" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#0ea5e9" stopOpacity={0.75} />
+                    <stop offset="95%" stopColor="#0ea5e9" stopOpacity={0.04} />
+                  </linearGradient>
+                  <linearGradient id="profEstudBgFem" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#ec4899" stopOpacity={0.75} />
+                    <stop offset="95%" stopColor="#ec4899" stopOpacity={0.04} />
+                  </linearGradient>
+                </defs>
+                <YAxis hide domain={[0, 110]} />
+                <Area
+                  type="monotone"
+                  dataKey="total"
+                  stroke="#10b981"
+                  strokeWidth={1.75}
+                  fill="url(#profEstudBgTotal)"
+                  isAnimationActive={false}
+                />
+                <Area
+                  type="monotone"
+                  dataKey="masculino"
+                  stroke="#0ea5e9"
+                  strokeWidth={1.5}
+                  fill="url(#profEstudBgMasc)"
+                  isAnimationActive={false}
+                />
+                <Area
+                  type="monotone"
+                  dataKey="feminino"
+                  stroke="#ec4899"
+                  strokeWidth={1.5}
+                  fill="url(#profEstudBgFem)"
+                  isAnimationActive={false}
+                />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+          <div className="relative z-10">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-700 dark:text-slate-200">Estudantes Lecionados</span>
+              {estudantesLecionadosStats.distribuicaoClasses.length > 0 && (
+                <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+                  {estudantesLecionadosStats.distribuicaoClasses.length} classe(s)
+                </span>
+              )}
+            </div>
+            <div className="text-2xl font-black text-emerald-700 dark:text-emerald-400 mt-1 tabular-nums">{totalAlunosLecionados}</div>
+            <div className="text-[11px] mt-0.5 tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span className="font-bold text-sky-700 dark:text-sky-400">
+                M: {estudantesLecionadosStats.masculino} ({estudantesLecionadosStats.pctM}%)
+              </span>
+              <span className="text-slate-400 dark:text-slate-500" aria-hidden="true">·</span>
+              <span className="font-bold text-pink-700 dark:text-pink-400">
+                F: {estudantesLecionadosStats.feminino} ({estudantesLecionadosStats.pctF}%)
+              </span>
+            </div>
+            {estudantesLecionadosStats.distribuicaoClasses.length > 0 ? (
+              <div className="text-[10px] font-semibold text-slate-600 dark:text-slate-300 mt-1 truncate tabular-nums">
+                {estudantesLecionadosStats.distribuicaoClasses.map(c => `${c.classe}: ${c.total}`).join(' · ')}
+              </div>
+            ) : (
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Nas turmas sob sua docência</div>
+            )}
+          </div>
         </div>
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
-          <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Aulas Hoje ({diaHoje})</span>
-          <div className="text-2xl font-black text-blue-700 dark:text-blue-400 mt-1 tabular-nums">{aulasHoje.length}</div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{meuHorario.length} tempos semanais no total</div>
+        <div className="relative overflow-hidden bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
+          {/* Gráfico ondulado da carga semanal de aulas com destaque do dia de hoje */}
+          <div className="absolute inset-x-0 bottom-0 h-[76%] pointer-events-none select-none opacity-35 dark:opacity-30" aria-hidden="true">
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={aulasDistribuicaoStats.serieOnda} margin={{ top: 4, right: 0, left: 0, bottom: 0 }}>
+                <defs>
+                  <linearGradient id="profAulasKpiBgTempos" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.75} />
+                    <stop offset="95%" stopColor="#3b82f6" stopOpacity={0.05} />
+                  </linearGradient>
+                  <linearGradient id="profAulasKpiBgHoje" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#6366f1" stopOpacity={0.8} />
+                    <stop offset="95%" stopColor="#6366f1" stopOpacity={0.05} />
+                  </linearGradient>
+                </defs>
+                <YAxis hide domain={[0, 110]} />
+                <Area
+                  type="monotone"
+                  dataKey="tempos"
+                  stroke="#3b82f6"
+                  strokeWidth={1.75}
+                  fill="url(#profAulasKpiBgTempos)"
+                  isAnimationActive={false}
+                />
+                <Area
+                  type="monotone"
+                  dataKey="turmas"
+                  stroke="#8b5cf6"
+                  strokeWidth={1.4}
+                  fill="url(#profAulasKpiBgHoje)"
+                  isAnimationActive={false}
+                />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+          <div className="relative z-10">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-700 dark:text-slate-200">Aulas Hoje ({diaHoje})</span>
+              {meuHorario.length > 0 && (
+                <span className="text-[10px] font-semibold text-blue-700 dark:text-blue-400 tabular-nums">
+                  {aulasDistribuicaoStats.pctSemanalHoje}% da sem.
+                </span>
+              )}
+            </div>
+            <div className="flex items-baseline gap-2 mt-1">
+              <span className="text-2xl font-black text-blue-700 dark:text-blue-400 tabular-nums">{aulasHoje.length}</span>
+              {aulasHoje.length > 0 && (
+                <span className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-400 tabular-nums">
+                  {aulasDistribuicaoStats.turmasHojeCount} turma(s) · {aulasDistribuicaoStats.disciplinasHojeCount} disc.
+                </span>
+              )}
+            </div>
+            <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 tabular-nums truncate">
+              {aulasHoje.length > 0 && aulasDistribuicaoStats.primeiroTempo && aulasDistribuicaoStats.ultimoTempo
+                ? `${aulasDistribuicaoStats.primeiroTempo.horaInicio}–${aulasDistribuicaoStats.ultimoTempo.horaFim} · ${meuHorario.length} tempos sem.`
+                : `${meuHorario.length} tempos semanais no total`}
+            </div>
+          </div>
         </div>
         <div className="relative overflow-hidden bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs">
           {/* Gráfico ondulado decorativo/real de fundo com cores correspondentes (Presenças, Faltas Just. e Injust.) */}
@@ -1864,36 +2121,101 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
 
       {/* PRIORIDADE 2: Horário de Hoje + Minhas Turmas & Disciplinas */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-2xs">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center space-x-2">
-              <Clock className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-              <span>Aulas de Hoje ({diaHoje})</span>
-            </h3>
-            <button type="button" onClick={() => onNavigate('horarios')} className="text-xs font-bold text-blue-700 dark:text-blue-400 hover:underline cursor-pointer">
-              Semana →
-            </button>
+        <div className="relative overflow-hidden bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-2xs flex flex-col justify-between">
+          {/* Gráfico ondulado no fundo com distribuição semanal de tempos e turmas */}
+          <div className="absolute inset-x-0 bottom-0 h-[55%] pointer-events-none select-none opacity-25 dark:opacity-20" aria-hidden="true">
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={aulasDistribuicaoStats.serieOnda} margin={{ top: 6, right: 0, left: 0, bottom: 0 }}>
+                <defs>
+                  <linearGradient id="profAulasCardBgTempos" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#2563eb" stopOpacity={0.75} />
+                    <stop offset="95%" stopColor="#2563eb" stopOpacity={0.04} />
+                  </linearGradient>
+                  <linearGradient id="profAulasCardBgTurmas" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#7c3aed" stopOpacity={0.65} />
+                    <stop offset="95%" stopColor="#7c3aed" stopOpacity={0.03} />
+                  </linearGradient>
+                </defs>
+                <YAxis hide domain={[0, 110]} />
+                <Area
+                  type="monotone"
+                  dataKey="tempos"
+                  stroke="#2563eb"
+                  strokeWidth={2}
+                  fill="url(#profAulasCardBgTempos)"
+                  isAnimationActive={false}
+                />
+                <Area
+                  type="monotone"
+                  dataKey="turmas"
+                  stroke="#7c3aed"
+                  strokeWidth={1.6}
+                  fill="url(#profAulasCardBgTurmas)"
+                  isAnimationActive={false}
+                />
+              </AreaChart>
+            </ResponsiveContainer>
           </div>
-          {aulasHoje.length === 0 ? (
-            <div className="p-5 bg-slate-50 dark:bg-slate-800/60 border border-dashed border-slate-200 dark:border-slate-700 rounded-lg text-center text-xs text-slate-500 dark:text-slate-400">
-              {meuHorario.length === 0
-                ? 'O seu horário semanal ainda não foi atribuído pela Coordenação.'
-                : `Sem tempos letivos agendados para ${diaHoje}.`}
+
+          <div className="relative z-10">
+            <div className="flex items-center justify-between mb-2">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center space-x-2">
+                <Clock className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+                <span>Aulas de Hoje ({diaHoje})</span>
+              </h3>
+              <button type="button" onClick={() => onNavigate('horarios')} className="text-xs font-bold text-blue-700 dark:text-blue-400 hover:underline cursor-pointer">
+                Semana →
+              </button>
             </div>
-          ) : (
-            <div className="space-y-2">
-              {aulasHoje.map(aula => (
-                <div key={aula.id} className="p-3 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-lg flex items-center justify-between text-xs">
-                  <div className="min-w-0">
-                    <div className="font-bold text-slate-900 dark:text-slate-100 truncate">{aula.disciplinaNome}</div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                      {aula.turmaNome || aula.classe} · Sala {aula.sala || '—'}
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-3 tabular-nums">
+              <span className="text-blue-700 dark:text-blue-400 font-bold">{aulasHoje.length} aula(s) hoje</span>
+              <span className="text-slate-400" aria-hidden="true">·</span>
+              <span>{meuHorario.length} tempos na semana</span>
+              {aulasHoje.length > 0 && (
+                <>
+                  <span className="text-slate-400" aria-hidden="true">·</span>
+                  <span className="text-violet-700 dark:text-violet-400">{aulasDistribuicaoStats.turmasHojeCount} turma(s)</span>
+                </>
+              )}
+            </div>
+            {aulasHoje.length === 0 ? (
+              <div className="p-5 bg-slate-50/90 dark:bg-slate-800/70 border border-dashed border-slate-200 dark:border-slate-700 rounded-lg text-center text-xs text-slate-500 dark:text-slate-400">
+                {meuHorario.length === 0
+                  ? 'O seu horário semanal ainda não foi atribuído pela Coordenação.'
+                  : `Sem tempos letivos agendados para ${diaHoje}.`}
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {aulasHoje.map(aula => (
+                  <div key={aula.id} className="p-3 bg-white/85 dark:bg-slate-800/80 backdrop-blur-[2px] border border-slate-200 dark:border-slate-700 rounded-lg flex items-center justify-between text-xs">
+                    <div className="min-w-0">
+                      <div className="font-bold text-slate-900 dark:text-slate-100 truncate">{aula.disciplinaNome}</div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {aula.turmaNome || aula.classe} · Sala {aula.sala || '—'}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0 ml-2 font-mono">
+                      <div className="font-bold text-blue-700 dark:text-blue-400">{aula.horaInicio}–{aula.horaFim}</div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400">{aula.numeroTempo}º Tempo</div>
                     </div>
                   </div>
-                  <div className="text-right shrink-0 ml-2 font-mono">
-                    <div className="font-bold text-blue-700 dark:text-blue-400">{aula.horaInicio}–{aula.horaFim}</div>
-                    <div className="text-[10px] text-slate-500 dark:text-slate-400">{aula.numeroTempo}º Tempo</div>
-                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          {meuHorario.length > 0 && (
+            <div className="relative z-10 mt-3 pt-2 border-t border-slate-200/70 dark:border-slate-700/70 grid grid-cols-6 gap-1 text-center text-[10px] tabular-nums">
+              {aulasDistribuicaoStats.dadosDias.map(d => (
+                <div
+                  key={d.dia}
+                  className={`rounded-md py-1 ${
+                    d.ehHoje
+                      ? 'bg-blue-600/15 text-blue-800 dark:text-blue-300 font-black ring-1 ring-blue-500/30'
+                      : 'text-slate-600 dark:text-slate-400 font-semibold'
+                  }`}
+                >
+                  <div>{d.label}</div>
+                  <div className="text-[11px]">{d.tempos}</div>
                 </div>
               ))}
             </div>
