@@ -68,7 +68,9 @@ import {
   obterDisciplinasDaClasseComCurso,
   normalizarNomeDisc,
   resolverTrimestresEsperadosScope,
-  isPeriodoGenuinamenteFechado
+  isPeriodoGenuinamenteFechado,
+  extrairNumeroPeriodo,
+  sintetizarNotasComAvaliacoesContinuas
 } from '../services/macEngine';
 import { hojeAngolano, formatarDataHoraAngolana } from '../utils/dateFormat';
 import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
@@ -523,16 +525,21 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
   }, [alunos, turmasFiltradas, docenteAlvo, isDocenteEscopoRestrito, filtroClasse, filtroCiclo, filtroCurso, filtroTurno, filtroSala, filtroTurmaId, filtroAno, isVisaoRedeTodas]);
 
   // Notas aplicáveis aos filtros (professor vê estritamente suas disciplinas/turmas/coordenações)
+  // Usa extrairNumeroPeriodo para aceitar "1", "1º Trimestre", "I Trimestre", etc., e aceita notas sem anoLectivo preenchido
   const notasFiltradas = useMemo(() => {
     const idsAlunos = new Set(alunosFiltrados.map(a => a.id));
     const alunoTurmaMap = new Map<string, string>();
     alunosFiltrados.forEach(a => {
       if (a.turmaId) alunoTurmaMap.set(a.id, a.turmaId);
     });
+    const numTriFiltro = filtroTrimestre !== 'anual' ? Number(filtroTrimestre) : null;
     return notas.filter(n => {
       if (!idsAlunos.has(n.alunoId)) return false;
-      if (filtroAno && filtroAno !== 'TODOS' && n.anoLectivo !== filtroAno) return false;
-      if (filtroTrimestre !== 'anual' && n.trimestre && String(n.trimestre) !== filtroTrimestre) return false;
+      if (filtroAno && filtroAno !== 'TODOS' && n.anoLectivo && n.anoLectivo !== filtroAno) return false;
+      if (numTriFiltro !== null && n.trimestre) {
+        const pNota = extrairNumeroPeriodo(n.trimestre);
+        if (pNota !== null && pNota !== numTriFiltro) return false;
+      }
       if (filtroDisciplinaId !== 'TODAS' && n.disciplinaId !== filtroDisciplinaId) return false;
       if (docenteAlvo) {
         const turmaNota = n.turmaId || alunoTurmaMap.get(n.alunoId) || '';
@@ -545,6 +552,29 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
       return true;
     });
   }, [notas, alunosFiltrados, filtroAno, filtroTrimestre, filtroDisciplinaId, docenteAlvo, turmasCoordenadasIds, paresTurmaDisciplinaDocente, disciplinasDocenteIds]);
+
+  // Todas as notas do escopo de alunos/disciplina (sem recorte de trimestre, para gráficos de evolução trimestral)
+  const notasTodosTrimestres = useMemo(() => {
+    const idsAlunos = new Set(alunosFiltrados.map(a => a.id));
+    const alunoTurmaMap = new Map<string, string>();
+    alunosFiltrados.forEach(a => {
+      if (a.turmaId) alunoTurmaMap.set(a.id, a.turmaId);
+    });
+    return notas.filter(n => {
+      if (!idsAlunos.has(n.alunoId)) return false;
+      if (filtroAno && filtroAno !== 'TODOS' && n.anoLectivo && n.anoLectivo !== filtroAno) return false;
+      if (filtroDisciplinaId !== 'TODAS' && n.disciplinaId !== filtroDisciplinaId) return false;
+      if (docenteAlvo) {
+        const turmaNota = n.turmaId || alunoTurmaMap.get(n.alunoId) || '';
+        if (turmasCoordenadasIds.has(turmaNota)) return true;
+        if (paresTurmaDisciplinaDocente.size > 0 && turmaNota) {
+          return paresTurmaDisciplinaDocente.has(`${turmaNota}::${n.disciplinaId}`);
+        }
+        return disciplinasDocenteIds.has(n.disciplinaId);
+      }
+      return true;
+    });
+  }, [notas, alunosFiltrados, filtroAno, filtroDisciplinaId, docenteAlvo, turmasCoordenadasIds, paresTurmaDisciplinaDocente, disciplinasDocenteIds]);
 
   const triFiltroCanonical: '1' | '2' | '3' | 'anual' =
     filtroTrimestre === '1' || filtroTrimestre === '2' || filtroTrimestre === '3' ? filtroTrimestre : 'anual';
@@ -576,6 +606,54 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
     [escolaExibida.id, anoRefStat]
   );
 
+  // Notas efetivas = Consolidadas + Dinâmicas (MAC/NPP/NPT) + Sobreposições deliberadas pelo Júri
+  const notasEfetivasStat = useMemo(() => {
+    const turmasById = new Map<string, Turma>();
+    turmasFiltradas.forEach(t => { if (t?.id) turmasById.set(t.id, t); });
+    const { notasCombinadas } = sintetizarNotasComAvaliacoesContinuas({
+      alunos: alunosFiltrados,
+      notasConsolidadas: notasFiltradas,
+      avaliacoes: avaliacoesStat,
+      notas: notasAvStat,
+      turmasById,
+      regrasMAC,
+      escolaId: isVisaoRedeTodas ? 'todas' : escolaExibida.id,
+      anoLectivo: anoFiltroCanonical,
+      trimestreFiltro: triFiltroCanonical,
+      regimePeriodos: regimePeriodosStat
+    });
+    if (!jurisTodos || jurisTodos.length === 0) return notasCombinadas;
+
+    const overrides = new Map<string, number>();
+    jurisTodos.forEach(j => {
+      if (!j.deliberacoes) return;
+      Object.entries(j.deliberacoes).forEach(([alunoId, delib]) => {
+        const lista = delib?.notasAlteradas;
+        if (!Array.isArray(lista)) return;
+        lista.forEach(alt => {
+          if (typeof alt.novaNota !== 'number' || isNaN(alt.novaNota)) return;
+          if (alt.disciplinaId) overrides.set(`${alunoId}::id::${alt.disciplinaId}`, alt.novaNota);
+          if (alt.disciplinaNome) overrides.set(`${alunoId}::nm::${normalizarNomeDisc(alt.disciplinaNome)}`, alt.novaNota);
+        });
+      });
+    });
+    if (overrides.size === 0) return notasCombinadas;
+
+    return notasCombinadas.map(n => {
+      const ov =
+        overrides.get(`${n.alunoId}::id::${n.disciplinaId}`) ??
+        overrides.get(`${n.alunoId}::nm::${normalizarNomeDisc(n.disciplinaNome)}`);
+      if (typeof ov === 'number') {
+        return {
+          ...n,
+          mediaTrimestral: ov,
+          notaFinal: ov
+        };
+      }
+      return n;
+    });
+  }, [alunosFiltrados, turmasFiltradas, notasFiltradas, avaliacoesStat, notasAvStat, regrasMAC, jurisTodos, isVisaoRedeTodas, escolaExibida.id, anoFiltroCanonical, triFiltroCanonical, regimePeriodosStat]);
+
   // Indicadores Centrais (KPIs) — 100% Coerentes com as Pautas Gerais e Regra Zero
   const metricasGlobais = useMemo(() => {
     const totalMatriculados = alunosFiltrados.length;
@@ -606,9 +684,13 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
     const totalAprovados = resumoPauta.aprovados;
     const totalReprovados = resumoPauta.recurso + resumoPauta.reprovados;
     const taxaAprovacao = totalAvaliados > 0 ? ((totalAprovados / totalAvaliados) * 100).toFixed(1) : '0.0';
-    const mediaGeralEscola = totalAvaliados > 0 ? String(Math.round(resumoPauta.mediaNotas)) : '—';
+    const mediaGeralEscola = totalAvaliados > 0 ? resMediaDecimais(resumoPauta.mediaNotas) : '—';
 
-    // Distribuição de notas normalizada na escala /20 respeitando disciplinas necessárias e ausentes = 0
+    function resMediaDecimais(val: number): string {
+      return Number.isFinite(val) ? val.toFixed(1) : '—';
+    }
+
+    // Distribuição de notas normalizada na escala /20 respeitando notas dinâmicas (MAC/NPP/NPT), júri e ausentes = 0
     let excelente = 0;
     let bom = 0;
     let suficiente = 0;
@@ -616,11 +698,11 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
 
     const escopoFechadoStat =
       triFiltroCanonical === 'anual'
-        ? isPeriodoGenuinamenteFechado((regimePeriodosStat === 'Semestral' ? 2 : 3) as 1 | 2 | 3, periodosConfigStat, notasFiltradas, regimePeriodosStat)
-        : isPeriodoGenuinamenteFechado(Number(triFiltroCanonical) as 1 | 2 | 3, periodosConfigStat, notasFiltradas, regimePeriodosStat);
+        ? isPeriodoGenuinamenteFechado((regimePeriodosStat === 'Semestral' ? 2 : 3) as 1 | 2 | 3, periodosConfigStat, notasEfetivasStat, regimePeriodosStat)
+        : isPeriodoGenuinamenteFechado(Number(triFiltroCanonical) as 1 | 2 | 3, periodosConfigStat, notasEfetivasStat, regimePeriodosStat);
 
     const turmasComNotasSet = new Set<string>(
-      notasFiltradas.map(n => n.turmaId || alunosFiltrados.find(a => a.id === n.alunoId)?.turmaId || '').filter(Boolean)
+      notasEfetivasStat.map(n => n.turmaId || alunosFiltrados.find(a => a.id === n.alunoId)?.turmaId || '').filter(Boolean)
     );
 
     alunosFiltrados.forEach(aluno => {
@@ -628,11 +710,11 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
       const turma = turmas.find(t => t.id === aluno.turmaId);
       const classeAl = turma?.classe || aluno.classeId || '7ª';
       const escala = obterInformacaoEscala(classeAl, turma?.nivelEnsino);
-      const notasAluno = notasFiltradas.filter(n => n.alunoId === aluno.id);
+      const notasAluno = notasEfetivasStat.filter(n => n.alunoId === aluno.id);
       const turmaTemNotas = Boolean(aluno.turmaId && turmasComNotasSet.has(aluno.turmaId));
       if (notasAluno.length === 0 && !turmaTemNotas) return;
 
-      const notasTurma = aluno.turmaId ? notasFiltradas.filter(n => n.turmaId === aluno.turmaId) : notasAluno;
+      const notasTurma = aluno.turmaId ? notasEfetivasStat.filter(n => n.turmaId === aluno.turmaId) : notasAluno;
       const trimestresEsperados = resolverTrimestresEsperadosScope(notasTurma, periodosConfigStat, regimePeriodosStat, triFiltroCanonical);
       const exameEsperado = triFiltroCanonical === 'anual' && notasTurma.some(n => typeof n.notaExame === 'number' && !isNaN(n.notaExame));
       const regra =
@@ -677,6 +759,9 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
       else insuficiente++;
     });
 
+    const denomNiveis = excelente + bom + suficiente + insuficiente;
+    const basePct = denomNiveis > 0 ? denomNiveis : totalAvaliados;
+
     return {
       totalMatriculados,
       matriculadosM,
@@ -689,13 +774,13 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
       taxaAprovacao,
       mediaGeralEscola,
       distribuicaoNiveis: {
-        excelente: { count: excelente, pct: totalAvaliados > 0 ? ((excelente / totalAvaliados) * 100).toFixed(1) : '0' },
-        bom: { count: bom, pct: totalAvaliados > 0 ? ((bom / totalAvaliados) * 100).toFixed(1) : '0' },
-        suficiente: { count: suficiente, pct: totalAvaliados > 0 ? ((suficiente / totalAvaliados) * 100).toFixed(1) : '0' },
-        insuficiente: { count: insuficiente, pct: totalAvaliados > 0 ? ((insuficiente / totalAvaliados) * 100).toFixed(1) : '0' }
+        excelente: { count: excelente, pct: basePct > 0 ? ((excelente / basePct) * 100).toFixed(1) : '0' },
+        bom: { count: bom, pct: basePct > 0 ? ((bom / basePct) * 100).toFixed(1) : '0' },
+        suficiente: { count: suficiente, pct: basePct > 0 ? ((suficiente / basePct) * 100).toFixed(1) : '0' },
+        insuficiente: { count: insuficiente, pct: basePct > 0 ? ((insuficiente / basePct) * 100).toFixed(1) : '0' }
       }
     };
-  }, [alunosFiltrados, turmas, turmasFiltradas, notasFiltradas, disciplinasPermitidas, regrasMAC, jurisTodos, triFiltroCanonical, anoFiltroCanonical, nppAtivoEfetivo, regimePeriodosStat, periodosConfigStat, isVisaoRedeTodas, escolaExibida.id]);
+  }, [alunosFiltrados, turmas, turmasFiltradas, notasFiltradas, notasEfetivasStat, avaliacoesStat, notasAvStat, disciplinasPermitidas, regrasMAC, jurisTodos, triFiltroCanonical, anoFiltroCanonical, nppAtivoEfetivo, regimePeriodosStat, periodosConfigStat, isVisaoRedeTodas, escolaExibida.id]);
 
   // Rendimento Comparativo por Classe — Alinhado com Pautas Gerais e Médias de Disciplinas Necessárias
   const rendimentoPorClasse = useMemo(() => {
@@ -747,24 +832,114 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
         periodosConfig,
         escolaId: isVisaoRedeTodas ? 'todas' : escolaExibida.id
       });
+      const resMCls = calcularAproveitamentoPautaGeralAlunos({
+        alunos: alunosCls.filter(a => a.genero === 'M'),
+        notasConsolidadas: notasFiltradas,
+        avaliacoes: avaliacoesStat,
+        notas: notasAvStat,
+        turmas: turmasCls,
+        disciplinas: disciplinasPermitidas,
+        regrasMAC,
+        juris: jurisTodos,
+        trimestreFiltro: triFiltroCanonical,
+        anoLectivo: anoFiltroCanonical,
+        nppAtivo: nppAtivoEfetivo,
+        regimePeriodos,
+        periodosConfig,
+        escolaId: isVisaoRedeTodas ? 'todas' : escolaExibida.id
+      });
+      const resFCls = calcularAproveitamentoPautaGeralAlunos({
+        alunos: alunosCls.filter(a => a.genero === 'F'),
+        notasConsolidadas: notasFiltradas,
+        avaliacoes: avaliacoesStat,
+        notas: notasAvStat,
+        turmas: turmasCls,
+        disciplinas: disciplinasPermitidas,
+        regrasMAC,
+        juris: jurisTodos,
+        trimestreFiltro: triFiltroCanonical,
+        anoLectivo: anoFiltroCanonical,
+        nppAtivo: nppAtivoEfetivo,
+        regimePeriodos,
+        periodosConfig,
+        escolaId: isVisaoRedeTodas ? 'todas' : escolaExibida.id
+      });
       const taxa = resCls.totalAvaliados > 0 ? ((resCls.aprovados / resCls.totalAvaliados) * 100).toFixed(1) : '0.0';
+      const taxaReprov = resCls.totalAvaliados > 0 ? (((resCls.recurso + resCls.reprovados) / resCls.totalAvaliados) * 100).toFixed(1) : '0.0';
+      const taxaM = resMCls.totalAvaliados > 0 ? ((resMCls.aprovados / resMCls.totalAvaliados) * 100).toFixed(1) : '0.0';
+      const taxaF = resFCls.totalAvaliados > 0 ? ((resFCls.aprovados / resFCls.totalAvaliados) * 100).toFixed(1) : '0.0';
       const media = resMediaCls.mediaGeral !== null
         ? resMediaCls.mediaGeral.toFixed(1)
         : (resCls.totalAvaliados > 0 ? resCls.mediaNotas.toFixed(1) : '—');
       const mediaNum = resMediaCls.mediaGeral !== null ? resMediaCls.mediaGeral : resCls.mediaNotas;
+      const escalaCls = obterInformacaoEscala(classe, turmasCls[0]?.nivelEnsino);
+      const mediaNormalizadaPct = resCls.totalAvaliados > 0
+        ? parseFloat(Math.min(100, Math.max(0, (mediaNum / (escalaCls.escalaMaxima || 20)) * 100)).toFixed(1))
+        : 0;
       return {
         classe,
         matriculados: alunosCls.length,
         avaliados: resCls.totalAvaliados,
         aprovados: resCls.aprovados,
+        reprovados: resCls.recurso + resCls.reprovados,
         somaMedias: mediaNum * resCls.totalAvaliados,
         taxaAprovacao: parseFloat(taxa),
+        taxaReprovacao: parseFloat(taxaReprov),
+        taxaAprovacaoM: parseFloat(taxaM),
+        taxaAprovacaoF: parseFloat(taxaF),
+        mediaNormalizadaPct,
         mediaGeral: media,
         disciplinasComNotas: resMediaCls.disciplinasComNotas,
         totalDisciplinasNecessarias: resMediaCls.totalDisciplinasNecessarias
       };
     }).sort((a, b) => a.classe.localeCompare(b.classe, 'pt-AO', { numeric: true }));
   }, [turmasFiltradas, alunosFiltrados, notasFiltradas, avaliacoesStat, notasAvStat, disciplinasPermitidas, regrasMAC, jurisTodos, triFiltroCanonical, anoFiltroCanonical, nppAtivoEfetivo, isVisaoRedeTodas, escolaExibida.id, escolaExibida.anoLectivoActivo]);
+
+  // Evolução Trimestral Real Comparativa (1º vs 2º vs 3º Trimestre vs Anual)
+  const evolucaoTrimestralComparativa = useMemo(() => {
+    const periodos: Array<{ key: '1' | '2' | '3' | 'anual'; label: string }> =
+      regimePeriodosStat === 'Semestral'
+        ? [
+            { key: '1', label: '1º Sem.' },
+            { key: '2', label: '2º Sem.' },
+            { key: 'anual', label: 'Final / Anual' }
+          ]
+        : [
+            { key: '1', label: '1º Trim.' },
+            { key: '2', label: '2º Trim.' },
+            { key: '3', label: '3º Trim.' },
+            { key: 'anual', label: 'Final / Anual' }
+          ];
+    return periodos.map(p => {
+      const resP = calcularAproveitamentoPautaGeralAlunos({
+        alunos: alunosFiltrados,
+        notasConsolidadas: notasTodosTrimestres,
+        avaliacoes: avaliacoesStat,
+        notas: notasAvStat,
+        turmas: turmasFiltradas,
+        disciplinas: disciplinasPermitidas,
+        regrasMAC,
+        juris: jurisTodos,
+        trimestreFiltro: p.key,
+        anoLectivo: anoFiltroCanonical,
+        nppAtivo: nppAtivoEfetivo,
+        regimePeriodos: regimePeriodosStat,
+        periodosConfig: periodosConfigStat,
+        escolaId: isVisaoRedeTodas ? 'todas' : escolaExibida.id
+      });
+      const taxaAprov = resP.totalAvaliados > 0 ? parseFloat(((resP.aprovados / resP.totalAvaliados) * 100).toFixed(1)) : 0;
+      const taxaReprov = resP.totalAvaliados > 0 ? parseFloat((((resP.recurso + resP.reprovados) / resP.totalAvaliados) * 100).toFixed(1)) : 0;
+      const mediaPct = resP.totalAvaliados > 0 ? parseFloat(Math.min(100, (resP.mediaNotas / 20) * 100).toFixed(1)) : 0;
+      return {
+        periodo: p.label,
+        taxaAprovacao: taxaAprov,
+        taxaReprovacao: taxaReprov,
+        mediaPct,
+        mediaValor: resP.totalAvaliados > 0 ? parseFloat(resP.mediaNotas.toFixed(1)) : 0,
+        avaliados: resP.totalAvaliados
+      };
+    });
+  }, [alunosFiltrados, notasTodosTrimestres, avaliacoesStat, notasAvStat, turmasFiltradas, disciplinasPermitidas, regrasMAC, jurisTodos, anoFiltroCanonical, nppAtivoEfetivo, regimePeriodosStat, periodosConfigStat, isVisaoRedeTodas, escolaExibida.id]);
 
   // Ranking de Turmas — Alinhado com Pautas Gerais e Ausentes = 0
   const rankingTurmas = useMemo(() => {
@@ -793,7 +968,7 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
         avaliados: resTurma.totalAvaliados,
         aprovados: resTurma.aprovados,
         taxaAprovacao: parseFloat(taxa.toFixed(1)),
-        mediaTurma: resTurma.totalAvaliados > 0 ? Math.round(resTurma.mediaNotas) : 0
+        mediaTurma: resTurma.totalAvaliados > 0 ? parseFloat(resTurma.mediaNotas.toFixed(1)) : 0
       };
     }).filter(t => t.avaliados > 0);
 
@@ -802,7 +977,7 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
     const atencaoTurmas = [...ordenadasPorTaxa].reverse().slice(0, 5);
 
     return { topTurmas, atencaoTurmas };
-  }, [turmasFiltradas, alunos, notasFiltradas, disciplinasPermitidas, regrasMAC, jurisTodos, triFiltroCanonical, anoFiltroCanonical, nppAtivoEfetivo, regimePeriodosStat, periodosConfigStat, escolaExibida.id]);
+  }, [turmasFiltradas, alunos, notasFiltradas, avaliacoesStat, notasAvStat, disciplinasPermitidas, regrasMAC, jurisTodos, triFiltroCanonical, anoFiltroCanonical, nppAtivoEfetivo, regimePeriodosStat, periodosConfigStat, escolaExibida.id]);
 
   // Aproveitamento por Disciplina na Ordem Oficial Cadastrada (consolida por nome quando em Visão de Todas as Escolas)
   const aproveitamentoDisciplinas = useMemo(() => {
@@ -819,7 +994,7 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
       disciplinasPermitidas.forEach(d => discPorId.set(d.id, d));
       const grupos = new Map<string, { nome: string; codigo: string; ordem: number; avaliados: number; positivas: number; soma: number }>();
 
-      notasFiltradas.forEach(n => {
+      notasEfetivasStat.forEach(n => {
         const disc = discPorId.get(n.disciplinaId);
         if (!disc) return;
         const key = (disc.nome || '').trim().toLowerCase();
@@ -837,7 +1012,9 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
         const g = grupos.get(key)!;
         const turma = turmaPorAluno.get(n.alunoId) || turmasMap.get(n.turmaId);
         const escala = obterInformacaoEscala(turma?.classe);
-        const val = n.mediaTrimestral ?? n.notaFinal ?? n.mac ?? 0;
+        const val = (typeof n.notaFinal === 'number' && !isNaN(n.notaFinal) ? n.notaFinal : undefined)
+          ?? (typeof n.mediaTrimestral === 'number' && !isNaN(n.mediaTrimestral) ? n.mediaTrimestral : undefined)
+          ?? (typeof n.mac === 'number' && !isNaN(n.mac) ? n.mac : 0);
         g.avaliados++;
         g.soma += val;
         if (val >= escala.notaAprovacao) g.positivas++;
@@ -872,7 +1049,7 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
         const escala = obterInformacaoEscala(t.classe, t.nivelEnsino);
         const notaAprov = regrasMAC.find(r => (r.classe || '').toLowerCase() === (t.classe || '').toLowerCase())?.notaMinimaAprovacao ?? escala.notaAprovacao;
         const regra = regrasMAC.find(r => (r.classe || '').toLowerCase() === (t.classe || '').toLowerCase()) || regrasMAC[0];
-        const notasTurma = notasFiltradas.filter(n => n.turmaId === t.id || alunosTurma.some(a => a.id === n.alunoId));
+        const notasTurma = notasEfetivasStat.filter(n => n.turmaId === t.id || alunosTurma.some(a => a.id === n.alunoId));
         const discTemNotasNaTurma = notasTurma.some(n => n.disciplinaId === disc.id || normalizarNomeDisc(n.disciplinaNome) === normalizarNomeDisc(disc.nome));
         const turmaTemNotasGeral = notasTurma.length > 0;
         const obrigatoriaTurma = obterDisciplinasDaClasseComCurso(disciplinasPermitidas, t.classe, [t]).some(d => d.id === disc.id);
@@ -887,7 +1064,7 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
         const exameEsperado = triFiltroCanonical === 'anual' && notasTurma.some(n => typeof n.notaExame === 'number' && !isNaN(n.notaExame));
 
         alunosTurma.forEach(al => {
-          const recs = notasFiltradas.filter(item => item.alunoId === al.id && (item.disciplinaId === disc.id || normalizarNomeDisc(item.disciplinaNome) === normalizarNomeDisc(disc.nome)));
+          const recs = notasEfetivasStat.filter(item => item.alunoId === al.id && (item.disciplinaId === disc.id || normalizarNomeDisc(item.disciplinaNome) === normalizarNomeDisc(disc.nome)));
           const val = recs.length > 0
             ? calcularValorDisciplinaPeriodo(recs, triFiltroCanonical, t.classe, regra, nppAtivoEfetivo, regimePeriodosStat, periodosConfigStat, trimestresEsperados, exameEsperado)
             : 0;
@@ -909,7 +1086,7 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
         media
       };
     }).filter(d => d.avaliados > 0);
-  }, [isVisaoRedeTodas, disciplinasPermitidas, notasFiltradas, turmasFiltradas, alunos, regrasMAC, triFiltroCanonical, nppAtivoEfetivo, regimePeriodosStat, periodosConfigStat, escolaExibida.id]);
+  }, [isVisaoRedeTodas, disciplinasPermitidas, notasEfetivasStat, turmasFiltradas, alunosFiltrados, alunos, regrasMAC, triFiltroCanonical, nppAtivoEfetivo, regimePeriodosStat, periodosConfigStat, escolaExibida.id]);
 
   // =========================================================================
   // MAPAS ESTATÍSTICOS DETALHADOS CONSOLIDADOS NA ESTATÍSTICA (MED ANGOLA — COERENTE COM PAUTAS GERAIS)
@@ -1004,7 +1181,7 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
         ehTerminal: isClasseFinal(t.classe)
       };
     });
-  }, [turmasFiltradas, alunos, notasFiltradas, escolasMap, escolaExibida.sigla, escolaExibida.id, regrasMAC, jurisTodos, triFiltroCanonical, anoFiltroCanonical, nppAtivoEfetivo]);
+  }, [turmasFiltradas, alunos, notasFiltradas, avaliacoesStat, notasAvStat, disciplinasPermitidas, escolasMap, escolaExibida.sigla, escolaExibida.id, regrasMAC, jurisTodos, triFiltroCanonical, anoFiltroCanonical, nppAtivoEfetivo, regimePeriodosStat, periodosConfigStat]);
 
   const totaisGeraisMapa = useMemo(() => {
     let matriculados = 0;
@@ -1036,7 +1213,7 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
         if (t) turmaPorAluno.set(a.id, t);
       });
 
-      notasFiltradas.forEach(item => {
+      notasEfetivasStat.forEach(item => {
         if (!alunosIdsAlvo.has(item.alunoId)) return;
         const disc = discPorId.get(item.disciplinaId);
         if (!disc) return;
@@ -1044,7 +1221,9 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
         if (!key) return;
         const turma = turmaPorAluno.get(item.alunoId);
         const escala = obterInformacaoEscala(turma?.classe);
-        const notaVal = item.mediaTrimestral ?? item.notaFinal ?? item.mac ?? 0;
+        const notaVal = (typeof item.notaFinal === 'number' && !isNaN(item.notaFinal) ? item.notaFinal : undefined)
+          ?? (typeof item.mediaTrimestral === 'number' && !isNaN(item.mediaTrimestral) ? item.mediaTrimestral : undefined)
+          ?? (typeof item.mac === 'number' && !isNaN(item.mac) ? item.mac : 0);
 
         if (!grupos.has(key)) {
           grupos.set(key, {
@@ -1118,7 +1297,7 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
           regrasMAC.find(r => (r.classe || '').toLowerCase() === (t.classe || '').toLowerCase()) ||
           regrasMAC[0];
         const notaAprov = regra?.notaMinimaAprovacao ?? escala.notaAprovacao;
-        const notasTurma = notasFiltradas.filter(n => n.turmaId === t.id || alunosTurma.some(a => a.id === n.alunoId));
+        const notasTurma = notasEfetivasStat.filter(n => n.turmaId === t.id || alunosTurma.some(a => a.id === n.alunoId));
         const discTemNotas = notasTurma.some(n => n.disciplinaId === disc.id || normalizarNomeDisc(n.disciplinaNome) === normalizarNomeDisc(disc.nome));
         const turmaTemNotas = notasTurma.length > 0;
         const obrigatoriaTurma = obterDisciplinasDaClasseComCurso(disciplinasPermitidas, t.classe, [t]).some(d => d.id === disc.id);
@@ -1132,7 +1311,7 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
         const exameEsperado = triFiltroCanonical === 'anual' && notasTurma.some(n => typeof n.notaExame === 'number' && !isNaN(n.notaExame));
 
         alunosTurma.forEach(aluno => {
-          const recs = notasFiltradas.filter(
+          const recs = notasEfetivasStat.filter(
             item => item.alunoId === aluno.id && (item.disciplinaId === disc.id || normalizarNomeDisc(item.disciplinaNome) === normalizarNomeDisc(disc.nome))
           );
           const val = recs.length > 0
@@ -1168,7 +1347,7 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
         statusQualitativo
       };
     });
-  }, [isVisaoRedeTodas, disciplinasPermitidas, filtroClasse, filtroCurso, filtroDisciplinaId, turmasFiltradas, alunosFiltrados, alunos, notasFiltradas, regrasMAC, triFiltroCanonical, nppAtivoEfetivo, regimePeriodosStat, periodosConfigStat]);
+  }, [isVisaoRedeTodas, disciplinasPermitidas, filtroClasse, filtroCurso, filtroDisciplinaId, turmasFiltradas, alunosFiltrados, alunos, notasEfetivasStat, regrasMAC, triFiltroCanonical, nppAtivoEfetivo, regimePeriodosStat, periodosConfigStat]);
 
   const presencasAlunosEscopo = useMemo(() => {
     return dbService.obterPresencasAlunos(
@@ -2568,34 +2747,47 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
           </div>
         </div>
 
-        {/* Gráficos Recharts: Curva Ondulada por Classe + Rosca Qualitativa */}
+        {/* Gráficos Recharts: Curvas Onduladas Comparativas Multi-Série + Rosca Qualitativa */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 mt-6 pt-5 border-t border-slate-100 no-print">
-          <div className="lg:col-span-8 h-60 border border-slate-200 rounded-xl p-3">
-            <p className="text-xs font-black text-slate-800 mb-2">Curva Ondulada de Sucesso & Média por Classe</p>
+          <div className="lg:col-span-8 h-64 border border-slate-200 rounded-xl p-3 bg-slate-50/30">
+            <div className="flex items-center justify-between mb-2">
+              <p className="text-xs font-black text-slate-800">Curva Ondulada Comparativa por Classe (Aprovação vs Reprovação vs Média %)</p>
+              <span className="text-[10px] font-bold text-slate-500">Dados reais das pautas</span>
+            </div>
             {rendimentoPorClasse.length === 0 ? (
               <div className="h-44 flex items-center justify-center text-xs text-slate-400">Sem dados comparativos por classe.</div>
             ) : (
-              <ResponsiveContainer width="100%" height="88%">
-                <AreaChart data={rendimentoPorClasse}>
+              <ResponsiveContainer width="100%" height="86%">
+                <AreaChart data={rendimentoPorClasse} margin={{ top: 6, right: 12, left: -12, bottom: 0 }}>
                   <defs>
                     <linearGradient id="statSuccessWave" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="5%" stopColor="#10b981" stopOpacity={0.35} />
                       <stop offset="95%" stopColor="#10b981" stopOpacity={0.02} />
                     </linearGradient>
+                    <linearGradient id="statFailWave" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#e11d48" stopOpacity={0.28} />
+                      <stop offset="95%" stopColor="#e11d48" stopOpacity={0.02} />
+                    </linearGradient>
+                    <linearGradient id="statAvgWave" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#4f46e5" stopOpacity={0.24} />
+                      <stop offset="95%" stopColor="#4f46e5" stopOpacity={0.02} />
+                    </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
                   <XAxis dataKey="classe" stroke="#64748b" fontSize={10} />
                   <YAxis stroke="#64748b" fontSize={10} unit="%" domain={[0, 100]} />
-                  <Tooltip formatter={(v: any, n: any) => [n === 'Taxa Aprovação' ? `${v}%` : v, n]} />
+                  <Tooltip formatter={(v: any, n: any) => [`${v}%`, n]} />
                   <Legend wrapperStyle={{ fontSize: '11px' }} />
-                  <Area type="monotone" dataKey="taxaAprovacao" name="Taxa Aprovação" stroke="#10b981" strokeWidth={2.5} fill="url(#statSuccessWave)" />
+                  <Area type="monotone" dataKey="taxaAprovacao" name="Aprovação (%)" stroke="#10b981" strokeWidth={2.5} fill="url(#statSuccessWave)" activeDot={{ r: 5 }} />
+                  <Area type="monotone" dataKey="taxaReprovacao" name="Reprovação (%)" stroke="#e11d48" strokeWidth={2} fill="url(#statFailWave)" activeDot={{ r: 4 }} />
+                  <Area type="monotone" dataKey="mediaNormalizadaPct" name="Média Normalizada (%)" stroke="#4f46e5" strokeWidth={2} fill="url(#statAvgWave)" activeDot={{ r: 4 }} />
                 </AreaChart>
               </ResponsiveContainer>
             )}
           </div>
-          <div className="lg:col-span-4 h-60 border border-slate-200 rounded-xl p-3">
+          <div className="lg:col-span-4 h-64 border border-slate-200 rounded-xl p-3 bg-slate-50/30">
             <p className="text-xs font-black text-slate-800 mb-2">Proporção Qualitativa</p>
-            <ResponsiveContainer width="100%" height="88%">
+            <ResponsiveContainer width="100%" height="86%">
               <PieChart>
                 <Pie
                   data={[
@@ -2617,6 +2809,108 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
                 <Legend wrapperStyle={{ fontSize: '10px' }} />
               </PieChart>
             </ResponsiveContainer>
+          </div>
+        </div>
+
+        {/* Gráficos Ondulados Extras: Evolução por Período + Comparação Masculino vs Feminino + Disciplinas */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 mt-5 no-print">
+          <div className="h-56 border border-slate-200 rounded-xl p-3 bg-slate-50/30">
+            <p className="text-xs font-black text-slate-800 mb-2">Evolução por {regimePeriodosStat === 'Semestral' ? 'Semestre' : 'Trimestre'}</p>
+            {evolucaoTrimestralComparativa.every(e => e.avaliados === 0) ? (
+              <div className="h-40 flex items-center justify-center text-xs text-slate-400">Sem avaliações nos períodos.</div>
+            ) : (
+              <ResponsiveContainer width="100%" height="84%">
+                <AreaChart data={evolucaoTrimestralComparativa} margin={{ top: 4, right: 8, left: -16, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="statTriAprov" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#059669" stopOpacity={0.32} />
+                      <stop offset="95%" stopColor="#059669" stopOpacity={0.02} />
+                    </linearGradient>
+                    <linearGradient id="statTriReprov" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#f43f5e" stopOpacity={0.25} />
+                      <stop offset="95%" stopColor="#f43f5e" stopOpacity={0.02} />
+                    </linearGradient>
+                    <linearGradient id="statTriMedia" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#6366f1" stopOpacity={0.22} />
+                      <stop offset="95%" stopColor="#6366f1" stopOpacity={0.02} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                  <XAxis dataKey="periodo" stroke="#64748b" fontSize={10} />
+                  <YAxis stroke="#64748b" fontSize={10} unit="%" domain={[0, 100]} />
+                  <Tooltip formatter={(v: any, n: any) => [`${v}%`, n]} />
+                  <Legend wrapperStyle={{ fontSize: '10px' }} />
+                  <Area type="monotone" dataKey="taxaAprovacao" name="Aprovação (%)" stroke="#059669" strokeWidth={2.2} fill="url(#statTriAprov)" />
+                  <Area type="monotone" dataKey="taxaReprovacao" name="Reprovação (%)" stroke="#f43f5e" strokeWidth={2} fill="url(#statTriReprov)" />
+                  <Area type="monotone" dataKey="mediaPct" name="Média (%)" stroke="#6366f1" strokeWidth={2} fill="url(#statTriMedia)" />
+                </AreaChart>
+              </ResponsiveContainer>
+            )}
+          </div>
+
+          <div className="h-56 border border-slate-200 rounded-xl p-3 bg-slate-50/30">
+            <p className="text-xs font-black text-slate-800 mb-2">Comparação Masculino vs Feminino (%)</p>
+            {rendimentoPorClasse.length === 0 ? (
+              <div className="h-40 flex items-center justify-center text-xs text-slate-400">Sem dados por género.</div>
+            ) : (
+              <ResponsiveContainer width="100%" height="84%">
+                <AreaChart data={rendimentoPorClasse} margin={{ top: 4, right: 8, left: -16, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="statMaleWave" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#2563eb" stopOpacity={0.3} />
+                      <stop offset="95%" stopColor="#2563eb" stopOpacity={0.02} />
+                    </linearGradient>
+                    <linearGradient id="statFemaleWave" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#ec4899" stopOpacity={0.3} />
+                      <stop offset="95%" stopColor="#ec4899" stopOpacity={0.02} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                  <XAxis dataKey="classe" stroke="#64748b" fontSize={10} />
+                  <YAxis stroke="#64748b" fontSize={10} unit="%" domain={[0, 100]} />
+                  <Tooltip formatter={(v: any, n: any) => [`${v}%`, n]} />
+                  <Legend wrapperStyle={{ fontSize: '10px' }} />
+                  <Area type="monotone" dataKey="taxaAprovacaoM" name="Masculino (%)" stroke="#2563eb" strokeWidth={2.2} fill="url(#statMaleWave)" />
+                  <Area type="monotone" dataKey="taxaAprovacaoF" name="Feminino (%)" stroke="#ec4899" strokeWidth={2.2} fill="url(#statFemaleWave)" />
+                </AreaChart>
+              </ResponsiveContainer>
+            )}
+          </div>
+
+          <div className="h-56 border border-slate-200 rounded-xl p-3 bg-slate-50/30">
+            <p className="text-xs font-black text-slate-800 mb-2">Positivas vs Negativas por Disciplina (%)</p>
+            {aproveitamentoDisciplinas.length === 0 ? (
+              <div className="h-40 flex items-center justify-center text-xs text-slate-400">Sem notas por disciplina.</div>
+            ) : (
+              <ResponsiveContainer width="100%" height="84%">
+                <AreaChart
+                  data={aproveitamentoDisciplinas.slice(0, 10).map(d => ({
+                    disc: (d.disciplina.codigo && d.disciplina.codigo !== '—' ? d.disciplina.codigo : d.disciplina.nome.slice(0, 6)).toUpperCase(),
+                    positivasPct: d.taxa,
+                    negativasPct: parseFloat(Math.max(0, 100 - d.taxa).toFixed(1))
+                  }))}
+                  margin={{ top: 4, right: 8, left: -16, bottom: 0 }}
+                >
+                  <defs>
+                    <linearGradient id="statDiscPos" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#0ea5e9" stopOpacity={0.32} />
+                      <stop offset="95%" stopColor="#0ea5e9" stopOpacity={0.02} />
+                    </linearGradient>
+                    <linearGradient id="statDiscNeg" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#f97316" stopOpacity={0.28} />
+                      <stop offset="95%" stopColor="#f97316" stopOpacity={0.02} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                  <XAxis dataKey="disc" stroke="#64748b" fontSize={9} />
+                  <YAxis stroke="#64748b" fontSize={10} unit="%" domain={[0, 100]} />
+                  <Tooltip formatter={(v: any, n: any) => [`${v}%`, n]} />
+                  <Legend wrapperStyle={{ fontSize: '10px' }} />
+                  <Area type="monotone" dataKey="positivasPct" name="Positivas (%)" stroke="#0ea5e9" strokeWidth={2.2} fill="url(#statDiscPos)" />
+                  <Area type="monotone" dataKey="negativasPct" name="Negativas (%)" stroke="#f97316" strokeWidth={2} fill="url(#statDiscNeg)" />
+                </AreaChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
       </div>

@@ -720,6 +720,8 @@ export interface NotaTrimestralConsolidada {
   mediaTrimestral: number; // MT
   notaFinal?: number; // MT / CF Final para deliberação do Júri
   notaExame?: number; // Nota do Exame Estadual / Nacional
+  notaRecurso?: number; // Nota da Prova de Recurso (época de recurso)
+  notaExameEspecial?: number; // Nota do Exame Especial (época especial / júri)
   comportamentoNota?: number; // 0-20
   comportamentoConceito?: string; // Excelente, Muito Bom, Bom, Regular, Mau
   assiduidadeConceito?: string; // Excelente, Muito Bom, Bom, Regular

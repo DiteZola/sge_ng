@@ -21,6 +21,16 @@ import {
   Check
 } from 'lucide-react';
 import {
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend
+} from 'recharts';
+import {
   Aluno,
   AtribuicaoDocente,
   CoordenacaoEscolar,
@@ -52,6 +62,8 @@ import {
   calcularMACEstudante,
   calcularMediaFinal3Trimestre,
   calcularNotaTrimestralDinamica,
+  extrairNumeroPeriodo,
+  normalizarNomeDisc,
   obterInformacaoEscala,
   obterObservacaoDisciplina
 } from '../services/macEngine';
@@ -217,9 +229,14 @@ export const PedagogicalReportsBuilder: React.FC<PedagogicalReportsBuilderProps>
       if (n && n.id) mapa.set(n.id, n);
     });
     return Array.from(mapa.values()).filter(
-      n => (!n.escolaId || n.escolaId === escola.id) && (!anoLectivo || n.anoLectivo === anoLectivo)
+      n => (!n.escolaId || n.escolaId === escola.id) && (!anoLectivo || !n.anoLectivo || n.anoLectivo === anoLectivo)
     );
   }, [notasConsolidadas, escola.id, anoLectivo, refreshTick]);
+
+  const jurisEscola = useMemo(
+    () => dbService.getJuris(escola.id, anoLectivo),
+    [escola.id, anoLectivo, refreshTick]
+  );
 
   const todasNotasLancadas = useMemo(() => dbService.getNotas(escola.id, anoLectivo), [escola.id, anoLectivo, refreshTick]);
   const todasAvaliacoes = useMemo(() => dbService.getAvaliacoes(escola.id, anoLectivo), [escola.id, anoLectivo, refreshTick]);
@@ -539,31 +556,55 @@ export const PedagogicalReportsBuilder: React.FC<PedagogicalReportsBuilderProps>
           : disciplinasDoProfessorNoEscopo;
     }
 
-    // Helper para obter média do aluno numa disciplina no período
+    // Mapa de ajustes deliberados pelo Júri (para coerência total com a Pauta Geral e Estatísticas)
+    const overridesJuri = new Map<string, number>();
+    jurisEscola.forEach(j => {
+      if (!j.deliberacoes) return;
+      Object.entries(j.deliberacoes).forEach(([alunoId, delib]) => {
+        const lista = delib?.notasAlteradas;
+        if (!Array.isArray(lista)) return;
+        lista.forEach(alt => {
+          if (typeof alt.novaNota !== 'number' || isNaN(alt.novaNota)) return;
+          if (alt.disciplinaId) overridesJuri.set(`${alunoId}::id::${alt.disciplinaId}`, alt.novaNota);
+          if (alt.disciplinaNome) overridesJuri.set(`${alunoId}::nm::${normalizarNomeDisc(alt.disciplinaNome)}`, alt.novaNota);
+        });
+      });
+    });
+
+    // Helper para obter média do aluno numa disciplina no período (100% alinhado com Pautas e Júri)
     const obterMediaAlunoDisciplina = (
       aluno: Aluno,
       turma: Turma,
       disc: Disciplina,
       trimestre: PeriodoRelatorioPedagogico
     ): number | null => {
+      const ovJuri =
+        overridesJuri.get(`${aluno.id}::id::${disc.id}`) ??
+        overridesJuri.get(`${aluno.id}::nm::${normalizarNomeDisc(disc.nome)}`);
+      if (typeof ovJuri === 'number') return ovJuri;
+
       const nivel = turma.nivelEnsino || (isEnsinoPrimario(turma.classe) ? 'Primario' : isPrimeiroCiclo(turma.classe) ? 'ICiclo' : 'IICiclo');
       const regra = regrasMAC.find(r => r.nivelEnsino === nivel) || regrasMAC[0];
       const nppAtivo = escola.nppAtivo !== false;
+      const discNomeNorm = normalizarNomeDisc(disc.nome);
 
       const buscarNotaTrimestre = (trNum: 1 | 2 | 3): number | null => {
         const cons = notasBaseConsolidadas.find(
           n =>
             n.alunoId === aluno.id &&
-            n.turmaId === turma.id &&
-            n.disciplinaId === disc.id &&
-            Number(n.trimestre) === trNum
+            (!n.turmaId || n.turmaId === turma.id) &&
+            (n.disciplinaId === disc.id || (discNomeNorm && normalizarNomeDisc(n.disciplinaNome) === discNomeNorm)) &&
+            extrairNumeroPeriodo(n.trimestre) === trNum
         );
         if (cons && typeof cons.mediaTrimestral === 'number' && !isNaN(cons.mediaTrimestral)) {
           return cons.mediaTrimestral;
         }
         // Fallback em tempo real via macEngine para avaliações criadas (notas ausentes = 0)
         const avsTurmaDisc = todasAvaliacoes.filter(
-          av => av.turmaId === turma.id && av.disciplinaId === disc.id && Number(av.trimestre) === trNum
+          av =>
+            av.turmaId === turma.id &&
+            av.disciplinaId === disc.id &&
+            extrairNumeroPeriodo(av.trimestre) === trNum
         );
         if (avsTurmaDisc.length === 0) return null;
         const notasAlunoAvs = todasNotasLancadas.filter(n => n.alunoId === aluno.id);
@@ -599,16 +640,30 @@ export const PedagogicalReportsBuilder: React.FC<PedagogicalReportsBuilderProps>
         return buscarNotaTrimestre(Number(trimestre) as 1 | 2 | 3);
       }
 
-      // Cálculo Anual (ausentes em períodos esperados = 0)
+      // Cálculo Anual (ausentes em períodos esperados = 0, incluindo Exame/Recurso/Especial)
       const mt1 = buscarNotaTrimestre(1);
       const mt2 = buscarNotaTrimestre(2);
       const mt3 = buscarNotaTrimestre(3);
       const validas = [mt1, mt2, mt3].filter((v): v is number => v !== null);
       if (validas.length === 0) return null;
       const cons3 = notasBaseConsolidadas.find(
-        n => n.alunoId === aluno.id && n.turmaId === turma.id && n.disciplinaId === disc.id && Number(n.trimestre) === 3
+        n =>
+          n.alunoId === aluno.id &&
+          (!n.turmaId || n.turmaId === turma.id) &&
+          (n.disciplinaId === disc.id || (discNomeNorm && normalizarNomeDisc(n.disciplinaNome) === discNomeNorm)) &&
+          extrairNumeroPeriodo(n.trimestre) === 3
       );
-      return calcularMediaFinal3Trimestre(mt1, mt2, mt3, cons3?.notaExame, regra, turma.classe).mediaFinal;
+      const mfBase = calcularMediaFinal3Trimestre(
+        mt1,
+        mt2,
+        mt3,
+        cons3?.notaExame,
+        regra,
+        turma.classe,
+        cons3?.notaRecurso
+      ).mediaFinal;
+      const esp = cons3?.notaExameEspecial;
+      return typeof esp === 'number' && !isNaN(esp) && esp > mfBase ? esp : mfBase;
     };
 
     let matriculadosM = 0;
@@ -864,6 +919,7 @@ export const PedagogicalReportsBuilder: React.FC<PedagogicalReportsBuilderProps>
     regrasMAC,
     escola.nppAtivo,
     notasBaseConsolidadas,
+    jurisEscola,
     todasAvaliacoes,
     todasNotasLancadas,
     periodoEfetivo,
@@ -1495,6 +1551,93 @@ export const PedagogicalReportsBuilder: React.FC<PedagogicalReportsBuilderProps>
             </p>
           </div>
         </div>
+
+        {/* GRÁFICOS ONDULADOS COMPARATIVOS (DADOS REAIS DAS PAUTAS) */}
+        {(calculoEstatisticas.linhasTurmas.length > 0 || calculoEstatisticas.linhasDisciplinas.length > 0) && (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-3 border-t border-slate-100 print:hidden">
+            <div className="h-56 border border-slate-200 rounded-xl p-3 bg-slate-50/40">
+              <p className="text-xs font-black text-slate-800 mb-2">
+                Comparação Ondulada por Turma (Aprovação vs Reprovação vs Média %)
+              </p>
+              {calculoEstatisticas.linhasTurmas.length === 0 ? (
+                <div className="h-40 flex items-center justify-center text-xs text-slate-400">Sem turmas avaliadas.</div>
+              ) : (
+                <ResponsiveContainer width="100%" height="84%">
+                  <AreaChart
+                    data={calculoEstatisticas.linhasTurmas.map(t => ({
+                      turma: `${t.classe} ${t.turmaNome}`,
+                      aprovacao: t.taxaAprovacao,
+                      reprovacao: Math.max(0, 100 - t.taxaAprovacao),
+                      mediaPct: Math.min(100, Math.round((t.mediaArredondada / 20) * 100))
+                    }))}
+                    margin={{ top: 4, right: 10, left: -16, bottom: 0 }}
+                  >
+                    <defs>
+                      <linearGradient id="repTurmaAprov" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#10b981" stopOpacity={0.35} />
+                        <stop offset="95%" stopColor="#10b981" stopOpacity={0.02} />
+                      </linearGradient>
+                      <linearGradient id="repTurmaReprov" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#e11d48" stopOpacity={0.28} />
+                        <stop offset="95%" stopColor="#e11d48" stopOpacity={0.02} />
+                      </linearGradient>
+                      <linearGradient id="repTurmaMedia" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#4f46e5" stopOpacity={0.24} />
+                        <stop offset="95%" stopColor="#4f46e5" stopOpacity={0.02} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                    <XAxis dataKey="turma" stroke="#64748b" fontSize={10} />
+                    <YAxis stroke="#64748b" fontSize={10} unit="%" domain={[0, 100]} />
+                    <Tooltip formatter={(v: any, n: any) => [`${v}%`, n]} />
+                    <Legend wrapperStyle={{ fontSize: '10px' }} />
+                    <Area type="monotone" dataKey="aprovacao" name="Aprovação (%)" stroke="#10b981" strokeWidth={2.2} fill="url(#repTurmaAprov)" />
+                    <Area type="monotone" dataKey="reprovacao" name="Reprovação (%)" stroke="#e11d48" strokeWidth={2} fill="url(#repTurmaReprov)" />
+                    <Area type="monotone" dataKey="mediaPct" name="Média (%)" stroke="#4f46e5" strokeWidth={2} fill="url(#repTurmaMedia)" />
+                  </AreaChart>
+                </ResponsiveContainer>
+              )}
+            </div>
+
+            <div className="h-56 border border-slate-200 rounded-xl p-3 bg-slate-50/40">
+              <p className="text-xs font-black text-slate-800 mb-2">
+                Comparação Ondulada por Disciplina (Positivas vs Negativas %)
+              </p>
+              {calculoEstatisticas.linhasDisciplinas.length === 0 ? (
+                <div className="h-40 flex items-center justify-center text-xs text-slate-400">Sem disciplinas avaliadas.</div>
+              ) : (
+                <ResponsiveContainer width="100%" height="84%">
+                  <AreaChart
+                    data={calculoEstatisticas.linhasDisciplinas.slice(0, 12).map(d => ({
+                      disciplina: d.disciplinaNome.length > 10 ? d.disciplinaNome.slice(0, 10) + '.' : d.disciplinaNome,
+                      positivas: d.taxaAprovacao,
+                      negativas: Math.max(0, 100 - d.taxaAprovacao)
+                    }))}
+                    margin={{ top: 4, right: 10, left: -16, bottom: 0 }}
+                  >
+                    <defs>
+                      <linearGradient id="repDiscPos" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#0ea5e9" stopOpacity={0.35} />
+                        <stop offset="95%" stopColor="#0ea5e9" stopOpacity={0.02} />
+                      </linearGradient>
+                      <linearGradient id="repDiscNeg" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#f97316" stopOpacity={0.28} />
+                        <stop offset="95%" stopColor="#f97316" stopOpacity={0.02} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                    <XAxis dataKey="disciplina" stroke="#64748b" fontSize={9} />
+                    <YAxis stroke="#64748b" fontSize={10} unit="%" domain={[0, 100]} />
+                    <Tooltip formatter={(v: any, n: any) => [`${v}%`, n]} />
+                    <Legend wrapperStyle={{ fontSize: '10px' }} />
+                    <Area type="monotone" dataKey="positivas" name="Positivas (%)" stroke="#0ea5e9" strokeWidth={2.2} fill="url(#repDiscPos)" />
+                    <Area type="monotone" dataKey="negativas" name="Negativas (%)" stroke="#f97316" strokeWidth={2} fill="url(#repDiscNeg)" />
+                  </AreaChart>
+                </ResponsiveContainer>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* CORPO PRINCIPAL: EDITOR À ESQUERDA + VISUALIZAÇÃO GERAL A4 À DIREITA */}

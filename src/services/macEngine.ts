@@ -800,7 +800,7 @@ export function isPeriodoGenuinamenteFechado(
   });
 }
 
-function sintetizarNotasComAvaliacoesContinuas(params: {
+export function sintetizarNotasComAvaliacoesContinuas(params: {
   alunos: Aluno[];
   notasConsolidadas: NotaTrimestralConsolidada[];
   avaliacoes?: AvaliacaoCriada[];
@@ -1489,9 +1489,9 @@ export function obterDisciplinasDaClasseComCurso(
 export function extrairNumeroPeriodo(raw: unknown): 1 | 2 | 3 | null {
   const s = String(raw || '').trim().toLowerCase();
   if (!s) return null;
-  if (s === '1' || s.startsWith('1')) return 1;
-  if (s === '2' || s.startsWith('2')) return 2;
-  if (s === '3' || s.startsWith('3')) return 3;
+  if (s === '1' || s.startsWith('1') || /^i(\b|\s|º|°|-)/.test(s)) return 1;
+  if (s === '2' || s.startsWith('2') || /^ii(\b|\s|º|°|-)/.test(s)) return 2;
+  if (s === '3' || s.startsWith('3') || /^iii(\b|\s|º|°|-)/.test(s)) return 3;
   return null;
 }
 
@@ -1660,8 +1660,14 @@ export function calcularValorDisciplinaPeriodo(
 
   const temPesosPersonalizados = periodosConfig.some((p) => typeof p.pesoPercentual === 'number' && p.pesoPercentual > 0);
   const recFinal = recs.find((r) => extrairNumeroPeriodo(r.trimestre) === (regimePeriodos === 'Semestral' ? 2 : 3)) || recs[recs.length - 1];
-  const exame = typeof recFinal?.notaExame === 'number' ? recFinal.notaExame : undefined;
-  const recursoNota = typeof (recFinal as any)?.notaRecurso === 'number' ? (recFinal as any).notaRecurso : undefined;
+  const exame = typeof recFinal?.notaExame === 'number' && !isNaN(recFinal.notaExame) ? recFinal.notaExame : undefined;
+  const recursoNota = typeof recFinal?.notaRecurso === 'number' && !isNaN(recFinal.notaRecurso) ? recFinal.notaRecurso : undefined;
+  const exameEspecialNota = typeof recFinal?.notaExameEspecial === 'number' && !isNaN(recFinal.notaExameEspecial) ? recFinal.notaExameEspecial : undefined;
+  const notaSuperacao = (() => {
+    const candidatas = [recursoNota, exameEspecialNota].filter((v): v is number => typeof v === 'number' && !isNaN(v));
+    if (candidatas.length === 0) return undefined;
+    return Math.max(...candidatas);
+  })();
 
   if (regimePeriodos === 'Semestral') {
     const ativos = valoresPorPeriodo.filter(p => trimestresEsperados.includes(p.num) || p.val !== null);
@@ -1679,15 +1685,15 @@ export function calcularValorDisciplinaPeriodo(
       const pesoMDF = regra?.pesoMDFClassesFinais ?? 40;
       const tot = pesoNE + pesoMDF;
       const mf = tot > 0 ? (mdfSem * pesoMDF + exUsado * pesoNE) / tot : mdfSem;
-      const finalComRecurso = typeof recursoNota === 'number' && recursoNota > mf ? recursoNota : mf;
-      return Math.min(escala, Math.max(0, Math.round(finalComRecurso * 10) / 10));
+      const finalComSuperacao = typeof notaSuperacao === 'number' && notaSuperacao > mf ? notaSuperacao : mf;
+      return Math.min(escala, Math.max(0, Math.round(finalComSuperacao * 10) / 10));
     }
-    const finalComRecurso = typeof recursoNota === 'number' && recursoNota > mdfSem ? recursoNota : mdfSem;
-    return Math.min(escala, Math.max(0, Math.round(finalComRecurso * 10) / 10));
+    const finalComSuperacao = typeof notaSuperacao === 'number' && notaSuperacao > mdfSem ? notaSuperacao : mdfSem;
+    return Math.min(escala, Math.max(0, Math.round(finalComSuperacao * 10) / 10));
   }
 
   // Regime Trimestral com pesos configurados nos períodos letivos (sem regra especial de exame)
-  if (temPesosPersonalizados && (!regra || regra.formulaTipo === 'ARITMETICA_SIMPLES') && typeof exame !== 'number' && !exameEsperado) {
+  if (temPesosPersonalizados && (!regra || regra.formulaTipo === 'ARITMETICA_SIMPLES') && typeof exame !== 'number' && !exameEsperado && typeof notaSuperacao !== 'number') {
     const ativos = valoresPorPeriodo.filter(p => trimestresEsperados.includes(p.num) || p.val !== null);
     let somaPonderada = 0;
     let somaPesos = 0;
@@ -1702,7 +1708,7 @@ export function calcularValorDisciplinaPeriodo(
     }
   }
 
-  return calcularMediaFinal3Trimestre(
+  const baseMedia = calcularMediaFinal3Trimestre(
     valoresPorPeriodo[0]?.val ?? null,
     valoresPorPeriodo[1]?.val ?? null,
     valoresPorPeriodo[2]?.val ?? null,
@@ -1716,6 +1722,12 @@ export function calcularValorDisciplinaPeriodo(
       exameEsperado: isClasseFinal(classe, regra) && exameEsperado
     }
   ).mediaFinal;
+
+  const escalaFinal = obterEscalaMaximaPorNivel(regra?.nivelEnsino, classe);
+  if (typeof exameEspecialNota === 'number' && exameEspecialNota > baseMedia) {
+    return Math.min(escalaFinal, Math.max(0, Math.round(exameEspecialNota * 10) / 10));
+  }
+  return baseMedia;
 }
 
 /**

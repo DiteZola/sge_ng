@@ -468,3 +468,230 @@ export function exportarRelatorioJuriPdf(opts: ExportarRelatorioJuriOptions): vo
   const safeName = `${comissao.nomeJuri || 'Juri'}_${comissao.classe || ''}_${modo}`.replace(/[^a-zA-Z0-9_-]+/g, '_');
   pdf.save(`Relatorio_Juri_${safeName}.pdf`);
 }
+
+export interface LinhaPautaExamePdf {
+  numero: number;
+  nomeCompleto: string;
+  turmaNome: string;
+  mac: string;
+  npp: string;
+  npt: string;
+  mt1: string;
+  mt2: string;
+  mt3: string;
+  mf: string;
+  exame: string;
+  recurso: string;
+  exameEspecial: string;
+  cf: string;
+  situacao: string;
+}
+
+export interface ExportarPautaExamesDisciplinaOptions {
+  comissao: ComissaoJuri;
+  escola: Escola;
+  disciplinaNome: string;
+  linhas: LinhaPautaExamePdf[];
+  ehClasseFinal: boolean;
+  notaMinima: number;
+  insigniaUrl?: string;
+}
+
+export function exportarPautaExamesDisciplinaPdf(opts: ExportarPautaExamesDisciplinaOptions): void {
+  const { comissao, escola, disciplinaNome, linhas, ehClasseFinal, notaMinima, insigniaUrl } = opts;
+  const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const pageW = pdf.internal.pageSize.getWidth();
+  const pageH = pdf.internal.pageSize.getHeight();
+  const marginX = 10;
+  const usableW = pageW - marginX * 2; // 277mm
+  const bottomLimit = pageH - 18;
+  let y = 12;
+
+  const cols: Array<{ label: string; width: number; align?: 'left' | 'center' | 'right' }> = [
+    { label: 'Nº', width: 9, align: 'center' },
+    { label: 'Nome Completo do Estudante', width: 68, align: 'left' },
+    { label: 'Turma', width: 20, align: 'center' },
+    { label: 'MAC', width: 13, align: 'center' },
+    { label: 'NPP', width: 13, align: 'center' },
+    { label: 'NPT', width: 13, align: 'center' },
+    { label: 'MT1', width: 13, align: 'center' },
+    { label: 'MT2', width: 13, align: 'center' },
+    { label: 'MT3', width: 13, align: 'center' },
+    { label: 'MF', width: 14, align: 'center' },
+    { label: 'Exame', width: 16, align: 'center' },
+    { label: 'Recurso', width: 16, align: 'center' },
+    { label: 'Especial', width: 16, align: 'center' },
+    { label: 'CF', width: 14, align: 'center' },
+    { label: 'Situação', width: usableW - 251, align: 'center' }
+  ];
+
+  // Cabeçalho Oficial (somente na página 1)
+  if (insigniaUrl && insigniaUrl.startsWith('data:image')) {
+    try {
+      const fmt = insigniaUrl.includes('image/png') ? 'PNG' : 'JPEG';
+      pdf.addImage(insigniaUrl, fmt, pageW / 2 - 6.5, y - 2, 13, 13);
+      y += 13;
+    } catch {
+      // ignora se imagem inválida
+    }
+  }
+
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(8.2);
+  pdf.setTextColor(15, 23, 42);
+  pdf.text('REPÚBLICA DE ANGOLA • MINISTÉRIO DA EDUCAÇÃO', pageW / 2, y, { align: 'center' });
+  y += 4;
+  pdf.setFontSize(9.5);
+  pdf.text((escola.nomeOficial || 'ESCOLA').toUpperCase(), pageW / 2, y, { align: 'center' });
+  y += 5;
+
+  pdf.setFillColor(15, 23, 42);
+  pdf.rect(marginX, y, usableW, 7.5, 'F');
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(9);
+  pdf.setTextColor(255, 255, 255);
+  pdf.text(
+    `PAUTA DE ${ehClasseFinal ? 'EXAMES, RECURSO E EXAME ESPECIAL' : 'DISCIPLINA (COMISSÃO DE JÚRI)'} — ${disciplinaNome.toUpperCase()}`,
+    pageW / 2,
+    y + 5.1,
+    { align: 'center' }
+  );
+  y += 10;
+
+  pdf.setTextColor(51, 65, 85);
+  pdf.setFont('helvetica', 'normal');
+  pdf.setFontSize(7.5);
+  pdf.text(
+    `Comissão: ${comissao.nomeJuri}   |   Classe: ${comissao.classe}${comissao.curso ? ` • ${comissao.curso}` : ''}   |   Ano Lectivo: ${comissao.anoLectivo}   |   Nota Mínima: ${notaMinima}`,
+    marginX,
+    y
+  );
+  pdf.text(`Gerado em: ${new Date().toLocaleString('pt-AO')}`, pageW - marginX, y, { align: 'right' });
+  y += 4;
+
+  const drawCont = () => {
+    pdf.setFillColor(241, 245, 249);
+    pdf.rect(marginX, 8, usableW, 6.2, 'F');
+    pdf.setDrawColor(203, 213, 225);
+    pdf.rect(marginX, 8, usableW, 6.2, 'S');
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(7.2);
+    pdf.setTextColor(30, 41, 59);
+    pdf.text(
+      `Continuação — Pauta de Exames: ${disciplinaNome} | ${comissao.classe} | Ano ${comissao.anoLectivo}`,
+      marginX + 2.5,
+      12.1
+    );
+    y = 16;
+    drawTwoPassTableHeader(pdf, marginX, y, 7, cols);
+    y += 7;
+  };
+
+  drawTwoPassTableHeader(pdf, marginX, y, 7, cols);
+  y += 7;
+
+  const rowH = 6.2;
+  linhas.forEach((l, idx) => {
+    if (y + rowH > bottomLimit) {
+      pdf.addPage();
+      drawCont();
+    }
+    const vals = [
+      String(l.numero),
+      l.nomeCompleto,
+      l.turmaNome,
+      l.mac,
+      l.npp,
+      l.npt,
+      l.mt1,
+      l.mt2,
+      l.mt3,
+      l.mf,
+      l.exame,
+      l.recurso,
+      l.exameEspecial,
+      l.cf,
+      l.situacao
+    ];
+
+    pdf.setFillColor(idx % 2 === 0 ? 255 : 248, idx % 2 === 0 ? 255 : 250, idx % 2 === 0 ? 255 : 252);
+    pdf.setDrawColor(226, 232, 240);
+    pdf.setLineWidth(0.15);
+    let cx = marginX;
+    cols.forEach((c) => {
+      pdf.rect(cx, y, c.width, rowH, 'FD');
+      cx += c.width;
+    });
+
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(6.9);
+    cx = marginX;
+    cols.forEach((c, ci) => {
+      const txt = String(vals[ci] ?? '—');
+      if (ci === 14) {
+        if (txt === 'Aprovado') pdf.setTextColor(5, 150, 105);
+        else if (txt === 'Recurso' || txt === 'Especial') pdf.setTextColor(217, 119, 6);
+        else pdf.setTextColor(225, 29, 72);
+        pdf.setFont('helvetica', 'bold');
+      } else if (ci === 13 || ci === 10 || ci === 11 || ci === 12) {
+        pdf.setTextColor(15, 23, 42);
+        pdf.setFont('helvetica', 'bold');
+      } else {
+        pdf.setTextColor(30, 41, 59);
+        pdf.setFont('helvetica', 'normal');
+      }
+      const tx =
+        c.align === 'center'
+          ? cx + c.width / 2
+          : c.align === 'right'
+            ? cx + c.width - 1.5
+            : cx + 1.5;
+      const clipped = ci === 1 ? txt.slice(0, 39) : txt;
+      pdf.text(clipped, tx, y + rowH / 2 + 1.1, { align: c.align || 'left' });
+      cx += c.width;
+    });
+
+    y += rowH;
+  });
+
+  // Assinaturas
+  if (y + 20 > pageH - 10) {
+    pdf.addPage();
+    y = 20;
+  } else {
+    y += 10;
+  }
+  const sigW = usableW / 3;
+  const sigs = [
+    { cargo: 'O Secretário da Comissão', nome: comissao.membros?.find(m => m.funcao === 'Secretario')?.nome || '______________________' },
+    { cargo: 'O Presidente do Júri', nome: comissao.membros?.find(m => m.funcao === 'Presidente')?.nome || '______________________' },
+    { cargo: 'O Director Geral', nome: escola.diretorGeralNome || '______________________' }
+  ];
+  sigs.forEach((s, i) => {
+    const sx = marginX + i * sigW;
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(7.2);
+    pdf.setTextColor(30, 41, 59);
+    pdf.text(s.cargo, sx + sigW / 2, y, { align: 'center' });
+    pdf.setDrawColor(71, 85, 105);
+    pdf.line(sx + 10, y + 8, sx + sigW - 10, y + 8);
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(7);
+    pdf.text(s.nome, sx + sigW / 2, y + 12, { align: 'center' });
+  });
+
+  const totalPages = pdf.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    pdf.setPage(p);
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(6.5);
+    pdf.setTextColor(100, 116, 139);
+    pdf.text(`Pauta Oficial de Exames — ${disciplinaNome} • SGE-NG Angola`, marginX, pageH - 7);
+    pdf.text(`Página ${p} de ${totalPages}`, pageW - marginX, pageH - 7, { align: 'right' });
+  }
+
+  const safeDisc = disciplinaNome.replace(/[^a-zA-Z0-9_-]+/g, '_');
+  const safeCls = (comissao.classe || '').replace(/[^a-zA-Z0-9_-]+/g, '_');
+  pdf.save(`Pauta_Exames_${safeCls}_${safeDisc}.pdf`);
+}
+

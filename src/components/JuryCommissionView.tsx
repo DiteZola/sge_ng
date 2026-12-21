@@ -31,7 +31,9 @@ import {
   Layers,
   TrendingDown,
   UserCheck,
-  ListChecks
+  ListChecks,
+  Save,
+  Download
 } from 'lucide-react';
 import {
   Escola,
@@ -63,10 +65,16 @@ import {
   PropostaAjusteNotaCriterio,
   gerarBibliotecaRegrasPadraoJuri
 } from '../services/juryEngine';
-import { exportarRelatorioJuriPdf } from '../utils/juryReportExporter';
+import { exportarRelatorioJuriPdf, exportarPautaExamesDisciplinaPdf } from '../utils/juryReportExporter';
 import { exportarPautaJuriExcel, PautaJuriExcelItem } from '../utils/pautaExcelExporter';
 import { InsigniaAngola } from '../constants/insignia';
-import { obterInformacaoEscala, normalizarNomeDisc } from '../services/macEngine';
+import {
+  obterInformacaoEscala,
+  normalizarNomeDisc,
+  isClasseFinal,
+  extrairNumeroPeriodo,
+  calcularMediaFinal3Trimestre
+} from '../services/macEngine';
 import { downloadElementAsPdf, imprimirElementoDiretamente } from '../utils/pdfGenerator';
 import { OfficialQrCode, gerarPayloadQrDocumento } from '../utils/qrCodeUtils';
 import { isSegundoCiclo, filtrarDisciplinasDaClasse } from '../services/academicHierarchyService';
@@ -251,6 +259,11 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
   const [filtroPautaStatus, setFiltroPautaStatus] = useState<'todos' | 'aprovados' | 'deliberados' | 'recurso' | 'reprovados'>('todos');
   const [modoPautaGeral, setModoPautaGeral] = useState<'completa' | 'resumo'>('completa');
   const [disciplinaSelecionadaChave, setDisciplinaSelecionadaChave] = useState<string>('');
+  const [modoAbaDisciplina, setModoAbaDisciplina] = useState<'casos' | 'pauta_exames'>('pauta_exames');
+  const [filtroTurmaPautaExame, setFiltroTurmaPautaExame] = useState<string>('todas');
+  const [rascunhoExames, setRascunhoExames] = useState<Record<string, { notaExame?: string; notaRecurso?: string; notaExameEspecial?: string }>>({});
+  const [feedbackPautaExame, setFeedbackPautaExame] = useState<{ tipo: 'sucesso' | 'erro'; texto: string } | null>(null);
+  const [versaoNotasExames, setVersaoNotasExames] = useState<number>(0);
 
   // Aluno selecionado no Dossiê Unificado ("Por Aluno")
   const [alunoSelecionadoId, setAlunoSelecionadoId] = useState<string | null>(null);
@@ -1769,6 +1782,244 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
     [resumosDisciplinas, disciplinaSelecionadaChave]
   );
 
+  // Linhas da Pauta por Disciplina para preenchimento de Exames, Recurso e Exame Especial
+  const pautaDisciplinaExames = useMemo(() => {
+    if (!disciplinaSelecionadaResumo || !comissaoAtiva) {
+      return { linhas: [] as Array<any>, ehClasseFinal: false, escalaMax: 20 as 10 | 20, notaMinima: 10 };
+    }
+    const discId = disciplinaSelecionadaResumo.disciplinaId;
+    const discNorm = normalizarNomeDisc(disciplinaSelecionadaResumo.disciplinaNome);
+    const ehFinal = isClasseFinal(comissaoAtiva.classe);
+    const escalaInfo = obterInformacaoEscala(comissaoAtiva.classe);
+    const regras = dbService.obterRegrasMAC();
+    const regra =
+      regras.find((r) => r.escolaId === escola.id && (r.classe || '').toLowerCase() === (comissaoAtiva.classe || '').toLowerCase()) ||
+      regras.find((r) => r.escolaId === escola.id) ||
+      regras[0];
+    const notaMin = regra?.notaMinimaAprovacao ?? escalaInfo.notaAprovacao;
+    const notasArmazenadas = dbService.getNotasConsolidadas(escola.id, comissaoAtiva.anoLectivo);
+    const mapaNotas = new Map<string, NotaTrimestralConsolidada>();
+    [...notasConsolidadas, ...notasArmazenadas].forEach((n) => {
+      if (n && n.id) mapaNotas.set(n.id, n);
+    });
+    const todasNotas = Array.from(mapaNotas.values());
+
+    const alunosFiltradosEx = analisesAlunos
+      .filter((a) => filtroTurmaPautaExame === 'todas' || a.aluno.turmaId === filtroTurmaPautaExame)
+      .sort((a, b) => a.aluno.nomeCompleto.localeCompare(b.aluno.nomeCompleto, 'pt-AO'));
+
+    const linhas = alunosFiltradosEx.map((analise, idx) => {
+      const det = analise.disciplinasDetalhadas.find(
+        (d) => d.disciplinaId === discId || normalizarNomeDisc(d.disciplinaNome) === discNorm
+      );
+      const recsAluno = todasNotas.filter(
+        (n) =>
+          n.alunoId === analise.aluno.id &&
+          (n.disciplinaId === discId || (discNorm && normalizarNomeDisc(n.disciplinaNome) === discNorm))
+      );
+      const rec1 = recsAluno.find((r) => extrairNumeroPeriodo(r.trimestre) === 1);
+      const rec2 = recsAluno.find((r) => extrairNumeroPeriodo(r.trimestre) === 2);
+      const rec3 = recsAluno.find((r) => extrairNumeroPeriodo(r.trimestre) === 3) || recsAluno[recsAluno.length - 1];
+      const chave = `${analise.aluno.id}::${discId}`;
+      const rasc = rascunhoExames[chave];
+
+      const parseOpt = (raw: string | undefined, fallback?: number): number | undefined => {
+        if (raw !== undefined) {
+          const limpo = raw.trim().replace(',', '.');
+          if (limpo === '') return undefined;
+          const num = Number(limpo);
+          if (Number.isFinite(num)) return Math.min(escalaInfo.escalaMaxima, Math.max(0, num));
+          return undefined;
+        }
+        return typeof fallback === 'number' && !isNaN(fallback) ? fallback : undefined;
+      };
+
+      const exVal = parseOpt(rasc?.notaExame, rec3?.notaExame);
+      const recVal = parseOpt(rasc?.notaRecurso, rec3?.notaRecurso);
+      const espVal = parseOpt(rasc?.notaExameEspecial, rec3?.notaExameEspecial);
+
+      const mt1 = det?.mt1 ?? rec1?.mediaTrimestral ?? null;
+      const mt2 = det?.mt2 ?? rec2?.mediaTrimestral ?? null;
+      const mt3 = det?.mt3 ?? rec3?.mediaTrimestral ?? null;
+      const mfCalc = calcularMediaFinal3Trimestre(
+        mt1,
+        mt2,
+        mt3,
+        exVal,
+        regra,
+        comissaoAtiva.classe,
+        recVal
+      );
+      const mfSemExame = calcularMediaFinal3Trimestre(mt1, mt2, mt3, undefined, regra, comissaoAtiva.classe).mediaFinal;
+      const cfFinal = (() => {
+        const base = mfCalc.mediaFinal;
+        if (typeof espVal === 'number' && !isNaN(espVal) && espVal > base) return Math.round(espVal * 10) / 10;
+        if (typeof recVal === 'number' && !isNaN(recVal) && recVal > base) return Math.round(recVal * 10) / 10;
+        return Math.round(base * 10) / 10;
+      })();
+
+      const situacao =
+        cfFinal >= notaMin
+          ? 'Aprovado'
+          : typeof recVal === 'number' && typeof espVal !== 'number'
+            ? 'Especial'
+            : typeof exVal === 'number' && !ehFinal
+              ? 'Recurso'
+              : cfFinal >= Math.max(notaMin - 2, escalaInfo.escalaMaxima === 10 ? 4 : 8)
+                ? 'Recurso'
+                : 'Não Aprovado';
+
+      return {
+        numero: idx + 1,
+        chave,
+        aluno: analise.aluno,
+        turma: analise.turma,
+        recBase: rec3,
+        mac: rec3?.mac,
+        npp: rec3?.npp,
+        npt: rec3?.npt ?? rec3?.provaTrimestral,
+        mt1,
+        mt2,
+        mt3,
+        mf: mfSemExame,
+        exameInput: rasc?.notaExame !== undefined ? rasc.notaExame : (typeof rec3?.notaExame === 'number' ? String(rec3.notaExame) : ''),
+        recursoInput: rasc?.notaRecurso !== undefined ? rasc.notaRecurso : (typeof rec3?.notaRecurso === 'number' ? String(rec3.notaRecurso) : ''),
+        especialInput: rasc?.notaExameEspecial !== undefined ? rasc.notaExameEspecial : (typeof rec3?.notaExameEspecial === 'number' ? String(rec3.notaExameEspecial) : ''),
+        exVal,
+        recVal,
+        espVal,
+        cfFinal,
+        situacao,
+        alterado: rasc !== undefined
+      };
+    });
+
+    return { linhas, ehClasseFinal: ehFinal, escalaMax: escalaInfo.escalaMaxima, notaMinima: notaMin };
+  }, [disciplinaSelecionadaResumo, comissaoAtiva, escola.id, notasConsolidadas, analisesAlunos, filtroTurmaPautaExame, rascunhoExames, versaoNotasExames]);
+
+  const handleAlterarCampoExame = (chave: string, campo: 'notaExame' | 'notaRecurso' | 'notaExameEspecial', valor: string) => {
+    setRascunhoExames((prev) => ({
+      ...prev,
+      [chave]: {
+        ...(prev[chave] || {}),
+        [campo]: valor
+      }
+    }));
+  };
+
+  const handleGuardarPautaExamesDisciplina = () => {
+    if (!comissaoAtiva || !disciplinaSelecionadaResumo) return;
+    const alteradas = pautaDisciplinaExames.linhas.filter((l) => l.alterado);
+    if (alteradas.length === 0) {
+      setFeedbackPautaExame({ tipo: 'erro', texto: 'Nenhuma nota de exame, recurso ou exame especial foi modificada.' });
+      setTimeout(() => setFeedbackPautaExame(null), 3500);
+      return;
+    }
+
+    const itensLog: ItemAlteracaoNotaJuriLog[] = [];
+    alteradas.forEach((linha) => {
+      const recExistente = linha.recBase;
+      const novaNotaCons: NotaTrimestralConsolidada = {
+        id: recExistente?.id || `nc_juri_${comissaoAtiva.id}_${linha.aluno.id}_${disciplinaSelecionadaResumo.disciplinaId}_3`,
+        escolaId: escola.id,
+        alunoId: linha.aluno.id,
+        turmaId: linha.turma?.id || linha.aluno.turmaId || '',
+        disciplinaId: disciplinaSelecionadaResumo.disciplinaId,
+        disciplinaNome: disciplinaSelecionadaResumo.disciplinaNome,
+        trimestre: recExistente?.trimestre || '3',
+        anoLectivo: comissaoAtiva.anoLectivo,
+        mac: recExistente?.mac ?? 0,
+        npp: recExistente?.npp,
+        npt: recExistente?.npt ?? recExistente?.provaTrimestral,
+        provaTrimestral: recExistente?.provaTrimestral ?? recExistente?.npt,
+        mediaTrimestral: recExistente?.mediaTrimestral ?? linha.mf,
+        notaFinal: linha.cfFinal,
+        notaExame: linha.exVal,
+        notaRecurso: linha.recVal,
+        notaExameEspecial: linha.espVal,
+        faltas: recExistente?.faltas ?? 0,
+        validadaPelaDirecao: true,
+        origemNota: 'Direcao',
+        atualizadoEm: new Date().toISOString()
+      };
+      dbService.salvarNotaConsolidada(novaNotaCons);
+
+      itensLog.push({
+        alunoId: linha.aluno.id,
+        alunoNome: linha.aluno.nomeCompleto,
+        disciplinaId: disciplinaSelecionadaResumo.disciplinaId,
+        disciplinaNome: disciplinaSelecionadaResumo.disciplinaNome,
+        notaAnterior: recExistente?.notaFinal ?? linha.mf,
+        novaNota: linha.cfFinal,
+        tipoAjuste: 'MANUAL',
+        criterioCodigo: 'EXAME',
+        motivo: `Lançamento em Pauta de Exames (${[
+          linha.exVal !== undefined ? `Exame: ${linha.exVal}` : null,
+          linha.recVal !== undefined ? `Recurso: ${linha.recVal}` : null,
+          linha.espVal !== undefined ? `Especial: ${linha.espVal}` : null
+        ].filter(Boolean).join(' • ') || 'Limpeza'})`
+      });
+    });
+
+    const novoLog: AcaoJuriLog = {
+      id: `log_exame_${Date.now()}`,
+      dataHora: new Date().toISOString(),
+      usuarioId: currentUser.id,
+      usuarioNome: currentUser.nomeCompleto,
+      tipoAcao: 'AJUSTE_MANUAL',
+      criterioCodigo: 'EXAME',
+      criterioNome: `Pauta de Exames — ${disciplinaSelecionadaResumo.disciplinaNome}`,
+      resumo: `Lançamento de notas de Exame, Recurso e/ou Exame Especial em ${disciplinaSelecionadaResumo.disciplinaNome} para ${alteradas.length} estudante(s).`,
+      totalAlunosBeneficiadosRegra: alteradas.length,
+      totalAlunosAjusteProporcional: 0,
+      totalNotasAlteradas: alteradas.length,
+      alteracoes: itensLog
+    };
+    dbService.registrarAcaoJuriLog(comissaoAtiva.id, novoLog);
+    const historicoAtual = Array.isArray(comissaoAtiva.historicoAcoes) ? comissaoAtiva.historicoAcoes : [];
+    onSalvarComissao({
+      ...comissaoAtiva,
+      historicoAcoes: [novoLog, ...historicoAtual].slice(0, 300)
+    });
+
+    setRascunhoExames({});
+    setVersaoNotasExames((v) => v + 1);
+    setFeedbackPautaExame({
+      tipo: 'sucesso',
+      texto: `${alteradas.length} registo(s) da pauta de ${disciplinaSelecionadaResumo.disciplinaNome} guardado(s) e sincronizado(s) com o Firebase.`
+    });
+    setTimeout(() => setFeedbackPautaExame(null), 4500);
+  };
+
+  const handleExportarPautaExamesPdf = () => {
+    if (!comissaoAtiva || !disciplinaSelecionadaResumo) return;
+    exportarPautaExamesDisciplinaPdf({
+      comissao: comissaoAtiva,
+      escola,
+      disciplinaNome: disciplinaSelecionadaResumo.disciplinaNome,
+      ehClasseFinal: pautaDisciplinaExames.ehClasseFinal,
+      notaMinima: pautaDisciplinaExames.notaMinima,
+      insigniaUrl: configSistema.insigniaNacionalUrl,
+      linhas: pautaDisciplinaExames.linhas.map((l) => ({
+        numero: l.numero,
+        nomeCompleto: l.aluno.nomeCompleto,
+        turmaNome: l.turma?.nome || '—',
+        mac: typeof l.mac === 'number' ? l.mac.toFixed(1) : '—',
+        npp: typeof l.npp === 'number' ? l.npp.toFixed(1) : '—',
+        npt: typeof l.npt === 'number' ? l.npt.toFixed(1) : '—',
+        mt1: typeof l.mt1 === 'number' ? l.mt1.toFixed(1) : '—',
+        mt2: typeof l.mt2 === 'number' ? l.mt2.toFixed(1) : '—',
+        mt3: typeof l.mt3 === 'number' ? l.mt3.toFixed(1) : '—',
+        mf: l.mf.toFixed(1),
+        exame: l.exameInput || '—',
+        recurso: l.recursoInput || '—',
+        exameEspecial: l.especialInput || '—',
+        cf: l.cfFinal.toFixed(1),
+        situacao: l.situacao
+      }))
+    });
+  };
+
   // Renderização unificada do Dossiê Completo + Deliberação Colegial ("Por Aluno" e alias "deliberacao")
   const renderDossieAlunoUnificado = (focarDeliberacao = false) => {
     if (!analiseSelecionada) {
@@ -3203,21 +3454,217 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
             </div>
           </div>
 
-          {/* Drill-down dos alunos abaixo do corte na disciplina selecionada */}
+          {/* Drill-down da disciplina selecionada: Pauta de Exames/Recurso/Especial OU Casos Abaixo do Corte */}
           {disciplinaSelecionadaResumo && (
             <div className="bg-white dark:bg-slate-900 rounded-2xl border border-gray-200 dark:border-slate-700 p-5 shadow-xs space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 dark:border-slate-800 pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 dark:border-slate-800 pb-3">
                 <div>
-                  <h4 className="text-sm font-black text-gray-900 dark:text-white">
-                    Casos Abaixo da Média Mínima em {disciplinaSelecionadaResumo.disciplinaNome}
-                  </h4>
-                  <p className="text-xs text-gray-500 dark:text-slate-400">
-                    {disciplinaSelecionadaResumo.alunosAbaixoCorte.length} estudante(s) com nota negativa ou em falta (0) nesta disciplina.
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h4 className="text-sm font-black text-gray-900 dark:text-white">
+                      {modoAbaDisciplina === 'pauta_exames'
+                        ? `Pauta da Disciplina — ${disciplinaSelecionadaResumo.disciplinaNome}`
+                        : `Casos Abaixo da Média Mínima em ${disciplinaSelecionadaResumo.disciplinaNome}`}
+                    </h4>
+                    {pautaDisciplinaExames.ehClasseFinal && (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 text-[10px] font-black uppercase">
+                        Classe Final • Exames
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-gray-500 dark:text-slate-400 mt-0.5">
+                    {modoAbaDisciplina === 'pauta_exames'
+                      ? `Preencha directamente as notas de Exame, Recurso e Exame Especial (escala 0–${pautaDisciplinaExames.escalaMax}). Os resultados actualizam automaticamente a classificação final e as estatísticas.`
+                      : `${disciplinaSelecionadaResumo.alunosAbaixoCorte.length} estudante(s) com nota negativa ou em falta (0) nesta disciplina.`}
                   </p>
+                </div>
+
+                <div className="inline-flex bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700">
+                  <button
+                    type="button"
+                    onClick={() => setModoAbaDisciplina('pauta_exames')}
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                      modoAbaDisciplina === 'pauta_exames'
+                        ? 'bg-indigo-600 text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-white/60'
+                    }`}
+                  >
+                    Pauta (Exame / Recurso / Especial)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setModoAbaDisciplina('casos')}
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                      modoAbaDisciplina === 'casos'
+                        ? 'bg-indigo-600 text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-white/60'
+                    }`}
+                  >
+                    Casos Abaixo da Média ({disciplinaSelecionadaResumo.alunosAbaixoCorte.length})
+                  </button>
                 </div>
               </div>
 
-              {disciplinaSelecionadaResumo.alunosAbaixoCorte.length === 0 ? (
+              {modoAbaDisciplina === 'pauta_exames' ? (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <label className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Filtrar Turma:</label>
+                      <select
+                        value={filtroTurmaPautaExame}
+                        onChange={(e) => setFiltroTurmaPautaExame(e.target.value)}
+                        className="px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-800 text-slate-800 dark:text-white font-semibold"
+                      >
+                        <option value="todas">Todas as Turmas da Comissão</option>
+                        {turmas
+                          .filter((t) => comissaoAtiva?.turmasIds?.includes(t.id))
+                          .map((t) => (
+                            <option key={t.id} value={t.id}>{t.classe} {t.nome}</option>
+                          ))}
+                      </select>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleExportarPautaExamesPdf}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold rounded-lg cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Baixar Pauta (.pdf)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleGuardarPautaExamesDisciplina}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg cursor-pointer"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        <span>
+                          Guardar Pauta{pautaDisciplinaExames.linhas.filter((l) => l.alterado).length > 0 ? ` (${pautaDisciplinaExames.linhas.filter((l) => l.alterado).length})` : ''}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {feedbackPautaExame && (
+                    <div
+                      className={`p-2.5 rounded-lg text-xs font-bold border ${
+                        feedbackPautaExame.tipo === 'sucesso'
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                          : 'bg-rose-50 border-rose-200 text-rose-800'
+                      }`}
+                    >
+                      {feedbackPautaExame.texto}
+                    </div>
+                  )}
+
+                  <div className="overflow-x-auto border border-gray-200 dark:border-slate-700 rounded-xl">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-900 text-white uppercase text-[10px] font-black">
+                        <tr>
+                          <th className="p-2 text-center w-9">Nº</th>
+                          <th className="p-2 min-w-[180px]">Estudante</th>
+                          <th className="p-2 text-center">Turma</th>
+                          <th className="p-2 text-center">MAC</th>
+                          <th className="p-2 text-center">NPP</th>
+                          <th className="p-2 text-center">NPT</th>
+                          <th className="p-2 text-center">MT1</th>
+                          <th className="p-2 text-center">MT2</th>
+                          <th className="p-2 text-center">MT3</th>
+                          <th className="p-2 text-center">MF</th>
+                          <th className="p-2 text-center bg-indigo-900/90">Exame</th>
+                          <th className="p-2 text-center bg-amber-900/90">Recurso</th>
+                          <th className="p-2 text-center bg-purple-900/90">Ex. Especial</th>
+                          <th className="p-2 text-center">CF Final</th>
+                          <th className="p-2 text-center">Situação</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100 dark:divide-slate-800">
+                        {pautaDisciplinaExames.linhas.length === 0 ? (
+                          <tr>
+                            <td colSpan={15} className="p-6 text-center text-gray-500 dark:text-slate-400">
+                              Nenhum estudante encontrado nesta disciplina e filtro.
+                            </td>
+                          </tr>
+                        ) : (
+                          pautaDisciplinaExames.linhas.map((l) => (
+                            <tr
+                              key={l.chave}
+                              className={`${
+                                l.alterado
+                                  ? 'bg-emerald-50/60 dark:bg-emerald-950/20'
+                                  : 'hover:bg-gray-50 dark:hover:bg-slate-800/50'
+                              }`}
+                            >
+                              <td className="p-2 text-center font-mono text-gray-500 tabular-nums">{l.numero}</td>
+                              <td className="p-2 font-bold text-gray-900 dark:text-white">{l.aluno.nomeCompleto}</td>
+                              <td className="p-2 text-center text-gray-600 dark:text-slate-300">{l.turma?.nome || '—'}</td>
+                              <td className="p-2 text-center font-mono tabular-nums">{typeof l.mac === 'number' ? l.mac.toFixed(1) : '—'}</td>
+                              <td className="p-2 text-center font-mono tabular-nums">{typeof l.npp === 'number' ? l.npp.toFixed(1) : '—'}</td>
+                              <td className="p-2 text-center font-mono tabular-nums">{typeof l.npt === 'number' ? l.npt.toFixed(1) : '—'}</td>
+                              <td className="p-2 text-center font-mono tabular-nums">{typeof l.mt1 === 'number' ? l.mt1.toFixed(1) : '—'}</td>
+                              <td className="p-2 text-center font-mono tabular-nums">{typeof l.mt2 === 'number' ? l.mt2.toFixed(1) : '—'}</td>
+                              <td className="p-2 text-center font-mono tabular-nums">{typeof l.mt3 === 'number' ? l.mt3.toFixed(1) : '—'}</td>
+                              <td className="p-2 text-center font-mono font-bold text-slate-800 dark:text-slate-200 tabular-nums">{l.mf.toFixed(1)}</td>
+                              <td className="p-1.5 text-center bg-indigo-50/40 dark:bg-indigo-950/20">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={pautaDisciplinaExames.escalaMax}
+                                  step={0.5}
+                                  value={l.exameInput}
+                                  onChange={(e) => handleAlterarCampoExame(l.chave, 'notaExame', e.target.value)}
+                                  placeholder="—"
+                                  className="w-14 px-1.5 py-1 text-center font-mono font-bold text-xs border border-indigo-200 dark:border-indigo-700 rounded bg-white dark:bg-slate-800 text-indigo-900 dark:text-indigo-200 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                />
+                              </td>
+                              <td className="p-1.5 text-center bg-amber-50/40 dark:bg-amber-950/20">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={pautaDisciplinaExames.escalaMax}
+                                  step={0.5}
+                                  value={l.recursoInput}
+                                  onChange={(e) => handleAlterarCampoExame(l.chave, 'notaRecurso', e.target.value)}
+                                  placeholder="—"
+                                  className="w-14 px-1.5 py-1 text-center font-mono font-bold text-xs border border-amber-200 dark:border-amber-700 rounded bg-white dark:bg-slate-800 text-amber-900 dark:text-amber-200 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                                />
+                              </td>
+                              <td className="p-1.5 text-center bg-purple-50/40 dark:bg-purple-950/20">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={pautaDisciplinaExames.escalaMax}
+                                  step={0.5}
+                                  value={l.especialInput}
+                                  onChange={(e) => handleAlterarCampoExame(l.chave, 'notaExameEspecial', e.target.value)}
+                                  placeholder="—"
+                                  className="w-14 px-1.5 py-1 text-center font-mono font-bold text-xs border border-purple-200 dark:border-purple-700 rounded bg-white dark:bg-slate-800 text-purple-900 dark:text-purple-200 focus:outline-none focus:ring-2 focus:ring-purple-500"
+                                />
+                              </td>
+                              <td className="p-2 text-center font-mono font-black tabular-nums text-slate-900 dark:text-white">
+                                {l.cfFinal.toFixed(1)}
+                              </td>
+                              <td className="p-2 text-center">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                                    l.situacao === 'Aprovado'
+                                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
+                                      : l.situacao === 'Recurso' || l.situacao === 'Especial'
+                                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+                                        : 'bg-rose-100 text-rose-800 dark:bg-rose-900/40 dark:text-rose-300'
+                                  }`}
+                                >
+                                  {l.situacao}
+                                </span>
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : disciplinaSelecionadaResumo.alunosAbaixoCorte.length === 0 ? (
                 <div className="p-6 text-center text-xs text-emerald-700 dark:text-emerald-400 font-bold bg-emerald-50/50 dark:bg-emerald-950/20 rounded-xl">
                   100% dos estudantes obtiveram positiva em {disciplinaSelecionadaResumo.disciplinaNome}.
                 </div>
