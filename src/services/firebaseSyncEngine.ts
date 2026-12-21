@@ -98,7 +98,9 @@ const STORAGE_KEYS = {
   COMISSOES_TRABALHO: 'sge_comissoes_trabalho',
   REUNIOES_COMISSOES: 'sge_reunioes_comissoes',
   VISITAS_SUPERVISAO: 'sge_visitas_supervisao',
-  FICHAS_AVALIACAO_DESEMPENHO: 'sge_fichas_avaliacao_desempenho'
+  FICHAS_AVALIACAO_DESEMPENHO: 'sge_fichas_avaliacao_desempenho',
+  REGRAS_JURI_PERSONALIZADAS: 'sge_regras_juri_personalizadas',
+  RELATORIOS_ENCERRAMENTO_ANO: 'sge_relatorios_encerramento_ano'
 };
 
 const MOCK_NAMES = ['manuel zola', 'dr. manuel zola', 'manuel almeida lula', 'garcia antónio vunge', 'esperança maria kwanza'];
@@ -2702,6 +2704,8 @@ class FirebaseSyncEngine {
         registrarEscutaArray<any>("reunioes_comissoes", STORAGE_KEYS.REUNIOES_COMISSOES, (r) => Boolean(r && r.id));
         registrarEscutaArray<any>("visitas_supervisao", STORAGE_KEYS.VISITAS_SUPERVISAO, (v) => Boolean(v && v.id));
         registrarEscutaArray<any>("fichas_avaliacao_desempenho", STORAGE_KEYS.FICHAS_AVALIACAO_DESEMPENHO, (f) => Boolean(f && f.id));
+        registrarEscutaArray<any>("regras_juri", STORAGE_KEYS.REGRAS_JURI_PERSONALIZADAS, (r) => Boolean(r && r.id));
+        registrarEscutaArray<any>("relatorios_encerramento", STORAGE_KEYS.RELATORIOS_ENCERRAMENTO_ANO, (r) => Boolean(r && r.id));
       },
       () => {
         registrarEscutaMapa("configuracoes_financeiras", STORAGE_KEYS.CONFIGURACOES_FINANCEIRAS, (docId, d) => d.escolaId || docId);
@@ -3661,6 +3665,8 @@ class FirebaseSyncEngine {
             () => this.puxarColecaoArray<any>("reunioes_comissoes", STORAGE_KEYS.REUNIOES_COMISSOES, { filterValid: (r) => Boolean(r && r.id), uploadLocalIfRemoteEmpty: true }),
             () => this.puxarColecaoArray<any>("visitas_supervisao", STORAGE_KEYS.VISITAS_SUPERVISAO, { filterValid: (v) => Boolean(v && v.id), uploadLocalIfRemoteEmpty: true }),
             () => this.puxarColecaoArray<any>("fichas_avaliacao_desempenho", STORAGE_KEYS.FICHAS_AVALIACAO_DESEMPENHO, { filterValid: (f) => Boolean(f && f.id), uploadLocalIfRemoteEmpty: true }),
+            () => this.puxarColecaoArray<any>("regras_juri", STORAGE_KEYS.REGRAS_JURI_PERSONALIZADAS, { filterValid: (r) => Boolean(r && r.id), uploadLocalIfRemoteEmpty: true }),
+            () => this.puxarColecaoArray<any>("relatorios_encerramento", STORAGE_KEYS.RELATORIOS_ENCERRAMENTO_ANO, { filterValid: (r) => Boolean(r && r.id), uploadLocalIfRemoteEmpty: true }),
             () => this.puxarColecaoArray<any>("delegacoes_poderes", STORAGE_KEYS.DELEGACOES_PODERES, { filterValid: (d) => Boolean(d && d.id) }),
             () => this.puxarColecaoArray<any>("acoes_delegadas_logs", STORAGE_KEYS.ACOES_DELEGADAS_LOGS, { filterValid: (l) => Boolean(l && l.id) }),
             () => this.puxarColecaoArray<any>("auditoria", STORAGE_KEYS.AUDITORIA, { filterValid: (l) => Boolean(l && l.id), uploadLocalIfRemoteEmpty: true }),
@@ -3865,6 +3871,8 @@ class FirebaseSyncEngine {
             uploadArray(STORAGE_KEYS.REUNIOES_COMISSOES, "reunioes_comissoes"),
             uploadArray(STORAGE_KEYS.VISITAS_SUPERVISAO, "visitas_supervisao"),
             uploadArray(STORAGE_KEYS.FICHAS_AVALIACAO_DESEMPENHO, "fichas_avaliacao_desempenho"),
+            uploadArray(STORAGE_KEYS.REGRAS_JURI_PERSONALIZADAS, "regras_juri"),
+            uploadArray(STORAGE_KEYS.RELATORIOS_ENCERRAMENTO_ANO, "relatorios_encerramento"),
             uploadArray(STORAGE_KEYS.DELEGACOES_PODERES, "delegacoes_poderes"),
             uploadArray(STORAGE_KEYS.ACOES_DELEGADAS_LOGS, "acoes_delegadas_logs"),
             uploadArray(STORAGE_KEYS.AUDITORIA, "auditoria"),
@@ -4537,7 +4545,7 @@ class FirebaseSyncEngine {
           "relatorios_pedagogicos", "planos_atividades", "horarios_provas",
           "mapas_fiscalizacao", "atas_provas", "mapas_ferias", "estoque_limpeza",
           "movimentos_estoque_limpeza", "consultas_admissao", "registo_salarios", "comissoes_trabalho",
-          "reunioes_comissoes", "visitas_supervisao", "fichas_avaliacao_desempenho", "auditoria", "sessoes_ativas",
+          "reunioes_comissoes", "visitas_supervisao", "fichas_avaliacao_desempenho", "regras_juri", "relatorios_encerramento", "auditoria", "sessoes_ativas",
           "historico_completo", "financas_pessoais", "configuracoes_documentos",
           "configuracoes_financeiras", "configuracoes_passes", "delegacoes_cobranca"
         ];
@@ -5284,6 +5292,22 @@ class FirebaseSyncEngine {
 
   public async eliminarFichaAvaliacaoDesempenho(id: string): Promise<boolean> {
     return this.eliminarDocumentoDireto("fichas_avaliacao_desempenho", id, undefined, `Eliminação de avaliação de desempenho ${id}`);
+  }
+
+  public async salvarRegraJuri(regra: any): Promise<boolean> {
+    return this.gravarDocumentoDireto("regras_juri", regra.id, regra, undefined, `Regra de júri ${regra.criterio?.nome || regra.id}`);
+  }
+
+  public async eliminarRegraJuri(id: string): Promise<boolean> {
+    return this.eliminarDocumentoDireto("regras_juri", id, undefined, `Eliminação de regra de júri ${id}`);
+  }
+
+  public async salvarRelatorioEncerramento(relatorio: any): Promise<boolean> {
+    return this.gravarDocumentoDireto("relatorios_encerramento", relatorio.id, relatorio, undefined, `Relatório de encerramento ${relatorio.anoLectivo || relatorio.id}`);
+  }
+
+  public async eliminarRelatorioEncerramento(id: string): Promise<boolean> {
+    return this.eliminarDocumentoDireto("relatorios_encerramento", id, undefined, `Eliminação de relatório de encerramento ${id}`);
   }
 
   public async eliminarDadosAnoLectivoCascata(

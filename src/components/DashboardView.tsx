@@ -103,6 +103,7 @@ import {
 import { ordenarClassesMED } from '../utils/enrollmentProgression';
 import { GradeLaunchStatusSection } from './GradeLaunchWaveCard';
 import { DocumentExpiryBanner } from './DocumentExpiryBanner';
+import { YearEndClosureReportBanner } from './YearEndClosureReportBanner';
 import { avaliarEstadoDocumento, getDataValidadeAluno } from '../utils/documentExpiryHelper';
 import {
   SharedRoleDashboardProps,
@@ -2019,6 +2020,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           funcionarios={funcionarios}
           onNavigate={onNavigate}
         />
+      )}
+
+      {/* Relatórios Automáticos de Encerramento do Ano Lectivo (Diretor, Subdiretores e Secretaria) */}
+      {!isEncarregado && (
+        <YearEndClosureReportBanner escola={escola} currentUser={currentUser} />
       )}
 
       {/* ========================================================================= */}

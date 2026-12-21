@@ -53,6 +53,8 @@ import {
   TipoCoordenacaoPersonalizada
 } from '../types';
 import { dbService } from '../services/storage';
+import { gerarRelatorioEncerramentoAno } from '../utils/yearEndClosureService';
+import { YearEndClosureReportBanner } from './YearEndClosureReportBanner';
 import { 
   CLASSES_SEGUNDO_CICLO,
   CURSOS_SEGUNDO_CICLO,
@@ -558,8 +560,29 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
     setFeedbackMsg({ tipo: 'sucesso', texto: `Ano letivo ${ano} definido como ativo no sistema.` });
   };
 
+  const [anoParaEncerrarModal, setAnoParaEncerrarModal] = useState<string | null>(null);
+
+  const executarEncerramentoComRelatorios = (ano: string) => {
+    dbService.definirEstadoAnoLectivo(ano, 'Fechado', escola.id);
+    setAnosConfigs(dbService.getAnosLectivosConfigs(escola.id));
+    if (escola.anoLectivoActivo === ano) {
+      onSalvarEscola({ ...escola, estadoAno: 'Fechado' });
+    }
+    const relatorio = gerarRelatorioEncerramentoAno(escola, ano, currentUser);
+    dbService.salvarRelatorioEncerramentoAno(relatorio);
+    setAnoParaEncerrarModal(null);
+    setFeedbackMsg({
+      tipo: 'sucesso',
+      texto: `Ano letivo ${ano} encerrado com sucesso! Os relatórios síntese do Diretor Geral, Subdiretores e Secretaria já estão disponíveis para visualização e descarga em PDF.`
+    });
+  };
+
   const handleAlterarEstadoAno = (ano: string, novoEstado: EstadoAno) => {
     if (!ano) return;
+    if (novoEstado === 'Fechado') {
+      setAnoParaEncerrarModal(ano);
+      return;
+    }
     dbService.definirEstadoAnoLectivo(ano, novoEstado, escola.id);
     setAnosConfigs(dbService.getAnosLectivosConfigs(escola.id));
     if (escola.anoLectivoActivo === ano) {
@@ -2367,6 +2390,9 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
       {/* 1. ABA ANO LETIVO */}
       {activeSubTab === 'anos' && (
         <div className="space-y-6">
+          {currentUser && (
+            <YearEndClosureReportBanner escola={escola} currentUser={currentUser} />
+          )}
           {/* Card explicativo oficial MED */}
           <div className="bg-blue-50 border-2 border-blue-600 rounded-2xl p-5 shadow-xs">
             <div className="flex items-start space-x-3">
@@ -6979,6 +7005,64 @@ export const AcademicManagementView: React.FC<AcademicManagementViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Modal de Confirmação de Encerramento do Ano Letivo + Geração Automática de Relatórios */}
+      {anoParaEncerrarModal && (() => {
+        const alunosAno = dbService.getAlunos(escola.id, anoParaEncerrarModal).length;
+        const turmasAno = dbService.getTurmas(escola.id, anoParaEncerrarModal).length;
+        const funcsAno = dbService.getFuncionarios(escola.id).length;
+        return (
+          <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-amber-200 space-y-4">
+              <div className="flex items-center space-x-2 text-amber-600">
+                <AlertTriangle className="w-6 h-6 shrink-0" />
+                <h3 className="text-base font-black text-gray-900">
+                  Encerrar Ano Letivo {anoParaEncerrarModal}
+                </h3>
+              </div>
+              <p className="text-xs text-gray-700 leading-relaxed">
+                Ao encerrar o ano letivo <strong>{anoParaEncerrarModal}</strong>, o sistema consolidará os indicadores oficiais e publicará automaticamente relatórios síntese prontos para descarga em PDF para:
+              </p>
+              <ul className="text-xs text-gray-800 space-y-1 bg-slate-50 border border-slate-200 rounded-xl p-3 font-semibold">
+                <li>• Diretor Geral (visão institucional e aproveitamento por turma)</li>
+                <li>• Subdiretor Pedagógico (médias, positivas e ranking de disciplinas)</li>
+                <li>• Subdiretor Administrativo (receitas, despesas, património e RH)</li>
+                <li>• Secretaria Escolar (matrículas, ativos, transferidos, BI e júris)</li>
+              </ul>
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="p-2.5 bg-blue-50 border border-blue-200 rounded-xl">
+                  <div className="text-lg font-black text-blue-900">{alunosAno}</div>
+                  <div className="text-[10px] font-bold uppercase text-blue-700">Estudantes</div>
+                </div>
+                <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl">
+                  <div className="text-lg font-black text-emerald-900">{turmasAno}</div>
+                  <div className="text-[10px] font-bold uppercase text-emerald-700">Turmas</div>
+                </div>
+                <div className="p-2.5 bg-slate-100 border border-slate-200 rounded-xl">
+                  <div className="text-lg font-black text-slate-900">{funcsAno}</div>
+                  <div className="text-[10px] font-bold uppercase text-slate-700">Funcionários</div>
+                </div>
+              </div>
+              <div className="pt-3 border-t border-gray-100 flex justify-end space-x-2">
+                <button
+                  type="button"
+                  onClick={() => setAnoParaEncerrarModal(null)}
+                  className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-xs font-bold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => executarEncerramentoComRelatorios(anoParaEncerrarModal)}
+                  className="px-5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold cursor-pointer"
+                >
+                  Confirmar Encerramento &amp; Gerar Relatórios
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

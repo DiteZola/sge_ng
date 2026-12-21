@@ -808,6 +808,18 @@ export interface AcaoNotaCriterioJuri {
   maxDisciplinasBeneficiadas?: number;
   exigirFrequenciaMinima?: number;
   aplicarEm?: 'TODAS_NEGATIVAS' | 'NOTAS_BAIXAS_POSITIVAS' | 'AMBAS';
+  /** Disciplinas (nomes ou IDs) que devem obrigatoriamente ter nota positiva para aplicar a regra */
+  disciplinasObrigatoriasPositivas?: string[];
+  /** Número máximo de disciplinas negativas que o aluno pode ter para ser elegível */
+  maxNegativasAdmissiveis?: number;
+  /** Bónus acima da nota mínima positiva (0, 1 ou 2 pontos) ao elevar notas negativas */
+  bonusAcimaMinima?: number;
+  /** Ajustar proporcionalmente as notas dos alunos já aprovados sem regra para preservar justiça */
+  ajusteProporcionalAprovados?: boolean;
+  /** Tecto máximo do ajuste proporcional para alunos já aprovados (ex: 0.5 a 2 pontos) */
+  maxBonusProporcional?: number;
+  /** Exigir média geral mínima antes do ajuste */
+  mediaGeralMinima?: number;
 }
 
 export interface CriterioJuri {
@@ -821,6 +833,89 @@ export interface CriterioJuri {
   condicoes: CondicaoCriterio[];
   acaoNota?: AcaoNotaCriterioJuri;
   ativo: boolean;
+  escala?: 10 | 20;
+  ehPreset?: boolean;
+  categoriaRegra?: string;
+  origemPersonalizada?: boolean;
+}
+
+export interface ItemAlteracaoNotaJuriLog {
+  alunoId: string;
+  alunoNome: string;
+  disciplinaId: string;
+  disciplinaNome: string;
+  notaAnterior: number;
+  novaNota: number;
+  tipoAjuste: 'REGRA_APROVACAO' | 'AJUSTE_PROPORCIONAL_JUSTICA' | 'MANUAL';
+  criterioCodigo: string;
+  motivo: string;
+}
+
+export interface AcaoJuriLog {
+  id: string;
+  dataHora: string;
+  usuarioId?: string;
+  usuarioNome: string;
+  tipoAcao: 'APLICACAO_REGRA' | 'AJUSTE_MANUAL' | 'DELIBERACAO' | 'HOMOLOGACAO' | 'REABERTURA';
+  criterioId?: string;
+  criterioCodigo?: string;
+  criterioNome: string;
+  resumo: string;
+  bonusAcimaMinima?: number;
+  ajusteProporcionalAplicado?: boolean;
+  totalAlunosBeneficiadosRegra: number;
+  totalAlunosAjusteProporcional: number;
+  totalNotasAlteradas: number;
+  alteracoes: ItemAlteracaoNotaJuriLog[];
+}
+
+export interface RegraJuriPersonalizada {
+  id: string;
+  escolaId: string;
+  criadaPor: string;
+  criadaEm: string;
+  atualizadoEm?: string;
+  criterio: CriterioJuri;
+}
+
+export interface RelatorioEncerramentoSecao {
+  titulo: string;
+  responsavelCargo: 'DiretorGeral' | 'SubdiretorPedagogico' | 'SubdiretorAdministrativo' | 'Secretaria';
+  resumoExecutivo: string;
+  indicadores: Array<{ label: string; valor: string; destaque?: 'verde' | 'azul' | 'amber' | 'vermelho' | 'slate' }>;
+  tabelas?: Array<{
+    titulo: string;
+    colunas: string[];
+    linhas: string[][];
+  }>;
+  observacoes: string[];
+  recomendacoes: string[];
+}
+
+export interface RelatorioEncerramentoAno {
+  id: string;
+  escolaId: string;
+  escolaNome: string;
+  anoLectivo: string;
+  dataEncerramento: string;
+  encerradoPorId?: string;
+  encerradoPorNome: string;
+  totalAlunos: number;
+  totalTurmas: number;
+  totalFuncionarios: number;
+  totalProfessores: number;
+  mediaGeralEscola: number;
+  taxaAprovacaoGeral: number;
+  receitaTotalAnual?: number;
+  despesaTotalAnual?: number;
+  secoes: {
+    diretorGeral: RelatorioEncerramentoSecao;
+    subdiretorPedagogico: RelatorioEncerramentoSecao;
+    subdiretorAdministrativo: RelatorioEncerramentoSecao;
+    secretaria: RelatorioEncerramentoSecao;
+  };
+  vistoPorUsuariosIds?: string[];
+  atualizadoEm?: string;
 }
 
 export interface MembroComissaoJuri {
@@ -848,6 +943,8 @@ export interface NotaAlteradaJuri {
   motivo: string;
   alteradoPor: string;
   dataHora: string;
+  tipoAjuste?: 'REGRA_APROVACAO' | 'AJUSTE_PROPORCIONAL_JUSTICA' | 'MANUAL';
+  criterioCodigo?: string;
 }
 
 export interface DeliberacaoAlunoJuri {
@@ -918,6 +1015,7 @@ export interface ComissaoJuri {
   membros?: MembroComissaoJuri[];
   criterios?: CriterioJuri[];
   deliberacoes?: Record<string, DeliberacaoAlunoJuri>;
+  historicoAcoes?: AcaoJuriLog[];
   ata?: AtaJuri;
   validadaPor?: string;
   validadaEm?: string;

@@ -345,20 +345,32 @@ function drawTableHeader(
   rowH: number,
   fontSize: number
 ) {
+  // Pass 1: desenhar todos os retângulos de fundo escuros e bordas primeiro
+  // (em PDF, setTextColor(255,255,255) altera o mesmo slot gráfico "g/rg" do fillColor,
+  //  então intercalar rect() e text() fazia as colunas 2..N ficarem brancas com texto branco)
   pdf.setFillColor(30, 41, 59);
-  pdf.setDrawColor(30, 41, 59);
+  pdf.setDrawColor(71, 85, 105);
   pdf.setLineWidth(0.18);
-  let x = startX;
+  let xBg = startX;
+  for (const col of columns) {
+    pdf.rect(xBg, y, col.width, rowH, 'FD');
+    xBg += col.width;
+  }
+
+  // Pass 2: desenhar todos os títulos em branco negrito por cima dos fundos escuros
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(fontSize);
   pdf.setTextColor(255, 255, 255);
+  let xTxt = startX;
   for (const col of columns) {
-    pdf.rect(x, y, col.width, rowH, 'FD');
-    const tx = col.align === 'left' ? x + 1.2 : col.align === 'right' ? x + col.width - 1.2 : x + col.width / 2;
+    const tx = col.align === 'left' ? xTxt + 1.2 : col.align === 'right' ? xTxt + col.width - 1.2 : xTxt + col.width / 2;
     const align = col.align || 'center';
-    pdf.text(truncText(pdf, col.label, col.width - 1.6), tx, y + rowH * 0.65, { align });
-    x += col.width;
+    pdf.text(truncText(pdf, col.label, Math.max(2, col.width - 1.2)), tx, y + rowH * 0.65, { align });
+    xTxt += col.width;
   }
+
+  // Restaurar cor escura de texto padrão após o cabeçalho
+  pdf.setTextColor(15, 23, 42);
 }
 
 function computeDisciplineStats(

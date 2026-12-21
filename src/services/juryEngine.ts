@@ -57,6 +57,224 @@ export interface PropostaAjusteNotaCriterio {
   criterioNome: string;
   motivo: string;
   novaDecisaoSugerida: DecisaoDeliberacaoJuri;
+  tipoAjuste?: 'REGRA_APROVACAO' | 'AJUSTE_PROPORCIONAL_JUSTICA';
+}
+
+export function gerarBibliotecaRegrasPadraoJuri(regime: RegimeEnsinoJuriInfo): CriterioJuri[] {
+  const minApr = regime.notaMinimaAprovacao; // 5 ou 10
+  const maxEsc = regime.escalaMax; // 10 ou 20
+  const ehPrim = regime.nivel === 'Primario';
+  const tol1 = ehPrim ? 1 : 2;
+  const tol2 = ehPrim ? 1.5 : 3;
+  const mediaAlta = ehPrim ? 6.5 : 12;
+  const mediaComp = ehPrim ? 4.8 : 9.5;
+  const ts = 'preset';
+
+  return [
+    {
+      id: `${ts}-nucleares-bonus`,
+      codigo: 'R01',
+      nome: `Nucleares Positivas (LP + Mat) → Elevar até 2 Neg. (${minApr}v)`,
+      descricao: `Alunos com positiva em Língua Portuguesa e Matemática e até 2 negativas próximas (${(minApr - tol1).toFixed(1)}–${(minApr - 0.1).toFixed(1)}v) sobem para ${minApr}v com ajuste proporcional de justiça aos já aprovados.`,
+      finalidade: 'Aprovacao',
+      nivelEscopo: regime.nivel,
+      ehPreset: true,
+      escala: maxEsc,
+      categoriaRegra: 'Nucleares + Justiça',
+      condicoes: [
+        { id: 'c-r01-a', campo: 'disciplina_especifica', operador: '>=', valorMin: minApr, disciplinaNome: 'Língua Portuguesa', operadorLogico: 'E' },
+        { id: 'c-r01-b', campo: 'disciplina_especifica', operador: '>=', valorMin: minApr, disciplinaNome: 'Matemática', operadorLogico: 'E' }
+      ],
+      acaoNota: {
+        tipo: 'ARREDONDAR_PARA_MINIMA',
+        aplicarEm: 'TODAS_NEGATIVAS',
+        notaMinimaAlvo: minApr,
+        toleranciaAbaixo: tol1,
+        maxDisciplinasBeneficiadas: 2,
+        maxNegativasAdmissiveis: 2,
+        disciplinasObrigatoriasPositivas: ['Língua Portuguesa', 'Matemática'],
+        bonusAcimaMinima: 0,
+        ajusteProporcionalAprovados: true,
+        maxBonusProporcional: ehPrim ? 0.5 : 1,
+        exigirFrequenciaMinima: 70
+      },
+      ativo: true
+    },
+    {
+      id: `${ts}-1neg-bonus1`,
+      codigo: 'R02',
+      nome: `Apenas 1 Negativa → Aprovar em ${minApr + 1}v (+1v) + Ajuste Justo`,
+      descricao: `Beneficia alunos com exatamente 1 negativa (diferença até ${tol1}v), elevando-a para ${minApr + 1}v e ajustando proporcionalmente os já aprovados.`,
+      finalidade: 'Aprovacao',
+      nivelEscopo: regime.nivel,
+      ehPreset: true,
+      escala: maxEsc,
+      categoriaRegra: 'Compensação +1v',
+      condicoes: [
+        { id: 'c-r02-a', campo: 'disciplinas_negativas', operador: 'between', valorMin: 1, valorMax: 1, operadorLogico: 'E' }
+      ],
+      acaoNota: {
+        tipo: 'ARREDONDAR_PARA_MINIMA',
+        aplicarEm: 'TODAS_NEGATIVAS',
+        notaMinimaAlvo: minApr,
+        toleranciaAbaixo: tol1,
+        maxDisciplinasBeneficiadas: 1,
+        maxNegativasAdmissiveis: 1,
+        bonusAcimaMinima: 1,
+        ajusteProporcionalAprovados: true,
+        maxBonusProporcional: ehPrim ? 0.5 : 1,
+        exigirFrequenciaMinima: 75
+      },
+      ativo: true
+    },
+    {
+      id: `${ts}-media-alta`,
+      codigo: 'R03',
+      nome: `Média Geral >= ${mediaAlta}v → Compensação até 2 Neg. (${minApr}v)`,
+      descricao: `Compensa até 2 disciplinas negativas de alunos com excelente média global (>= ${mediaAlta}v), premiando o esforço global.`,
+      finalidade: 'Aprovacao',
+      nivelEscopo: regime.nivel,
+      ehPreset: true,
+      escala: maxEsc,
+      categoriaRegra: 'Mérito Global',
+      condicoes: [
+        { id: 'c-r03-a', campo: 'media', operador: '>=', valorMin: mediaAlta, operadorLogico: 'E' },
+        { id: 'c-r03-b', campo: 'disciplinas_negativas', operador: 'between', valorMin: 1, valorMax: 2, operadorLogico: 'E' }
+      ],
+      acaoNota: {
+        tipo: 'ARREDONDAR_PARA_MINIMA',
+        aplicarEm: 'TODAS_NEGATIVAS',
+        notaMinimaAlvo: minApr,
+        toleranciaAbaixo: tol2,
+        maxDisciplinasBeneficiadas: 2,
+        maxNegativasAdmissiveis: 2,
+        mediaGeralMinima: mediaAlta,
+        bonusAcimaMinima: 0,
+        ajusteProporcionalAprovados: false
+      },
+      ativo: true
+    },
+    {
+      id: `${ts}-arredondamento-med`,
+      codigo: 'R04',
+      nome: `Arredondamento Limiar MED (${(minApr - (ehPrim ? 0.5 : 1)).toFixed(1)}–${(minApr - 0.1).toFixed(1)}v → ${minApr}v)`,
+      descricao: `Arredonda automaticamente notas residuais muito próximas da positiva (tolerância de ${ehPrim ? '0.5' : '1.0'}v) sem necessidade de bónus extra.`,
+      finalidade: 'Aprovacao',
+      nivelEscopo: regime.nivel,
+      ehPreset: true,
+      escala: maxEsc,
+      categoriaRegra: 'Limiar Residual',
+      condicoes: [
+        { id: 'c-r04-a', campo: 'disciplinas_negativas', operador: '>=', valorMin: 1, operadorLogico: 'E' }
+      ],
+      acaoNota: {
+        tipo: 'ARREDONDAR_PARA_MINIMA',
+        aplicarEm: 'TODAS_NEGATIVAS',
+        notaMinimaAlvo: minApr,
+        toleranciaAbaixo: ehPrim ? 0.5 : 1,
+        maxDisciplinasBeneficiadas: 3,
+        maxNegativasAdmissiveis: 3,
+        bonusAcimaMinima: 0,
+        ajusteProporcionalAprovados: false
+      },
+      ativo: true
+    },
+    {
+      id: `${ts}-assiduidade-merito`,
+      codigo: 'R05',
+      nome: `Mérito de Assiduidade (>= 85%) → +${ehPrim ? '0.5' : '1'}v em Baixas`,
+      descricao: `Reconhece alunos assíduos (>= 85% de presenças) com bónus de +${ehPrim ? '0.5' : '1'}v até 2 disciplinas mais baixas (incluindo positivas baixas).`,
+      finalidade: 'Aprovacao',
+      nivelEscopo: regime.nivel,
+      ehPreset: true,
+      escala: maxEsc,
+      categoriaRegra: 'Assiduidade',
+      condicoes: [
+        { id: 'c-r05-a', campo: 'frequencia', operador: '>=', valorMin: 85, operadorLogico: 'E' }
+      ],
+      acaoNota: {
+        tipo: 'SOMAR_PONTOS',
+        aplicarEm: 'AMBAS',
+        notaMinimaAlvo: ehPrim ? 7 : 13,
+        toleranciaAbaixo: ehPrim ? 3 : 5,
+        incrementoPontos: ehPrim ? 0.5 : 1,
+        maxDisciplinasBeneficiadas: 2,
+        exigirFrequenciaMinima: 85,
+        ajusteProporcionalAprovados: false
+      },
+      ativo: true
+    },
+    {
+      id: `${ts}-recurso-2neg`,
+      codigo: 'R06',
+      nome: `Admissão a Recurso (Até ${regime.maxNegativasAdmissiveis} Negativas)`,
+      descricao: `Identifica e delibera automaticamente recurso para alunos dentro do limite legal de negativas (${regime.maxNegativasAdmissiveis}).`,
+      finalidade: 'Recurso',
+      nivelEscopo: regime.nivel,
+      ehPreset: true,
+      escala: maxEsc,
+      categoriaRegra: 'Recurso Legal',
+      condicoes: [
+        { id: 'c-r06-a', campo: 'disciplinas_negativas', operador: 'between', valorMin: 1, valorMax: regime.maxNegativasAdmissiveis, operadorLogico: 'E' }
+      ],
+      ativo: true
+    },
+    {
+      id: `${ts}-bonus-maximo-2`,
+      codigo: 'R07',
+      nome: `Proteção +2v Acima da Mínima (${minApr + 2}v) c/ Equilíbrio`,
+      descricao: `Para deliberações especiais: alunos com positiva em Língua Portuguesa e média >= ${mediaComp}v têm até 1 negativa elevada para ${minApr + 2}v, e os já aprovados recebem ajuste proporcional justo.`,
+      finalidade: 'Aprovacao',
+      nivelEscopo: regime.nivel,
+      ehPreset: true,
+      escala: maxEsc,
+      categoriaRegra: 'Justiça +2v',
+      condicoes: [
+        { id: 'c-r07-a', campo: 'media', operador: '>=', valorMin: mediaComp, operadorLogico: 'E' },
+        { id: 'c-r07-b', campo: 'disciplinas_negativas', operador: 'between', valorMin: 1, valorMax: 1, operadorLogico: 'E' }
+      ],
+      acaoNota: {
+        tipo: 'ARREDONDAR_PARA_MINIMA',
+        aplicarEm: 'TODAS_NEGATIVAS',
+        notaMinimaAlvo: minApr,
+        toleranciaAbaixo: tol1,
+        maxDisciplinasBeneficiadas: 1,
+        maxNegativasAdmissiveis: 1,
+        disciplinasObrigatoriasPositivas: ['Língua Portuguesa'],
+        mediaGeralMinima: mediaComp,
+        bonusAcimaMinima: 2,
+        ajusteProporcionalAprovados: true,
+        maxBonusProporcional: ehPrim ? 1 : 2
+      },
+      ativo: true
+    },
+    {
+      id: `${ts}-lp-obrigatoria`,
+      codigo: 'R08',
+      nome: `Aprovação Nuclear LP Positiva + Até 2 Negativas`,
+      descricao: `Eleva até 2 negativas próximas para ${minApr}v para estudantes que demonstram domínio de Língua Portuguesa (>= ${minApr}v).`,
+      finalidade: 'Aprovacao',
+      nivelEscopo: regime.nivel,
+      ehPreset: true,
+      escala: maxEsc,
+      categoriaRegra: 'Base Linguística',
+      condicoes: [
+        { id: 'c-r08-a', campo: 'disciplina_especifica', operador: '>=', valorMin: minApr, disciplinaNome: 'Língua Portuguesa', operadorLogico: 'E' }
+      ],
+      acaoNota: {
+        tipo: 'ARREDONDAR_PARA_MINIMA',
+        aplicarEm: 'TODAS_NEGATIVAS',
+        notaMinimaAlvo: minApr,
+        toleranciaAbaixo: tol1,
+        maxDisciplinasBeneficiadas: 2,
+        maxNegativasAdmissiveis: 2,
+        disciplinasObrigatoriasPositivas: ['Língua Portuguesa'],
+        bonusAcimaMinima: 0,
+        ajusteProporcionalAprovados: false
+      },
+      ativo: true
+    }
+  ];
 }
 
 export function obterRegimeEnsinoJuri(classe?: string, nivelEnsino?: string): RegimeEnsinoJuriInfo {
@@ -1167,6 +1385,8 @@ export class JuryEngine {
     if (criteriosComAcao.length === 0) return propostas;
 
     const mapaAlunoDisciplina = new Set<string>();
+    const alunosBeneficiadosPorCriterio = new Map<string, Set<string>>();
+    const somaGanhosPorCriterio = new Map<string, { soma: number; qtd: number; maxGanho: number }>();
 
     criteriosComAcao.forEach((crit) => {
       const acao = crit.acaoNota!;
@@ -1178,6 +1398,9 @@ export class JuryEngine {
             : crit.finalidade === 'Aguardar_Documentacao'
               ? 'Aguardar_Informacao'
               : 'Recurso';
+
+      const discsObrig = (acao.disciplinasObrigatoriasPositivas || []).map((d) => normalizarNomeDisc(d)).filter(Boolean);
+      const bonusAcima = Math.max(0, Math.min(2, Number(acao.bonusAcimaMinima || 0)));
 
       analises.forEach((analise) => {
         if (!analise.dados.temNotasLancadas) return;
@@ -1192,20 +1415,54 @@ export class JuryEngine {
 
         if (
           typeof acao.exigirFrequenciaMinima === 'number' &&
+          acao.exigirFrequenciaMinima > 0 &&
           analise.dados.frequenciaPercentual < acao.exigirFrequenciaMinima
         ) {
           return;
         }
 
-        if (crit.condicoes && crit.condicoes.length > 0) {
-          const cumpriu = analise.criteriosCumpridos.some((c) => c.criterio.id === crit.id);
-          if (!cumpriu) return;
+        if (
+          typeof acao.mediaGeralMinima === 'number' &&
+          acao.mediaGeralMinima > 0 &&
+          analise.dados.mediaGeral < acao.mediaGeralMinima
+        ) {
+          return;
         }
 
-        const alvoBase =
+        if (
+          typeof acao.maxNegativasAdmissiveis === 'number' &&
+          acao.maxNegativasAdmissiveis > 0 &&
+          analise.dados.disciplinasNegativas > acao.maxNegativasAdmissiveis
+        ) {
+          return;
+        }
+
+        // Exigência de disciplinas obrigatórias positivas (ex: alunos com positiva em X e Y...)
+        if (discsObrig.length > 0) {
+          const cumpriuTodasObrigatorias = discsObrig.every((normReq) => {
+            const match = analise.disciplinasDetalhadas.find(
+              (dd) =>
+                normalizarNomeDisc(dd.disciplinaNome) === normReq ||
+                normalizarNomeDisc(dd.disciplinaNome).includes(normReq) ||
+                normReq.includes(normalizarNomeDisc(dd.disciplinaNome))
+            );
+            return Boolean(match && match.positiva);
+          });
+          if (!cumpriuTodasObrigatorias) return;
+        }
+
+        if (crit.condicoes && crit.condicoes.length > 0) {
+          const cumpriu = analise.criteriosCumpridos.some((c) => c.criterio.id === crit.id);
+          // Se o critério tem disciplinasObrigatoriasPositivas explícitas, não bloqueia caso a condição de nome difira por acento/abreviação
+          if (!cumpriu && discsObrig.length === 0) return;
+        }
+
+        const alvoBaseRaw =
           typeof acao.notaMinimaAlvo === 'number' && !isNaN(acao.notaMinimaAlvo)
-            ? Math.min(regime.escalaMax, Math.max(0, acao.notaMinimaAlvo))
+            ? acao.notaMinimaAlvo
             : regime.notaMinimaAprovacao;
+        const alvoBase = Math.min(regime.escalaMax, Math.max(0, alvoBaseRaw));
+        const alvoComBonus = Math.min(regime.escalaMax, Math.round((alvoBase + bonusAcima) * 10) / 10);
         const tolerancia = Math.max(0, Number(acao.toleranciaAbaixo ?? 2));
         const aplicarEm = acao.aplicarEm || 'TODAS_NEGATIVAS';
         const pisoElegivel = Math.max(0, alvoBase - tolerancia);
@@ -1213,12 +1470,12 @@ export class JuryEngine {
         const candidatas = analise.disciplinasDetalhadas
           .filter((d) => {
             if (aplicarEm === 'TODAS_NEGATIVAS') {
-              return !d.positiva && d.notaEfetiva >= pisoElegivel && d.notaEfetiva < alvoBase;
+              return !d.positiva && d.notaEfetiva >= pisoElegivel && d.notaEfetiva < alvoComBonus;
             }
             if (aplicarEm === 'NOTAS_BAIXAS_POSITIVAS') {
-              return d.positiva && d.notaEfetiva >= regime.notaMinimaAprovacao && d.notaEfetiva < alvoBase;
+              return d.positiva && d.notaEfetiva >= regime.notaMinimaAprovacao && d.notaEfetiva < alvoComBonus;
             }
-            return d.notaEfetiva >= pisoElegivel && d.notaEfetiva < alvoBase;
+            return d.notaEfetiva >= pisoElegivel && d.notaEfetiva < alvoComBonus;
           })
           .sort((a, b) => b.notaEfetiva - a.notaEfetiva);
 
@@ -1234,14 +1491,26 @@ export class JuryEngine {
           let notaDepois = det.notaEfetiva;
           if (acao.tipo === 'SOMAR_PONTOS') {
             const inc = Math.max(0.5, Number(acao.incrementoPontos ?? 1));
-            notaDepois = Math.min(alvoBase, Math.min(regime.escalaMax, Math.round((det.notaEfetiva + inc) * 10) / 10));
+            notaDepois = Math.min(alvoComBonus, Math.min(regime.escalaMax, Math.round((det.notaEfetiva + inc) * 10) / 10));
           } else {
-            notaDepois = Math.min(regime.escalaMax, Math.max(det.notaEfetiva, alvoBase));
+            notaDepois = Math.min(regime.escalaMax, Math.max(det.notaEfetiva, alvoComBonus));
           }
 
           if (notaDepois <= det.notaEfetiva) return;
           mapaAlunoDisciplina.add(chaveUnica);
 
+          if (!alunosBeneficiadosPorCriterio.has(crit.id)) alunosBeneficiadosPorCriterio.set(crit.id, new Set());
+          alunosBeneficiadosPorCriterio.get(crit.id)!.add(analise.aluno.id);
+
+          const ganho = Math.round((notaDepois - det.notaEfetiva) * 10) / 10;
+          const prevStat = somaGanhosPorCriterio.get(crit.id) || { soma: 0, qtd: 0, maxGanho: 0 };
+          somaGanhosPorCriterio.set(crit.id, {
+            soma: prevStat.soma + ganho,
+            qtd: prevStat.qtd + 1,
+            maxGanho: Math.max(prevStat.maxGanho, ganho)
+          });
+
+          const bonusLabel = bonusAcima > 0 ? ` (+${bonusAcima}v acima da mínima)` : '';
           propostas.push({
             alunoId: analise.aluno.id,
             alunoNome: analise.aluno.nomeCompleto,
@@ -1254,11 +1523,77 @@ export class JuryEngine {
             criterioId: crit.id,
             criterioCodigo: crit.codigo,
             criterioNome: crit.nome,
-            motivo: `Aplicação automática do ${crit.codigo} (${crit.nome}): ajuste de ${det.notaEfetiva} para ${notaDepois}v.`,
-            novaDecisaoSugerida: decisaoSugerida
+            motivo: `Regra ${crit.codigo} (${crit.nome})${bonusLabel}: ajuste de ${det.notaEfetiva}v para ${notaDepois}v.`,
+            novaDecisaoSugerida: decisaoSugerida,
+            tipoAjuste: 'REGRA_APROVACAO'
           });
         });
       });
+
+      // Ajuste Proporcional de Justiça para estudantes JÁ APROVADOS sem uso de nenhuma regra
+      if (acao.ajusteProporcionalAprovados) {
+        const beneficiadosSet = alunosBeneficiadosPorCriterio.get(crit.id);
+        const statGanho = somaGanhosPorCriterio.get(crit.id);
+        if (beneficiadosSet && beneficiadosSet.size > 0 && statGanho && statGanho.qtd > 0) {
+          const mediaGanho = statGanho.soma / statGanho.qtd;
+          const maxBonusProp = Math.max(0.5, Math.min(2, Number(acao.maxBonusProporcional ?? (bonusAcima > 0 ? Math.max(1, bonusAcima) : 1))));
+
+          analises.forEach((analise) => {
+            if (!analise.dados.temNotasLancadas) return;
+            // Apenas alunos já aprovados diretamente (0 negativas) que NÃO foram beneficiados pela regra
+            if (beneficiadosSet.has(analise.aluno.id)) return;
+            if (analise.dados.disciplinasNegativas > 0) return;
+
+            const regime = obterRegimeEnsinoJuri(
+              analise.turma?.classe || comissao.classe,
+              analise.turma?.nivelEnsino
+            );
+
+            const minApr = regime.notaMinimaAprovacao;
+            // Calcula bónus proporcional baseado no desempenho do aluno em relação à escala (sem nunca diminuir notas)
+            const fatorProporcional = Math.min(
+              1,
+              Math.max(0.35, (analise.dados.mediaGeral - minApr + 1) / Math.max(1, regime.escalaMax - minApr))
+            );
+            const bonusCalculadoRaw = Math.min(maxBonusProp, Math.max(0.5, mediaGanho * fatorProporcional));
+            const bonusArredondado = Math.round(bonusCalculadoRaw * 2) / 2; // passos de 0.5v
+
+            // Aplica às disciplinas que ainda têm margem abaixo da escala máxima (priorizando as mais próximas da média para fairness equilibrado)
+            const discsAjustaveis = analise.disciplinasDetalhadas
+              .filter((d) => d.positiva && d.notaEfetiva < regime.escalaMax)
+              .sort((a, b) => a.notaEfetiva - b.notaEfetiva);
+
+            // Limita a até 3 disciplinas ou o máximo de disciplinas da regra + 1 para equilíbrio proporcional
+            const maxDiscsProp = Math.max(2, Math.min(discsAjustaveis.length, (acao.maxDisciplinasBeneficiadas || 2) + 1));
+
+            discsAjustaveis.slice(0, maxDiscsProp).forEach((det) => {
+              const chaveUnica = `${analise.aluno.id}::${det.disciplinaId}`;
+              if (mapaAlunoDisciplina.has(chaveUnica)) return;
+
+              const notaDepois = Math.min(regime.escalaMax, Math.round((det.notaEfetiva + bonusArredondado) * 10) / 10);
+              if (notaDepois <= det.notaEfetiva) return;
+
+              mapaAlunoDisciplina.add(chaveUnica);
+              propostas.push({
+                alunoId: analise.aluno.id,
+                alunoNome: analise.aluno.nomeCompleto,
+                turmaNome: analise.turma?.nome || 'Turma',
+                disciplinaId: det.disciplinaId,
+                disciplinaNome: det.disciplinaNome,
+                notaAntes: det.notaEfetiva,
+                notaDepois,
+                emFalta: false,
+                criterioId: crit.id,
+                criterioCodigo: crit.codigo,
+                criterioNome: `${crit.nome} (Ajuste Proporcional)`,
+                motivo: `Ajuste proporcional de justiça (${crit.codigo}): aluno já aprovado sem regra (+${bonusArredondado}v).`,
+                novaDecisaoSugerida: 'Aprovar',
+                tipoAjuste: 'AJUSTE_PROPORCIONAL_JUSTICA'
+              });
+            });
+          });
+        }
+      }
     });
 
     return propostas;

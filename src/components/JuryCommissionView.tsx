@@ -49,7 +49,10 @@ import {
   NotaAlteradaJuri,
   EstadoSessaoJuri,
   AtribuicaoDocente,
-  AcaoNotaCriterioJuri
+  AcaoNotaCriterioJuri,
+  AcaoJuriLog,
+  ItemAlteracaoNotaJuriLog,
+  RegraJuriPersonalizada
 } from '../types';
 import { dbService } from '../services/storage';
 import {
@@ -57,8 +60,10 @@ import {
   AnaliseAlunoJuri,
   AnaliseDisciplinaAlunoJuri,
   obterRegimeEnsinoJuri,
-  PropostaAjusteNotaCriterio
+  PropostaAjusteNotaCriterio,
+  gerarBibliotecaRegrasPadraoJuri
 } from '../services/juryEngine';
+import { exportarRelatorioJuriPdf } from '../utils/juryReportExporter';
 import { exportarPautaJuriExcel, PautaJuriExcelItem } from '../utils/pautaExcelExporter';
 import { InsigniaAngola } from '../constants/insignia';
 import { obterInformacaoEscala, normalizarNomeDisc } from '../services/macEngine';
@@ -273,6 +278,14 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
   const [critAcaoIncremento, setCritAcaoIncremento] = useState<number>(1);
   const [critAcaoMaxDiscs, setCritAcaoMaxDiscs] = useState<number>(2);
   const [critAcaoFreqMin, setCritAcaoFreqMin] = useState<number>(75);
+  const [critDisciplinasObrigPositivas, setCritDisciplinasObrigPositivas] = useState<string[]>([]);
+  const [critMaxNegativasAdmissiveis, setCritMaxNegativasAdmissiveis] = useState<number>(2);
+  const [critBonusAcimaMinima, setCritBonusAcimaMinima] = useState<number>(0);
+  const [critAjusteProporcionalAprovados, setCritAjusteProporcionalAprovados] = useState<boolean>(false);
+  const [critMaxBonusProporcional, setCritMaxBonusProporcional] = useState<number>(1);
+  const [critSalvarNaBiblioteca, setCritSalvarNaBiblioteca] = useState<boolean>(false);
+  const [regrasBibliotecaTick, setRegrasBibliotecaTick] = useState<number>(0);
+  const [abaSimulacao, setAbaSimulacao] = useState<'todas' | 'regra' | 'proporcional'>('todas');
 
   // Modal Simulação & Aplicação Automática de Critérios sobre Notas
   const [modalSimulacaoNotas, setModalSimulacaoNotas] = useState(false);
@@ -850,6 +863,11 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
         setCritAcaoIncremento(criterioExistente.acaoNota.incrementoPontos ?? 1);
         setCritAcaoMaxDiscs(criterioExistente.acaoNota.maxDisciplinasBeneficiadas ?? 2);
         setCritAcaoFreqMin(criterioExistente.acaoNota.exigirFrequenciaMinima ?? 75);
+        setCritDisciplinasObrigPositivas(criterioExistente.acaoNota.disciplinasObrigatoriasPositivas || []);
+        setCritMaxNegativasAdmissiveis(criterioExistente.acaoNota.maxNegativasAdmissiveis ?? 2);
+        setCritBonusAcimaMinima(criterioExistente.acaoNota.bonusAcimaMinima ?? 0);
+        setCritAjusteProporcionalAprovados(Boolean(criterioExistente.acaoNota.ajusteProporcionalAprovados));
+        setCritMaxBonusProporcional(criterioExistente.acaoNota.maxBonusProporcional ?? 1);
       } else {
         setCritUsarAcaoNota(false);
         setCritAcaoNotaAlvo(regimePedagogicoAtivo.notaMinimaAprovacao);
@@ -857,7 +875,13 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
         setCritAcaoIncremento(1);
         setCritAcaoMaxDiscs(2);
         setCritAcaoFreqMin(75);
+        setCritDisciplinasObrigPositivas([]);
+        setCritMaxNegativasAdmissiveis(regimePedagogicoAtivo.maxNegativasAdmissiveis);
+        setCritBonusAcimaMinima(0);
+        setCritAjusteProporcionalAprovados(false);
+        setCritMaxBonusProporcional(regimePedagogicoAtivo.nivel === 'Primario' ? 0.5 : 1);
       }
+      setCritSalvarNaBiblioteca(false);
     } else {
       setCriterioEditandoId(null);
       setCritCodigo(`Critério 0${(comissaoAtiva?.criterios?.length || 0) + 1}`);
@@ -880,6 +904,12 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
       setCritAcaoIncremento(1);
       setCritAcaoMaxDiscs(2);
       setCritAcaoFreqMin(75);
+      setCritDisciplinasObrigPositivas([]);
+      setCritMaxNegativasAdmissiveis(regimePedagogicoAtivo.maxNegativasAdmissiveis);
+      setCritBonusAcimaMinima(0);
+      setCritAjusteProporcionalAprovados(true);
+      setCritMaxBonusProporcional(regimePedagogicoAtivo.nivel === 'Primario' ? 0.5 : 1);
+      setCritSalvarNaBiblioteca(false);
     }
     setModalCriterioAberto(true);
   };
@@ -911,31 +941,34 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
           toleranciaAbaixo: Number(critAcaoTolerancia),
           incrementoPontos: critAcaoTipo === 'SOMAR_PONTOS' ? Number(critAcaoIncremento) : undefined,
           maxDisciplinasBeneficiadas: Number(critAcaoMaxDiscs) > 0 ? Number(critAcaoMaxDiscs) : undefined,
-          exigirFrequenciaMinima: Number(critAcaoFreqMin) > 0 ? Number(critAcaoFreqMin) : undefined
+          exigirFrequenciaMinima: Number(critAcaoFreqMin) > 0 ? Number(critAcaoFreqMin) : undefined,
+          disciplinasObrigatoriasPositivas: critDisciplinasObrigPositivas.length > 0 ? critDisciplinasObrigPositivas : undefined,
+          maxNegativasAdmissiveis: Number(critMaxNegativasAdmissiveis) > 0 ? Number(critMaxNegativasAdmissiveis) : undefined,
+          bonusAcimaMinima: Math.max(0, Math.min(2, Number(critBonusAcimaMinima || 0))),
+          ajusteProporcionalAprovados: Boolean(critAjusteProporcionalAprovados),
+          maxBonusProporcional: Number(critMaxBonusProporcional) > 0 ? Number(critMaxBonusProporcional) : 1
         }
       : undefined;
 
     const criteriosAtuais = comissaoAtiva.criterios || [];
     let novosCriterios: CriterioJuri[];
+    let criterioSalvoObj: CriterioJuri;
 
     if (criterioEditandoId) {
-      novosCriterios = criteriosAtuais.map((c) =>
-        c.id === criterioEditandoId
-          ? {
-              ...c,
-              codigo: critCodigo.trim(),
-              nome: critNome.trim(),
-              descricao: critDescricao.trim(),
-              finalidade: critFinalidade,
-              nivelEscopo: critNivelEscopo,
-              regimeClasseEscopo: critRegimeEscopo,
-              condicoes: [condicao, ...c.condicoes.slice(1)],
-              acaoNota: acaoNotaCfg
-            }
-          : c
-      );
+      criterioSalvoObj = {
+        ...(criteriosAtuais.find((c) => c.id === criterioEditandoId) as CriterioJuri),
+        codigo: critCodigo.trim(),
+        nome: critNome.trim(),
+        descricao: critDescricao.trim(),
+        finalidade: critFinalidade,
+        nivelEscopo: critNivelEscopo,
+        regimeClasseEscopo: critRegimeEscopo,
+        condicoes: [condicao, ...(criteriosAtuais.find((c) => c.id === criterioEditandoId)?.condicoes.slice(1) || [])],
+        acaoNota: acaoNotaCfg
+      };
+      novosCriterios = criteriosAtuais.map((c) => (c.id === criterioEditandoId ? criterioSalvoObj : c));
     } else {
-      const novoCriterio: CriterioJuri = {
+      criterioSalvoObj = {
         id: `crit-${Date.now()}`,
         codigo: critCodigo.trim(),
         nome: critNome.trim(),
@@ -945,9 +978,22 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
         regimeClasseEscopo: critRegimeEscopo,
         condicoes: [condicao],
         acaoNota: acaoNotaCfg,
-        ativo: true
+        ativo: true,
+        origemPersonalizada: true
       };
-      novosCriterios = [...criteriosAtuais, novoCriterio];
+      novosCriterios = [...criteriosAtuais, criterioSalvoObj];
+    }
+
+    if (critSalvarNaBiblioteca) {
+      const regraLib: RegraJuriPersonalizada = {
+        id: `reg-lib-${Date.now()}`,
+        escolaId: escola.id,
+        criadaPor: currentUser.nomeCompleto,
+        criadaEm: new Date().toISOString(),
+        criterio: { ...criterioSalvoObj, origemPersonalizada: true }
+      };
+      dbService.salvarRegraJuriPersonalizada(regraLib);
+      setRegrasBibliotecaTick((v) => v + 1);
     }
 
     const comissaoAtualizada: ComissaoJuri = {
@@ -983,7 +1029,36 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
     });
     setPropostasSimulacao(props);
     setChavesSelecionadasSimulacao(sel);
+    setAbaSimulacao('todas');
     setModalSimulacaoNotas(true);
+  };
+
+  const handleAdicionarRegraDaBiblioteca = (criterioTemplate: CriterioJuri) => {
+    if (!comissaoAtiva || !ehPresidente) return;
+    const count = (comissaoAtiva.criterios || []).length + 1;
+    const clone: CriterioJuri = {
+      ...criterioTemplate,
+      id: `crit-lib-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+      codigo: criterioTemplate.codigo?.startsWith('R')
+        ? `${criterioTemplate.codigo}`
+        : `Critério ${String(count).padStart(2, '0')}`,
+      ativo: true,
+      condicoes: (criterioTemplate.condicoes || []).map((c, idx) => ({ ...c, id: `c-${Date.now()}-${idx}` })),
+      acaoNota: criterioTemplate.acaoNota ? { ...criterioTemplate.acaoNota } : undefined
+    };
+    const comissaoAtualizada: ComissaoJuri = {
+      ...comissaoAtiva,
+      criterios: [...(comissaoAtiva.criterios || []), clone]
+    };
+    onSalvarComissao(comissaoAtualizada);
+    dbService.salvarJuri(comissaoAtualizada);
+    notificar(`Regra "${clone.nome}" adicionada à comissão!`);
+  };
+
+  const handleRemoverRegraBibliotecaEscola = (id: string) => {
+    dbService.excluirRegraJuriPersonalizada(id);
+    setRegrasBibliotecaTick((v) => v + 1);
+    notificar('Regra removida da biblioteca da escola.');
   };
 
   const handleAplicarPropostasSelecionadas = () => {
@@ -996,8 +1071,15 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
 
     const novasDelibMap: Record<string, DeliberacaoAlunoJuri> = { ...(comissaoAtiva.deliberacoes || {}) };
     const agoraIso = new Date().toISOString();
+    const alteracoesLog: ItemAlteracaoNotaJuriLog[] = [];
+    const alunosBenefSet = new Set<string>();
+    const alunosPropSet = new Set<string>();
 
     selecionadas.forEach((prop) => {
+      const tipoAj = prop.tipoAjuste || 'REGRA_APROVACAO';
+      if (tipoAj === 'AJUSTE_PROPORCIONAL_JUSTICA') alunosPropSet.add(prop.alunoId);
+      else alunosBenefSet.add(prop.alunoId);
+
       const alteracao: NotaAlteradaJuri = {
         disciplinaId: prop.disciplinaId,
         disciplinaNome: prop.disciplinaNome,
@@ -1005,9 +1087,23 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
         novaNota: prop.notaDepois,
         motivo: prop.motivo,
         alteradoPor: `${currentUser.nomeCompleto} (${funcaoNaComissao})`,
-        dataHora: agoraIso
+        dataHora: agoraIso,
+        tipoAjuste: tipoAj,
+        criterioCodigo: prop.criterioCodigo
       };
       dbService.salvarNotaAlteradaJuri(comissaoAtiva.id, prop.alunoId, alteracao);
+
+      alteracoesLog.push({
+        alunoId: prop.alunoId,
+        alunoNome: prop.alunoNome,
+        disciplinaId: prop.disciplinaId,
+        disciplinaNome: prop.disciplinaNome,
+        notaAnterior: prop.notaAntes,
+        novaNota: prop.notaDepois,
+        tipoAjuste: tipoAj,
+        criterioCodigo: prop.criterioCodigo,
+        motivo: prop.motivo
+      });
 
       const delibAnt = novasDelibMap[prop.alunoId];
       const notasAlts = [
@@ -1042,14 +1138,38 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
       };
     });
 
+    const primeiroCrit = selecionadas[0];
+    const critObj = (comissaoAtiva.criterios || []).find((c) => c.id === primeiroCrit?.criterioId);
+    const novoLog: AcaoJuriLog = {
+      id: `log-juri-${Date.now()}`,
+      dataHora: agoraIso,
+      usuarioId: currentUser.id,
+      usuarioNome: `${currentUser.nomeCompleto} (${funcaoNaComissao})`,
+      tipoAcao: 'APLICACAO_REGRA',
+      criterioId: primeiroCrit?.criterioId,
+      criterioCodigo: primeiroCrit?.criterioCodigo,
+      criterioNome: critObj?.nome || primeiroCrit?.criterioNome || 'Execução de Regras',
+      resumo: `${alunosBenefSet.size} beneficiado(s) pela regra, ${alunosPropSet.size} com ajuste proporcional de justiça`,
+      bonusAcimaMinima: critObj?.acaoNota?.bonusAcimaMinima,
+      ajusteProporcionalAplicado: alunosPropSet.size > 0,
+      totalAlunosBeneficiadosRegra: alunosBenefSet.size,
+      totalAlunosAjusteProporcional: alunosPropSet.size,
+      totalNotasAlteradas: selecionadas.length,
+      alteracoes: alteracoesLog
+    };
+
+    const historicoAtual = Array.isArray(comissaoAtiva.historicoAcoes) ? comissaoAtiva.historicoAcoes : [];
     const juriAtualizado: ComissaoJuri = {
       ...comissaoAtiva,
-      deliberacoes: novasDelibMap
+      deliberacoes: novasDelibMap,
+      historicoAcoes: [novoLog, ...historicoAtual].slice(0, 300)
     };
     onSalvarComissao(juriAtualizado);
     dbService.salvarJuri(juriAtualizado);
     setModalSimulacaoNotas(false);
-    notificar(`${selecionadas.length} ajuste(s) de nota homologado(s) na pauta com auditoria Antes → Depois!`);
+    notificar(
+      `${selecionadas.length} ajuste(s) aplicado(s) na Pauta Geral (${alunosBenefSet.size} por regra, ${alunosPropSet.size} proporcional de justiça)!`
+    );
   };
 
   const handleRemoverCriterio = (criterioId: string) => {
@@ -2660,26 +2780,62 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
                 Configure regras adaptadas ao nível ({regimePedagogicoAtivo.rotuloNivel}) e execute arredondamentos ou bonificações em negativas e notas baixas com auditoria Antes → Depois.
               </p>
             </div>
-            {ehPresidente && (
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleAbrirSimulacaoCriterios()}
-                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center space-x-1.5 cursor-pointer"
-                >
-                  <Sparkles className="w-4 h-4" />
-                  <span>Simular &amp; Aplicar às Notas</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleAbrirModalCriterio()}
-                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center space-x-1.5 cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Novo Critério Personalizado</span>
-                </button>
-              </div>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  comissaoAtiva &&
+                  exportarRelatorioJuriPdf({
+                    comissao: comissaoAtiva,
+                    escola,
+                    analises: analisesAlunos,
+                    modo: 'sintese',
+                    insigniaUrl: configSistema.insigniaNacionalUrl
+                  })
+                }
+                className="px-3.5 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold shadow-xs flex items-center space-x-1.5 cursor-pointer"
+              >
+                <FileText className="w-4 h-4" />
+                <span>Relatório Síntese</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  comissaoAtiva &&
+                  exportarRelatorioJuriPdf({
+                    comissao: comissaoAtiva,
+                    escola,
+                    analises: analisesAlunos,
+                    modo: 'detalhado',
+                    insigniaUrl: configSistema.insigniaNacionalUrl
+                  })
+                }
+                className="px-3.5 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-xl text-xs font-bold shadow-xs flex items-center space-x-1.5 cursor-pointer"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                <span>Relatório Detalhado</span>
+              </button>
+              {ehPresidente && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleAbrirSimulacaoCriterios()}
+                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center space-x-1.5 cursor-pointer"
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    <span>Simular &amp; Aplicar às Notas</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleAbrirModalCriterio()}
+                    className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center space-x-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Novo Critério Personalizado</span>
+                  </button>
+                </>
+              )}
+            </div>
           </div>
 
           {/* Presets Rápidos Adaptados ao Nível & Classe */}
@@ -2749,6 +2905,85 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
               </button>
             </div>
           </div>
+
+          {/* Biblioteca Oficial de Regras Prontas (8 presets MED) + Regras Guardadas da Escola */}
+          {ehPresidente && (() => {
+            const bibliotecaPadrao = gerarBibliotecaRegrasPadraoJuri(regimePedagogicoAtivo);
+            const regrasEscola = (() => {
+              void regrasBibliotecaTick;
+              return dbService.getRegrasJuriPersonalizadas(escola.id);
+            })();
+            return (
+              <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-1.5">
+                      <Scale className="w-4 h-4 text-emerald-600" />
+                      <span>Biblioteca de Regras de Júri Prontas ({bibliotecaPadrao.length} oficiais + {regrasEscola.length} da escola)</span>
+                    </h4>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Inclui aprovação por disciplinas obrigatórias positivas (X, Y...), bónus até +2v e ajuste proporcional de justiça aos já aprovados.
+                    </p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  {bibliotecaPadrao.map((regra) => (
+                    <div
+                      key={regra.id}
+                      className="border border-slate-200 dark:border-slate-700 rounded-xl p-3 bg-slate-50/70 dark:bg-slate-800/50 flex flex-col justify-between gap-2"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[10px] font-black text-indigo-700 dark:text-indigo-400">{regra.codigo}</span>
+                          <span className="text-[9px] font-bold uppercase text-slate-500 dark:text-slate-400">{regra.categoriaRegra}</span>
+                        </div>
+                        <p className="text-xs font-bold text-slate-900 dark:text-white leading-snug">{regra.nome}</p>
+                        <p className="text-[10px] text-slate-600 dark:text-slate-400 leading-snug">{regra.descricao}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleAdicionarRegraDaBiblioteca(regra)}
+                        className="w-full py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold cursor-pointer"
+                      >
+                        + Adicionar à Comissão
+                      </button>
+                    </div>
+                  ))}
+                  {regrasEscola.map((saved) => (
+                    <div
+                      key={saved.id}
+                      className="border border-emerald-300 dark:border-emerald-700 rounded-xl p-3 bg-emerald-50/40 dark:bg-emerald-950/20 flex flex-col justify-between gap-2"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[10px] font-black text-emerald-700 dark:text-emerald-400">ESCOLA</span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoverRegraBibliotecaEscola(saved.id)}
+                            className="text-red-500 hover:text-red-700 text-[10px] font-bold cursor-pointer"
+                            title="Remover da biblioteca"
+                          >
+                            Remover
+                          </button>
+                        </div>
+                        <p className="text-xs font-bold text-slate-900 dark:text-white leading-snug">{saved.criterio.nome}</p>
+                        <p className="text-[10px] text-slate-600 dark:text-slate-400 leading-snug">
+                          {saved.criterio.descricao || 'Regra personalizada reutilizável da escola.'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleAdicionarRegraDaBiblioteca(saved.criterio)}
+                        className="w-full py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold cursor-pointer"
+                      >
+                        + Aplicar na Comissão
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {(comissaoAtiva?.criterios || []).map((crit) => {
@@ -3605,6 +3840,40 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() =>
+                  comissaoAtiva &&
+                  exportarRelatorioJuriPdf({
+                    comissao: comissaoAtiva,
+                    escola,
+                    analises: analisesAlunos,
+                    modo: 'sintese',
+                    insigniaUrl: configSistema.insigniaNacionalUrl
+                  })
+                }
+                className="px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 cursor-pointer shadow-sm"
+              >
+                <FileText className="w-4 h-4" />
+                <span>Relatório Síntese (.pdf)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  comissaoAtiva &&
+                  exportarRelatorioJuriPdf({
+                    comissao: comissaoAtiva,
+                    escola,
+                    analises: analisesAlunos,
+                    modo: 'detalhado',
+                    insigniaUrl: configSistema.insigniaNacionalUrl
+                  })
+                }
+                className="px-3.5 py-2 bg-indigo-700 hover:bg-indigo-800 text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 cursor-pointer shadow-sm"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                <span>Relatório Detalhado (.pdf)</span>
+              </button>
+              <button
+                type="button"
                 onClick={async () => {
                   const el = document.getElementById('ata-juri-documento-oficial');
                   if (el) {
@@ -3617,10 +3886,49 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
                 className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 cursor-pointer shadow-sm"
               >
                 <FileText className="w-4 h-4" />
-                <span>Baixar em PDF (.pdf)</span>
+                <span>Baixar Ata em PDF</span>
               </button>
             </div>
           </div>
+
+          {/* Histórico Auditável de Execuções de Regras */}
+          {(comissaoAtiva?.historicoAcoes?.length || 0) > 0 && (
+            <div className="bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-xl p-4 space-y-2.5 no-print">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-black text-slate-900 dark:text-white uppercase tracking-wider">
+                  Histórico de Ações e Regras Executadas ({comissaoAtiva?.historicoAcoes?.length || 0})
+                </h4>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-900 text-white text-[10px] uppercase font-bold">
+                    <tr>
+                      <th className="p-2">Data/Hora</th>
+                      <th className="p-2">Regra / Critério</th>
+                      <th className="p-2 text-center">Bónus</th>
+                      <th className="p-2 text-center">Benef. Regra</th>
+                      <th className="p-2 text-center">Ajuste Justo</th>
+                      <th className="p-2 text-center">Notas Alteradas</th>
+                      <th className="p-2">Responsável</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-700 bg-white dark:bg-slate-900">
+                    {(comissaoAtiva?.historicoAcoes || []).map((log) => (
+                      <tr key={log.id}>
+                        <td className="p-2 font-mono text-[11px]">{formatarDataHoraAngolana(log.dataHora)}</td>
+                        <td className="p-2 font-semibold">{log.criterioCodigo ? `${log.criterioCodigo}: ` : ''}{log.criterioNome}</td>
+                        <td className="p-2 text-center font-bold">{log.bonusAcimaMinima ? `+${log.bonusAcimaMinima}v` : '0v'}</td>
+                        <td className="p-2 text-center font-bold text-emerald-700">{log.totalAlunosBeneficiadosRegra}</td>
+                        <td className="p-2 text-center font-bold text-amber-700">{log.totalAlunosAjusteProporcional}</td>
+                        <td className="p-2 text-center font-black">{log.totalNotasAlteradas}</td>
+                        <td className="p-2 text-[11px] text-slate-600 dark:text-slate-300">{log.usuarioNome}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
 
           <div id="ata-juri-documento-oficial" className="p-8 border-2 border-slate-900 rounded-xl space-y-6 bg-white font-serif text-slate-900 leading-relaxed text-justify text-xs">
             <div className="text-center space-y-1">
@@ -4347,8 +4655,105 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
                         />
                       </div>
                     </div>
+
+                    {/* Disciplinas obrigatórias positivas (X, Y...) + Bónus até +2v + Ajuste Proporcional de Justiça */}
+                    <div className="pt-2 border-t border-emerald-200 dark:border-emerald-800 space-y-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <div>
+                          <label className="block text-[10px] text-gray-600 dark:text-slate-400 mb-0.5">Bónus Acima da Mínima</label>
+                          <select
+                            value={critBonusAcimaMinima}
+                            onChange={(e) => setCritBonusAcimaMinima(Number(e.target.value))}
+                            className="w-full p-1.5 border dark:border-slate-600 rounded bg-white dark:bg-slate-900 text-xs font-bold dark:text-white"
+                          >
+                            <option value={0}>Nota Mínima Exata (+0v)</option>
+                            <option value={1}>Mínima + 1 valor (+1v)</option>
+                            <option value={2}>Mínima + 2 valores (+2v)</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[10px] text-gray-600 dark:text-slate-400 mb-0.5">Máx. Negativas Elegíveis</label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={10}
+                            value={critMaxNegativasAdmissiveis}
+                            onChange={(e) => setCritMaxNegativasAdmissiveis(Number(e.target.value))}
+                            className="w-full p-1.5 border dark:border-slate-600 rounded bg-white dark:bg-slate-900 text-xs font-bold dark:text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] text-gray-600 dark:text-slate-400 mb-0.5">Tecto Ajuste Proporcional</label>
+                          <input
+                            type="number"
+                            step="0.5"
+                            min={0.5}
+                            max={2}
+                            disabled={!critAjusteProporcionalAprovados}
+                            value={critMaxBonusProporcional}
+                            onChange={(e) => setCritMaxBonusProporcional(Number(e.target.value))}
+                            className="w-full p-1.5 border dark:border-slate-600 rounded bg-white dark:bg-slate-900 text-xs font-bold dark:text-white disabled:opacity-40"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] font-bold text-emerald-900 dark:text-emerald-300 mb-1">
+                          Exigir Positiva nas Disciplinas (opcional — ex: Língua Portuguesa, Matemática):
+                        </label>
+                        <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto p-1.5 bg-white dark:bg-slate-900 rounded-lg border border-emerald-200 dark:border-slate-700">
+                          {disciplinasEscopoComissao.map((discNome) => {
+                            const selected = critDisciplinasObrigPositivas.includes(discNome);
+                            return (
+                              <label
+                                key={discNome}
+                                className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer border ${
+                                  selected
+                                    ? 'bg-emerald-600 text-white border-emerald-700'
+                                    : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-600'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  className="sr-only"
+                                  checked={selected}
+                                  onChange={(e) =>
+                                    setCritDisciplinasObrigPositivas((prev) =>
+                                      e.target.checked ? [...prev, discNome] : prev.filter((x) => x !== discNome)
+                                    )
+                                  }
+                                />
+                                {discNome}
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <label className="flex items-start gap-2 text-[11px] font-bold text-amber-900 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-lg p-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={critAjusteProporcionalAprovados}
+                          onChange={(e) => setCritAjusteProporcionalAprovados(e.target.checked)}
+                          className="mt-0.5 rounded"
+                        />
+                        <span>
+                          Ajustar proporcionalmente as notas dos alunos já aprovados sem nenhuma regra (garante justiça pedagógica sem nunca diminuir notas).
+                        </span>
+                      </label>
+                    </div>
                   </div>
                 )}
+
+                <label className="flex items-center gap-2 text-[11px] font-semibold text-indigo-800 dark:text-indigo-300 pt-1 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={critSalvarNaBiblioteca}
+                    onChange={(e) => setCritSalvarNaBiblioteca(e.target.checked)}
+                    className="rounded"
+                  />
+                  <span>Guardar também na Biblioteca de Regras da Escola (para reutilizar noutros júris)</span>
+                </label>
               </div>
 
               <div className="flex justify-end gap-2 pt-3 border-t dark:border-slate-700">
@@ -4390,51 +4795,103 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
               <button onClick={() => setModalSimulacaoNotas(false)} className="text-gray-400 hover:text-gray-600 font-bold">✕</button>
             </div>
 
-            <div className="overflow-x-auto border border-gray-200 dark:border-slate-700 rounded-xl">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-gray-50 dark:bg-slate-800 text-[10px] font-black uppercase text-gray-600 dark:text-slate-300 border-b dark:border-slate-700">
-                  <tr>
-                    <th className="p-2.5 w-10 text-center">Sel.</th>
-                    <th className="p-2.5">Estudante</th>
-                    <th className="p-2.5">Turma</th>
-                    <th className="p-2.5">Disciplina</th>
-                    <th className="p-2.5 text-center">Antes</th>
-                    <th className="p-2.5 text-center">Depois</th>
-                    <th className="p-2.5">Critério Aplicado</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100 dark:divide-slate-800">
-                  {propostasSimulacao.map((p) => {
-                    const key = `${p.alunoId}::${p.disciplinaId}`;
-                    const checked = Boolean(chavesSelecionadasSimulacao[key]);
-                    return (
-                      <tr key={key} className="hover:bg-gray-50 dark:hover:bg-slate-800/50">
-                        <td className="p-2.5 text-center">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={(e) =>
-                              setChavesSelecionadasSimulacao((prev) => ({
-                                ...prev,
-                                [key]: e.target.checked
-                              }))
-                            }
-                          />
-                        </td>
-                        <td className="p-2.5 font-bold text-gray-900 dark:text-white">{p.alunoNome}</td>
-                        <td className="p-2.5 text-gray-600 dark:text-slate-300">{p.turmaNome}</td>
-                        <td className="p-2.5 font-semibold">{p.disciplinaNome}</td>
-                        <td className="p-2.5 text-center font-mono font-bold text-red-700 dark:text-red-400">{p.notaAntes}v</td>
-                        <td className="p-2.5 text-center font-mono font-black text-emerald-700 dark:text-emerald-400">{p.notaDepois}v</td>
-                        <td className="p-2.5 text-[11px] text-gray-600 dark:text-slate-300">
-                          <strong>{p.criterioCodigo}:</strong> {p.criterioNome}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+            {/* Abas: Todas | Beneficiados pela Regra | Ajuste Proporcional de Justiça */}
+            {(() => {
+              const qtdRegra = propostasSimulacao.filter((p) => p.tipoAjuste !== 'AJUSTE_PROPORCIONAL_JUSTICA').length;
+              const qtdProp = propostasSimulacao.filter((p) => p.tipoAjuste === 'AJUSTE_PROPORCIONAL_JUSTICA').length;
+              const filtradasSim = propostasSimulacao.filter((p) => {
+                if (abaSimulacao === 'regra') return p.tipoAjuste !== 'AJUSTE_PROPORCIONAL_JUSTICA';
+                if (abaSimulacao === 'proporcional') return p.tipoAjuste === 'AJUSTE_PROPORCIONAL_JUSTICA';
+                return true;
+              });
+              return (
+                <>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setAbaSimulacao('todas')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                        abaSimulacao === 'todas' ? 'bg-slate-900 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      Todas ({propostasSimulacao.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAbaSimulacao('regra')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                        abaSimulacao === 'regra' ? 'bg-emerald-600 text-white' : 'bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300'
+                      }`}
+                    >
+                      Beneficiados pela Regra ({qtdRegra})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAbaSimulacao('proporcional')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                        abaSimulacao === 'proporcional' ? 'bg-amber-600 text-white' : 'bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300'
+                      }`}
+                    >
+                      Já Aprovados — Ajuste Proporcional ({qtdProp})
+                    </button>
+                  </div>
+
+                  <div className="overflow-x-auto border border-gray-200 dark:border-slate-700 rounded-xl">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-900 text-[10px] font-black uppercase text-white border-b dark:border-slate-700">
+                        <tr>
+                          <th className="p-2.5 w-10 text-center">Sel.</th>
+                          <th className="p-2.5">Estudante</th>
+                          <th className="p-2.5">Turma</th>
+                          <th className="p-2.5">Disciplina</th>
+                          <th className="p-2.5 text-center">Antes</th>
+                          <th className="p-2.5 text-center">Depois</th>
+                          <th className="p-2.5">Tipo &amp; Critério</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100 dark:divide-slate-800">
+                        {filtradasSim.map((p) => {
+                          const key = `${p.alunoId}::${p.disciplinaId}`;
+                          const checked = Boolean(chavesSelecionadasSimulacao[key]);
+                          const ehProp = p.tipoAjuste === 'AJUSTE_PROPORCIONAL_JUSTICA';
+                          return (
+                            <tr key={key} className="hover:bg-gray-50 dark:hover:bg-slate-800/50">
+                              <td className="p-2.5 text-center">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={(e) =>
+                                    setChavesSelecionadasSimulacao((prev) => ({
+                                      ...prev,
+                                      [key]: e.target.checked
+                                    }))
+                                  }
+                                />
+                              </td>
+                              <td className="p-2.5 font-bold text-gray-900 dark:text-white">{p.alunoNome}</td>
+                              <td className="p-2.5 text-gray-600 dark:text-slate-300">{p.turmaNome}</td>
+                              <td className="p-2.5 font-semibold">{p.disciplinaNome}</td>
+                              <td className="p-2.5 text-center font-mono font-bold text-red-700 dark:text-red-400">{p.notaAntes}v</td>
+                              <td className="p-2.5 text-center font-mono font-black text-emerald-700 dark:text-emerald-400">{p.notaDepois}v</td>
+                              <td className="p-2.5 text-[11px] text-gray-600 dark:text-slate-300">
+                                <span
+                                  className={`inline-block mr-1.5 px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${
+                                    ehProp ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'
+                                  }`}
+                                >
+                                  {ehProp ? 'Justiça Prop.' : 'Regra'}
+                                </span>
+                                <strong>{p.criterioCodigo}:</strong> {p.criterioNome}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              );
+            })()}
 
             <div className="flex justify-between items-center pt-3 border-t dark:border-slate-700">
               <span className="text-xs font-bold text-gray-600 dark:text-slate-300">
