@@ -2216,6 +2216,397 @@ export function calcularMediasSegmentadasAnoLetivo(params: {
   };
 }
 
+export interface EstatisticaDisciplinaPauta {
+  disciplinaId: string;
+  disciplinaNome: string;
+  codigo: string;
+  ordem: number;
+  escalaMaxima: 10 | 20;
+  notaAprovacao: number;
+  avaliados: number;
+  positivas: number;
+  negativas: number;
+  soma: number;
+  media: number | null;
+  taxaAprovacao: number;
+}
+
+/**
+ * Calcula estatísticas por disciplina com paridade exacta às Pautas Oficiais:
+ * - Usa as mesmas avaliações contínuas (MAC) + consolidadas + exames/recursos/especiais + deliberações do Júri.
+ * - Usa estado real dos componentes (MAC/NPP/NPT) e trimestres esperados POR (turma, disciplina).
+ * - Não conta estudantes sem lançamento como 0 (exibidos como "-" nas Pautas).
+ * - Arredonda a nota antes da contagem de Positivas/Negativas e média (inteiro no Anual, 1 casa no Trimestral),
+ *   exactamente como em PrintingDocumentsView e pautaBatchPdfExporter.
+ */
+export function calcularEstatisticasDisciplinaPauta(params: {
+  alunos: Aluno[];
+  turmas: Turma[];
+  disciplinas: Disciplina[];
+  notasConsolidadas: NotaTrimestralConsolidada[];
+  avaliacoes?: AvaliacaoCriada[];
+  notas?: NotaEstudante[];
+  regrasMAC?: RegraCalculoMAC[];
+  juris?: ComissaoJuri[];
+  trimestreFiltro?: '1' | '2' | '3' | 'anual';
+  anoLectivo?: string;
+  nppAtivo?: boolean;
+  regimePeriodos?: RegimePeriodosLetivos;
+  periodosConfig?: PeriodoLetivoConfig[];
+  escolaId?: string;
+  agruparPorNome?: boolean;
+  separarPorEscala?: boolean;
+  incluirSemAvaliacoes?: boolean;
+  disciplinasAlvo?: Disciplina[];
+}): EstatisticaDisciplinaPauta[] {
+  const {
+    alunos,
+    turmas,
+    disciplinas,
+    notasConsolidadas,
+    avaliacoes = [],
+    notas = [],
+    regrasMAC = [],
+    juris = [],
+    trimestreFiltro = 'anual',
+    anoLectivo,
+    nppAtivo = true,
+    regimePeriodos = 'Trimestral',
+    periodosConfig = [],
+    escolaId,
+    agruparPorNome = false,
+    separarPorEscala = false,
+    incluirSemAvaliacoes = false,
+    disciplinasAlvo
+  } = params;
+
+  const turmasById = new Map<string, Turma>();
+  turmas.forEach((t) => turmasById.set(t.id, t));
+
+  const alunosAtivos = alunos.filter((a) => a.estado !== 'Desistente' && a.estado !== 'Transferido');
+  const alunosAtivosById = new Map<string, Aluno>();
+  alunosAtivos.forEach((a) => alunosAtivosById.set(a.id, a));
+
+  const anoNorm = anoLectivo && anoLectivo !== 'todos' ? anoLectivo.trim() : '';
+  const notasNormalizadas = anoNorm
+    ? notasConsolidadas.map((n) => (!n.anoLectivo ? { ...n, anoLectivo: anoNorm } : n))
+    : notasConsolidadas;
+
+  const { notasCombinadas, macRealPorTurmaDiscTri } = sintetizarNotasComAvaliacoesContinuas({
+    alunos: alunosAtivos,
+    notasConsolidadas: notasNormalizadas,
+    avaliacoes,
+    notas,
+    turmasById,
+    regrasMAC,
+    escolaId: escolaId && escolaId !== 'todas' ? escolaId : undefined,
+    anoLectivo: anoNorm || undefined,
+    trimestreFiltro,
+    regimePeriodos
+  });
+
+  const resolverRegraTurma = (t: Turma | undefined): RegraCalculoMAC | undefined => {
+    if (!t) return regrasMAC[0];
+    const clLower = (t.classe || '').toLowerCase();
+    const escInfo = obterInformacaoEscala(t.classe, t.nivelEnsino);
+    const ehCompativel = (r: RegraCalculoMAC) =>
+      obterEscalaMaximaPorNivel(r.nivelEnsino, r.classe) === escInfo.escalaMaxima;
+    return (
+      regrasMAC.find((r) => r.escolaId === t.escolaId && (r.classe || '').toLowerCase() === clLower && ehCompativel(r)) ||
+      regrasMAC.find((r) => r.escolaId === t.escolaId && t.nivelEnsino && r.nivelEnsino === t.nivelEnsino && ehCompativel(r)) ||
+      regrasMAC.find((r) => (r.classe || '').toLowerCase() === clLower && ehCompativel(r)) ||
+      regrasMAC.find((r) => r.escolaId === t.escolaId && ehCompativel(r)) ||
+      regrasMAC.find((r) => ehCompativel(r)) ||
+      undefined
+    );
+  };
+
+  // Índices canónicos de disciplinas
+  const listaBaseDisc = disciplinasAlvo ?? disciplinas;
+  const discById = new Map<string, Disciplina>();
+  disciplinas.forEach((d) => discById.set(d.id, d));
+  listaBaseDisc.forEach((d) => {
+    if (!discById.has(d.id)) discById.set(d.id, d);
+  });
+
+  const alvoIds = new Set(listaBaseDisc.map((d) => d.id));
+  const normToCanon = new Map<string, Disciplina>();
+  const compToCanon = new Map<string, Disciplina>();
+  listaBaseDisc.forEach((d) => {
+    const nn = normalizarNomeDisc(d.nome);
+    const nc = normalizarDiscCompacta(d.nome);
+    if (nn && !normToCanon.has(nn)) normToCanon.set(nn, d);
+    if (nc && !compToCanon.has(nc)) compToCanon.set(nc, d);
+  });
+
+  const resolverDisciplina = (discId?: string, discNome?: string): { id: string; nome: string; codigo: string; ordem: number; matchKey: string } | null => {
+    const idTrim = (discId || '').trim();
+    const nomeTrim = (discNome || '').trim();
+    const rawById = idTrim ? discById.get(idTrim) : undefined;
+    const nn = normalizarNomeDisc(nomeTrim || rawById?.nome);
+    const nc = normalizarDiscCompacta(nomeTrim || rawById?.nome);
+
+    const canon =
+      (idTrim && alvoIds.has(idTrim) ? discById.get(idTrim) : undefined) ||
+      (nn ? normToCanon.get(nn) : undefined) ||
+      (nc ? compToCanon.get(nc) : undefined) ||
+      rawById;
+
+    if (disciplinasAlvo) {
+      if (!canon || !alvoIds.has(canon.id)) return null;
+    }
+
+    const finalNome = (canon?.nome || nomeTrim || rawById?.nome || '').trim();
+    const finalId = (canon?.id || idTrim || nn || nc).trim();
+    if (!finalNome && !finalId) return null;
+
+    const matchKey = agruparPorNome
+      ? (normalizarDiscCompacta(finalNome) || normalizarNomeDisc(finalNome) || finalId)
+      : finalId;
+
+    return {
+      id: finalId,
+      nome: finalNome || finalId,
+      codigo: canon?.codigo || rawById?.codigo || '—',
+      ordem: canon?.ordem ?? rawById?.ordem ?? 999,
+      matchKey
+    };
+  };
+
+  interface GrupoAlunoDisc {
+    aluno: Aluno;
+    turma: Turma;
+    discInfo: { id: string; nome: string; codigo: string; ordem: number; matchKey: string };
+    recs: NotaTrimestralConsolidada[];
+  }
+
+  const notasPorTurma = new Map<string, NotaTrimestralConsolidada[]>();
+  const notasPorTurmaDisc = new Map<string, NotaTrimestralConsolidada[]>();
+  const gruposAlunoDisc = new Map<string, GrupoAlunoDisc>();
+  const discInfoByMatchKey = new Map<string, { id: string; nome: string; codigo: string; ordem: number; matchKey: string }>();
+
+  for (const n of notasCombinadas) {
+    const aluno = alunosAtivosById.get(n.alunoId);
+    if (!aluno) continue;
+    const turmaId = n.turmaId || aluno.turmaId;
+    const turma = turmasById.get(turmaId) || turmasById.get(aluno.turmaId);
+    if (!turma) continue;
+    if (escolaId && escolaId !== 'todas' && turma.escolaId && turma.escolaId !== escolaId) continue;
+
+    const discInfo = resolverDisciplina(n.disciplinaId, n.disciplinaNome);
+    if (!discInfo) continue;
+
+    discInfoByMatchKey.set(discInfo.matchKey, discInfoByMatchKey.get(discInfo.matchKey) || discInfo);
+
+    const tList = notasPorTurma.get(turma.id);
+    if (tList) tList.push(n);
+    else notasPorTurma.set(turma.id, [n]);
+
+    const tdKey = `${turma.id}::${discInfo.matchKey}`;
+    const tdList = notasPorTurmaDisc.get(tdKey);
+    if (tdList) tdList.push(n);
+    else notasPorTurmaDisc.set(tdKey, [n]);
+
+    const adKey = `${aluno.id}::${discInfo.matchKey}`;
+    const existing = gruposAlunoDisc.get(adKey);
+    if (existing) {
+      existing.recs.push(n);
+    } else {
+      gruposAlunoDisc.set(adKey, { aluno, turma, discInfo, recs: [n] });
+    }
+  }
+
+  // Deliberações homologadas do Júri (apenas em modo anual)
+  const juriOverrideMap = new Map<string, { aluno: Aluno; turma: Turma; discInfo: { id: string; nome: string; codigo: string; ordem: number; matchKey: string }; novaNota: number }>();
+  if (trimestreFiltro === 'anual' && juris.length > 0) {
+    const jurisValidos = juris.filter(
+      (j) =>
+        (j.pautaHomologada || j.estado === 'Validada') &&
+        (!anoNorm || !j.anoLectivo || j.anoLectivo === anoNorm) &&
+        (!escolaId || escolaId === 'todas' || !j.escolaId || j.escolaId === escolaId)
+    );
+    for (const j of jurisValidos) {
+      const delibs = j.deliberacoes || {};
+      for (const [alId, delib] of Object.entries(delibs)) {
+        const aluno = alunosAtivosById.get(alId);
+        if (!aluno) continue;
+        const turma = turmasById.get(aluno.turmaId);
+        if (!turma) continue;
+        const pertenceJuri =
+          (Array.isArray(j.turmasIds) && j.turmasIds.includes(turma.id)) ||
+          normalizarClasseSimples(j.classe) === normalizarClasseSimples(turma.classe);
+        if (!pertenceJuri) continue;
+        for (const alt of delib?.notasAlteradas || []) {
+          if (typeof alt?.novaNota !== 'number' || isNaN(alt.novaNota)) continue;
+          const discInfo = resolverDisciplina(alt.disciplinaId, alt.disciplinaNome);
+          if (!discInfo) continue;
+          discInfoByMatchKey.set(discInfo.matchKey, discInfoByMatchKey.get(discInfo.matchKey) || discInfo);
+          const adKey = `${aluno.id}::${discInfo.matchKey}`;
+          juriOverrideMap.set(adKey, { aluno, turma, discInfo, novaNota: alt.novaNota });
+          if (!gruposAlunoDisc.has(adKey)) {
+            gruposAlunoDisc.set(adKey, { aluno, turma, discInfo, recs: [] });
+          }
+        }
+      }
+    }
+  }
+
+  // Estado real de componentes (MAC/NPP/NPT) e trimestres esperados POR (turma, disciplina)
+  const compMapPorTurmaDisc = new Map<string, Map<1 | 2 | 3, EstadoComponentesPeriodoTurma>>();
+  const trimestresEsperadosPorTurmaDisc = new Map<string, Array<1 | 2 | 3>>();
+  const exameEsperadoPorTurmaDisc = new Map<string, boolean>();
+
+  notasPorTurmaDisc.forEach((recsTD, tdKey) => {
+    const turmaId = tdKey.slice(0, tdKey.indexOf('::'));
+    const notasTurma = notasPorTurma.get(turmaId) || recsTD;
+    const pautaHomologadaTurma =
+      trimestreFiltro === 'anual' &&
+      juris.some(
+        (j) =>
+          (j.pautaHomologada || j.estado === 'Validada') &&
+          (!anoNorm || !j.anoLectivo || j.anoLectivo === anoNorm) &&
+          (j.turmasIds?.includes(turmaId) || normalizarClasseSimples(j.classe) === normalizarClasseSimples(turmasById.get(turmaId)?.classe))
+      );
+
+    const compMap = new Map<1 | 2 | 3, EstadoComponentesPeriodoTurma>();
+    for (const rec of recsTD) {
+      const pRaw = extrairNumeroPeriodo(rec.trimestre) || 1;
+      const pNorm = (regimePeriodos === 'Semestral' && pRaw === 3 ? 2 : pRaw) as 1 | 2 | 3;
+      const cur = compMap.get(pNorm) || { mac: false, npp: false, npt: false, fecharTotal: false };
+      const hasNpp = nppAtivo && typeof rec.npp === 'number' && !isNaN(rec.npp);
+      const hasNpt = (typeof rec.npt === 'number' && !isNaN(rec.npt)) || (typeof rec.provaTrimestral === 'number' && !isNaN(rec.provaTrimestral));
+      const idD = (rec.disciplinaId || '').trim();
+      const nnD = normalizarNomeDisc(rec.disciplinaNome);
+      const macFromAv =
+        macRealPorTurmaDiscTri.has(`${turmaId}::${idD}::${pRaw}`) ||
+        (nnD ? macRealPorTurmaDiscTri.has(`${turmaId}::${nnD}::${pRaw}`) : false);
+      const hasMac = macFromAv || (typeof rec.mac === 'number' && !isNaN(rec.mac) && (rec.mac > 0 || (!hasNpp && !hasNpt)));
+      if (hasMac) cur.mac = true;
+      if (hasNpp) cur.npp = true;
+      if (hasNpt) cur.npt = true;
+      const triFech = isPeriodoGenuinamenteFechado(pNorm, periodosConfig, notasTurma, regimePeriodos);
+      cur.fecharTotal = triFech || pautaHomologadaTurma || (cur.mac && (!nppAtivo || cur.npp) && cur.npt);
+      compMap.set(pNorm, cur);
+    }
+    compMapPorTurmaDisc.set(tdKey, compMap);
+    trimestresEsperadosPorTurmaDisc.set(
+      tdKey,
+      resolverTrimestresEsperadosScope(recsTD, periodosConfig, regimePeriodos, trimestreFiltro)
+    );
+    exameEsperadoPorTurmaDisc.set(
+      tdKey,
+      trimestreFiltro === 'anual' && recsTD.some((n) => typeof n.notaExame === 'number' && !isNaN(n.notaExame))
+    );
+  });
+
+  // Agregar resultados arredondados (exactamente como nas Pautas Oficiais)
+  const buckets = new Map<string, {
+    disciplinaId: string;
+    disciplinaNome: string;
+    codigo: string;
+    ordem: number;
+    escalaMaxima: 10 | 20;
+    notaAprovacao: number;
+    avaliados: number;
+    positivas: number;
+    negativas: number;
+    soma: number;
+  }>();
+
+  if (incluirSemAvaliacoes) {
+    for (const d of listaBaseDisc) {
+      const mKey = agruparPorNome
+        ? (normalizarDiscCompacta(d.nome) || normalizarNomeDisc(d.nome) || d.id)
+        : d.id;
+      const escInfo = obterInformacaoEscala(d.classe, d.nivelEnsino);
+      const bKey = separarPorEscala ? `${mKey}::${escInfo.escalaMaxima}` : mKey;
+      if (!buckets.has(bKey)) {
+        buckets.set(bKey, {
+          disciplinaId: d.id,
+          disciplinaNome: d.nome,
+          codigo: d.codigo || '—',
+          ordem: d.ordem ?? 999,
+          escalaMaxima: escInfo.escalaMaxima,
+          notaAprovacao: escInfo.notaAprovacao,
+          avaliados: 0,
+          positivas: 0,
+          negativas: 0,
+          soma: 0
+        });
+      }
+    }
+  }
+
+  gruposAlunoDisc.forEach((item, adKey) => {
+    const { turma, discInfo, recs } = item;
+    const regra = resolverRegraTurma(turma);
+    const escInfo = obterInformacaoEscala(turma.classe, turma.nivelEnsino);
+    const notaAprov = regra?.notaMinimaAprovacao ?? escInfo.notaAprovacao;
+    const tdKey = `${turma.id}::${discInfo.matchKey}`;
+    const compMap = compMapPorTurmaDisc.get(tdKey);
+    const trisExp = trimestresEsperadosPorTurmaDisc.get(tdKey);
+    const exameExp = exameEsperadoPorTurmaDisc.get(tdKey) ?? false;
+
+    let valor: number | null = recs.length > 0
+      ? calcularValorDisciplinaPeriodo(
+          recs,
+          trimestreFiltro,
+          turma.classe,
+          regra,
+          nppAtivo,
+          regimePeriodos,
+          periodosConfig,
+          trisExp,
+          exameExp,
+          compMap
+        )
+      : null;
+
+    const override = juriOverrideMap.get(adKey);
+    if (override && typeof override.novaNota === 'number' && !isNaN(override.novaNota)) {
+      valor = override.novaNota;
+    }
+
+    if (valor === null || valor === undefined || isNaN(valor)) return;
+
+    const arred = trimestreFiltro === 'anual'
+      ? Math.round(valor)
+      : Math.round(valor * 10) / 10;
+
+    const bKey = separarPorEscala ? `${discInfo.matchKey}::${escInfo.escalaMaxima}` : discInfo.matchKey;
+    let bucket = buckets.get(bKey);
+    if (!bucket) {
+      bucket = {
+        disciplinaId: discInfo.id,
+        disciplinaNome: discInfo.nome,
+        codigo: discInfo.codigo,
+        ordem: discInfo.ordem,
+        escalaMaxima: escInfo.escalaMaxima,
+        notaAprovacao: notaAprov,
+        avaliados: 0,
+        positivas: 0,
+        negativas: 0,
+        soma: 0
+      };
+      buckets.set(bKey, bucket);
+    }
+
+    bucket.avaliados += 1;
+    bucket.soma += arred;
+    if (arred >= notaAprov) bucket.positivas += 1;
+    else bucket.negativas += 1;
+  });
+
+  return Array.from(buckets.values())
+    .filter((b) => incluirSemAvaliacoes || b.avaliados > 0)
+    .sort((a, b) => a.ordem - b.ordem || a.disciplinaNome.localeCompare(b.disciplinaNome, 'pt-AO'))
+    .map((b) => ({
+      ...b,
+      media: b.avaliados > 0 ? Math.round((b.soma / b.avaliados) * 10) / 10 : null,
+      taxaAprovacao: b.avaliados > 0 ? parseFloat(((b.positivas / b.avaliados) * 100).toFixed(1)) : 0
+    }));
+}
+
 
 
 

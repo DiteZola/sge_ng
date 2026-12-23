@@ -382,14 +382,30 @@ export function limparMencoesSoftwareTexto(texto?: string): string {
   if (!texto) return '';
   return texto
     .replace(/Sistema de Gest[aã]o Escolar\s*\(?SGE-NG(?:\s*Angola)?\)?/gi, '')
-    .replace(/Emitido eletronicamente pelo\s+SGE-NG(?:\s*Angola)?/gi, 'Emitido oficialmente')
+    .replace(/Emitido eletr[oô]nicamente(?:\s+pelo\s+SGE-NG(?:\s*Angola)?)?/gi, 'Emitido oficialmente')
+    .replace(/Emitido electr[oó]nicamente(?:\s+pelo\s+SGE-NG(?:\s*Angola)?)?/gi, 'Emitido oficialmente')
+    .replace(/Documento\s+gerado\s+automaticamente[^.\n]*\.?/gi, '')
+    .replace(/Gerado\s+automaticamente[^.\n]*\.?/gi, '')
     .replace(/Autenticidade\s+SGE-NG/gi, 'Autenticidade Escolar')
     .replace(/\bSGE-NG(?:\s*Angola)?\b/gi, '')
+    .replace(/\bSGE\b/gi, '')
+    .replace(/\bFirebase\b/gi, '')
+    .replace(/\bFirestore\b/gi, '')
+    .replace(/\boffline\b/gi, '')
+    .replace(/\bsincronizad[oa]s?\b/gi, '')
+    .replace(/\bplataforma digital\b/gi, 'instituição')
+    .replace(/\baplicativo\b/gi, 'instituição')
+    .replace(/\bsoftware\b/gi, 'instituição')
+    .replace(/\b(base|banco) de dados\b/gi, 'registos escolares')
     .replace(/\bno sistema\b/gi, 'nos registos escolares')
     .replace(/\bpelo sistema\b/gi, 'pela instituição')
     .replace(/\bdo sistema\b/gi, 'da instituição')
+    .replace(/\bDica\s*:[^\n.]*\.?/gi, '')
+    .replace(/\bClique em[^\n.]*\.?/gi, '')
+    .replace(/\bCarregue aqui[^\n.]*\.?/gi, '')
     .replace(/\[Assinatura\]/gi, '')
     .replace(/\s{2,}/g, ' ')
+    .replace(/\s+([,.;:])/g, '$1')
     .trim();
 }
 

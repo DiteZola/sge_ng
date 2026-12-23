@@ -132,7 +132,7 @@ export function exportarRelatorioJuriPdf(opts: ExportarRelatorioJuriOptions): vo
   pdf.setFontSize(7.6);
   pdf.text(`Comissão: ${comissao.nomeJuri} (${comissao.numeroSessao || 'Sessão Oficial'})`, marginX + 3, y + 4.5);
   pdf.text(`Classe: ${comissao.classe || '—'}   |   Curso: ${comissao.curso || 'Geral'}   |   Ano Lectivo: ${comissao.anoLectivo}`, marginX + 3, y + 9.2);
-  pdf.text(`Período: ${comissao.periodo || 'IIIº Trimestre'}   |   Emitido em: ${dataHoje}`, pageW - marginX - 3, y + 4.5, { align: 'right' });
+  pdf.text(`Período: ${comissao.periodo || 'IIIº Trimestre'}   |   Data: ${dataHoje}`, pageW - marginX - 3, y + 4.5, { align: 'right' });
   pdf.text(`Estado: ${comissao.estado || 'Em Análise'}`, pageW - marginX - 3, y + 9.2, { align: 'right' });
   y += 17;
 
@@ -458,7 +458,7 @@ export function exportarRelatorioJuriPdf(opts: ExportarRelatorioJuriOptions): vo
     pdf.setFontSize(6.5);
     pdf.setTextColor(100, 116, 139);
     pdf.text(
-      `Total de notas ajustadas pelo júri: ${totalNotasAjustadas} • SGE-NG Angola`,
+      `${escola.nomeOficial || escola.nome || 'Escola'} • Total de notas ajustadas pelo júri: ${totalNotasAjustadas}`,
       marginX,
       pageH - 7
     );
@@ -566,7 +566,7 @@ export function exportarPautaExamesDisciplinaPdf(opts: ExportarPautaExamesDiscip
     marginX,
     y
   );
-  pdf.text(`Gerado em: ${new Date().toLocaleString('pt-AO')}`, pageW - marginX, y, { align: 'right' });
+  pdf.text(`Data: ${new Date().toLocaleDateString('pt-AO')}`, pageW - marginX, y, { align: 'right' });
   y += 4;
 
   const drawCont = () => {
@@ -686,7 +686,7 @@ export function exportarPautaExamesDisciplinaPdf(opts: ExportarPautaExamesDiscip
     pdf.setFont('helvetica', 'normal');
     pdf.setFontSize(6.5);
     pdf.setTextColor(100, 116, 139);
-    pdf.text(`Pauta Oficial de Exames — ${disciplinaNome} • SGE-NG Angola`, marginX, pageH - 7);
+    pdf.text(`${escola.nomeOficial || escola.nome || 'Escola'} • Pauta Oficial de Exames — ${disciplinaNome}`, marginX, pageH - 7);
     pdf.text(`Página ${p} de ${totalPages}`, pageW - marginX, pageH - 7, { align: 'right' });
   }
 

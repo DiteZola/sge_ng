@@ -1932,7 +1932,7 @@ export function exportarPautasLoteExcel(params: PautasLoteExcelParams): { totalF
     wsResumo,
     escola,
     `ÍNDICE E RESUMO DO LOTE — ${modoDesc}`,
-    `Ano Lectivo: ${anoLectivo || escola.anoLectivoActivo || '—'} | Total de Pautas: ${resumoRows.length} | Gerado em: ${new Date().toLocaleDateString('pt-AO')}`,
+    `Ano Lectivo: ${anoLectivo || escola.anoLectivoActivo || '—'} | Total de Pautas: ${resumoRows.length} | Data: ${new Date().toLocaleDateString('pt-AO')}`,
     headersResumo.length
   );
   headersResumo.forEach((h, c0) => setCell(wsResumo, headerRow0, c0, strCell(h)));

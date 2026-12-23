@@ -273,7 +273,7 @@ export function exportarRelatorioEncerramentoPdf(
     pdf.setFont('helvetica', 'normal');
     pdf.setFontSize(6.5);
     pdf.setTextColor(100, 116, 139);
-    pdf.text(`SGE-NG Angola • Relatório Oficial de Encerramento do Ano Lectivo ${relatorio.anoLectivo}`, marginX, pageH - 8);
+    pdf.text(`${(relatorio.escolaNome || 'ESCOLA').toUpperCase()} • Relatório Oficial de Encerramento do Ano Lectivo ${relatorio.anoLectivo}`, marginX, pageH - 8);
     pdf.text(`Página ${p} de ${totalPages}`, pageW - marginX, pageH - 8, { align: 'right' });
   }
 

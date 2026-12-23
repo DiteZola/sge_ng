@@ -1613,7 +1613,7 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
     setConfirmDialog({
       titulo: 'Homologar e Encerrar Sessão de Júri',
       descricao:
-        'ATENÇÃO: A validação dos resultados homologa a Pauta Final de cada classe e turma, gera a Ata Oficial definitiva e bloqueia alterações comuns de notas no SGE. Deseja prosseguir?',
+        'ATENÇÃO: A validação dos resultados homologa a Pauta Final de cada classe e turma, gera a Ata Oficial definitiva e bloqueia alterações comuns de notas nos registos escolares. Deseja prosseguir?',
       acaoTexto: 'Homologar e Encerrar',
       perigoso: false,
       onConfirm: () => {
@@ -1986,7 +1986,7 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
     setVersaoNotasExames((v) => v + 1);
     setFeedbackPautaExame({
       tipo: 'sucesso',
-      texto: `${alteradas.length} registo(s) da pauta de ${disciplinaSelecionadaResumo.disciplinaNome} guardado(s) e sincronizado(s) com o Firebase.`
+      texto: `${alteradas.length} registo(s) da pauta de ${disciplinaSelecionadaResumo.disciplinaNome} guardado(s) e atualizado(s) com sucesso.`
     });
     setTimeout(() => setFeedbackPautaExame(null), 4500);
   };
@@ -4264,7 +4264,7 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
                 <span>Ata Oficial da Comissão de Júri</span>
               </h3>
               <p className="text-xs text-gray-500">
-                Documento gerado automaticamente com rigor protocolar e traço de assinatura entre título e nome
+                Ata oficial com rigor protocolar e campos de assinatura institucional
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">

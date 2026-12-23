@@ -914,7 +914,7 @@ export async function exportarPautasLotePdf(
       pdf,
       escola,
       `INDICE CONSOLIDADO - ${modoLabel}`,
-      `Ano Lectivo: ${anoLectivo || escola.anoLectivoActivo || '-'} | Total de Pautas: ${computedTables.length} | Emitido em: ${new Date().toLocaleDateString('pt-AO')}`,
+      `Ano Lectivo: ${anoLectivo || escola.anoLectivoActivo || '-'} | Total de Pautas: ${computedTables.length} | Data: ${new Date().toLocaleDateString('pt-AO')}`,
       pageW,
       marginX,
       insigniaPng

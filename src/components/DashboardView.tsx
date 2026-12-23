@@ -86,7 +86,8 @@ import {
   normalizarNomeDisc,
   isPeriodoGenuinamenteFechado,
   extrairNumeroPeriodo,
-  EstadoComponentesPeriodoTurma
+  EstadoComponentesPeriodoTurma,
+  calcularEstatisticasDisciplinaPauta
 } from '../services/macEngine';
 import {
   calcularEvolucaoFinanceiraMensal,
@@ -1046,245 +1047,65 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       : dbService.getUsuariosUltimas24Horas(escola.id);
   }, [isAdminGeral, escola.id]);
 
-  // Gráfico 1: Performance Académica por Disciplina Chave (Recharts + Melhores & Piores Disciplinas)
+  // Gráfico 1: Performance Académica por Disciplina Chave — Paridade exacta com as Pautas Oficiais
   const dadosDesempenhoDisciplinas = useMemo(() => {
     const anoRef = (escola.anoLectivoActivo || '').trim();
-    const alunosIdsEscola = new Set(alunos.map(a => a.id));
-    const turmasIdsEscola = new Set(turmas.map(t => t.id));
-    const turmasById = new Map(turmas.map(t => [t.id, t]));
-    const alunosAtivosById = new Map(
-      alunos
-        .filter(a => a.estado !== 'Desistente' && a.estado !== 'Transferido')
-        .map(a => [a.id, a])
-    );
-
-    const notasEscola = notasConsolidadas.filter(n => {
-      const pertenceEscola = (n as any).escolaId === escola.id || alunosIdsEscola.has(n.alunoId) || turmasIdsEscola.has(n.turmaId);
-      if (!pertenceEscola) return false;
-      if (anoRef && n.anoLectivo !== anoRef) return false;
-      return true;
-    });
-
     const disciplinasAno = dbService.getDisciplinas(escola.id, anoRef);
-    const disciplinasCatalogo = disciplinasAno;
     const regrasMAC = dbService.obterRegrasMAC();
     const regimePeriodos = dbService.getRegimePeriodosAtivo(escola.id, anoRef);
     const periodosConfig = dbService.getPeriodosLetivos(escola.id, anoRef);
     const nppAtivo = escola.nppAtivo !== false;
-    const avaliacoesEscola = avaliacoesTodasDash.filter(av => av.escolaId === escola.id && (!anoRef || av.anoLectivo === anoRef));
-    const notasIndividuais = notasIndividuaisTodasDash.filter(n => !anoRef || n.anoLectivo === anoRef);
+    const avaliacoesEscola = avaliacoesTodasDash.filter(av => av.escolaId === escola.id && (!anoRef || !av.anoLectivo || av.anoLectivo === anoRef));
+    const notasIndividuais = notasIndividuaisTodasDash.filter(n => !anoRef || !n.anoLectivo || n.anoLectivo === anoRef);
 
-    const resolverContextoDisc = (discId?: string, discNome?: string, turmaIdRef?: string, alunoIdRef?: string) => {
-      const alObj = alunoIdRef ? alunosAtivosById.get(alunoIdRef) : undefined;
-      const turmaRef = (turmaIdRef ? turmasById.get(turmaIdRef) : undefined) || (alObj?.turmaId ? turmasById.get(alObj.turmaId) : undefined);
-      const classeRef = turmaRef?.classe || alObj?.classeId || '';
-      const cursoRef = isSegundoCiclo(classeRef) ? (turmaRef?.curso || alObj?.curso) : undefined;
-      const discObj = resolverDisciplinaCanonicalNoContexto({
-        disciplinas: disciplinasCatalogo,
-        disciplinaId: discId,
-        disciplinaNome: discNome,
-        classe: classeRef,
-        curso: cursoRef,
-        escolaId: escola.id,
-        anoLectivo: anoRef
-      });
-
-      const escalaInfo = obterInformacaoEscala(classeRef || discObj?.classe, discObj?.nivelEnsino || turmaRef?.nivelEnsino);
-      const nomeCanonico = (discObj?.nome || discNome || '').trim();
-      const idCanonico = (discObj?.id || discId || normalizarNomeDisc(nomeCanonico)).trim();
-      return { discObj, nomeCanonico, idCanonico, escalaInfo, turmaRef, classeRef };
-    };
-
-    const map: Record<string, {
-      disciplinaId: string;
-      nomeBase: string;
-      totalNotas: number;
-      soma: number;
-      positivas: number;
-      negativas: number;
-      escala: 10 | 20;
-      limiar: number;
-    }> = {};
-
-    const registarNotaDisciplina = (discId: string, discNome: string, val: number, turmaIdRef?: string, alunoIdRef?: string) => {
-      if (typeof val !== 'number' || isNaN(val) || val < 0) return;
-      const ctx = resolverContextoDisc(discId, discNome, turmaIdRef, alunoIdRef);
-      if (!ctx.nomeCanonico) return;
-
-      const bucketKey = `${normalizarNomeSimplesDisciplina(ctx.nomeCanonico) || ctx.idCanonico}::${ctx.escalaInfo.escalaMaxima}`;
-      if (!map[bucketKey]) {
-        map[bucketKey] = {
-          disciplinaId: ctx.idCanonico,
-          nomeBase: ctx.nomeCanonico,
-          totalNotas: 0,
-          soma: 0,
-          positivas: 0,
-          negativas: 0,
-          escala: ctx.escalaInfo.escalaMaxima,
-          limiar: ctx.escalaInfo.notaAprovacao
-        };
-      }
-      map[bucketKey].totalNotas++;
-      map[bucketKey].soma += val;
-      if (val >= ctx.escalaInfo.notaAprovacao) map[bucketKey].positivas++;
-      else map[bucketKey].negativas++;
-    };
-
-    // Agrupar notas consolidadas por (aluno, disciplina canónica, turma)
-    const gruposCons = new Map<string, {
-      alunoId: string;
-      turmaId: string;
-      discId: string;
-      discNome: string;
-      recs: NotaTrimestralConsolidada[];
-    }>();
-    const turmasComDiscNotas = new Map<string, Map<string, { id: string; nome: string }>>();
-
-    notasEscola.forEach(n => {
-      const alunoAl = alunosAtivosById.get(n.alunoId);
-      const tId = n.turmaId || alunoAl?.turmaId || '';
-      const ctx = resolverContextoDisc(n.disciplinaId, (n as any).disciplinaNome, tId, n.alunoId);
-      if (!ctx.nomeCanonico) return;
-      const keyDisc = ctx.idCanonico;
-      const key = `${n.alunoId}::${keyDisc}`;
-      const cur = gruposCons.get(key) || { alunoId: n.alunoId, turmaId: tId, discId: keyDisc, discNome: ctx.nomeCanonico, recs: [] };
-      cur.recs.push(n);
-      gruposCons.set(key, cur);
-      if (tId && keyDisc) {
-        const mapD = turmasComDiscNotas.get(tId) || new Map<string, { id: string; nome: string }>();
-        mapD.set(keyDisc, { id: keyDisc, nome: ctx.nomeCanonico });
-        turmasComDiscNotas.set(tId, mapD);
-      }
-    });
-
-    const turmasDiscEstadoComp = new Map<string, Map<1 | 2 | 3, EstadoComponentesPeriodoTurma>>();
-    gruposCons.forEach(item => {
-      if (!item.turmaId) return;
-      const keyTD = `${item.turmaId}::${item.discId}`;
-      let mapaP = turmasDiscEstadoComp.get(keyTD);
-      if (!mapaP) {
-        mapaP = new Map();
-        turmasDiscEstadoComp.set(keyTD, mapaP);
-      }
-      item.recs.forEach(rec => {
-        const pRaw = extrairNumeroPeriodo(rec.trimestre) || 1;
-        const pNorm = (regimePeriodos === 'Semestral' && pRaw === 3 ? 2 : pRaw) as 1 | 2 | 3;
-        const cur = mapaP!.get(pNorm) || { mac: false, npp: false, npt: false, fecharTotal: false };
-        const hasNpp = nppAtivo && typeof rec.npp === 'number' && !isNaN(rec.npp);
-        const hasNpt = (typeof rec.npt === 'number' && !isNaN(rec.npt)) || (typeof rec.provaTrimestral === 'number' && !isNaN(rec.provaTrimestral));
-        const hasMac = typeof rec.mac === 'number' && !isNaN(rec.mac) && (rec.mac > 0 || (!hasNpp && !hasNpt));
-        if (hasMac) cur.mac = true;
-        if (hasNpp) cur.npp = true;
-        if (hasNpt) cur.npt = true;
-        const triFech = isPeriodoGenuinamenteFechado(pNorm, periodosConfig, notasEscola, regimePeriodos);
-        cur.fecharTotal = triFech || (cur.mac && (!nppAtivo || cur.npp) && cur.npt);
-        mapaP!.set(pNorm, cur);
-      });
-    });
-
-    gruposCons.forEach(item => {
-      const turmaRef = turmasById.get(item.turmaId) || turmasById.get(alunosAtivosById.get(item.alunoId)?.turmaId || '');
-      const classeAl = turmaRef?.classe || alunosAtivosById.get(item.alunoId)?.classeId || '7ª';
-      const regra =
-        regrasMAC.find(r => r.escolaId === escola.id && (r.classe || '').toLowerCase() === classeAl.toLowerCase()) ||
-        regrasMAC.find(r => r.escolaId === escola.id && turmaRef?.nivelEnsino && r.nivelEnsino === turmaRef.nivelEnsino) ||
-        regrasMAC[0];
-      const compMap = item.turmaId ? turmasDiscEstadoComp.get(`${item.turmaId}::${item.discId}`) : undefined;
-      const val = calcularValorDisciplinaPeriodo(item.recs, 'anual', classeAl, regra, nppAtivo, regimePeriodos, periodosConfig, undefined, false, compMap);
-      if (val !== null && !isNaN(val)) {
-        registarNotaDisciplina(item.discId, item.discNome, val, item.turmaId, item.alunoId);
-      }
-    });
-
-    // Alunos ativos sem lançamento em disciplinas já consolidadas da sua turma recebem 0
-    turmasComDiscNotas.forEach((discInfos, tId) => {
-      const turmaRef = turmasById.get(tId);
-      const alunosTurma = alunos.filter(a => a.turmaId === tId && a.estado !== 'Desistente' && a.estado !== 'Transferido');
-      discInfos.forEach((info, dId) => {
-        alunosTurma.forEach(al => {
-          if (!gruposCons.has(`${al.id}::${dId}`)) {
-            registarNotaDisciplina(info.id, info.nome, 0, turmaRef?.id || tId, al.id);
-          }
-        });
-      });
-    });
-
-    // Avaliações contínuas (MAC) em disciplinas/turmas ainda sem pauta trimestral consolidada
-    const avGrupos = new Map<string, { turmaId: string; discId: string; discNome: string; avs: typeof avaliacoesEscola; escala: 10 | 20 }>();
-    avaliacoesEscola.forEach(av => {
-      if (!av.turmaId) return;
-      const temNotasAv = notasIndividuais.some(ni => ni.avaliacaoId === av.id && typeof ni.valorNota === 'number');
-      if (!temNotasAv) return;
-      const ctx = resolverContextoDisc(av.disciplinaId, (av as any).disciplinaNome, av.turmaId);
-      if (!ctx.nomeCanonico) return;
-      if (turmasComDiscNotas.get(av.turmaId)?.has(ctx.idCanonico)) return;
-      const gk = `${av.turmaId}::${ctx.idCanonico}`;
-      const g = avGrupos.get(gk) || {
-        turmaId: av.turmaId,
-        discId: ctx.idCanonico,
-        discNome: ctx.nomeCanonico,
-        avs: [],
-        escala: ctx.escalaInfo.escalaMaxima
-      };
-      g.avs.push(av);
-      avGrupos.set(gk, g);
-    });
-
-    avGrupos.forEach(g => {
-      const turmaRef = turmasById.get(g.turmaId);
-      const classeAl = turmaRef?.classe || '7ª';
-      const nivelAl = turmaRef?.nivelEnsino || 'ICiclo';
-      const regra =
-        regrasMAC.find(r => r.escolaId === escola.id && (r.classe || '').toLowerCase() === classeAl.toLowerCase()) ||
-        regrasMAC.find(r => r.escolaId === escola.id && turmaRef?.nivelEnsino && r.nivelEnsino === turmaRef.nivelEnsino) ||
-        regrasMAC[0] || ({
-          id: 'regra-dash-fallback',
-          escolaId: escola.id,
-          nivelEnsino: nivelAl,
-          classe: classeAl,
-          formulaTipo: 'ARITMETICA_SIMPLES',
-          minAvaliacoesExigidas: 1,
-          notaMinimaAprovacao: 9.5,
-          notaMinimaExameRecurso: 7,
-          descartarMenorNota: false,
-          arredondamentoCasas: 1
-        } as any);
-      const alunosTurma = alunos.filter(a => a.turmaId === g.turmaId && a.estado !== 'Desistente' && a.estado !== 'Transferido');
-      alunosTurma.forEach(al => {
-        if (gruposCons.has(`${al.id}::${g.discId}`)) return;
-        const resMac = calcularMACEstudante(al.id, g.avs, notasIndividuais, regra, nivelAl, classeAl);
-        registarNotaDisciplina(g.discId, g.discNome, resMac.macCalculada, g.turmaId, al.id);
-      });
+    const stats = calcularEstatisticasDisciplinaPauta({
+      alunos,
+      turmas,
+      disciplinas: disciplinasAno,
+      notasConsolidadas,
+      avaliacoes: avaliacoesEscola,
+      notas: notasIndividuais,
+      regrasMAC,
+      juris: jurisTodasDash,
+      trimestreFiltro: 'anual',
+      anoLectivo: anoRef || undefined,
+      nppAtivo,
+      regimePeriodos,
+      periodosConfig,
+      escolaId: escola.id,
+      agruparPorNome: true,
+      separarPorEscala: true
     });
 
     // Detetar se há disciplinas com o mesmo nome em escalas diferentes (Primário 0-10 e Secundário 0-20)
     const contagemPorNome = new Map<string, number>();
-    Object.values(map).forEach(d => {
-      const nKey = normalizarNomeSimplesDisciplina(d.nomeBase);
+    stats.forEach(s => {
+      const nKey = normalizarNomeSimplesDisciplina(s.disciplinaNome);
       contagemPorNome.set(nKey, (contagemPorNome.get(nKey) || 0) + 1);
     });
 
-    const entries = Object.values(map).map((d) => {
-      const ambiguaEscala = (contagemPorNome.get(normalizarNomeSimplesDisciplina(d.nomeBase)) || 0) > 1;
+    const entries = stats.map(s => {
+      const ambiguaEscala = (contagemPorNome.get(normalizarNomeSimplesDisciplina(s.disciplinaNome)) || 0) > 1;
       const nomeExibido = ambiguaEscala
-        ? `${d.nomeBase} (${d.escala === 10 ? 'Primário' : 'Secundário'})`
-        : d.nomeBase;
+        ? `${s.disciplinaNome} (${s.escalaMaxima === 10 ? 'Primário' : 'Secundário'})`
+        : s.disciplinaNome;
+      const mediaVal = s.media ?? 0;
       return {
-        disciplinaId: d.disciplinaId,
+        disciplinaId: s.disciplinaId,
         disciplina: nomeExibido.length > 16 ? nomeExibido.slice(0, 14) + '..' : nomeExibido,
         nomeCompleto: nomeExibido,
-        media: Number((d.soma / (d.totalNotas || 1)).toFixed(1)),
-        positivas: d.positivas,
-        negativas: d.negativas,
-        totalNotas: d.totalNotas,
-        escala: d.escala,
-        limiar: d.limiar,
-        taxaAprovacao: Number(((d.positivas / (d.totalNotas || 1)) * 100).toFixed(0))
+        media: Number(mediaVal.toFixed(1)),
+        positivas: s.positivas,
+        negativas: s.negativas,
+        totalNotas: s.avaliados,
+        escala: s.escalaMaxima,
+        limiar: s.notaAprovacao,
+        taxaAprovacao: Number(Math.round(s.taxaAprovacao))
       };
     });
 
     return entries.sort((a, b) => (b.media / b.escala) - (a.media / a.escala));
-  }, [notasConsolidadas, avaliacoesTodasDash, notasIndividuaisTodasDash, escola.id, escola.anoLectivoActivo, escola.nppAtivo, alunos, turmas, syncTick]);
+  }, [notasConsolidadas, avaliacoesTodasDash, notasIndividuaisTodasDash, escola.id, escola.anoLectivoActivo, escola.nppAtivo, alunos, turmas, jurisTodasDash, syncTick]);
 
   const melhoresDisciplinasDashboard = useMemo(() => {
     return dadosDesempenhoDisciplinas.filter(d => d.media >= d.limiar).slice(0, 5);
