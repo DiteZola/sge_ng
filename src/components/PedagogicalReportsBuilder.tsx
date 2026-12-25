@@ -62,10 +62,13 @@ import {
   calcularMACEstudante,
   calcularMediaFinal3Trimestre,
   calcularNotaTrimestralDinamica,
+  classificarTipoAvaliacao,
   extrairNumeroPeriodo,
+  mesclarRegistrosPeriodo,
   normalizarNomeDisc,
   obterInformacaoEscala,
-  obterObservacaoDisciplina
+  obterObservacaoDisciplina,
+  toNotaNumber
 } from '../services/macEngine';
 import {
   flexionarGenero,
@@ -612,13 +615,14 @@ export const PedagogicalReportsBuilder: React.FC<PedagogicalReportsBuilderProps>
         let nptVal: number | undefined;
         const avsMac: typeof avsTurmaDisc = [];
         avsTurmaDisc.forEach(av => {
-          const tNome = (av.tipoNome || '').toUpperCase();
+          const tipoAv = classificarTipoAvaliacao(av);
           const nt = notasAlunoAvs.find(n => n.avaliacaoId === av.id);
-          if (tNome.includes('NPT') || tNome.includes('PROVA TRIMESTRAL')) {
-            if (nt && typeof nt.valorNota === 'number') nptVal = nt.valorNota;
-          } else if (tNome.includes('NPP') || tNome.includes('PROVA DO PROFESSOR')) {
-            if (nt && typeof nt.valorNota === 'number') nppVal = nt.valorNota;
-          } else {
+          const valNt = toNotaNumber(nt?.valorNota);
+          if (tipoAv === 'NPT') {
+            if (valNt !== undefined) nptVal = valNt;
+          } else if (tipoAv === 'NPP') {
+            if (valNt !== undefined) nppVal = valNt;
+          } else if (tipoAv === 'MAC') {
             avsMac.push(av);
           }
         });
@@ -646,24 +650,28 @@ export const PedagogicalReportsBuilder: React.FC<PedagogicalReportsBuilderProps>
       const mt3 = buscarNotaTrimestre(3);
       const validas = [mt1, mt2, mt3].filter((v): v is number => v !== null);
       if (validas.length === 0) return null;
-      const cons3 = notasBaseConsolidadas.find(
+      const consList = notasBaseConsolidadas.filter(
         n =>
           n.alunoId === aluno.id &&
           (!n.turmaId || n.turmaId === turma.id) &&
-          (n.disciplinaId === disc.id || (discNomeNorm && normalizarNomeDisc(n.disciplinaNome) === discNomeNorm)) &&
-          extrairNumeroPeriodo(n.trimestre) === 3
+          (n.disciplinaId === disc.id || (discNomeNorm && normalizarNomeDisc(n.disciplinaNome) === discNomeNorm))
       );
+      const cons3List = consList.filter(n => extrairNumeroPeriodo(n.trimestre) === 3);
+      const cons3 = cons3List.length > 0 ? mesclarRegistrosPeriodo(cons3List) : null;
+      const exameCons = toNotaNumber(cons3?.notaExame) ?? consList.map(n => toNotaNumber(n.notaExame)).find(v => v !== undefined);
+      const recursoCons = toNotaNumber(cons3?.notaRecurso) ?? consList.map(n => toNotaNumber(n.notaRecurso)).find(v => v !== undefined);
+      const espCons = toNotaNumber(cons3?.notaExameEspecial) ?? consList.map(n => toNotaNumber(n.notaExameEspecial)).find(v => v !== undefined);
       const mfBase = calcularMediaFinal3Trimestre(
         mt1,
         mt2,
         mt3,
-        cons3?.notaExame,
+        exameCons,
         regra,
         turma.classe,
-        cons3?.notaRecurso
+        recursoCons,
+        { notaExameEspecial: espCons }
       ).mediaFinal;
-      const esp = cons3?.notaExameEspecial;
-      return typeof esp === 'number' && !isNaN(esp) && esp > mfBase ? esp : mfBase;
+      return mfBase;
     };
 
     let matriculadosM = 0;

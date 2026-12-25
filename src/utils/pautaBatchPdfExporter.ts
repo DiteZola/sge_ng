@@ -13,10 +13,14 @@ import {
   calcularMACEstudante,
   calcularMediaFinal3Trimestre,
   calcularNotaTrimestralDinamica,
+  classificarTipoAvaliacao,
   converterComportamentoParaConceito,
+  extrairNptCanonico,
   isClasseFinal,
+  mesclarRegistrosPeriodo,
   obterInformacaoEscala,
-  obterObservacaoPautaGeral
+  obterObservacaoPautaGeral,
+  toNotaNumber
 } from '../services/macEngine';
 import {
   DEFAULT_INSIGNIA_SVG_DATA_URL,
@@ -99,12 +103,8 @@ function normTri(tri?: string | number | null): '1' | '2' | '3' | '' {
   return '';
 }
 
-function extrairNpt(rec?: NotaTrimestralConsolidada): number | undefined {
-  if (!rec) return undefined;
-  if (typeof rec.npt === 'number' && !Number.isNaN(rec.npt)) return rec.npt;
-  if ('npt' in rec && rec.npt === undefined && rec.provaTrimestral === 0) return undefined;
-  if (typeof rec.provaTrimestral === 'number' && !Number.isNaN(rec.provaTrimestral)) return rec.provaTrimestral;
-  return undefined;
+function extrairNpt(rec?: NotaTrimestralConsolidada | null): number | undefined {
+  return extrairNptCanonico(rec);
 }
 
 function macAoVivo(
@@ -119,6 +119,7 @@ function macAoVivo(
   if (!avaliacoes.length || !notasAv.length) return undefined;
   const targetNome = normDisc(d.nome);
   const avs = avaliacoes.filter((av) => {
+    if (classificarTipoAvaliacao(av) !== 'MAC') return false;
     if (turma.id && av.turmaId && av.turmaId !== turma.id) return false;
     if (normTri(av.trimestre) !== triStr) return false;
     if (d.id && av.disciplinaId === d.id) return true;
@@ -606,14 +607,16 @@ function computePautaTable(
     const rows = alunosOrdenados.map((aluno, idx) => {
       const notasAl = notasConsolidadas.filter(n => n.alunoId === aluno.id && matchDisc(n, disc));
       const calcTri = (tStr: '1' | '2' | '3') => {
-        const nc = notasAl.find(n => normTri(n.trimestre) === tStr);
+        const recsT = notasAl.filter(n => normTri(n.trimestre) === tStr);
+        const nc = recsT.length > 0 ? mesclarRegistrosPeriodo(recsT) : null;
         const mv = disc ? macAoVivo(aluno.id, disc, tStr, turma, avaliacoes, notasAvaliacoes, item.regraVigente) : undefined;
-        const mac = mv !== undefined ? mv : (typeof nc?.mac === 'number' ? nc.mac : undefined);
-        const npp = provaProfessorAtiva && typeof nc?.npp === 'number' ? nc.npp : undefined;
+        const macNc = toNotaNumber(nc?.mac);
+        const mac = mv !== undefined && (macNc === undefined || (macNc === 0 && !nc?.validadaPelaDirecao)) ? mv : (macNc ?? mv);
+        const npp = provaProfessorAtiva ? toNotaNumber(nc?.npp) : undefined;
         const npt = extrairNpt(nc);
         const mt = (mac !== undefined || npp !== undefined || npt !== undefined)
           ? calcularNotaTrimestralDinamica(mac ?? 0, npp, npt, item.regraVigente, Number(tStr), turma.classe, provaProfessorAtiva).mediaTrimestral
-          : (nc?.mediaTrimestral ?? nc?.notaFinal);
+          : (toNotaNumber(nc?.mediaTrimestral) ?? toNotaNumber(nc?.notaFinal));
         return { nc, mac, npp, npt, mt };
       };
 
@@ -627,12 +630,14 @@ function computePautaTable(
         const mac = macList.length ? (macList.reduce((a, b) => a + b, 0) / macList.length) : undefined;
         const npp = nppList.length ? (nppList.reduce((a, b) => a + b, 0) / nppList.length) : undefined;
         const npt = nptList.length ? (nptList.reduce((a, b) => a + b, 0) / nptList.length) : undefined;
-        const exame = ehFinal ? (r3.nc?.notaExame ?? r2.nc?.notaExame ?? r1.nc?.notaExame) : undefined;
+        const exame = ehFinal ? (toNotaNumber(r3.nc?.notaExame) ?? toNotaNumber(r2.nc?.notaExame) ?? toNotaNumber(r1.nc?.notaExame) ?? notasAl.map(m => toNotaNumber(m.notaExame)).find(v => v !== undefined)) : undefined;
+        const rec = toNotaNumber(r3.nc?.notaRecurso) ?? notasAl.map(m => toNotaNumber(m.notaRecurso)).find(v => v !== undefined);
+        const esp = toNotaNumber(r3.nc?.notaExameEspecial) ?? notasAl.map(m => toNotaNumber(m.notaExameEspecial)).find(v => v !== undefined);
         const mtsVal = [r1.mt, r2.mt, r3.mt].filter((x): x is number => typeof x === 'number' && !Number.isNaN(x));
         let mfd = 0;
         let obs = 'Sem Notas';
         if (mtsVal.length > 0) {
-          mfd = Math.round(calcularMediaFinal3Trimestre(r1.mt ?? null, r2.mt ?? null, r3.mt ?? null, exame, item.regraVigente, turma.classe).mediaFinal);
+          mfd = Math.round(calcularMediaFinal3Trimestre(r1.mt ?? null, r2.mt ?? null, r3.mt ?? null, exame, item.regraVigente, turma.classe, rec, { notaExameEspecial: esp }).mediaFinal);
           avaliados++;
           somaMed += mfd;
           if (ehIniciacao) {
@@ -777,32 +782,39 @@ function computePautaTable(
 
     discs.forEach(d => {
       const matching = notasConsolidadas.filter(nc => nc.alunoId === aluno.id && matchDisc(nc, d));
-      const obterMt = (tStr: '1' | '2' | '3', nc?: NotaTrimestralConsolidada): number | undefined => {
+      const obterMt = (tStr: '1' | '2' | '3', nc?: NotaTrimestralConsolidada | null): number | undefined => {
         const mv = macAoVivo(aluno.id, d, tStr, tAluno, avaliacoes, notasAvaliacoes, item.regraVigente);
-        const macNum = mv !== undefined ? mv : (typeof nc?.mac === 'number' ? nc.mac : undefined);
-        const nppNum = provaProfessorAtiva && typeof nc?.npp === 'number' ? nc.npp : undefined;
+        const macNc = toNotaNumber(nc?.mac);
+        const macNum = mv !== undefined && (macNc === undefined || (macNc === 0 && !nc?.validadaPelaDirecao)) ? mv : (macNc ?? mv);
+        const nppNum = provaProfessorAtiva ? toNotaNumber(nc?.npp) : undefined;
         const nptNum = extrairNpt(nc);
         if (macNum !== undefined || nppNum !== undefined || nptNum !== undefined) {
           return calcularNotaTrimestralDinamica(macNum ?? 0, nppNum, nptNum, item.regraVigente, Number(tStr), tAluno.classe, provaProfessorAtiva).mediaTrimestral;
         }
-        return nc ? (typeof nc.mediaTrimestral === 'number' ? nc.mediaTrimestral : nc.notaFinal) : undefined;
+        return nc ? (toNotaNumber(nc.mediaTrimestral) ?? toNotaNumber(nc.notaFinal)) : undefined;
       };
 
       let valor: number | undefined;
       if (isTri) {
-        const ncT = matching.find(nc => normTri(nc.trimestre) === triTarget);
+        const recsT = matching.filter(nc => normTri(nc.trimestre) === triTarget);
+        const ncT = recsT.length > 0 ? mesclarRegistrosPeriodo(recsT) : null;
         valor = obterMt(triTarget, ncT);
       } else {
-        const n1 = matching.find(n => normTri(n.trimestre) === '1');
-        const n2 = matching.find(n => normTri(n.trimestre) === '2');
-        const n3 = matching.find(n => normTri(n.trimestre) === '3');
+        const r1s = matching.filter(n => normTri(n.trimestre) === '1');
+        const r2s = matching.filter(n => normTri(n.trimestre) === '2');
+        const r3s = matching.filter(n => normTri(n.trimestre) === '3');
+        const n1 = r1s.length > 0 ? mesclarRegistrosPeriodo(r1s) : null;
+        const n2 = r2s.length > 0 ? mesclarRegistrosPeriodo(r2s) : null;
+        const n3 = r3s.length > 0 ? mesclarRegistrosPeriodo(r3s) : null;
         const m1 = obterMt('1', n1);
         const m2 = obterMt('2', n2);
         const m3 = obterMt('3', n3);
         const avail = [m1, m2, m3].filter((v): v is number => typeof v === 'number' && !Number.isNaN(v));
         if (avail.length > 0) {
-          const ex = ehFinal ? (n3?.notaExame ?? matching.find(m => typeof m.notaExame === 'number')?.notaExame) : undefined;
-          valor = calcularMediaFinal3Trimestre(m1 ?? null, m2 ?? null, m3 ?? null, ex, item.regraVigente, tAluno.classe).mediaFinal;
+          const ex = ehFinal ? (toNotaNumber(n3?.notaExame) ?? matching.map(m => toNotaNumber(m.notaExame)).find(v => v !== undefined)) : undefined;
+          const rec = toNotaNumber(n3?.notaRecurso) ?? matching.map(m => toNotaNumber(m.notaRecurso)).find(v => v !== undefined);
+          const esp = toNotaNumber(n3?.notaExameEspecial) ?? matching.map(m => toNotaNumber(m.notaExameEspecial)).find(v => v !== undefined);
+          valor = calcularMediaFinal3Trimestre(m1 ?? null, m2 ?? null, m3 ?? null, ex, item.regraVigente, tAluno.classe, rec, { notaExameEspecial: esp }).mediaFinal;
         }
       }
 

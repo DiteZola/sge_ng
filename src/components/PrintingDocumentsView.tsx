@@ -72,6 +72,10 @@ import {
   calcularMACEstudante,
   calcularNotaTrimestralDinamica,
   calcularMediaFinal3Trimestre,
+  classificarTipoAvaliacao,
+  extrairNptCanonico,
+  mesclarRegistrosPeriodo,
+  toNotaNumber,
   obterObservacaoDisciplina,
   obterObservacaoPautaGeral,
   resolverTrimestresEsperadosScope
@@ -1357,11 +1361,8 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
     });
 
     const extrairNptSeguro = (rec: any): number | null => {
-      if (!rec) return null;
-      if (typeof rec.npt === 'number' && !isNaN(rec.npt)) return Number(rec.npt);
-      if ('npt' in rec && rec.npt === undefined && rec.provaTrimestral === 0) return null;
-      if (typeof rec.provaTrimestral === 'number' && !isNaN(rec.provaTrimestral)) return Number(rec.provaTrimestral);
-      return null;
+      const v = extrairNptCanonico(rec);
+      return v !== undefined ? v : null;
     };
 
     const obterMacAoVivoTrimestre = (triTarget: '1' | '2' | '3'): { mac: number | null; totalAvaliacoes: number } => {
@@ -1380,6 +1381,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
 
       const turmaContextoId = isClasseAtualDoAluno ? (ctxAl?.turma?.id || aluno.turmaId) : undefined;
       const avsEstritas = avaliacoesLocal.filter(av => {
+        if (classificarTipoAvaliacao(av) !== 'MAC') return false;
         if (!correspondeAvDisc(av)) return false;
         if (normalizarTrimestreNumero(av.trimestre) !== triTarget) return false;
         const tAv = turmas.find(t => t.id === av.turmaId);
@@ -1415,6 +1417,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
       // Fallback para alunos transferidos de turma dentro da mesma classe e ano lectivo
       const notasIdsAl = new Set(notasAvaliacoesLocal.filter(na => na.alunoId === aluno.id).map(na => na.avaliacaoId));
       const avsMesmaClasse = avaliacoesLocal.filter(av => {
+        if (classificarTipoAvaliacao(av) !== 'MAC') return false;
         if (!notasIdsAl.has(av.id)) return false;
         if (!correspondeAvDisc(av)) return false;
         if (normalizarTrimestreNumero(av.trimestre) !== triTarget) return false;
@@ -1442,20 +1445,30 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
 
     const resolverTrimestreAoVivo = (triNum: 1 | 2 | 3) => {
       const triStr = String(triNum) as '1' | '2' | '3';
-      const noTri = notasOficiaisDisc.find((n: any) => normalizarTrimestreNumero(n.trimestre) === triStr);
-      const ncTri = todasDoAlunoDisc.find(n => normalizarTrimestreNumero(n.trimestre) === triStr);
-      const fonte = noTri || ncTri;
+      const noTriList = notasOficiaisDisc.filter((n: any) => normalizarTrimestreNumero(n.trimestre) === triStr);
+      const ncTriList = todasDoAlunoDisc.filter(n => normalizarTrimestreNumero(n.trimestre) === triStr);
+      const noTri = noTriList.length > 0 ? mesclarRegistrosPeriodo(noTriList) : null;
+      const ncTri = ncTriList.length > 0 ? mesclarRegistrosPeriodo(ncTriList) : null;
+      const fonte = noTri && ncTri ? mesclarRegistrosPeriodo([noTri, ncTri]) : (noTri || ncTri);
       const liveMac = obterMacAoVivoTrimestre(triStr);
 
+      const macNoTri = toNotaNumber(noTri?.mac);
+      const macFonte = toNotaNumber(fonte?.mac);
+      const validadaDir = Boolean(fonte?.validadaPelaDirecao || fonte?.origemNota === 'Direcao');
       const macNum =
-        noTri && typeof noTri.mac === 'number'
-          ? noTri.mac
+        validadaDir && macNoTri !== undefined
+          ? macNoTri
+          : liveMac.totalAvaliacoes > 0 && (macNoTri === undefined || macNoTri === 0)
+          ? liveMac.mac
+          : macNoTri !== undefined
+          ? macNoTri
           : liveMac.totalAvaliacoes > 0
           ? liveMac.mac
-          : typeof fonte?.mac === 'number'
-          ? fonte.mac
+          : macFonte !== undefined
+          ? macFonte
           : null;
-      const nppNum = provaProfessorAtiva && typeof fonte?.npp === 'number' ? fonte.npp : null;
+      const nppParsed = provaProfessorAtiva ? toNotaNumber(fonte?.npp) : undefined;
+      const nppNum = nppParsed !== undefined ? nppParsed : null;
       const nptNum = extrairNptSeguro(fonte);
 
       const hasInputs =
@@ -1465,8 +1478,19 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
         nptNum !== null;
 
       let mtNum: number | null = null;
-      if (noTri && typeof noTri.notaFinal === 'number' && (provaProfessorAtiva || !hasInputs)) {
-        mtNum = noTri.notaFinal;
+      if (hasInputs && !validadaDir) {
+        const regraTri = obterRegraParaClasse(alvoNorm || classeAtualAlNorm, triNum, turmaAl?.nivelEnsino);
+        mtNum = calcularNotaTrimestralDinamica(
+          macNum ?? undefined,
+          nppNum ?? undefined,
+          nptNum ?? undefined,
+          regraTri,
+          triNum,
+          alvoNorm || classeAtualAlNorm,
+          provaProfessorAtiva
+        ).mediaTrimestral;
+      } else if (noTri && toNotaNumber(noTri.notaFinal) !== undefined) {
+        mtNum = toNotaNumber(noTri.notaFinal) ?? null;
       } else if (hasInputs) {
         const regraTri = obterRegraParaClasse(alvoNorm || classeAtualAlNorm, triNum, turmaAl?.nivelEnsino);
         mtNum = calcularNotaTrimestralDinamica(
@@ -1479,8 +1503,8 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
           provaProfessorAtiva
         ).mediaTrimestral;
       } else if (fonte) {
-        const cand = (fonte as any).mediaTrimestral ?? (fonte as any).notaFinal;
-        if (cand !== undefined && cand !== null && !isNaN(Number(cand))) mtNum = Number(cand);
+        const cand = toNotaNumber((fonte as any).mediaTrimestral) ?? toNotaNumber((fonte as any).notaFinal);
+        if (cand !== undefined) mtNum = cand;
       }
 
       return {
@@ -1499,7 +1523,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
     if (trimestreAlvo) {
       const resT = resolverTrimestreAoVivo(Number(trimestreAlvo) as 1 | 2 | 3);
       if (resT.temDados) {
-        const exameNum = typeof resT.fonte?.notaExame === 'number' ? resT.fonte.notaExame : null;
+        const exameNum = toNotaNumber(resT.fonte?.notaExame) ?? null;
         return {
           mac: resT.macNum,
           npp: resT.nppNum,
@@ -1508,7 +1532,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
           mt2: trimestreAlvo === '2' ? resT.mtNum : null,
           mt3: trimestreAlvo === '3' ? resT.mtNum : null,
           notaExame: exameNum,
-          valorFinal: resT.noTri && typeof resT.noTri.notaFinal === 'number' && (provaProfessorAtiva || resT.mtNum === null) ? resT.noTri.notaFinal : resT.mtNum,
+          valorFinal: resT.mtNum ?? toNotaNumber(resT.noTri?.notaFinal) ?? null,
           faltas: Number(resT.fonte?.faltas || 0),
           comportamentoConceito: resT.fonte?.comportamentoConceito,
           assiduidadeConceito: resT.fonte?.assiduidadeConceito
@@ -1525,8 +1549,8 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
     const r2 = t2Res.ncTri || t2Res.fonte;
     const r3 = t3Res.ncTri || t3Res.fonte;
     const noFinal =
-      notasOficiaisDisc.find((n: any) => typeof n.notaFinal === 'number' && normalizarTrimestreNumero(n.trimestre) === '3') ||
-      notasOficiaisDisc.find((n: any) => typeof n.notaFinal === 'number') ||
+      notasOficiaisDisc.find((n: any) => toNotaNumber(n.notaFinal) !== undefined && normalizarTrimestreNumero(n.trimestre) === '3') ||
+      notasOficiaisDisc.find((n: any) => toNotaNumber(n.notaFinal) !== undefined) ||
       undefined;
 
     const mt1 = t1Res.mtNum;
@@ -1536,18 +1560,24 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
 
     const ult = r3 || r2 || r1 || noFinal || todasDoAlunoDisc[todasDoAlunoDisc.length - 1];
     const faltasTotal = todasDoAlunoDisc.reduce((acc, item) => acc + Number(item.faltas || 0), 0);
+    const todosRegistrosDisc = [...todasDoAlunoDisc, ...notasOficiaisDisc];
     const notaExame =
-      typeof r3?.notaExame === 'number' ? r3.notaExame :
-      typeof noFinal?.notaExame === 'number' ? noFinal.notaExame :
-      typeof ult?.notaExame === 'number' ? ult.notaExame : null;
+      toNotaNumber(r3?.notaExame) ??
+      toNotaNumber(noFinal?.notaExame) ??
+      todosRegistrosDisc.map(m => toNotaNumber(m?.notaExame)).find(v => v !== undefined) ??
+      null;
 
     if (mtsValidos.length > 0 || noFinal) {
       const regraAnual = obterRegraParaClasse(alvoNorm || classeAtualAlNorm, 3, turmaAl?.nivelEnsino);
       const ehFinalCalc = isClasseFinal(alvoNorm || classeAtualAlNorm, regraAnual);
       const notaRecurso =
-        typeof (r3 as any)?.notaRecurso === 'number' ? (r3 as any).notaRecurso :
-        typeof (noFinal as any)?.notaRecurso === 'number' ? (noFinal as any).notaRecurso :
-        typeof (ult as any)?.notaRecurso === 'number' ? (ult as any).notaRecurso : undefined;
+        toNotaNumber((r3 as any)?.notaRecurso) ??
+        toNotaNumber((noFinal as any)?.notaRecurso) ??
+        todosRegistrosDisc.map(m => toNotaNumber((m as any)?.notaRecurso)).find(v => v !== undefined);
+      const notaExameEspecial =
+        toNotaNumber((r3 as any)?.notaExameEspecial) ??
+        toNotaNumber((noFinal as any)?.notaExameEspecial) ??
+        todosRegistrosDisc.map(m => toNotaNumber((m as any)?.notaExameEspecial)).find(v => v !== undefined);
 
       const periodosCfgAl = dbService.getPeriodosLetivos(escola.id, anoAluno);
       const regimeAtivoAl = dbService.getRegimePeriodosAtivo(escola.id, anoAluno);
@@ -1563,12 +1593,10 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
         regimeAtivoAl,
         'anual'
       );
-      const exameEsperadoScope = ehFinalCalc && notasEscopoTurmaOuClasse.some(n => typeof n.notaExame === 'number' && !isNaN(n.notaExame));
+      const exameEsperadoScope = ehFinalCalc && notasEscopoTurmaOuClasse.some(n => toNotaNumber(n.notaExame) !== undefined);
 
       let valorFinal: number | null = null;
-      if (typeof noFinal?.notaFinal === 'number' && (provaProfessorAtiva || mtsValidos.length === 0)) {
-        valorFinal = noFinal.notaFinal;
-      } else if (mtsValidos.length > 0) {
+      if (mtsValidos.length > 0) {
         valorFinal = calcularMediaFinal3Trimestre(
           mt1,
           mt2,
@@ -1580,13 +1608,16 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
           {
             trimestresEsperados: trimestresEsperadosScope.length > 0 ? trimestresEsperadosScope : undefined,
             regimePeriodos: regimeAtivoAl,
-            exameEsperado: exameEsperadoScope
+            exameEsperado: exameEsperadoScope,
+            notaExameEspecial
           }
         ).mediaFinal;
-      } else if (typeof ult?.notaFinal === 'number') {
-        valorFinal = ult.notaFinal;
-      } else if (typeof ult?.mediaTrimestral === 'number') {
-        valorFinal = ult.mediaTrimestral;
+      } else if (toNotaNumber(noFinal?.notaFinal) !== undefined) {
+        valorFinal = toNotaNumber(noFinal?.notaFinal) ?? null;
+      } else if (toNotaNumber(ult?.notaFinal) !== undefined) {
+        valorFinal = toNotaNumber(ult?.notaFinal) ?? null;
+      } else if (toNotaNumber(ult?.mediaTrimestral) !== undefined) {
+        valorFinal = toNotaNumber(ult?.mediaTrimestral) ?? null;
       }
 
       const macList = [t1Res.macNum, t2Res.macNum, t3Res.macNum].filter((v): v is number => typeof v === 'number');

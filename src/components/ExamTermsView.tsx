@@ -62,7 +62,16 @@ import { sanitizeSearchInput, safeSearchMatch } from '../utils/securitySanitizer
 import { calcularNotasAdministrativasProporcionais } from '../services/administrativeGradeService';
 import { DEFAULT_REGRAS_MAC } from '../services/storage';
 import { inferirGeneroPorNomeOuParentesco, obterSituacaoTextoPorGenero, obterTituloDiretorSimples, obterNomeDiretorGeral } from '../utils/directorHelper';
-import { calcularNotaTrimestralDinamica, calcularMediaFinal3Trimestre, isClasseFinal, obterInformacaoEscala } from '../services/macEngine';
+import {
+  calcularNotaTrimestralDinamica,
+  calcularMediaFinal3Trimestre,
+  extrairNptCanonico,
+  isClasseFinal,
+  mesclarRegistrosPeriodo,
+  obterEscalaMaximaPorNivel,
+  obterInformacaoEscala,
+  toNotaNumber
+} from '../services/macEngine';
 import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
 
 interface ExamTermsViewProps {
@@ -302,22 +311,30 @@ export const ExamTermsView: React.FC<ExamTermsViewProps> = ({
     const notasCons = dbService.getNotasConsolidadas(escola.id, anoTurma);
     const provaProfessorAtiva = escola.nppAtivo !== false;
     const regrasEscola = dbService.getRegrasMAC();
+    const escTurma = obterEscalaMaximaPorNivel(turmaAlvo?.nivelEnsino, turmaAlvo?.classe);
+    const regraComp = (r: typeof regrasEscola[number]) =>
+      obterEscalaMaximaPorNivel(r.nivelEnsino, r.classe && r.classe !== 'Todas' ? r.classe : turmaAlvo?.classe) === escTurma;
     const regraVigente =
-      regrasEscola.find(r => r.classe === turmaAlvo?.classe) ||
-      regrasEscola.find(r => !r.classe && r.nivelEnsino === turmaAlvo?.nivelEnsino) ||
+      regrasEscola.find(r => r.escolaId === escola.id && regraComp(r) && r.classe === turmaAlvo?.classe) ||
+      regrasEscola.find(r => r.escolaId === escola.id && regraComp(r) && !r.classe && r.nivelEnsino === turmaAlvo?.nivelEnsino) ||
+      regrasEscola.find(r => r.escolaId === escola.id && regraComp(r)) ||
+      regrasEscola.find(r => regraComp(r) && r.classe === turmaAlvo?.classe) ||
+      regrasEscola.find(r => regraComp(r)) ||
       regrasEscola[0] ||
       DEFAULT_REGRAS_MAC[0];
     const escalaInfo = obterInformacaoEscala(turmaAlvo?.classe, turmaAlvo?.nivelEnsino);
     const discObj = disciplinas.find(d => d.id === discId);
     const discNomeNorm = (discObj?.nome || '').trim().toLowerCase();
 
-    const resolverMtTrim = (nc: typeof notasCons[number] | undefined, triNum: number) => {
+    const resolverMtTrim = (nc: typeof notasCons[number] | null | undefined, triNum: number) => {
       if (!nc) return null;
-      const pt = typeof nc.npt === 'number' ? nc.npt : nc.provaTrimestral;
-      if (typeof nc.mac === 'number' || typeof pt === 'number' || (provaProfessorAtiva && typeof nc.npp === 'number')) {
+      const macN = toNotaNumber(nc.mac);
+      const nppN = provaProfessorAtiva ? toNotaNumber(nc.npp) : undefined;
+      const pt = extrairNptCanonico(nc);
+      if (macN !== undefined || pt !== undefined || nppN !== undefined) {
         return calcularNotaTrimestralDinamica(
-          typeof nc.mac === 'number' ? nc.mac : 0,
-          provaProfessorAtiva ? nc.npp : undefined,
+          macN ?? 0,
+          nppN,
           pt,
           regraVigente,
           triNum,
@@ -325,20 +342,23 @@ export const ExamTermsView: React.FC<ExamTermsViewProps> = ({
           provaProfessorAtiva
         ).mediaTrimestral;
       }
-      return typeof nc.mediaTrimestral === 'number' ? nc.mediaTrimestral : (typeof nc.notaFinal === 'number' ? nc.notaFinal : null);
+      return toNotaNumber(nc.mediaTrimestral) ?? toNotaNumber(nc.notaFinal) ?? null;
     };
 
     const listaInicial: AlunoNotaTermoExame[] = alunosDaTurma.map(al => {
-      // Calcular média de frequência (MDF) do aluno nesta disciplina respeitando nppAtivo
+      // Calcular média de frequência (MDF) do aluno nesta disciplina respeitando nppAtivo e fundindo registos
       const notasAluno = notasCons.filter(
         n =>
           n.alunoId === al.id &&
           (n.disciplinaId === discId ||
             (discNomeNorm && (n.disciplinaNome || '').trim().toLowerCase() === discNomeNorm))
       );
-      const n1 = notasAluno.find(n => String(n.trimestre).replace(/\D/g, '') === '1');
-      const n2 = notasAluno.find(n => String(n.trimestre).replace(/\D/g, '') === '2');
-      const n3 = notasAluno.find(n => String(n.trimestre).replace(/\D/g, '') === '3');
+      const n1s = notasAluno.filter(n => String(n.trimestre).replace(/\D/g, '') === '1');
+      const n2s = notasAluno.filter(n => String(n.trimestre).replace(/\D/g, '') === '2');
+      const n3s = notasAluno.filter(n => String(n.trimestre).replace(/\D/g, '') === '3');
+      const n1 = n1s.length > 0 ? mesclarRegistrosPeriodo(n1s) : null;
+      const n2 = n2s.length > 0 ? mesclarRegistrosPeriodo(n2s) : null;
+      const n3 = n3s.length > 0 ? mesclarRegistrosPeriodo(n3s) : null;
       const mt1 = resolverMtTrim(n1, 1);
       const mt2 = resolverMtTrim(n2, 2);
       const mt3 = resolverMtTrim(n3, 3);

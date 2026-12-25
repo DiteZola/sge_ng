@@ -62,6 +62,7 @@ import { downloadElementAsPdf, imprimirElementoDiretamente } from '../utils/pdfG
 import { OfficialQrCode, gerarPayloadQrDocumento } from '../utils/qrCodeUtils';
 import {
   obterInformacaoEscala,
+  obterEscalaMaximaPorNivel,
   calcularAproveitamentoPautaGeralAlunos,
   calcularMediaGeralDaClasse,
   calcularValorDisciplinaPeriodo,
@@ -70,6 +71,9 @@ import {
   resolverTrimestresEsperadosScope,
   isPeriodoGenuinamenteFechado,
   extrairNumeroPeriodo,
+  extrairNptCanonico,
+  toNotaNumber,
+  EstadoComponentesPeriodoTurma,
   sintetizarNotasComAvaliacoesContinuas,
   calcularEstatisticasDisciplinaPauta
 } from '../services/macEngine';
@@ -618,6 +622,7 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
       notas: notasAvStat,
       turmasById,
       regrasMAC,
+      disciplinas: disciplinasPermitidas,
       escolaId: isVisaoRedeTodas ? 'todas' : escolaExibida.id,
       anoLectivo: anoFiltroCanonical,
       trimestreFiltro: triFiltroCanonical,
@@ -653,7 +658,7 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
       }
       return n;
     });
-  }, [alunosFiltrados, turmasFiltradas, notasFiltradas, avaliacoesStat, notasAvStat, regrasMAC, jurisTodos, isVisaoRedeTodas, escolaExibida.id, anoFiltroCanonical, triFiltroCanonical, regimePeriodosStat]);
+  }, [alunosFiltrados, turmasFiltradas, notasFiltradas, avaliacoesStat, notasAvStat, regrasMAC, disciplinasPermitidas, jurisTodos, isVisaoRedeTodas, escolaExibida.id, anoFiltroCanonical, triFiltroCanonical, regimePeriodosStat]);
 
   // Indicadores Centrais (KPIs) — 100% Coerentes com as Pautas Gerais e Regra Zero
   const metricasGlobais = useMemo(() => {
@@ -717,10 +722,15 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
 
       const notasTurma = aluno.turmaId ? notasEfetivasStat.filter(n => n.turmaId === aluno.turmaId) : notasAluno;
       const trimestresEsperados = resolverTrimestresEsperadosScope(notasTurma, periodosConfigStat, regimePeriodosStat, triFiltroCanonical);
-      const exameEsperado = triFiltroCanonical === 'anual' && notasTurma.some(n => typeof n.notaExame === 'number' && !isNaN(n.notaExame));
+      const exameEsperado = triFiltroCanonical === 'anual' && notasTurma.some(n => toNotaNumber(n.notaExame) !== undefined);
+      const escAl = obterEscalaMaximaPorNivel(turma?.nivelEnsino, classeAl);
+      const regraComp = (r: typeof regrasMAC[number]) =>
+        obterEscalaMaximaPorNivel(r.nivelEnsino, r.classe && r.classe !== 'Todas' ? r.classe : classeAl) === escAl;
       const regra =
-        regrasMAC.find(r => r.escolaId === (turma?.escolaId || escolaExibida.id) && (r.classe || '').toLowerCase() === classeAl.toLowerCase()) ||
-        regrasMAC.find(r => r.escolaId === (turma?.escolaId || escolaExibida.id) && turma?.nivelEnsino && r.nivelEnsino === turma.nivelEnsino) ||
+        regrasMAC.find(r => r.escolaId === (turma?.escolaId || escolaExibida.id) && regraComp(r) && (r.classe || '').toLowerCase() === classeAl.toLowerCase()) ||
+        regrasMAC.find(r => r.escolaId === (turma?.escolaId || escolaExibida.id) && regraComp(r) && turma?.nivelEnsino && r.nivelEnsino === turma.nivelEnsino) ||
+        regrasMAC.find(r => r.escolaId === (turma?.escolaId || escolaExibida.id) && regraComp(r)) ||
+        regrasMAC.find(r => regraComp(r)) ||
         regrasMAC[0];
 
       const porDisc = new Map<string, NotaTrimestralConsolidada[]>();
@@ -746,8 +756,31 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
       let soma = 0;
       discKeys.forEach(k => {
         const recs = porDisc.get(k) || [];
+        const compPeriodoMap = new Map<1 | 2 | 3, EstadoComponentesPeriodoTurma>();
+        ([1, 2, 3] as Array<1 | 2 | 3>).forEach((p) => {
+          const recsTurmaPeriodo = notasTurma.filter(nt => {
+            const ntK = (nt.disciplinaId || normalizarNomeDisc(nt.disciplinaNome)).trim();
+            const pn = extrairNumeroPeriodo(nt.trimestre) || 1;
+            return ntK === k && (regimePeriodosStat === 'Semestral' && pn === 3 ? 2 : pn) === p;
+          });
+          if (recsTurmaPeriodo.length > 0) {
+            const hasNpp = nppAtivoEfetivo && recsTurmaPeriodo.some(r => toNotaNumber(r.npp) !== undefined);
+            const hasNpt = recsTurmaPeriodo.some(r => extrairNptCanonico(r) !== undefined);
+            const hasMac = recsTurmaPeriodo.some(r => {
+              const m = toNotaNumber(r.mac);
+              return m !== undefined && (m > 0 || (!hasNpp && !hasNpt));
+            });
+            const triFech = isPeriodoGenuinamenteFechado(p, periodosConfigStat, notasTurma, regimePeriodosStat);
+            compPeriodoMap.set(p, {
+              mac: hasMac,
+              npp: hasNpp,
+              npt: hasNpt,
+              fecharTotal: triFech || (hasMac && (!nppAtivoEfetivo || hasNpp) && hasNpt)
+            });
+          }
+        });
         const val = recs.length > 0
-          ? calcularValorDisciplinaPeriodo(recs, triFiltroCanonical, classeAl, regra, nppAtivoEfetivo, regimePeriodosStat, periodosConfigStat, trimestresEsperados, exameEsperado)
+          ? calcularValorDisciplinaPeriodo(recs, triFiltroCanonical, classeAl, regra, nppAtivoEfetivo, regimePeriodosStat, periodosConfigStat, trimestresEsperados, exameEsperado, compPeriodoMap)
           : (turmaTemNotas ? 0 : null);
         soma += (val !== null && !isNaN(val)) ? val : 0;
       });

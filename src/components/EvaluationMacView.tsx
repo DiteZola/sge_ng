@@ -72,13 +72,16 @@ import {
   calcularMACEstudante, 
   calcularNotaTrimestralDinamica,
   calcularMediaFinal3Trimestre,
-  converterComportamentoParaConceito, 
+  classificarTipoAvaliacao,
+  converterComportamentoParaConceito,
+  extrairNptCanonico,
   obterEscalaMaximaPorNivel,
   obterInformacaoEscala,
   formatarTextoPorGenero,
   avaliarExpressaoNota,
   isClasseFinal,
-  obterObservacaoDisciplina
+  obterObservacaoDisciplina,
+  toNotaNumber
 } from '../services/macEngine';
 import {
   aplicarNotasAdministrativas,
@@ -624,11 +627,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
     return Boolean(itemNorm && (itemNorm === alvoNorm || (itemNorm.length >= 6 && alvoNorm.length >= 6 && (itemNorm.includes(alvoNorm) || alvoNorm.includes(itemNorm)))));
   };
   const extrairNptConsolidada = (rec?: NotaTrimestralConsolidada | null): number | undefined => {
-    if (!rec) return undefined;
-    if (typeof rec.npt === 'number' && !isNaN(rec.npt)) return rec.npt;
-    if ('npt' in rec && rec.npt === undefined && rec.provaTrimestral === 0) return undefined;
-    if (typeof rec.provaTrimestral === 'number' && !isNaN(rec.provaTrimestral)) return rec.provaTrimestral;
-    return undefined;
+    return extrairNptCanonico(rec);
   };
 
   // Filtrar avaliações cadastradas pelo professor para esta turma/disciplina/trimestre
@@ -637,18 +636,28 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
     correspondeDiscEval(a) && 
     normTriEval(a.trimestre) === normTriEval(selectedTrimestre)
   );
+  // Apenas avaliações do tipo MAC entram na média de avaliação contínua (nunca NPP/NPT/Exame/Recurso/Especial)
+  const avaliacoesMacDaTurma = avaliacoesDaTurma.filter(a => classificarTipoAvaliacao(a) === 'MAC');
 
-  // Regra vigente para esta turma e trimestre com coerência com as parametrizações da Direção Geral
+  // Regra vigente para esta turma e trimestre com coerência de escola e escala (0-10 vs 0-20)
   const regraVigente = useMemo(() => {
     if (!turmaAtiva) return regrasMAC[0];
     const triStr = `${selectedTrimestre}º Trimestre`;
+    const esc = obterEscalaMaximaPorNivel(turmaAtiva.nivelEnsino, turmaAtiva.classe);
+    const compativel = (r: RegraCalculoMAC) =>
+      obterEscalaMaximaPorNivel(r.nivelEnsino, r.classe && r.classe !== 'Todas' ? r.classe : turmaAtiva.classe) === esc;
     return (
-      regrasMAC.find(r => r.classe === turmaAtiva.classe && r.trimestre === triStr) ||
-      regrasMAC.find(r => r.classe === turmaAtiva.classe) ||
-      regrasMAC.find(r => r.nivelEnsino === turmaAtiva.nivelEnsino) ||
+      regrasMAC.find(r => r.escolaId === escola.id && compativel(r) && r.classe === turmaAtiva.classe && r.trimestre === triStr) ||
+      regrasMAC.find(r => r.escolaId === escola.id && compativel(r) && r.classe === turmaAtiva.classe) ||
+      regrasMAC.find(r => r.escolaId === escola.id && compativel(r) && r.nivelEnsino === turmaAtiva.nivelEnsino) ||
+      regrasMAC.find(r => r.escolaId === escola.id && compativel(r)) ||
+      regrasMAC.find(r => compativel(r) && r.classe === turmaAtiva.classe && r.trimestre === triStr) ||
+      regrasMAC.find(r => compativel(r) && r.classe === turmaAtiva.classe) ||
+      regrasMAC.find(r => compativel(r) && r.nivelEnsino === turmaAtiva.nivelEnsino) ||
+      regrasMAC.find(r => compativel(r)) ||
       regrasMAC[0]
     );
-  }, [regrasMAC, turmaAtiva, selectedTrimestre]);
+  }, [regrasMAC, turmaAtiva, selectedTrimestre, escola.id]);
 
   // Verificação oficial se a turma atual pertence a uma classe final de ciclo (6ª, 9ª, 12ª, 13ª)
   const ehClasseFinal = useMemo(() => {
@@ -1301,7 +1310,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
     ];
     const resMacAtual = calcularMACEstudante(
       alunoId,
-      avaliacoesDaTurma,
+      avaliacoesMacDaTurma,
       notasAtualizadas,
       regraVigente,
       turmaAtiva?.nivelEnsino || 'ICiclo',
@@ -1370,7 +1379,8 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
       const avsAlvo = avaliacoes.filter(a =>
         a.turmaId === sol.turmaId &&
         a.disciplinaId === sol.disciplinaId &&
-        normTriEval(a.trimestre) === normTriEval(sol.trimestre)
+        normTriEval(a.trimestre) === normTriEval(sol.trimestre) &&
+        classificarTipoAvaliacao(a) === 'MAC'
       );
       const turmaAlvo = turmas.find(t => t.id === sol.turmaId);
       if (avsAlvo.length > 0 && sol.turmaId === selectedTurmaId && sol.disciplinaId === selectedDisciplinaId && normTriEval(sol.trimestre) === normTriEval(selectedTrimestre)) {
@@ -1537,14 +1547,16 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
     );
 
     const existente = idx >= 0 ? notasConsolid[idx] : null;
-    const macVal = dados.mac !== undefined ? dados.mac : (existente?.mac || 0);
+    const macVal = dados.mac !== undefined ? dados.mac : (toNotaNumber(existente?.mac) ?? 0);
     const nppVal = provaProfessorAtiva
-      ? ('npp' in dados ? dados.npp : existente?.npp)
-      : existente?.npp;
+      ? ('npp' in dados ? dados.npp : toNotaNumber(existente?.npp))
+      : toNotaNumber(existente?.npp);
     const existentePt = extrairNptConsolidada(existente);
     const ptVal = 'provaTrimestral' in dados ? dados.provaTrimestral : existentePt;
     // A nota de exame é ESTRITAMENTE reservada para classes finais (6ª, 9ª, 12ª, 13ª)
-    const exameVal = ehClasseFinal ? ('notaExame' in dados ? dados.notaExame : existente?.notaExame) : undefined;
+    const exameVal = ehClasseFinal ? ('notaExame' in dados ? dados.notaExame : toNotaNumber(existente?.notaExame)) : undefined;
+    const recursoVal = toNotaNumber(existente?.notaRecurso);
+    const especialVal = toNotaNumber(existente?.notaExameEspecial);
     const compNota = 'comportamentoNota' in dados ? dados.comportamentoNota : existente?.comportamentoNota;
     const compConceito = 'comportamentoConceito' in dados
       ? dados.comportamentoConceito 
@@ -1567,8 +1579,8 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
     if (String(selectedTrimestre) === '3') {
       const n1Al = notasConsolid.find(c => c.alunoId === alunoId && correspondeDiscEval(c) && normTriEval(c.trimestre) === '1');
       const n2Al = notasConsolid.find(c => c.alunoId === alunoId && correspondeDiscEval(c) && normTriEval(c.trimestre) === '2');
-      const mt1 = typeof n1Al?.mediaTrimestral === 'number' ? n1Al.mediaTrimestral : undefined;
-      const mt2 = typeof n2Al?.mediaTrimestral === 'number' ? n2Al.mediaTrimestral : undefined;
+      const mt1 = toNotaNumber(n1Al?.mediaTrimestral);
+      const mt2 = toNotaNumber(n2Al?.mediaTrimestral);
       const calcMf = calcularMediaFinal3Trimestre(
         mt1,
         mt2,
@@ -1576,8 +1588,12 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
         ehClasseFinal ? exameVal : undefined,
         regraVigente,
         turmaAtiva?.classe || selectedClasse,
-        undefined,
-        { trimestresEsperados: [1, 2, 3], exameEsperado: ehClasseFinal && typeof exameVal === 'number' }
+        recursoVal,
+        {
+          trimestresEsperados: [1, 2, 3],
+          exameEsperado: ehClasseFinal && typeof exameVal === 'number',
+          notaExameEspecial: especialVal
+        }
       );
       notaFinal = calcMf.mediaFinal;
     } else if (ehClasseFinal && exameVal !== undefined && exameVal !== null && !isNaN(exameVal)) {
@@ -1585,16 +1601,17 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
       const n2Al = notasConsolid.find(c => c.alunoId === alunoId && correspondeDiscEval(c) && normTriEval(c.trimestre) === '2');
       const n3Al = notasConsolid.find(c => c.alunoId === alunoId && correspondeDiscEval(c) && normTriEval(c.trimestre) === '3');
       const calcMf = calcularMediaFinal3Trimestre(
-        String(selectedTrimestre) === '1' ? mediaTri : n1Al?.mediaTrimestral,
-        String(selectedTrimestre) === '2' ? mediaTri : n2Al?.mediaTrimestral,
-        n3Al?.mediaTrimestral,
+        String(selectedTrimestre) === '1' ? mediaTri : toNotaNumber(n1Al?.mediaTrimestral),
+        String(selectedTrimestre) === '2' ? mediaTri : toNotaNumber(n2Al?.mediaTrimestral),
+        toNotaNumber(n3Al?.mediaTrimestral),
         exameVal,
         regraVigente,
         turmaAtiva?.classe || selectedClasse,
-        undefined,
+        recursoVal,
         {
           trimestresEsperados: String(selectedTrimestre) === '2' ? [1, 2] : [1],
-          exameEsperado: true
+          exameEsperado: true,
+          notaExameEspecial: especialVal
         }
       );
       notaFinal = calcMf.mediaFinal;
@@ -1764,7 +1781,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
     if (periodoTravado) return;
     const resMac = calcularMACEstudante(
       alunoId,
-      avaliacoesDaTurma,
+      avaliacoesMacDaTurma,
       notas,
       regraVigente,
       turmaAtiva?.nivelEnsino || 'Primario',
@@ -2306,7 +2323,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                     alunosDaTurma.map((aluno) => {
                       const resMAC = calcularMACEstudante(
                         aluno.id,
-                        avaliacoesDaTurma,
+                        avaliacoesMacDaTurma,
                         notas,
                         regraVigente,
                         turmaAtiva.nivelEnsino,
@@ -3632,7 +3649,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                     alunosDaTurma.map((aluno, idx) => {
                       const resMAC = calcularMACEstudante(
                         aluno.id,
-                        avaliacoesDaTurma,
+                        avaliacoesMacDaTurma,
                         notas,
                         regraVigente,
                         turmaAtiva.nivelEnsino,
@@ -3786,7 +3803,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
               const mascMat = alunosDaTurma.filter(a => a.genero === 'M').length;
               const femMat = alunosDaTurma.filter(a => a.genero === 'F').length;
               const aprovados = alunosDaTurma.filter(aluno => {
-                const resMAC = calcularMACEstudante(aluno.id, avaliacoesDaTurma, notas, regraVigente, turmaAtiva.nivelEnsino, turmaAtiva.classe);
+                const resMAC = calcularMACEstudante(aluno.id, avaliacoesMacDaTurma, notas, regraVigente, turmaAtiva.nivelEnsino, turmaAtiva.classe);
                 const n1 = notasConsolidadas.find(c => c.alunoId === aluno.id && correspondeDiscEval(c) && normTriEval(c.trimestre) === '1');
                 const n2 = notasConsolidadas.find(c => c.alunoId === aluno.id && correspondeDiscEval(c) && normTriEval(c.trimestre) === '2');
                 const n3 = notasConsolidadas.find(c => c.alunoId === aluno.id && correspondeDiscEval(c) && normTriEval(c.trimestre) === '3');

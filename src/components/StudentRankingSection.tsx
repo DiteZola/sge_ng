@@ -24,6 +24,7 @@ import { ordenarClassesMED } from '../utils/enrollmentProgression';
 import {
   calcularMACEstudante,
   calcularValorDisciplinaPeriodo,
+  classificarTipoAvaliacao,
   obterDisciplinasDaClasseComCurso,
   normalizarNomeDisc,
   obterInformacaoEscala
@@ -187,6 +188,7 @@ export function calcularMediaGeralAluno(
     const todasNotasInd = ctx?.notasIndividuais || dbService.obterNotas();
     const avsTurma = aluno.turmaId ? todasAvaliacoes.filter(av => av.turmaId === aluno.turmaId) : [];
     const avsAtivas = avsTurma.filter(av =>
+      classificarTipoAvaliacao(av) === 'MAC' &&
       todasNotasInd.some(n => n.avaliacaoId === av.id && typeof n.valorNota === 'number')
     );
 
@@ -730,7 +732,7 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
             const tObj = turmasMap.get(tId);
             const clsAl = tObj?.classe || '7ª';
             const regra = regrasMACDisc.find(r => (r.classe || '').toLowerCase() === clsAl.toLowerCase()) || regrasMACDisc[0];
-            const avsT = avsDisc.filter(a => a.turmaId === tId);
+            const avsT = avsDisc.filter(a => a.turmaId === tId && classificarTipoAvaliacao(a) === 'MAC');
             const alunosT = Array.from(alunosFiltradosMap.values()).filter(a => a.turmaId === tId && a.estado !== 'Desistente' && a.estado !== 'Transferido');
             if (alunosT.length > 0 && regra) {
               alunosT.forEach(al => {

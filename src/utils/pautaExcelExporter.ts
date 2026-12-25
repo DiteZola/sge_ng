@@ -13,10 +13,14 @@ import {
   calcularMACEstudante,
   calcularMediaFinal3Trimestre,
   calcularNotaTrimestralDinamica,
+  classificarTipoAvaliacao,
   converterComportamentoParaConceito,
+  extrairNptCanonico,
   isClasseFinal,
+  mesclarRegistrosPeriodo,
   obterInformacaoEscala,
-  obterObservacaoPautaGeral
+  obterObservacaoPautaGeral,
+  toNotaNumber
 } from '../services/macEngine';
 import { isSegundoCiclo } from '../services/academicHierarchyService';
 
@@ -53,12 +57,8 @@ function normTrimestreExcel(tri?: string | number | null): '1' | '2' | '3' | '' 
   return '';
 }
 
-function extrairNptExcel(rec?: NotaTrimestralConsolidada): number | undefined {
-  if (!rec) return undefined;
-  if (typeof rec.npt === 'number' && !Number.isNaN(rec.npt)) return rec.npt;
-  if ('npt' in rec && rec.npt === undefined && rec.provaTrimestral === 0) return undefined;
-  if (typeof rec.provaTrimestral === 'number' && !Number.isNaN(rec.provaTrimestral)) return rec.provaTrimestral;
-  return undefined;
+function extrairNptExcel(rec?: NotaTrimestralConsolidada | null): number | undefined {
+  return extrairNptCanonico(rec);
 }
 
 function calcularMacAoVivoExcel(
@@ -75,6 +75,7 @@ function calcularMacAoVivoExcel(
   if (!avaliacoes?.length || !notasAvaliacoes?.length) return undefined;
   const targetNome = normDiscNameExcel(d.nome);
   const avs = avaliacoes.filter((av) => {
+    if (classificarTipoAvaliacao(av) !== 'MAC') return false;
     if (turmaId && av.turmaId && av.turmaId !== turmaId) return false;
     if (normTrimestreExcel(av.trimestre) !== triStr) return false;
     if (d.id && av.disciplinaId === d.id) return true;
@@ -110,7 +111,7 @@ function resolverValorPautaGeralExcel(
   const normTri = normTrimestreExcel(pautaTrimestre);
   const matching = notas.filter((nc) => nc.alunoId === alunoId && notaCorrespondeDiscExcel(nc, d));
 
-  const obterMtRegisto = (triStr: '1' | '2' | '3', nc?: NotaTrimestralConsolidada): number | undefined => {
+  const obterMtRegisto = (triStr: '1' | '2' | '3', nc?: NotaTrimestralConsolidada | null): number | undefined => {
     const macAoVivo = calcularMacAoVivoExcel(
       alunoId,
       d,
@@ -122,8 +123,9 @@ function resolverValorPautaGeralExcel(
       turma?.nivelEnsino,
       classe || turma?.classe
     );
-    const macNum = macAoVivo !== undefined ? macAoVivo : (typeof nc?.mac === 'number' ? nc.mac : undefined);
-    const nppNum = provaProfessorAtiva && typeof nc?.npp === 'number' ? nc.npp : undefined;
+    const macNc = toNotaNumber(nc?.mac);
+    const macNum = macAoVivo !== undefined && (macNc === undefined || (macNc === 0 && !nc?.validadaPelaDirecao)) ? macAoVivo : (macNc ?? macAoVivo);
+    const nppNum = provaProfessorAtiva ? toNotaNumber(nc?.npp) : undefined;
     const nptNum = extrairNptExcel(nc);
 
     if (macNum !== undefined || nppNum !== undefined || nptNum !== undefined) {
@@ -138,19 +140,22 @@ function resolverValorPautaGeralExcel(
       ).mediaTrimestral;
     }
     if (!nc) return undefined;
-    if (typeof nc.mediaTrimestral === 'number' && !Number.isNaN(nc.mediaTrimestral)) return nc.mediaTrimestral;
-    return nc.notaFinal;
+    return toNotaNumber(nc.mediaTrimestral) ?? toNotaNumber(nc.notaFinal);
   };
 
   if (pautaSubTipo === 'trimestral') {
     const triTarget = (normTri || '1') as '1' | '2' | '3';
-    const ncTri = matching.find((nc) => normTrimestreExcel(nc.trimestre) === triTarget);
+    const recsTri = matching.filter((nc) => normTrimestreExcel(nc.trimestre) === triTarget);
+    const ncTri = recsTri.length > 0 ? mesclarRegistrosPeriodo(recsTri) : null;
     return obterMtRegisto(triTarget, ncTri);
   }
 
-  const n1 = matching.find((n) => normTrimestreExcel(n.trimestre) === '1');
-  const n2 = matching.find((n) => normTrimestreExcel(n.trimestre) === '2');
-  const n3 = matching.find((n) => normTrimestreExcel(n.trimestre) === '3');
+  const r1s = matching.filter((n) => normTrimestreExcel(n.trimestre) === '1');
+  const r2s = matching.filter((n) => normTrimestreExcel(n.trimestre) === '2');
+  const r3s = matching.filter((n) => normTrimestreExcel(n.trimestre) === '3');
+  const n1 = r1s.length > 0 ? mesclarRegistrosPeriodo(r1s) : null;
+  const n2 = r2s.length > 0 ? mesclarRegistrosPeriodo(r2s) : null;
+  const n3 = r3s.length > 0 ? mesclarRegistrosPeriodo(r3s) : null;
   const mt1Raw = obterMtRegisto('1', n1);
   const mt2Raw = obterMtRegisto('2', n2);
   const mt3Raw = obterMtRegisto('3', n3);
@@ -159,9 +164,11 @@ function resolverValorPautaGeralExcel(
   );
   if (mtsDisponiveis.length === 0) return undefined;
 
-  const exame = ehFinal ? (n3?.notaExame ?? matching.find((m) => typeof m.notaExame === 'number')?.notaExame) : undefined;
+  const exame = ehFinal ? (toNotaNumber(n3?.notaExame) ?? matching.map((m) => toNotaNumber(m.notaExame)).find((v) => v !== undefined)) : undefined;
+  const rec = toNotaNumber(n3?.notaRecurso) ?? matching.map((m) => toNotaNumber(m.notaRecurso)).find((v) => v !== undefined);
+  const esp = toNotaNumber(n3?.notaExameEspecial) ?? matching.map((m) => toNotaNumber(m.notaExameEspecial)).find((v) => v !== undefined);
 
-  return calcularMediaFinal3Trimestre(mt1Raw ?? null, mt2Raw ?? null, mt3Raw ?? null, exame, regraVigente, classe).mediaFinal;
+  return calcularMediaFinal3Trimestre(mt1Raw ?? null, mt2Raw ?? null, mt3Raw ?? null, exame, regraVigente, classe, rec, { notaExameEspecial: esp }).mediaFinal;
 }
 
 function colLetter(colIdx0: number): string {

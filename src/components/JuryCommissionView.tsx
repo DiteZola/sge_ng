@@ -73,6 +73,8 @@ import {
   normalizarNomeDisc,
   isClasseFinal,
   extrairNumeroPeriodo,
+  mesclarRegistrosPeriodo,
+  toNotaNumber,
   calcularMediaFinal3Trimestre
 } from '../services/macEngine';
 import { downloadElementAsPdf, imprimirElementoDiretamente } from '../utils/pdfGenerator';
@@ -1817,9 +1819,12 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
           n.alunoId === analise.aluno.id &&
           (n.disciplinaId === discId || (discNorm && normalizarNomeDisc(n.disciplinaNome) === discNorm))
       );
-      const rec1 = recsAluno.find((r) => extrairNumeroPeriodo(r.trimestre) === 1);
-      const rec2 = recsAluno.find((r) => extrairNumeroPeriodo(r.trimestre) === 2);
-      const rec3 = recsAluno.find((r) => extrairNumeroPeriodo(r.trimestre) === 3) || recsAluno[recsAluno.length - 1];
+      const rec1List = recsAluno.filter((r) => extrairNumeroPeriodo(r.trimestre) === 1);
+      const rec2List = recsAluno.filter((r) => extrairNumeroPeriodo(r.trimestre) === 2);
+      const rec3List = recsAluno.filter((r) => extrairNumeroPeriodo(r.trimestre) === 3);
+      const rec1 = rec1List.length > 0 ? mesclarRegistrosPeriodo(rec1List) : null;
+      const rec2 = rec2List.length > 0 ? mesclarRegistrosPeriodo(rec2List) : null;
+      const rec3 = rec3List.length > 0 ? mesclarRegistrosPeriodo(rec3List) : (recsAluno[recsAluno.length - 1] || null);
       const chave = `${analise.aluno.id}::${discId}`;
       const rasc = rascunhoExames[chave];
 
@@ -1831,24 +1836,25 @@ export const JuryCommissionView: React.FC<JuryCommissionViewProps> = ({
           if (Number.isFinite(num)) return Math.min(escalaInfo.escalaMaxima, Math.max(0, num));
           return undefined;
         }
-        return typeof fallback === 'number' && !isNaN(fallback) ? fallback : undefined;
+        return toNotaNumber(fallback);
       };
 
-      const exVal = parseOpt(rasc?.notaExame, rec3?.notaExame);
-      const recVal = parseOpt(rasc?.notaRecurso, rec3?.notaRecurso);
-      const espVal = parseOpt(rasc?.notaExameEspecial, rec3?.notaExameEspecial);
+      const exVal = parseOpt(rasc?.notaExame, rec3?.notaExame ?? recsAluno.map(r => toNotaNumber(r.notaExame)).find(v => v !== undefined));
+      const recVal = parseOpt(rasc?.notaRecurso, rec3?.notaRecurso ?? recsAluno.map(r => toNotaNumber(r.notaRecurso)).find(v => v !== undefined));
+      const espVal = parseOpt(rasc?.notaExameEspecial, rec3?.notaExameEspecial ?? recsAluno.map(r => toNotaNumber(r.notaExameEspecial)).find(v => v !== undefined));
 
-      const mt1 = det?.mt1 ?? rec1?.mediaTrimestral ?? null;
-      const mt2 = det?.mt2 ?? rec2?.mediaTrimestral ?? null;
-      const mt3 = det?.mt3 ?? rec3?.mediaTrimestral ?? null;
+      const mt1 = toNotaNumber(det?.mt1) ?? toNotaNumber(rec1?.mediaTrimestral) ?? null;
+      const mt2 = toNotaNumber(det?.mt2) ?? toNotaNumber(rec2?.mediaTrimestral) ?? null;
+      const mt3 = toNotaNumber(det?.mt3) ?? toNotaNumber(rec3?.mediaTrimestral) ?? null;
       const mfCalc = calcularMediaFinal3Trimestre(
         mt1,
         mt2,
         mt3,
-        exVal,
+        ehFinal ? exVal : undefined,
         regra,
         comissaoAtiva.classe,
-        recVal
+        recVal,
+        { notaExameEspecial: espVal }
       );
       const mfSemExame = calcularMediaFinal3Trimestre(mt1, mt2, mt3, undefined, regra, comissaoAtiva.classe).mediaFinal;
       const cfFinal = (() => {

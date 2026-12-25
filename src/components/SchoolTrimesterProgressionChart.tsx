@@ -25,8 +25,13 @@ import {
 import { dbService } from '../services/storage';
 import {
   obterInformacaoEscala,
-  calcularNotaTrimestralDinamica,
-  calcularMACEstudante,
+  obterEscalaMaximaPorNivel,
+  calcularValorDisciplinaPeriodo,
+  sintetizarNotasComAvaliacoesContinuas,
+  extrairNptCanonico,
+  toNotaNumber,
+  normalizarNomeDisc,
+  EstadoComponentesPeriodoTurma,
   isPeriodoGenuinamenteFechado
 } from '../services/macEngine';
 
@@ -203,66 +208,142 @@ export const SchoolTrimesterProgressionChart: React.FC<SchoolTrimesterProgressio
 
     const obterRegra = (classeStr?: string, nivel?: Turma['nivelEnsino']) => {
       const clLower = (classeStr || '').trim().toLowerCase();
+      const esc = obterEscalaMaximaPorNivel(nivel, classeStr);
+      const compativel = (r: typeof regrasMAC[number]) =>
+        obterEscalaMaximaPorNivel(r.nivelEnsino, r.classe && r.classe !== 'Todas' ? r.classe : classeStr) === esc;
       return (
-        regrasMAC.find(r => r.escolaId === escola.id && clLower && (r.classe || '').trim().toLowerCase() === clLower) ||
-        regrasMAC.find(r => r.escolaId === escola.id && nivel && r.nivelEnsino === nivel) ||
+        regrasMAC.find(r => r.escolaId === escola.id && compativel(r) && clLower && (r.classe || '').trim().toLowerCase() === clLower) ||
+        regrasMAC.find(r => r.escolaId === escola.id && compativel(r) && nivel && r.nivelEnsino === nivel) ||
+        regrasMAC.find(r => r.escolaId === escola.id && compativel(r)) ||
+        regrasMAC.find(r => compativel(r)) ||
         regrasMAC[0]
       );
     };
 
-    const turmasComDiscPorTri: Record<1 | 2 | 3, Map<string, Set<string>>> = {
+    const notasAnoAtivo = notasConsolidadas.filter(n => ehDoAnoAtivo(n, n.alunoId, n.turmaId));
+    const avaliacoesAno = todasAvaliacoes.filter(av => ehDoAnoAtivo(av, undefined, av.turmaId));
+
+    const { notasCombinadas } = sintetizarNotasComAvaliacoesContinuas({
+      alunos: alunosEscola.filter(a => a.estado !== 'Desistente' && a.estado !== 'Transferido'),
+      notasConsolidadas: notasAnoAtivo,
+      avaliacoes: avaliacoesAno,
+      notas: todasNotas,
+      turmasById: turmasTodasById,
+      regrasMAC,
+      disciplinas: todasDisciplinas,
+      escolaId: escola.id,
+      anoLectivo: anoLectivoAtivo,
+      trimestreFiltro: 'anual',
+      regimePeriodos: regimeAtual
+    });
+
+    const normalizarChaveDisc = (n: NotaTrimestralConsolidada) =>
+      (n.disciplinaId || normalizarNomeDisc(n.disciplinaNome)).trim();
+
+    // Indexar registos por (turmaId, discKey, tri) para apurar componentes efectivamente lançadas no período
+    const compTurmaDiscTri = new Map<string, EstadoComponentesPeriodoTurma>();
+    const gruposTurmaDiscTri = new Map<string, { tri: 1 | 2 | 3; turmaId: string; discKey: string; recs: NotaTrimestralConsolidada[] }>();
+    const turmasComDiscPorTri: Record<1 | 2 | 3, Map<string, Map<string, string>>> = {
       1: new Map(),
       2: new Map(),
       3: new Map()
     };
 
-    // 1. Notas Trimestrais Consolidadas (fonte oficial primária, mantendo zeros e considerando componentes ausentes = 0)
-    notasConsolidadas.forEach(n => {
+    notasCombinadas.forEach(n => {
       if (!ehDoAnoAtivo(n, n.alunoId, n.turmaId)) return;
-      const tri = normalizarTrimestreNumero(n.trimestre);
-      if (tri !== 1 && tri !== 2 && tri !== 3) return;
+      const triRaw = normalizarTrimestreNumero(n.trimestre);
+      if (triRaw !== 1 && triRaw !== 2 && triRaw !== 3) return;
+      const tri: 1 | 2 | 3 = regimeAtual === 'Semestral' && triRaw === 3 ? 2 : triRaw;
       const alunoObj = alunosTodosById.get(n.alunoId);
       if (alunoObj && (alunoObj.estado === 'Desistente' || alunoObj.estado === 'Transferido')) return;
-
       const tIdRef = n.turmaId || alunoObj?.turmaId || '';
-      const turmaObj = (tIdRef ? turmasTodasById.get(tIdRef) : undefined);
+      const dKey = normalizarChaveDisc(n);
+      if (!dKey) return;
+
+      const gk = `${tIdRef}__${dKey}__${tri}`;
+      const g = gruposTurmaDiscTri.get(gk) || { tri, turmaId: tIdRef, discKey: dKey, recs: [] };
+      g.recs.push(n);
+      gruposTurmaDiscTri.set(gk, g);
+
+      if (tIdRef) {
+        const mapD = turmasComDiscPorTri[tri].get(tIdRef) || new Map<string, string>();
+        if (!mapD.has(dKey)) mapD.set(dKey, n.disciplinaId || dKey);
+        turmasComDiscPorTri[tri].set(tIdRef, mapD);
+      }
+    });
+
+    gruposTurmaDiscTri.forEach((g, gk) => {
+      const hasNpp = nppAtivo && g.recs.some(r => toNotaNumber(r.npp) !== undefined);
+      const hasNpt = g.recs.some(r => extrairNptCanonico(r) !== undefined);
+      const hasMac = g.recs.some(r => {
+        const m = toNotaNumber(r.mac);
+        return m !== undefined && (m > 0 || (!hasNpp && !hasNpt));
+      });
+      const triFechado = isPeriodoGenuinamenteFechado(g.tri, periodosCfg, g.recs, regimeAtual);
+      compTurmaDiscTri.set(gk, {
+        mac: hasMac,
+        npp: hasNpp,
+        npt: hasNpt,
+        fecharTotal: triFechado || (hasMac && (!nppAtivo || hasNpp) && hasNpt)
+      });
+    });
+
+    // Agrupar por (alunoId, discKey, tri) para fundir duplicados / virtuais antes de calcular MT
+    const porAlunoDiscTri = new Map<string, { alunoId: string; turmaId: string; discId: string; discKey: string; tri: 1 | 2 | 3; recs: NotaTrimestralConsolidada[] }>();
+    notasCombinadas.forEach(n => {
+      if (!ehDoAnoAtivo(n, n.alunoId, n.turmaId)) return;
+      const triRaw = normalizarTrimestreNumero(n.trimestre);
+      if (triRaw !== 1 && triRaw !== 2 && triRaw !== 3) return;
+      const tri: 1 | 2 | 3 = regimeAtual === 'Semestral' && triRaw === 3 ? 2 : triRaw;
+      const alunoObj = alunosTodosById.get(n.alunoId);
+      if (alunoObj && (alunoObj.estado === 'Desistente' || alunoObj.estado === 'Transferido')) return;
+      const tIdRef = n.turmaId || alunoObj?.turmaId || '';
+      const dKey = normalizarChaveDisc(n);
+      if (!dKey) return;
+
+      const ak = `${n.alunoId}__${dKey}__${tri}`;
+      const cur = porAlunoDiscTri.get(ak) || {
+        alunoId: n.alunoId,
+        turmaId: tIdRef,
+        discId: n.disciplinaId || dKey,
+        discKey: dKey,
+        tri,
+        recs: []
+      };
+      cur.recs.push(n);
+      porAlunoDiscTri.set(ak, cur);
+    });
+
+    porAlunoDiscTri.forEach(entry => {
+      const alunoObj = alunosTodosById.get(entry.alunoId);
+      const turmaObj = entry.turmaId ? turmasTodasById.get(entry.turmaId) : undefined;
       const classeRef = turmaObj?.classe || alunoObj?.classeId || '7ª';
       const regra = obterRegra(classeRef, turmaObj?.nivelEnsino);
+      const compPeriodo = new Map<1 | 2 | 3, EstadoComponentesPeriodoTurma>();
+      const compEntry = compTurmaDiscTri.get(`${entry.turmaId}__${entry.discKey}__${entry.tri}`);
+      if (compEntry) compPeriodo.set(entry.tri, compEntry);
 
-      const pt = typeof n.npt === 'number' ? n.npt : (typeof n.provaTrimestral === 'number' ? n.provaTrimestral : undefined);
-      const temInputs = typeof n.mac === 'number' || typeof pt === 'number' || (nppAtivo && typeof n.npp === 'number');
-      let valorBruto: number | null = null;
-      if (temInputs) {
-        valorBruto = calcularNotaTrimestralDinamica(
-          typeof n.mac === 'number' ? n.mac : undefined,
-          nppAtivo && typeof n.npp === 'number' ? n.npp : undefined,
-          pt,
-          regra,
-          tri,
-          classeRef,
-          nppAtivo
-        ).mediaTrimestral;
-      } else if (typeof n.mediaTrimestral === 'number' && !Number.isNaN(n.mediaTrimestral)) {
-        valorBruto = n.mediaTrimestral;
-      } else if (typeof n.notaFinal === 'number' && !Number.isNaN(n.notaFinal)) {
-        valorBruto = n.notaFinal;
-      }
-
-      if (valorBruto === null) return;
-      registarNota(tri, valorBruto, n.alunoId, n.disciplinaId, tIdRef);
-
-      if (tIdRef && n.disciplinaId) {
-        const setD = turmasComDiscPorTri[tri].get(tIdRef) || new Set<string>();
-        setD.add(n.disciplinaId);
-        turmasComDiscPorTri[tri].set(tIdRef, setD);
-      }
+      const valorBruto = calcularValorDisciplinaPeriodo(
+        entry.recs,
+        String(entry.tri) as '1' | '2' | '3',
+        classeRef,
+        regra,
+        nppAtivo,
+        regimeAtual,
+        periodosCfg,
+        [entry.tri],
+        false,
+        compPeriodo
+      );
+      if (valorBruto === null || Number.isNaN(valorBruto)) return;
+      registarNota(entry.tri, valorBruto, entry.alunoId, entry.discId, entry.turmaId);
     });
 
     // Atribui 0 aos alunos ativos que faltam numa disciplina já avaliada/consolidada da turma nesse trimestre
     ([1, 2, 3] as Array<1 | 2 | 3>).forEach(tri => {
-      turmasComDiscPorTri[tri].forEach((discIdsSet, tId) => {
+      turmasComDiscPorTri[tri].forEach((discMap, tId) => {
         const alunosTurma = alunosEscola.filter(a => a.turmaId === tId && a.estado !== 'Desistente' && a.estado !== 'Transferido');
-        discIdsSet.forEach(dId => {
+        discMap.forEach((dId) => {
           alunosTurma.forEach(al => {
             const chavePar = `${al.id}__${dId}`;
             if (!buckets[tri].paresRegistrados.has(chavePar)) {
@@ -272,42 +353,6 @@ export const SchoolTrimesterProgressionChart: React.FC<SchoolTrimesterProgressio
         });
       });
     });
-
-    // 2. Fallback para avaliações contínuas lançadas no ano ativo (quando pauta ainda não foi consolidada)
-    const avaliacoesAno = todasAvaliacoes.filter(av => ehDoAnoAtivo(av, undefined, av.turmaId));
-    if (avaliacoesAno.length > 0) {
-      const gruposAv = new Map<string, { tri: 1 | 2 | 3; turmaId: string; disciplinaId: string; avs: AvaliacaoCriada[] }>();
-      avaliacoesAno.forEach(av => {
-        const tri = normalizarTrimestreNumero(av.trimestre);
-        if (tri !== 1 && tri !== 2 && tri !== 3) return;
-        const temNotasAv = todasNotas.some(n => n.avaliacaoId === av.id && typeof n.valorNota === 'number');
-        if (!temNotasAv) return;
-        const gk = `${tri}__${av.turmaId || ''}__${av.disciplinaId}`;
-        const cur = gruposAv.get(gk) || { tri, turmaId: av.turmaId, disciplinaId: av.disciplinaId, avs: [] };
-        cur.avs.push(av);
-        gruposAv.set(gk, cur);
-      });
-
-      gruposAv.forEach(grupo => {
-        const turmaObj = turmasTodasById.get(grupo.turmaId);
-        const classeRef = turmaObj?.classe || '7ª';
-        const regra = obterRegra(classeRef, turmaObj?.nivelEnsino);
-        const alunosTurma = alunosEscola.filter(a => a.turmaId === grupo.turmaId && a.estado !== 'Desistente' && a.estado !== 'Transferido');
-
-        if (alunosTurma.length > 0 && regra) {
-          const triFechadoChart = isPeriodoGenuinamenteFechado(grupo.tri, periodosCfg, notasConsolidadas, regimeAtual);
-          alunosTurma.forEach(al => {
-            const chavePar = `${al.id}__${grupo.disciplinaId}`;
-            if (buckets[grupo.tri].paresRegistrados.has(chavePar)) return;
-            const resMac = calcularMACEstudante(al.id, grupo.avs, todasNotas, regra, turmaObj?.nivelEnsino || 'ICiclo', classeRef);
-            const mtVivo = triFechadoChart
-              ? calcularNotaTrimestralDinamica(resMac.macCalculada, undefined, undefined, regra, grupo.tri, classeRef, nppAtivo).mediaTrimestral
-              : resMac.macCalculada;
-            registarNota(grupo.tri, mtVivo, al.id, grupo.disciplinaId, grupo.turmaId);
-          });
-        }
-      });
-    }
 
     const totalPrimario = buckets[1].qtdPrimario + buckets[2].qtdPrimario + buckets[3].qtdPrimario;
     const totalSecundario = buckets[1].qtdSecundario + buckets[2].qtdSecundario + buckets[3].qtdSecundario;

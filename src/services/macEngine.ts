@@ -270,15 +270,256 @@ export function calcularMACEstudante(
 }
 
 /**
+ * Converte número ou string numérica ("14", "14,5", "14.5") em nota válida >= 0.
+ */
+export function toNotaNumber(val: unknown): number | undefined {
+  if (val === undefined || val === null || val === '') return undefined;
+  if (typeof val === 'number') {
+    return Number.isFinite(val) && !Number.isNaN(val) && val >= 0 ? val : undefined;
+  }
+  if (typeof val === 'string') {
+    const cleaned = val.trim().replace(/,/g, '.');
+    if (!cleaned) return undefined;
+    const num = Number(cleaned);
+    return Number.isFinite(num) && !Number.isNaN(num) && num >= 0 ? num : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Extrai a Prova Trimestral (NPT / PT) de forma canónica e segura.
+ */
+export function extrairNptCanonico(rec?: Partial<NotaTrimestralConsolidada> | null): number | undefined {
+  if (!rec) return undefined;
+  const nptNum = toNotaNumber(rec.npt);
+  if (nptNum !== undefined) return nptNum;
+  if ('npt' in rec && rec.npt === undefined && rec.provaTrimestral === 0) return undefined;
+  return toNotaNumber(rec.provaTrimestral);
+}
+
+/**
+ * Classifica o tipo real de uma Avaliação criada para impedir que NPP, NPT/PT, Exame,
+ * Recurso ou Exame Especial sejam misturados indevidamente na média MAC.
+ * Nota: 'tipo-01' / 'Prova do Professor (PP)' padrão do motor MAC continua classificado como 'MAC'.
+ */
+export function classificarTipoAvaliacao(
+  av?: Pick<AvaliacaoCriada, 'tipoId' | 'tipoNome' | 'titulo'> | null
+): 'MAC' | 'NPP' | 'NPT' | 'EXAME' | 'RECURSO' | 'ESPECIAL' {
+  if (!av) return 'MAC';
+  const tipoId = String(av.tipoId || '').trim().toLowerCase();
+  const texto = `${av.tipoNome || ''} ${av.titulo || ''}`
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .trim();
+
+  if (tipoId === 'exame_especial' || tipoId === 'especial' || /\bEXAME\s+ESPECIAL\b/.test(texto)) {
+    return 'ESPECIAL';
+  }
+  if (tipoId === 'recurso' || /\bRECURSO\b/.test(texto)) {
+    return 'RECURSO';
+  }
+  if (
+    tipoId === 'exame' ||
+    tipoId === 'exame_final' ||
+    tipoId === 'prova_global' ||
+    ((/\bEXAME\b|\bPROVA\s+GLOBAL\b|\bNEE\b/.test(texto)) && !/PROVA\s+DO\s+PROFESSOR/.test(texto))
+  ) {
+    return 'EXAME';
+  }
+  if (
+    tipoId === 'npt' ||
+    tipoId === 'pt' ||
+    tipoId === 'prova_trimestral' ||
+    /\bNPT\b|\bPROVA\s+TRIMESTRAL\b|\bAVALIACAO\s+TRIMESTRAL\b|\bPT\b/.test(texto)
+  ) {
+    return 'NPT';
+  }
+  if (tipoId === 'npp' || /\bNPP\b/.test(texto)) {
+    return 'NPP';
+  }
+  return 'MAC';
+}
+
+/**
+ * Extrai pesos de MAC / NPP / NPT a partir dos campos estruturados da regra OU
+ * directamente da expressão configurada pela Direção (ex: "(MAC * 0.4) + (NPP * 0.3) + (NPT * 0.3)").
+ */
+export function obterPesosTrimestreDaRegra(
+  regra: RegraCalculoMAC | undefined,
+  periodoNum: number,
+  nppAtivo: boolean
+): { wMac: number; wNpp: number; wNpt: number } {
+  const parsePeso = (val: unknown, fallback: number): number => {
+    if (val === undefined || val === null || val === '') return fallback;
+    const num = Number(String(val).replace(/,/g, '.'));
+    return Number.isFinite(num) && num >= 0 ? num : fallback;
+  };
+
+  const pesosAplicaveis =
+    periodoNum === 3
+      ? (regra?.pesosTerceiroTrimestre || regra?.pesosTrimestre)
+      : (regra?.pesosPrimeirosTrimestres || regra?.pesosTrimestre);
+
+  if (pesosAplicaveis && regra?.formulaTipo !== 'ARITMETICA_SIMPLES') {
+    const wMac = parsePeso(pesosAplicaveis.mac, 1);
+    const wNpp = nppAtivo ? parsePeso(pesosAplicaveis.npp, 1) : 0;
+    const wNpt = parsePeso(pesosAplicaveis.npt, 1);
+    if (wMac + wNpp + wNpt > 0) {
+      return { wMac, wNpp, wNpt };
+    }
+  }
+
+  // Tentar ler pesos multiplicativos directamente da fórmula personalizada da Direção
+  const formulaTri =
+    periodoNum === 3
+      ? (regra?.formula3Trimestre || regra?.formulaTerceiroTrimestre)
+      : (periodoNum === 1
+          ? (regra?.formula1Trimestre || regra?.formulaPrimeirosTrimestres)
+          : (regra?.formula2Trimestre || regra?.formulaPrimeirosTrimestres));
+  const formulaTxt = (formulaTri || regra?.formulaTrimestral || regra?.formulaCustom || '').trim();
+
+  if (formulaTxt && regra?.formulaTipo !== 'ARITMETICA_SIMPLES' && !/SUM\s*\(/i.test(formulaTxt)) {
+    const norm = formulaTxt.toUpperCase().replace(/^[A-Z0-9_]+\s*=\s*/, '').replace(/,/g, '.');
+    const extrairCoef = (vars: string[]): number | undefined => {
+      for (const v of vars) {
+        const reAfter = new RegExp(`\\b${v}\\b\\s*\\*\\s*([0-9]+(?:\\.[0-9]+)?)`);
+        const reBefore = new RegExp(`([0-9]+(?:\\.[0-9]+)?)\\s*\\*\\s*\\b${v}\\b`);
+        const m = norm.match(reAfter) || norm.match(reBefore);
+        if (m) {
+          const n = Number(m[1]);
+          if (Number.isFinite(n) && n >= 0) return n;
+        }
+        if (new RegExp(`\\b${v}\\b`).test(norm)) return 1;
+      }
+      return undefined;
+    };
+    const cMac = extrairCoef(['MAC', 'PA']);
+    const cNpp = nppAtivo ? extrairCoef(['NPP']) : 0;
+    const cNpt = extrairCoef(['NPT', 'PT']);
+    if (cMac !== undefined || (nppAtivo && cNpp !== undefined) || cNpt !== undefined) {
+      const wMac = cMac ?? 0;
+      const wNpp = nppAtivo ? (cNpp ?? 0) : 0;
+      const wNpt = cNpt ?? 0;
+      if (wMac + wNpp + wNpt > 0) {
+        return { wMac, wNpp, wNpt };
+      }
+    }
+  }
+
+  return { wMac: 1, wNpp: nppAtivo ? 1 : 0, wNpt: 1 };
+}
+
+/**
+ * Funde múltiplos registos (ex.: consolidado + avaliação contínua ou duplicados de sincronização)
+ * para o mesmo (aluno, disciplina, período) preservando TODAS as componentes lançadas.
+ */
+export function mesclarRegistrosPeriodo(
+  recsPeriodo: NotaTrimestralConsolidada[]
+): NotaTrimestralConsolidada | null {
+  if (!recsPeriodo || recsPeriodo.length === 0) return null;
+  if (recsPeriodo.length === 1) return recsPeriodo[0];
+
+  const base: NotaTrimestralConsolidada = { ...recsPeriodo[0] };
+  let bestMac: number | undefined;
+  let bestMacFromRealOrNonZero = false;
+  let bestNpp: number | undefined;
+  let bestNpt: number | undefined;
+  let bestMt: number | undefined;
+  let bestNf: number | undefined;
+  let bestExame: number | undefined;
+  let bestRecurso: number | undefined;
+  let bestEspecial: number | undefined;
+  let bestValidada = false;
+
+  for (const r of recsPeriodo) {
+    const ehReal = !String(r.id || '').startsWith('virtual-mac-');
+    const ehDir = r.validadaPelaDirecao || r.origemNota === 'Direcao';
+    if (r.validadaPelaDirecao) bestValidada = true;
+
+    const m = toNotaNumber(r.mac);
+    if (m !== undefined) {
+      const ehMelhor =
+        bestMac === undefined ||
+        (bestMac === 0 && m > 0 && !bestValidada) ||
+        (ehDir && !bestMacFromRealOrNonZero) ||
+        (ehReal && !bestMacFromRealOrNonZero && m > 0);
+      if (ehMelhor) {
+        bestMac = m;
+        bestMacFromRealOrNonZero = ehDir || (ehReal && m > 0);
+      }
+    }
+
+    const npp = toNotaNumber(r.npp);
+    if (npp !== undefined && (bestNpp === undefined || ehDir || (ehReal && bestNpp === 0 && npp > 0))) {
+      bestNpp = npp;
+    }
+
+    const npt = extrairNptCanonico(r);
+    if (npt !== undefined && (bestNpt === undefined || ehDir || (ehReal && bestNpt === 0 && npt > 0))) {
+      bestNpt = npt;
+    }
+
+    const mt = toNotaNumber(r.mediaTrimestral);
+    if (mt !== undefined && (bestMt === undefined || (ehReal && String(base.id || '').startsWith('virtual-mac-')))) {
+      bestMt = mt;
+    }
+
+    const nf = toNotaNumber(r.notaFinal);
+    if (nf !== undefined && (bestNf === undefined || (ehReal && String(base.id || '').startsWith('virtual-mac-')))) {
+      bestNf = nf;
+    }
+
+    const ex = toNotaNumber(r.notaExame);
+    if (ex !== undefined) bestExame = bestExame === undefined ? ex : Math.max(bestExame, ex);
+
+    const rec = toNotaNumber(r.notaRecurso);
+    if (rec !== undefined) bestRecurso = bestRecurso === undefined ? rec : Math.max(bestRecurso, rec);
+
+    const esp = toNotaNumber(r.notaExameEspecial);
+    if (esp !== undefined) bestEspecial = bestEspecial === undefined ? esp : Math.max(bestEspecial, esp);
+
+    if (ehReal && String(base.id || '').startsWith('virtual-mac-')) {
+      base.id = r.id;
+      base.disciplinaId = r.disciplinaId || base.disciplinaId;
+      base.disciplinaNome = r.disciplinaNome || base.disciplinaNome;
+      base.turmaId = r.turmaId || base.turmaId;
+    }
+    if (!base.comportamentoConceito && r.comportamentoConceito) base.comportamentoConceito = r.comportamentoConceito;
+    if (base.comportamentoNota === undefined && r.comportamentoNota !== undefined) base.comportamentoNota = r.comportamentoNota;
+    if (!base.assiduidadeConceito && r.assiduidadeConceito) base.assiduidadeConceito = r.assiduidadeConceito;
+    if ((r.faltas || 0) > (base.faltas || 0)) base.faltas = r.faltas;
+  }
+
+  return {
+    ...base,
+    mac: bestMac ?? 0,
+    npp: bestNpp,
+    npt: bestNpt,
+    provaTrimestral: bestNpt,
+    mediaTrimestral: bestMt ?? base.mediaTrimestral,
+    notaFinal: bestNf,
+    notaExame: bestExame,
+    notaRecurso: bestRecurso,
+    notaExameEspecial: bestEspecial,
+    validadaPelaDirecao: bestValidada
+  };
+}
+
+/**
  * Avaliador seguro de expressões matemáticas para fórmulas criadas pela Direção
- * Suporta variáveis como MAC, NPP, NPT, MT1, MT2, MT3, MDF, NE, EXAME
+ * Suporta variáveis como MAC, NPP, NPT, PT, MT1, MT2, MT3, MDF, NE, EXAME
+ * Aceita prefixo de atribuição (ex: "MT = ...") e vírgulas decimais (ex: "0,4").
  */
 export function avaliarExpressaoNota(formula: string, variaveis: Record<string, number>): number | null {
   if (!formula || !formula.trim()) return null;
   try {
     let expressao = formula.trim().toUpperCase();
+    // Remover eventual atribuição inicial "MT = ..." ou "MF = ..."
+    expressao = expressao.replace(/^[A-Z0-9_]+\s*=\s*/, '');
+    // Suportar vírgula decimal
+    expressao = expressao.replace(/,/g, '.');
 
-    // Substituir variáveis pelas chaves fornecidas
     // Ordenar chaves por comprimento decrescente para evitar substituições parciais
     const keys = Object.keys(variaveis).sort((a, b) => b.length - a.length);
     for (const k of keys) {
@@ -292,13 +533,12 @@ export function avaliarExpressaoNota(formula: string, variaveis: Record<string, 
       return null;
     }
 
-    // Avaliação segura através de Function controlada
     const resultado = new Function(`"use strict"; return (${expressao});`)();
     if (typeof resultado === 'number' && !isNaN(resultado) && isFinite(resultado)) {
       return resultado;
     }
     return null;
-  } catch (err) {
+  } catch {
     return null;
   }
 }
@@ -329,9 +569,12 @@ export function calcularNotaTrimestralDinamica(
   nppAtivo: boolean = true
 ): { mediaTrimestral: number; formulaAplicada: string } {
   const escala = obterEscalaMaximaPorNivel(regra?.nivelEnsino, classe);
-  const temMac = typeof mac === 'number' && !isNaN(mac) && mac >= 0;
-  const temNpp = nppAtivo && typeof npp === 'number' && !isNaN(npp) && npp >= 0;
-  const temNpt = typeof npt === 'number' && !isNaN(npt) && npt >= 0;
+  const macParsed = toNotaNumber(mac);
+  const nppParsed = nppAtivo ? toNotaNumber(npp) : undefined;
+  const nptParsed = toNotaNumber(npt);
+  const temMac = macParsed !== undefined;
+  const temNpp = nppAtivo && nppParsed !== undefined;
+  const temNpt = nptParsed !== undefined;
 
   if (!temMac && !temNpp && !temNpt) {
     return {
@@ -340,14 +583,14 @@ export function calcularNotaTrimestralDinamica(
     };
   }
 
-  // Regra Exata: onde devia haver nota e não tiver, considera-se estritamente 0
-  const macVal = temMac ? Math.min(escala, Math.max(0, mac!)) : 0;
-  const nppVal = temNpp ? Math.min(escala, Math.max(0, npp!)) : 0;
-  const nptVal = temNpt ? Math.min(escala, Math.max(0, npt!)) : 0;
+  // Regra Exata (trimestre fechado): onde devia haver nota e não tiver, considera-se estritamente 0
+  const macVal = temMac ? Math.min(escala, Math.max(0, macParsed!)) : 0;
+  const nppVal = temNpp ? Math.min(escala, Math.max(0, nppParsed!)) : 0;
+  const nptVal = temNpt ? Math.min(escala, Math.max(0, nptParsed!)) : 0;
 
   const parsePeso = (val: unknown, fallback: number): number => {
     if (val === undefined || val === null || val === '') return fallback;
-    const num = Number(val);
+    const num = Number(String(val).replace(/,/g, '.'));
     return !isNaN(num) && num >= 0 ? num : fallback;
   };
 
@@ -436,15 +679,29 @@ export function calcularMediaFinal3Trimestre(
     trimestresEsperados?: Array<1 | 2 | 3>;
     regimePeriodos?: RegimePeriodosLetivos;
     exameEsperado?: boolean;
+    notaExameEspecial?: number;
   }
 ): { mediaFinal: number; mdf: number; status: 'Aprovado' | 'Recurso' | 'Reprovado'; formulaDetalhe: string } {
   const escala = obterEscalaMaximaPorNivel(regra?.nivelEnsino, classe);
-  const notaAprovacao = regra?.notaMinimaAprovacao || (escala === 10 ? 5 : 10);
-  const notaMinRecurso = regra?.notaMinimaExameRecurso || (escala === 10 ? 4 : 7);
+  const rawAprov = toNotaNumber(regra?.notaMinimaAprovacao);
+  const notaAprovacao =
+    rawAprov !== undefined &&
+    ((escala === 10 && rawAprov <= 7) || (escala === 20 && rawAprov >= 7))
+      ? rawAprov
+      : (escala === 10 ? 5 : 10);
+  const rawMinRec = toNotaNumber(regra?.notaMinimaExameRecurso);
+  const notaMinRecurso =
+    rawMinRec !== undefined &&
+    ((escala === 10 && rawMinRec < 6) || (escala === 20 && rawMinRec >= 5))
+      ? rawMinRec
+      : (escala === 10 ? 4 : 7);
 
-  const v1 = typeof mt1 === 'number' && !isNaN(mt1) ? Math.min(escala, Math.max(0, mt1)) : null;
-  const v2 = typeof mt2 === 'number' && !isNaN(mt2) ? Math.min(escala, Math.max(0, mt2)) : null;
-  const v3 = typeof mt3 === 'number' && !isNaN(mt3) ? Math.min(escala, Math.max(0, mt3)) : null;
+  const v1Raw = toNotaNumber(mt1);
+  const v2Raw = toNotaNumber(mt2);
+  const v3Raw = toNotaNumber(mt3);
+  const v1 = v1Raw !== undefined ? Math.min(escala, Math.max(0, v1Raw)) : null;
+  const v2 = v2Raw !== undefined ? Math.min(escala, Math.max(0, v2Raw)) : null;
+  const v3 = v3Raw !== undefined ? Math.min(escala, Math.max(0, v3Raw)) : null;
 
   let trimestresEsperados: Array<1 | 2 | 3> = options?.trimestresEsperados && options.trimestresEsperados.length > 0
     ? options.trimestresEsperados
@@ -506,11 +763,12 @@ export function calcularMediaFinal3Trimestre(
   const classesFinaisPadrao = ['6ª', '9ª', '12ª', '13ª'];
   const classesFinais = regra?.classesFinaisConfiguradas || classesFinaisPadrao;
   const ehClasseFinal = classesFinais.some(cf => classe.toLowerCase().includes(cf.toLowerCase()));
-  const temExameExplicito = typeof exameFinal === 'number' && !isNaN(exameFinal) && exameFinal >= 0;
+  const exameNum = toNotaNumber(exameFinal);
+  const temExameExplicito = ehClasseFinal && exameNum !== undefined;
 
-  // 1. Se for classe final e houver exame ou exame esperado na turma
-  if ((ehClasseFinal || regra?.tipoCalculo3Trimestre === 'PONDERADO_EXAME') && (temExameExplicito || options?.exameEsperado)) {
-    const exameUsado = temExameExplicito ? Math.min(escala, Math.max(0, exameFinal!)) : 0;
+  // 1. Apenas classes finais (6ª, 9ª, 12ª, 13ª) aplicam ponderação com Exame (NE)
+  if (ehClasseFinal && (temExameExplicito || options?.exameEsperado)) {
+    const exameUsado = temExameExplicito ? Math.min(escala, Math.max(0, exameNum!)) : 0;
     if (regra?.formulaClassesFinaisExame) {
       const res = avaliarExpressaoNota(regra.formulaClassesFinaisExame, {
         MDF: mtGeral,
@@ -552,22 +810,18 @@ export function calcularMediaFinal3Trimestre(
       mf = res;
       detalhe = `Classes Não Finais (Fórmula): ${regra.formulaMediaGeralClasse}`;
     }
-  } else if (regra?.pesosTrimestresMF && regra?.formulaTipo !== 'ARITMETICA_SIMPLES' && trimestresEsperados.length > 0) {
-    const w1 = trimestresEsperados.includes(1) ? parsePesoT(regra.pesosTrimestresMF.t1, 1) : 0;
-    const w2 = trimestresEsperados.includes(2) ? parsePesoT(regra.pesosTrimestresMF.t2, 1) : 0;
-    const w3 = trimestresEsperados.includes(3) ? parsePesoT(regra.pesosTrimestresMF.t3, 1) : 0;
-    const totalW = w1 + w2 + w3;
-    if (totalW > 0) {
-      mf = ((v1 ?? 0) * w1 + (v2 ?? 0) * w2 + (v3 ?? 0) * w3) / totalW;
-      detalhe = `Classes Não Finais: Ponderação T1(${w1}) + T2(${w2}) + T3(${w3})`;
-    }
   }
 
-  if (typeof notaRecurso === 'number' && !isNaN(notaRecurso) && notaRecurso >= 0) {
-    if (notaRecurso > mf) {
-      mf = notaRecurso;
-      detalhe = `${detalhe} • Atualizada por Exame de Recurso (${notaRecurso}v)`;
-    }
+  const recursoNum = toNotaNumber(notaRecurso);
+  if (recursoNum !== undefined && recursoNum > mf) {
+    mf = recursoNum;
+    detalhe = `${detalhe} • Atualizada por Exame de Recurso (${recursoNum}v)`;
+  }
+
+  const especialNum = toNotaNumber(options?.notaExameEspecial);
+  if (especialNum !== undefined && especialNum > mf) {
+    mf = especialNum;
+    detalhe = `${detalhe} • Atualizada por Exame Especial (${especialNum}v)`;
   }
 
   mf = Math.min(escala, Math.max(0, Math.round(mf)));
@@ -757,15 +1011,16 @@ function normalizarDiscCompacta(nome?: string): string {
 
 function notaConsolidadaTemValorReal(n: NotaTrimestralConsolidada): boolean {
   const campos = [
-    n.mac,
-    n.npp,
-    n.npt,
-    n.provaTrimestral,
-    n.mediaTrimestral,
-    n.notaFinal,
-    n.notaExame
+    toNotaNumber(n.mac),
+    toNotaNumber(n.npp),
+    extrairNptCanonico(n),
+    toNotaNumber(n.mediaTrimestral),
+    toNotaNumber(n.notaFinal),
+    toNotaNumber(n.notaExame),
+    toNotaNumber(n.notaRecurso),
+    toNotaNumber(n.notaExameEspecial)
   ];
-  return campos.some((v) => typeof v === 'number' && !isNaN(v));
+  return campos.some((v) => v !== undefined);
 }
 
 /**
@@ -807,6 +1062,7 @@ export function sintetizarNotasComAvaliacoesContinuas(params: {
   notas?: NotaEstudante[];
   turmasById: Map<string, Turma>;
   regrasMAC: RegraCalculoMAC[];
+  disciplinas?: Disciplina[];
   escolaId?: string;
   anoLectivo?: string;
   trimestreFiltro?: '1' | '2' | '3' | 'anual';
@@ -822,6 +1078,7 @@ export function sintetizarNotasComAvaliacoesContinuas(params: {
     notas = [],
     turmasById,
     regrasMAC,
+    disciplinas = [],
     escolaId,
     anoLectivo,
     trimestreFiltro = 'anual',
@@ -830,9 +1087,35 @@ export function sintetizarNotasComAvaliacoesContinuas(params: {
 
   const macRealPorTurmaDiscTri = new Set<string>();
 
+  const discById = new Map<string, Disciplina>();
+  disciplinas.forEach((d) => { if (d?.id) discById.set(d.id, d); });
+  const canonIdByNorm = new Map<string, string>();
+  const canonIdByComp = new Map<string, string>();
+  disciplinas.forEach((d) => {
+    const nn = normalizarNomeDisc(d.nome);
+    const nc = normalizarDiscCompacta(d.nome);
+    if (nn && !canonIdByNorm.has(nn)) canonIdByNorm.set(nn, d.id);
+    if (nc && !canonIdByComp.has(nc)) canonIdByComp.set(nc, d.id);
+  });
+  const resolverDiscCanonKey = (discId?: string, discNome?: string): { id: string; nome: string; nn: string; nc: string } => {
+    const idRaw = (discId || '').trim();
+    const byId = idRaw ? discById.get(idRaw) : undefined;
+    const nomeRaw = (discNome || byId?.nome || '').trim();
+    const nn = normalizarNomeDisc(nomeRaw);
+    const nc = normalizarDiscCompacta(nomeRaw);
+    const canonId =
+      (byId?.id) ||
+      (nn ? canonIdByNorm.get(nn) : undefined) ||
+      (nc ? canonIdByComp.get(nc) : undefined) ||
+      idRaw ||
+      nn ||
+      nc;
+    return { id: canonId, nome: nomeRaw, nn, nc };
+  };
+
   const notasBase = notasConsolidadas.filter((n) => {
     if (escolaId && escolaId !== 'todas' && n.escolaId && n.escolaId !== escolaId) return false;
-    if (anoLectivo && anoLectivo !== 'todos' && n.anoLectivo !== anoLectivo) return false;
+    if (anoLectivo && anoLectivo !== 'todos' && n.anoLectivo && n.anoLectivo !== anoLectivo) return false;
     if (trimestreFiltro !== 'anual') {
       const pNum = extrairNumeroPeriodo(n.trimestre);
       if (regimePeriodos === 'Semestral' && Number(trimestreFiltro) === 2) {
@@ -850,16 +1133,17 @@ export function sintetizarNotasComAvaliacoesContinuas(params: {
 
   const notasPorAvId = new Map<string, NotaEstudante[]>();
   for (const nt of notas) {
-    if (!nt?.avaliacaoId || typeof nt.valorNota !== 'number' || isNaN(nt.valorNota)) continue;
+    const v = toNotaNumber(nt?.valorNota);
+    if (!nt?.avaliacaoId || v === undefined) continue;
     const arr = notasPorAvId.get(nt.avaliacaoId);
-    if (arr) arr.push(nt);
-    else notasPorAvId.set(nt.avaliacaoId, [nt]);
+    if (arr) arr.push({ ...nt, valorNota: v });
+    else notasPorAvId.set(nt.avaliacaoId, [{ ...nt, valorNota: v }]);
   }
 
   const avsEscopo = avaliacoes.filter((av) => {
     if (!av?.id || !av.turmaId) return false;
     if (escolaId && escolaId !== 'todas' && av.escolaId && av.escolaId !== escolaId) return false;
-    if (anoLectivo && anoLectivo !== 'todos' && av.anoLectivo !== anoLectivo) return false;
+    if (anoLectivo && anoLectivo !== 'todos' && av.anoLectivo && av.anoLectivo !== anoLectivo) return false;
     if (!notasPorAvId.has(av.id)) return false;
     if (trimestreFiltro !== 'anual') {
       const pNum = extrairNumeroPeriodo(av.trimestre);
@@ -876,9 +1160,12 @@ export function sintetizarNotasComAvaliacoesContinuas(params: {
     return { notasCombinadas: notasBase, macRealPorTurmaDiscTri };
   }
 
+  const alunosById = new Map<string, Aluno>();
   const alunosPorTurma = new Map<string, Aluno[]>();
   for (const al of alunos) {
-    if (!al?.id || !al.turmaId || al.estado === 'Desistente' || al.estado === 'Transferido') continue;
+    if (!al?.id) continue;
+    alunosById.set(al.id, al);
+    if (!al.turmaId || al.estado === 'Desistente' || al.estado === 'Transferido') continue;
     const arr = alunosPorTurma.get(al.turmaId);
     if (arr) arr.push(al);
     else alunosPorTurma.set(al.turmaId, [al]);
@@ -888,8 +1175,15 @@ export function sintetizarNotasComAvaliacoesContinuas(params: {
     turmaId: string;
     disciplinaId: string;
     disciplinaNome: string;
+    nn: string;
+    nc: string;
     tri: 1 | 2 | 3;
-    avs: AvaliacaoCriada[];
+    avsMac: AvaliacaoCriada[];
+    avsNpp: AvaliacaoCriada[];
+    avsNpt: AvaliacaoCriada[];
+    avsExame: AvaliacaoCriada[];
+    avsRecurso: AvaliacaoCriada[];
+    avsEspecial: AvaliacaoCriada[];
     notasGrupo: NotaEstudante[];
     escolaId: string;
     anoLectivo?: string;
@@ -897,48 +1191,97 @@ export function sintetizarNotasComAvaliacoesContinuas(params: {
 
   for (const av of avsEscopo) {
     const tri = extrairNumeroPeriodo(av.trimestre) || 1;
-    const discKey = (av.disciplinaId || normalizarNomeDisc(av.disciplinaNome)).trim();
-    if (!discKey) continue;
-    const gk = `${av.turmaId}::${discKey}::${tri}`;
+    const discInfo = resolverDiscCanonKey(av.disciplinaId, av.disciplinaNome);
+    if (!discInfo.id) continue;
+    const gk = `${av.turmaId}::${discInfo.id}::${tri}`;
     let g = gruposAv.get(gk);
     if (!g) {
       g = {
         turmaId: av.turmaId,
-        disciplinaId: av.disciplinaId || discKey,
-        disciplinaNome: av.disciplinaNome || '',
+        disciplinaId: discInfo.id,
+        disciplinaNome: discInfo.nome,
+        nn: discInfo.nn,
+        nc: discInfo.nc,
         tri,
-        avs: [],
+        avsMac: [],
+        avsNpp: [],
+        avsNpt: [],
+        avsExame: [],
+        avsRecurso: [],
+        avsEspecial: [],
         notasGrupo: [],
         escolaId: av.escolaId,
         anoLectivo: av.anoLectivo
       };
       gruposAv.set(gk, g);
     }
-    g.avs.push(av);
+
+    const classeAv = classificarTipoAvaliacao(av);
+    if (classeAv === 'NPT') g.avsNpt.push(av);
+    else if (classeAv === 'NPP') g.avsNpp.push(av);
+    else if (classeAv === 'EXAME') g.avsExame.push(av);
+    else if (classeAv === 'RECURSO') g.avsRecurso.push(av);
+    else if (classeAv === 'ESPECIAL') g.avsEspecial.push(av);
+    else {
+      g.avsMac.push(av);
+      macRealPorTurmaDiscTri.add(`${av.turmaId}::${av.disciplinaId}::${tri}`);
+      macRealPorTurmaDiscTri.add(`${av.turmaId}::${discInfo.id}::${tri}`);
+      if (discInfo.nn) macRealPorTurmaDiscTri.add(`${av.turmaId}::${discInfo.nn}::${tri}`);
+    }
+
     const nAv = notasPorAvId.get(av.id) || [];
     for (const item of nAv) g.notasGrupo.push(item);
-    macRealPorTurmaDiscTri.add(gk);
-    const discNn = normalizarNomeDisc(av.disciplinaNome);
-    if (discNn) macRealPorTurmaDiscTri.add(`${av.turmaId}::${discNn}::${tri}`);
   }
 
   const combinadas = [...notasBase];
-  const existeMap = new Map<string, number>();
+  const existePorTurmaMap = new Map<string, number>();
+  const existePorAlunoDiscMap = new Map<string, number>();
   combinadas.forEach((n, idx) => {
-    const tId = (n.turmaId || alunos.find(a => a.id === n.alunoId)?.turmaId || '').trim();
+    const alObj = alunosById.get(n.alunoId);
+    const tId = (n.turmaId || alObj?.turmaId || '').trim();
     const p = extrairNumeroPeriodo(n.trimestre) || 1;
-    const dId = (n.disciplinaId || '').trim();
-    const dNn = normalizarNomeDisc(n.disciplinaNome);
-    if (n.alunoId && dId) existeMap.set(`${n.alunoId}::${tId}::${dId}::${p}`, idx);
-    if (n.alunoId && dNn) existeMap.set(`${n.alunoId}::${tId}::${dNn}::${p}`, idx);
+    const discInfo = resolverDiscCanonKey(n.disciplinaId, n.disciplinaNome);
+    if (!n.alunoId) return;
+    if (n.disciplinaId) {
+      existePorTurmaMap.set(`${n.alunoId}::${tId}::${n.disciplinaId.trim()}::${p}`, idx);
+      existePorAlunoDiscMap.set(`${n.alunoId}::${n.disciplinaId.trim()}::${p}`, idx);
+    }
+    if (discInfo.id) {
+      existePorTurmaMap.set(`${n.alunoId}::${tId}::${discInfo.id}::${p}`, idx);
+      existePorAlunoDiscMap.set(`${n.alunoId}::${discInfo.id}::${p}`, idx);
+    }
+    if (discInfo.nn) {
+      existePorTurmaMap.set(`${n.alunoId}::${tId}::${discInfo.nn}::${p}`, idx);
+      existePorAlunoDiscMap.set(`${n.alunoId}::${discInfo.nn}::${p}`, idx);
+    }
+    if (discInfo.nc) {
+      existePorTurmaMap.set(`${n.alunoId}::${tId}::${discInfo.nc}::${p}`, idx);
+      existePorAlunoDiscMap.set(`${n.alunoId}::${discInfo.nc}::${p}`, idx);
+    }
   });
+
+  const mediaNotasTipo = (alunoId: string, avsLista: AvaliacaoCriada[], notasLista: NotaEstudante[], escala: 10 | 20): number | undefined => {
+    if (avsLista.length === 0) return undefined;
+    const ids = new Set(avsLista.map((a) => a.id));
+    const vals = notasLista
+      .filter((n) => n.alunoId === alunoId && ids.has(n.avaliacaoId))
+      .map((n) => toNotaNumber(n.valorNota))
+      .filter((v): v is number => v !== undefined)
+      .map((v) => Math.min(escala, Math.max(0, v)));
+    if (vals.length === 0) return undefined;
+    return Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 10) / 10;
+  };
 
   const obterRegra = (classe?: string, nivel?: NivelEnsino, escId?: string): RegraCalculoMAC | undefined => {
     const clLower = (classe || '').trim().toLowerCase();
+    const escInfo = obterInformacaoEscala(classe, nivel);
+    const compat = (r: RegraCalculoMAC) => obterEscalaMaximaPorNivel(r.nivelEnsino, r.classe) === escInfo.escalaMaxima;
     return (
-      regrasMAC.find((r) => (!escId || r.escolaId === escId) && clLower && (r.classe || '').trim().toLowerCase() === clLower) ||
-      regrasMAC.find((r) => (!escId || r.escolaId === escId) && nivel && r.nivelEnsino === nivel) ||
-      regrasMAC[0]
+      regrasMAC.find((r) => (!escId || r.escolaId === escId) && clLower && (r.classe || '').trim().toLowerCase() === clLower && compat(r)) ||
+      regrasMAC.find((r) => (!escId || r.escolaId === escId) && nivel && r.nivelEnsino === nivel && compat(r)) ||
+      regrasMAC.find((r) => clLower && (r.classe || '').trim().toLowerCase() === clLower && compat(r)) ||
+      regrasMAC.find((r) => compat(r)) ||
+      undefined
     );
   };
 
@@ -946,6 +1289,7 @@ export function sintetizarNotasComAvaliacoesContinuas(params: {
     const turmaObj = turmasById.get(grupo.turmaId);
     const classeRef = turmaObj?.classe || '7ª';
     const nivelRef = turmaObj?.nivelEnsino || 'ICiclo';
+    const escala = obterEscalaMaximaPorNivel(nivelRef, classeRef);
     const regra: RegraCalculoMAC = obterRegra(classeRef, nivelRef, grupo.escolaId || escolaId) || {
       id: 'regra-fallback',
       escolaId: grupo.escolaId || escolaId || '',
@@ -954,8 +1298,8 @@ export function sintetizarNotasComAvaliacoesContinuas(params: {
       formulaTipo: 'ARITMETICA_SIMPLES',
       minAvaliacoesExigidas: 1,
       maxAvaliacoesPermitidas: 10,
-      notaMinimaAprovacao: 9.5,
-      notaMinimaExameRecurso: 7,
+      notaMinimaAprovacao: escala === 10 ? 5 : 9.5,
+      notaMinimaExameRecurso: escala === 10 ? 4 : 7,
       descartarMenorNota: false,
       versao: 1,
       atualizadoEm: '',
@@ -966,24 +1310,66 @@ export function sintetizarNotasComAvaliacoesContinuas(params: {
     if (alunosAlvo.length === 0) {
       const idsExtras = Array.from(new Set(grupo.notasGrupo.map(n => n.alunoId).filter(Boolean)));
       alunosAlvo = idsExtras
-        .map(id => alunos.find(a => a.id === id))
+        .map(id => alunosById.get(id))
         .filter((a): a is Aluno => Boolean(a && a.estado !== 'Desistente' && a.estado !== 'Transferido'));
     }
 
     for (const al of alunosAlvo) {
-      const keyById = `${al.id}::${grupo.turmaId}::${grupo.disciplinaId}::${grupo.tri}`;
-      const keyByNn = grupo.disciplinaNome ? `${al.id}::${grupo.turmaId}::${normalizarNomeDisc(grupo.disciplinaNome)}::${grupo.tri}` : '';
-      const existingIdx = existeMap.get(keyById) ?? (keyByNn ? existeMap.get(keyByNn) : undefined);
+      const existingIdx =
+        existePorTurmaMap.get(`${al.id}::${grupo.turmaId}::${grupo.disciplinaId}::${grupo.tri}`) ??
+        (grupo.nn ? existePorTurmaMap.get(`${al.id}::${grupo.turmaId}::${grupo.nn}::${grupo.tri}`) : undefined) ??
+        (grupo.nc ? existePorTurmaMap.get(`${al.id}::${grupo.turmaId}::${grupo.nc}::${grupo.tri}`) : undefined) ??
+        existePorAlunoDiscMap.get(`${al.id}::${grupo.disciplinaId}::${grupo.tri}`) ??
+        (grupo.nn ? existePorAlunoDiscMap.get(`${al.id}::${grupo.nn}::${grupo.tri}`) : undefined) ??
+        (grupo.nc ? existePorAlunoDiscMap.get(`${al.id}::${grupo.nc}::${grupo.tri}`) : undefined);
 
-      const resMac = calcularMACEstudante(al.id, grupo.avs, grupo.notasGrupo, regra, nivelRef, classeRef);
+      const resMac = grupo.avsMac.length > 0
+        ? calcularMACEstudante(al.id, grupo.avsMac, grupo.notasGrupo, regra, nivelRef, classeRef)
+        : null;
+      const macVivo = resMac && resMac.totalAvaliacoesUtilizadas > 0 ? resMac.macCalculada : undefined;
+      const nppVivo = mediaNotasTipo(al.id, grupo.avsNpp, grupo.notasGrupo, escala);
+      const nptVivo = mediaNotasTipo(al.id, grupo.avsNpt, grupo.notasGrupo, escala);
+      const exameVivo = mediaNotasTipo(al.id, grupo.avsExame, grupo.notasGrupo, escala);
+      const recursoVivo = mediaNotasTipo(al.id, grupo.avsRecurso, grupo.notasGrupo, escala);
+      const especialVivo = mediaNotasTipo(al.id, grupo.avsEspecial, grupo.notasGrupo, escala);
+
+      if (macVivo === undefined && nppVivo === undefined && nptVivo === undefined && exameVivo === undefined && recursoVivo === undefined && especialVivo === undefined) {
+        continue;
+      }
 
       if (existingIdx !== undefined) {
         const atual = combinadas[existingIdx];
-        if (typeof atual.mac !== 'number' || isNaN(atual.mac)) {
-          combinadas[existingIdx] = { ...atual, mac: resMac.macCalculada };
-        }
+        const macAtual = toNotaNumber(atual.mac);
+        const nppAtual = toNotaNumber(atual.npp);
+        const nptAtual = extrairNptCanonico(atual);
+        const exameAtual = toNotaNumber(atual.notaExame);
+        const recAtual = toNotaNumber(atual.notaRecurso);
+        const espAtual = toNotaNumber(atual.notaExameEspecial);
+        const ehDirecao = atual.validadaPelaDirecao || atual.origemNota === 'Direcao';
+
+        const novoMac =
+          macVivo !== undefined && (macAtual === undefined || (macAtual === 0 && !ehDirecao && macVivo > 0))
+            ? macVivo
+            : (macAtual ?? atual.mac);
+        const novoNpp = nppAtual !== undefined ? nppAtual : nppVivo;
+        const novoNpt = nptAtual !== undefined ? nptAtual : nptVivo;
+        const novoExame = exameAtual !== undefined ? exameAtual : exameVivo;
+        const novoRec = recAtual !== undefined ? recAtual : recursoVivo;
+        const novoEsp = espAtual !== undefined ? espAtual : especialVivo;
+
+        combinadas[existingIdx] = {
+          ...atual,
+          mac: novoMac,
+          npp: novoNpp,
+          npt: novoNpt,
+          provaTrimestral: novoNpt,
+          notaExame: novoExame,
+          notaRecurso: novoRec,
+          notaExameEspecial: novoEsp
+        };
       } else {
-        combinadas.push({
+        const newIdx = combinadas.length;
+        const novoReg: NotaTrimestralConsolidada = {
           id: `virtual-mac-${grupo.turmaId}-${grupo.disciplinaId}-${grupo.tri}-${al.id}`,
           escolaId: grupo.escolaId || escolaId || '',
           alunoId: al.id,
@@ -992,12 +1378,25 @@ export function sintetizarNotasComAvaliacoesContinuas(params: {
           disciplinaNome: grupo.disciplinaNome,
           trimestre: String(grupo.tri) as '1' | '2' | '3',
           anoLectivo: grupo.anoLectivo || turmaObj?.anoLectivo || anoLectivo || '',
-          mac: resMac.macCalculada,
-          mediaTrimestral: resMac.macCalculada,
-          notaFinal: resMac.macCalculada,
+          mac: macVivo ?? 0,
+          npp: nppVivo,
+          npt: nptVivo,
+          provaTrimestral: nptVivo,
+          notaExame: exameVivo,
+          notaRecurso: recursoVivo,
+          notaExameEspecial: especialVivo,
+          mediaTrimestral: macVivo ?? nptVivo ?? nppVivo ?? 0,
+          notaFinal: macVivo ?? nptVivo ?? nppVivo ?? 0,
           faltas: 0,
           validadaPelaDirecao: false
-        });
+        };
+        combinadas.push(novoReg);
+        existePorTurmaMap.set(`${al.id}::${grupo.turmaId}::${grupo.disciplinaId}::${grupo.tri}`, newIdx);
+        existePorAlunoDiscMap.set(`${al.id}::${grupo.disciplinaId}::${grupo.tri}`, newIdx);
+        if (grupo.nn) {
+          existePorTurmaMap.set(`${al.id}::${grupo.turmaId}::${grupo.nn}::${grupo.tri}`, newIdx);
+          existePorAlunoDiscMap.set(`${al.id}::${grupo.nn}::${grupo.tri}`, newIdx);
+        }
       }
     }
   });
@@ -1059,6 +1458,7 @@ export function calcularAproveitamentoPautaGeralAlunos(params: {
     notas,
     turmasById,
     regrasMAC,
+    disciplinas,
     escolaId,
     anoLectivo,
     trimestreFiltro,
@@ -1084,10 +1484,14 @@ export function calcularAproveitamentoPautaGeralAlunos(params: {
 
   const obterRegraAluno = (classe?: string, nivel?: NivelEnsino): RegraCalculoMAC | undefined => {
     const clLower = (classe || '').trim().toLowerCase();
+    const escInfo = obterInformacaoEscala(classe, nivel);
+    const compat = (r: RegraCalculoMAC) => obterEscalaMaximaPorNivel(r.nivelEnsino, r.classe) === escInfo.escalaMaxima;
     return (
-      regrasMAC.find((r) => (!escolaId || r.escolaId === escolaId) && clLower && (r.classe || '').trim().toLowerCase() === clLower) ||
-      regrasMAC.find((r) => (!escolaId || r.escolaId === escolaId) && nivel && r.nivelEnsino === nivel) ||
-      regrasMAC[0]
+      regrasMAC.find((r) => (!escolaId || r.escolaId === escolaId) && clLower && (r.classe || '').trim().toLowerCase() === clLower && compat(r)) ||
+      regrasMAC.find((r) => (!escolaId || r.escolaId === escolaId) && nivel && r.nivelEnsino === nivel && compat(r)) ||
+      regrasMAC.find((r) => clLower && (r.classe || '').trim().toLowerCase() === clLower && compat(r)) ||
+      regrasMAC.find((r) => compat(r)) ||
+      undefined
     );
   };
 
@@ -1193,10 +1597,11 @@ export function calcularAproveitamentoPautaGeralAlunos(params: {
         const pNorm = (regimePeriodos === 'Semestral' && pNumRaw === 3 ? 2 : pNumRaw) as 1 | 2 | 3;
         const compKey = `${key}::${pNorm}`;
         const cur = componentesPorDiscPeriodo.get(compKey) || { mac: false, npp: false, npt: false, fecharTotal: false };
-        const hasNppRec = nppAtivo && typeof n.npp === 'number' && !isNaN(n.npp);
-        const hasNptRec = (typeof n.npt === 'number' && !isNaN(n.npt)) || (typeof n.provaTrimestral === 'number' && !isNaN(n.provaTrimestral));
-        const macFromAv = macRealPorTurmaDiscTri.has(`${turmaId}::${idD}::${pNumRaw}`) || (nn && macRealPorTurmaDiscTri.has(`${turmaId}::${nn}::${pNumRaw}`));
-        const hasMacRec = Boolean(macFromAv) || (typeof n.mac === 'number' && !isNaN(n.mac) && (n.mac > 0 || (!hasNppRec && !hasNptRec)));
+        const hasNppRec = nppAtivo && toNotaNumber(n.npp) !== undefined;
+        const hasNptRec = extrairNptCanonico(n) !== undefined;
+        const macNumRec = toNotaNumber(n.mac);
+        const macFromAv = macRealPorTurmaDiscTri.has(`${turmaId}::${idD}::${pNumRaw}`) || macRealPorTurmaDiscTri.has(`${turmaId}::${key}::${pNumRaw}`) || (nn && macRealPorTurmaDiscTri.has(`${turmaId}::${nn}::${pNumRaw}`));
+        const hasMacRec = Boolean(macFromAv) || (macNumRec !== undefined && (macNumRec > 0 || (!hasNppRec && !hasNptRec)));
 
         if (hasMacRec) cur.mac = true;
         if (hasNppRec) cur.npp = true;
@@ -1541,23 +1946,26 @@ function calcularMediaTrimestralComEstadoComponentes(
   compEstado?: EstadoComponentesPeriodoTurma
 ): number | null {
   const escala = obterEscalaMaximaPorNivel(regra?.nivelEnsino, classe);
-  const pt = typeof rec.npt === 'number' ? rec.npt : (typeof rec.provaTrimestral === 'number' ? rec.provaTrimestral : undefined);
-  const temMac = typeof rec.mac === 'number' && !isNaN(rec.mac);
-  const temNpp = nppAtivo && typeof rec.npp === 'number' && !isNaN(rec.npp);
-  const temNpt = typeof pt === 'number' && !isNaN(pt);
-  const temInputs = temMac || temNpp || temNpt;
+  const macNum = toNotaNumber(rec.mac);
+  const nppNum = nppAtivo ? toNotaNumber(rec.npp) : undefined;
+  const ptNum = extrairNptCanonico(rec);
+  const temMac = macNum !== undefined;
+  const temNpp = nppAtivo && nppNum !== undefined;
+  const temNpt = ptNum !== undefined;
+  const temMacReal = temMac && (macNum! > 0 || compEstado?.mac === true || (!temNpp && !temNpt));
+  const temInputs = temMacReal || temNpp || temNpt;
 
   if (!temInputs) {
-    const cand = typeof rec.mediaTrimestral === 'number' ? rec.mediaTrimestral : rec.notaFinal;
-    return typeof cand === 'number' && !isNaN(cand) ? Math.min(escala, Math.max(0, cand)) : null;
+    const cand = toNotaNumber(rec.mediaTrimestral) ?? toNotaNumber(rec.notaFinal);
+    return cand !== undefined ? Math.min(escala, Math.max(0, cand)) : null;
   }
 
   // Se período encerrado/homologado OU todas as fases já foram iniciadas na turma, aplica fórmula integral (faltas = 0)
-  if (!compEstado || compEstado.fecharTotal) {
+  if (compEstado?.fecharTotal) {
     return calcularNotaTrimestralDinamica(
-      temMac ? rec.mac : undefined,
-      temNpp ? rec.npp : undefined,
-      temNpt ? pt : undefined,
+      temMac ? macNum : undefined,
+      temNpp ? nppNum : undefined,
+      temNpt ? ptNum : undefined,
       regra,
       periodoNum,
       classe,
@@ -1565,33 +1973,39 @@ function calcularMediaTrimestralComEstadoComponentes(
     ).mediaTrimestral;
   }
 
-  // Em período aberto, avaliar apenas sobre as componentes já iniciadas na turma/disciplina
-  const usarMac = compEstado.mac;
-  const usarNpp = nppAtivo && compEstado.npp;
-  const usarNpt = compEstado.npt;
+  // Em período aberto (ou quando compEstado indica quais componentes foram lançadas),
+  // avalia TODAS as componentes efectivamente presentes (MAC, NPP, NPT/PT),
+  // sem descartar provas trimestrais nem dividir MAC sozinho por 3.
+  const usarMac = Boolean((compEstado ? compEstado.mac : false) || temMacReal);
+  const usarNpp = Boolean(nppAtivo && ((compEstado ? compEstado.npp : false) || temNpp));
+  const usarNpt = Boolean((compEstado ? compEstado.npt : false) || temNpt);
 
   if ((usarMac ? 1 : 0) + (usarNpp ? 1 : 0) + (usarNpt ? 1 : 0) === 0) {
-    const cand = typeof rec.mediaTrimestral === 'number' ? rec.mediaTrimestral : rec.notaFinal;
-    return typeof cand === 'number' && !isNaN(cand) ? Math.min(escala, Math.max(0, cand)) : null;
+    const cand = toNotaNumber(rec.mediaTrimestral) ?? toNotaNumber(rec.notaFinal);
+    return cand !== undefined ? Math.min(escala, Math.max(0, cand)) : null;
   }
 
-  const macVal = temMac ? Math.min(escala, Math.max(0, rec.mac!)) : 0;
-  const nppVal = temNpp ? Math.min(escala, Math.max(0, rec.npp!)) : 0;
-  const nptVal = temNpt ? Math.min(escala, Math.max(0, pt!)) : 0;
+  // Se todas as componentes obrigatórias estão ativas, usa a fórmula completa configurada
+  if (usarMac && (!nppAtivo || usarNpp) && usarNpt) {
+    return calcularNotaTrimestralDinamica(
+      temMac ? macNum : undefined,
+      temNpp ? nppNum : undefined,
+      temNpt ? ptNum : undefined,
+      regra,
+      periodoNum,
+      classe,
+      nppAtivo
+    ).mediaTrimestral;
+  }
 
-  const pesosAplicaveis =
-    periodoNum === 3
-      ? (regra?.pesosTerceiroTrimestre || regra?.pesosTrimestre)
-      : (regra?.pesosPrimeirosTrimestres || regra?.pesosTrimestre);
-  const parsePeso = (val: unknown, fallback: number): number => {
-    if (val === undefined || val === null || val === '') return fallback;
-    const num = Number(val);
-    return !isNaN(num) && num >= 0 ? num : fallback;
-  };
+  const macVal = temMac ? Math.min(escala, Math.max(0, macNum!)) : 0;
+  const nppVal = temNpp ? Math.min(escala, Math.max(0, nppNum!)) : 0;
+  const nptVal = temNpt ? Math.min(escala, Math.max(0, ptNum!)) : 0;
 
-  const wMac = usarMac ? (pesosAplicaveis && regra?.formulaTipo !== 'ARITMETICA_SIMPLES' ? parsePeso(pesosAplicaveis.mac, 1) : 1) : 0;
-  const wNpp = usarNpp ? (pesosAplicaveis && regra?.formulaTipo !== 'ARITMETICA_SIMPLES' ? parsePeso(pesosAplicaveis.npp, 1) : 1) : 0;
-  const wNpt = usarNpt ? (pesosAplicaveis && regra?.formulaTipo !== 'ARITMETICA_SIMPLES' ? parsePeso(pesosAplicaveis.npt, 1) : 1) : 0;
+  const pesos = obterPesosTrimestreDaRegra(regra, periodoNum, nppAtivo);
+  const wMac = usarMac ? pesos.wMac : 0;
+  const wNpp = usarNpp ? pesos.wNpp : 0;
+  const wNpt = usarNpt ? pesos.wNpt : 0;
 
   const somaPesos = wMac + wNpp + wNpt;
   if (somaPesos <= 0) return 0;
@@ -1614,15 +2028,31 @@ export function calcularValorDisciplinaPeriodo(
   componentesPeriodoMap?: Map<1 | 2 | 3, EstadoComponentesPeriodoTurma>
 ): number | null {
   const resolvePeriodo = (periodoNum: 1 | 2 | 3): number | null => {
-    const rec = recs.find((r) => extrairNumeroPeriodo(r.trimestre) === periodoNum);
+    const recsPeriodo = recs.filter((r) => extrairNumeroPeriodo(r.trimestre) === periodoNum);
+    const rec = mesclarRegistrosPeriodo(recsPeriodo);
     if (!rec) return null;
+    const comp = componentesPeriodoMap?.get(periodoNum);
+    const triFechadoFallback =
+      !comp && periodosConfig.length > 0
+        ? isPeriodoGenuinamenteFechado(periodoNum, periodosConfig, recs, regimePeriodos)
+        : undefined;
+    const compEfetivo: EstadoComponentesPeriodoTurma | undefined = comp
+      ? comp
+      : triFechadoFallback !== undefined
+        ? {
+            mac: false,
+            npp: false,
+            npt: false,
+            fecharTotal: triFechadoFallback
+          }
+        : undefined;
     return calcularMediaTrimestralComEstadoComponentes(
       rec,
       regra,
       periodoNum,
       classe,
       nppAtivo,
-      componentesPeriodoMap?.get(periodoNum)
+      compEfetivo
     );
   };
 
@@ -1653,21 +2083,31 @@ export function calcularValorDisciplinaPeriodo(
     ? trimestresEsperadosOverride
     : resolverTrimestresEsperadosScope(recs, periodosConfig, regimePeriodos, 'anual');
 
+  // Extrair Exame, Recurso e Exame Especial em TODOS os registos da disciplina
+  let exame: number | undefined;
+  let recursoNota: number | undefined;
+  let exameEspecialNota: number | undefined;
+  for (const r of recs) {
+    const ex = toNotaNumber(r.notaExame);
+    if (ex !== undefined) exame = exame === undefined ? ex : Math.max(exame, ex);
+    const recN = toNotaNumber(r.notaRecurso);
+    if (recN !== undefined) recursoNota = recursoNota === undefined ? recN : Math.max(recursoNota, recN);
+    const espN = toNotaNumber(r.notaExameEspecial);
+    if (espN !== undefined) exameEspecialNota = exameEspecialNota === undefined ? espN : Math.max(exameEspecialNota, espN);
+  }
+
   if (presentes.length === 0 && trimestresEsperados.length === 0) {
-    const recFinal = recs.find((r) => extrairNumeroPeriodo(r.trimestre) === 3) || recs[recs.length - 1];
-    return typeof recFinal?.notaFinal === 'number' && !isNaN(recFinal.notaFinal) ? recFinal.notaFinal : null;
+    const recFinal = mesclarRegistrosPeriodo(recs);
+    const nf = toNotaNumber(recFinal?.notaFinal);
+    if (nf !== undefined) return nf;
+    if (exameEspecialNota !== undefined) return exameEspecialNota;
+    if (recursoNota !== undefined) return recursoNota;
+    if (exame !== undefined && isClasseFinal(classe, regra)) return exame;
+    return null;
   }
 
   const temPesosPersonalizados = periodosConfig.some((p) => typeof p.pesoPercentual === 'number' && p.pesoPercentual > 0);
-  const recFinal = recs.find((r) => extrairNumeroPeriodo(r.trimestre) === (regimePeriodos === 'Semestral' ? 2 : 3)) || recs[recs.length - 1];
-  const exame = typeof recFinal?.notaExame === 'number' && !isNaN(recFinal.notaExame) ? recFinal.notaExame : undefined;
-  const recursoNota = typeof recFinal?.notaRecurso === 'number' && !isNaN(recFinal.notaRecurso) ? recFinal.notaRecurso : undefined;
-  const exameEspecialNota = typeof recFinal?.notaExameEspecial === 'number' && !isNaN(recFinal.notaExameEspecial) ? recFinal.notaExameEspecial : undefined;
-  const notaSuperacao = (() => {
-    const candidatas = [recursoNota, exameEspecialNota].filter((v): v is number => typeof v === 'number' && !isNaN(v));
-    if (candidatas.length === 0) return undefined;
-    return Math.max(...candidatas);
-  })();
+  const ehFinal = isClasseFinal(classe, regra);
 
   if (regimePeriodos === 'Semestral') {
     const ativos = valoresPorPeriodo.filter(p => trimestresEsperados.includes(p.num) || p.val !== null);
@@ -1679,21 +2119,21 @@ export function calcularValorDisciplinaPeriodo(
     });
     const mdfSem = somaPesos > 0 ? somaPonderada / somaPesos : 0;
     const escala = obterEscalaMaximaPorNivel(regra?.nivelEnsino, classe);
-    if ((isClasseFinal(classe, regra) || typeof exame === 'number') && (typeof exame === 'number' || exameEsperado)) {
-      const exUsado = typeof exame === 'number' && !isNaN(exame) ? exame : 0;
+    if (ehFinal && (exame !== undefined || exameEsperado)) {
+      const exUsado = exame !== undefined ? exame : 0;
       const pesoNE = regra?.pesoNEClassesFinais ?? 60;
       const pesoMDF = regra?.pesoMDFClassesFinais ?? 40;
       const tot = pesoNE + pesoMDF;
       const mf = tot > 0 ? (mdfSem * pesoMDF + exUsado * pesoNE) / tot : mdfSem;
-      const finalComSuperacao = typeof notaSuperacao === 'number' && notaSuperacao > mf ? notaSuperacao : mf;
-      return Math.min(escala, Math.max(0, Math.round(finalComSuperacao * 10) / 10));
+      const candidatas = [mf, recursoNota, exameEspecialNota].filter((v): v is number => v !== undefined);
+      return Math.min(escala, Math.max(0, Math.round(Math.max(...candidatas) * 10) / 10));
     }
-    const finalComSuperacao = typeof notaSuperacao === 'number' && notaSuperacao > mdfSem ? notaSuperacao : mdfSem;
-    return Math.min(escala, Math.max(0, Math.round(finalComSuperacao * 10) / 10));
+    const candidatas = [mdfSem, recursoNota, exameEspecialNota].filter((v): v is number => v !== undefined);
+    return Math.min(escala, Math.max(0, Math.round(Math.max(...candidatas) * 10) / 10));
   }
 
   // Regime Trimestral com pesos configurados nos períodos letivos (sem regra especial de exame)
-  if (temPesosPersonalizados && (!regra || regra.formulaTipo === 'ARITMETICA_SIMPLES') && typeof exame !== 'number' && !exameEsperado && typeof notaSuperacao !== 'number') {
+  if (temPesosPersonalizados && (!regra || regra.formulaTipo === 'ARITMETICA_SIMPLES') && !(ehFinal && (exame !== undefined || exameEsperado)) && recursoNota === undefined && exameEspecialNota === undefined) {
     const ativos = valoresPorPeriodo.filter(p => trimestresEsperados.includes(p.num) || p.val !== null);
     let somaPonderada = 0;
     let somaPesos = 0;
@@ -1708,26 +2148,21 @@ export function calcularValorDisciplinaPeriodo(
     }
   }
 
-  const baseMedia = calcularMediaFinal3Trimestre(
+  return calcularMediaFinal3Trimestre(
     valoresPorPeriodo[0]?.val ?? null,
     valoresPorPeriodo[1]?.val ?? null,
     valoresPorPeriodo[2]?.val ?? null,
-    (isClasseFinal(classe, regra) || typeof exame === 'number') ? exame : undefined,
+    ehFinal ? exame : undefined,
     regra,
     classe,
     recursoNota,
     {
       trimestresEsperados,
       regimePeriodos,
-      exameEsperado: isClasseFinal(classe, regra) && exameEsperado
+      exameEsperado: ehFinal && exameEsperado,
+      notaExameEspecial: exameEspecialNota
     }
   ).mediaFinal;
-
-  const escalaFinal = obterEscalaMaximaPorNivel(regra?.nivelEnsino, classe);
-  if (typeof exameEspecialNota === 'number' && exameEspecialNota > baseMedia) {
-    return Math.min(escalaFinal, Math.max(0, Math.round(exameEspecialNota * 10) / 10));
-  }
-  return baseMedia;
 }
 
 /**
@@ -1774,9 +2209,13 @@ export function calcularMediaGeralDaClasse(params: {
   const alunosAtivos = alunosDaClasse.filter((a) => a.estado !== 'Desistente' && a.estado !== 'Transferido');
   const alunosIds = new Set(alunosAtivos.map((a) => a.id));
 
+  const escInfoCls = obterInformacaoEscala(classe, turmasDaClasse[0]?.nivelEnsino);
+  const compatCls = (r: RegraCalculoMAC) => obterEscalaMaximaPorNivel(r.nivelEnsino, r.classe) === escInfoCls.escalaMaxima;
   const regra =
-    regrasMAC.find((r) => (!escolaId || r.escolaId === escolaId) && normalizarClasseSimples(r.classe) === normalizarClasseSimples(classe)) ||
-    regrasMAC[0];
+    regrasMAC.find((r) => (!escolaId || r.escolaId === escolaId) && normalizarClasseSimples(r.classe) === normalizarClasseSimples(classe) && compatCls(r)) ||
+    regrasMAC.find((r) => (!escolaId || r.escolaId === escolaId) && turmasDaClasse[0]?.nivelEnsino && r.nivelEnsino === turmasDaClasse[0].nivelEnsino && compatCls(r)) ||
+    regrasMAC.find((r) => compatCls(r)) ||
+    undefined;
 
   const turmasByIdCls = new Map<string, Turma>(turmasDaClasse.map(t => [t.id, t]));
   const { notasCombinadas, macRealPorTurmaDiscTri } = sintetizarNotasComAvaliacoesContinuas({
@@ -1786,6 +2225,7 @@ export function calcularMediaGeralDaClasse(params: {
     notas,
     turmasById: turmasByIdCls,
     regrasMAC,
+    disciplinas,
     escolaId,
     anoLectivo,
     trimestreFiltro,
@@ -1905,10 +2345,11 @@ export function calcularMediaGeralDaClasse(params: {
     const pNorm = (regimePeriodos === 'Semestral' && pNumRaw === 3 ? 2 : pNumRaw) as 1 | 2 | 3;
     const compKey = `${tId}::${chave}::${pNorm}`;
     const curComp = componentesTurmaDiscPeriodo.get(compKey) || { mac: false, npp: false, npt: false, fecharTotal: false };
-    const hasNppRec = nppAtivo && typeof n.npp === 'number' && !isNaN(n.npp);
-    const hasNptRec = (typeof n.npt === 'number' && !isNaN(n.npt)) || (typeof n.provaTrimestral === 'number' && !isNaN(n.provaTrimestral));
-    const macFromAv = macRealPorTurmaDiscTri.has(`${tId}::${idDisc}::${pNumRaw}`) || (nn && macRealPorTurmaDiscTri.has(`${tId}::${nn}::${pNumRaw}`));
-    const hasMacRec = Boolean(macFromAv) || (typeof n.mac === 'number' && !isNaN(n.mac) && (n.mac > 0 || (!hasNppRec && !hasNptRec)));
+    const hasNppRec = nppAtivo && toNotaNumber(n.npp) !== undefined;
+    const hasNptRec = extrairNptCanonico(n) !== undefined;
+    const macNumRec = toNotaNumber(n.mac);
+    const macFromAv = macRealPorTurmaDiscTri.has(`${tId}::${idDisc}::${pNumRaw}`) || macRealPorTurmaDiscTri.has(`${tId}::${chave}::${pNumRaw}`) || (nn && macRealPorTurmaDiscTri.has(`${tId}::${nn}::${pNumRaw}`));
+    const hasMacRec = Boolean(macFromAv) || (macNumRec !== undefined && (macNumRec > 0 || (!hasNppRec && !hasNptRec)));
     if (hasMacRec) curComp.mac = true;
     if (hasNppRec) curComp.npp = true;
     if (hasNptRec) curComp.npt = true;
@@ -2299,6 +2740,7 @@ export function calcularEstatisticasDisciplinaPauta(params: {
     notas,
     turmasById,
     regrasMAC,
+    disciplinas,
     escolaId: escolaId && escolaId !== 'todas' ? escolaId : undefined,
     anoLectivo: anoNorm || undefined,
     trimestreFiltro,
@@ -2473,14 +2915,17 @@ export function calcularEstatisticasDisciplinaPauta(params: {
       const pRaw = extrairNumeroPeriodo(rec.trimestre) || 1;
       const pNorm = (regimePeriodos === 'Semestral' && pRaw === 3 ? 2 : pRaw) as 1 | 2 | 3;
       const cur = compMap.get(pNorm) || { mac: false, npp: false, npt: false, fecharTotal: false };
-      const hasNpp = nppAtivo && typeof rec.npp === 'number' && !isNaN(rec.npp);
-      const hasNpt = (typeof rec.npt === 'number' && !isNaN(rec.npt)) || (typeof rec.provaTrimestral === 'number' && !isNaN(rec.provaTrimestral));
+      const hasNpp = nppAtivo && toNotaNumber(rec.npp) !== undefined;
+      const hasNpt = extrairNptCanonico(rec) !== undefined;
+      const macNumRec = toNotaNumber(rec.mac);
       const idD = (rec.disciplinaId || '').trim();
       const nnD = normalizarNomeDisc(rec.disciplinaNome);
+      const discCanonKey = tdKey.slice(tdKey.indexOf('::') + 2);
       const macFromAv =
         macRealPorTurmaDiscTri.has(`${turmaId}::${idD}::${pRaw}`) ||
+        macRealPorTurmaDiscTri.has(`${turmaId}::${discCanonKey}::${pRaw}`) ||
         (nnD ? macRealPorTurmaDiscTri.has(`${turmaId}::${nnD}::${pRaw}`) : false);
-      const hasMac = macFromAv || (typeof rec.mac === 'number' && !isNaN(rec.mac) && (rec.mac > 0 || (!hasNpp && !hasNpt)));
+      const hasMac = macFromAv || (macNumRec !== undefined && (macNumRec > 0 || (!hasNpp && !hasNpt)));
       if (hasMac) cur.mac = true;
       if (hasNpp) cur.npp = true;
       if (hasNpt) cur.npt = true;

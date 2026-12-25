@@ -15,8 +15,11 @@ import {
   calcularMACEstudante,
   calcularMediaFinal3Trimestre,
   calcularNotaTrimestralDinamica,
+  classificarTipoAvaliacao,
+  extrairNptCanonico,
   isClasseFinal,
   obterEscalaMaximaPorNivel,
+  toNotaNumber,
 } from './macEngine';
 import { dbService } from './storage';
 import { formatarDataHoraAngolana } from '../utils/dateFormat';
@@ -320,9 +323,10 @@ export function calcularNotasAdministrativasProporcionais(params: {
     }
 
     if (alvoTipo === 'AVALIACAO') {
+      const avsMacTarget = avsTargetDisciplina.filter((av) => classificarTipoAvaliacao(av) === 'MAC');
       const resMac = calcularMACEstudante(
         alunoId,
-        avsTargetDisciplina,
+        avsMacTarget.length > 0 ? avsMacTarget : avsTargetDisciplina,
         notasAvaliacoes,
         regraVigente,
         turma.nivelEnsino,
@@ -586,9 +590,10 @@ export function aplicarNotasAdministrativas(params: {
     );
     const existente = idxC >= 0 ? consolidadas[idxC] : null;
 
+    const avsMacAtualizadas = avsAtualizadas.filter((av) => classificarTipoAvaliacao(av) === 'MAC');
     const resMac = calcularMACEstudante(
       item.alunoId,
-      avsAtualizadas,
+      avsMacAtualizadas.length > 0 ? avsMacAtualizadas : avsAtualizadas,
       notasAvAtuais,
       regraVigente,
       turma.nivelEnsino,
@@ -600,16 +605,10 @@ export function aplicarNotasAdministrativas(params: {
         ? resMac.totalAvaliacoesUtilizadas > 0
           ? resMac.macCalculada
           : notaFinalItem
-        : existente?.mac ?? resMac.macCalculada;
+        : (toNotaNumber(existente?.mac) ?? resMac.macCalculada);
 
-    const nppVal = provaProfessorAtiva ? (alvoTipo === 'NPP' ? notaFinalItem : existente?.npp) : undefined;
-    const existentePt = existente
-      ? (typeof existente.npt === 'number'
-          ? existente.npt
-          : (!('npt' in existente) || (typeof existente.provaTrimestral === 'number' && existente.provaTrimestral >= 0)
-              ? existente.provaTrimestral
-              : undefined))
-      : undefined;
+    const nppVal = provaProfessorAtiva ? (alvoTipo === 'NPP' ? notaFinalItem : toNotaNumber(existente?.npp)) : undefined;
+    const existentePt = extrairNptCanonico(existente);
     const ptVal =
       alvoTipo === 'PROVA_TRIMESTRAL'
         ? notaFinalItem
@@ -617,8 +616,10 @@ export function aplicarNotasAdministrativas(params: {
     const exameVal = ehClasseFinal
       ? alvoTipo === 'EXAME'
         ? notaFinalItem
-        : existente?.notaExame
+        : toNotaNumber(existente?.notaExame)
       : undefined;
+    const recursoVal = toNotaNumber(existente?.notaRecurso);
+    const especialVal = toNotaNumber(existente?.notaExameEspecial);
 
     const calcTriDinamico = calcularNotaTrimestralDinamica(
       macVal,
@@ -663,7 +664,9 @@ export function aplicarNotasAdministrativas(params: {
         mediaTri,
         ehClasseFinal ? exameVal : undefined,
         regraVigente,
-        turma.classe
+        turma.classe,
+        recursoVal,
+        { notaExameEspecial: especialVal }
       );
       notaFinal = calcMf.mediaFinal;
     } else if (ehClasseFinal && typeof exameVal === 'number' && !isNaN(exameVal)) {
@@ -673,7 +676,9 @@ export function aplicarNotasAdministrativas(params: {
         mediaTri,
         exameVal,
         regraVigente,
-        turma.classe
+        turma.classe,
+        recursoVal,
+        { notaExameEspecial: especialVal }
       );
       notaFinal = calcMf.mediaFinal;
     }

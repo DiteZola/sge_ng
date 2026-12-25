@@ -77,6 +77,7 @@ const ParentStudentReportView = React.lazy(() =>
 import { downloadExcelFile, downloadJsonFile } from '../utils/curriculoAngola';
 import {
   obterInformacaoEscala,
+  obterEscalaMaximaPorNivel,
   calcularAproveitamentoPautaGeralAlunos,
   calcularMediaGeralDaClasse,
   calcularValorDisciplinaPeriodo,
@@ -86,6 +87,10 @@ import {
   normalizarNomeDisc,
   isPeriodoGenuinamenteFechado,
   extrairNumeroPeriodo,
+  extrairNptCanonico,
+  toNotaNumber,
+  classificarTipoAvaliacao,
+  resolverTrimestresEsperadosScope,
   EstadoComponentesPeriodoTurma,
   calcularEstatisticasDisciplinaPauta
 } from '../services/macEngine';
@@ -392,9 +397,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         const classeEfetiva = turmaAluno?.classe || aluno.classeId || '7ª';
         const cursoEfetivo = isSegundoCiclo(classeEfetiva) ? turmaAluno?.curso : undefined;
         const escalaInfo = obterInformacaoEscala(classeEfetiva, turmaAluno?.nivelEnsino);
+        const escAl = obterEscalaMaximaPorNivel(turmaAluno?.nivelEnsino, classeEfetiva);
+        const regraComp = (r: typeof regrasMAC[number]) =>
+          obterEscalaMaximaPorNivel(r.nivelEnsino, r.classe && r.classe !== 'Todas' ? r.classe : classeEfetiva) === escAl;
         const regra =
-          regrasMAC.find(r => r.escolaId === escola.id && (r.classe || '').toLowerCase() === classeEfetiva.toLowerCase()) ||
-          regrasMAC.find(r => r.escolaId === escola.id && turmaAluno?.nivelEnsino && r.nivelEnsino === turmaAluno.nivelEnsino) ||
+          regrasMAC.find(r => r.escolaId === escola.id && regraComp(r) && (r.classe || '').toLowerCase() === classeEfetiva.toLowerCase()) ||
+          regrasMAC.find(r => r.escolaId === escola.id && regraComp(r) && turmaAluno?.nivelEnsino && r.nivelEnsino === turmaAluno.nivelEnsino) ||
+          regrasMAC.find(r => r.escolaId === escola.id && regraComp(r)) ||
           regrasMAC[0];
 
         const notasDoAluno = notasConsAno.filter(n => n.alunoId === aluno.id);
@@ -468,9 +477,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 return ntK === k && (regimePeriodos === 'Semestral' && pn === 3 ? 2 : pn) === p;
               });
               if (recsPeriodoTurma.length > 0) {
-                const hasNpp = nppAtivo && recsPeriodoTurma.some(r => typeof r.npp === 'number' && !isNaN(r.npp));
-                const hasNpt = recsPeriodoTurma.some(r => (typeof r.npt === 'number' && !isNaN(r.npt)) || (typeof r.provaTrimestral === 'number' && !isNaN(r.provaTrimestral)));
-                const hasMac = recsPeriodoTurma.some(r => typeof r.mac === 'number' && !isNaN(r.mac) && (r.mac > 0 || (!hasNpp && !hasNpt)));
+                const hasNpp = nppAtivo && recsPeriodoTurma.some(r => toNotaNumber(r.npp) !== undefined);
+                const hasNpt = recsPeriodoTurma.some(r => extrairNptCanonico(r) !== undefined);
+                const hasMac = recsPeriodoTurma.some(r => {
+                  const m = toNotaNumber(r.mac);
+                  return m !== undefined && (m > 0 || (!hasNpp && !hasNpt));
+                });
                 const triFech = isPeriodoGenuinamenteFechado(p, periodosConfig, notasTurma, regimePeriodos);
                 compPeriodo.set(p, {
                   mac: hasMac,
@@ -480,6 +492,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 });
               }
             });
+            const trimestresEsperadosAl = resolverTrimestresEsperadosScope(notasTurma, periodosConfig, regimePeriodos, 'anual');
+            const exameEsperadoAl = notasTurma.some(nt => toNotaNumber(nt.notaExame) !== undefined);
             const val = calcularValorDisciplinaPeriodo(
               recs,
               'anual',
@@ -488,8 +502,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               nppAtivo,
               regimePeriodos,
               periodosConfig,
-              undefined,
-              false,
+              trimestresEsperadosAl,
+              exameEsperadoAl,
               compPeriodo
             );
             valoresDisc.push(val !== null && !isNaN(val) ? val : 0);
@@ -499,9 +513,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           mediaGeral = valoresDisc.reduce((acc, v) => acc + v, 0) / valoresDisc.length;
           faltasNotas = notasDoAluno.reduce((acc, curr) => acc + (curr.faltas || 0), 0);
         } else {
-          const avsTurma = avsEscola.filter(av => av.turmaId === aluno.turmaId);
+          const avsTurma = avsEscola.filter(av => av.turmaId === aluno.turmaId && classificarTipoAvaliacao(av) === 'MAC');
           const avsTurmaAtivas = avsTurma.filter(av =>
-            notasIndividuais.some(ni => ni.avaliacaoId === av.id && typeof ni.valorNota === 'number')
+            notasIndividuais.some(ni => ni.avaliacaoId === av.id && toNotaNumber(ni.valorNota) !== undefined)
           );
           if (avsTurmaAtivas.length > 0 && regra) {
             const resMac = calcularMACEstudante(
@@ -516,8 +530,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           } else {
             const macAluno = notasIndividuais
               .filter(ni => ni.alunoId === aluno.id && avEscolaIds.has(ni.avaliacaoId))
-              .map(ni => ni.valorNota ?? (ni as any).valor)
-              .filter((v): v is number => typeof v === 'number' && !isNaN(v) && v >= 0);
+              .map(ni => toNotaNumber(ni.valorNota ?? (ni as any).valor))
+              .filter((v): v is number => v !== undefined);
             if (macAluno.length === 0) return null;
             mediaGeral = macAluno.reduce((acc, v) => acc + v, 0) / macAluno.length;
           }
