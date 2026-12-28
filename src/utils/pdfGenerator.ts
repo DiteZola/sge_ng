@@ -554,6 +554,20 @@ function sanitizeClonedDocumentForCanvas(
     }
   });
 
+  // Garantir que blocos de assinatura oficial nunca sejam cortados e preservem nitidez no PDF
+  clonedDoc.querySelectorAll('[data-official-signature="true"]').forEach((sigNode) => {
+    const el = sigNode as HTMLElement;
+    el.style.overflow = 'visible';
+    if (el.parentElement) {
+      el.parentElement.style.overflow = 'visible';
+    }
+  });
+  clonedDoc.querySelectorAll('[data-official-signature-img="true"]').forEach((imgNode) => {
+    const img = imgNode as HTMLImageElement;
+    img.style.maxWidth = 'none';
+    img.style.imageRendering = 'auto';
+  });
+
   clonedDoc.querySelectorAll('.truncate').forEach((trNode) => {
     const el = trNode as HTMLElement;
     el.style.overflow = 'visible';

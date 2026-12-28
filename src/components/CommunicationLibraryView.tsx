@@ -41,7 +41,7 @@ import { firebaseSyncEngine } from '../services/firebaseSyncEngine';
 import { TODAS_CLASSES_OFICIAIS_MED } from '../services/academicHierarchyService';
 import { QrScannerModal } from './QrScannerModal';
 import { antiSpamService } from '../services/antiSpamService';
-import { usuarioPodeVerMensagem, ordenarMensagensMaisRecentesPrimeiro } from '../utils/messageVisibility';
+import { usuarioPodeVerMensagem, ehMensagemLidaPorUsuario, ordenarMensagensMaisRecentesPrimeiro } from '../utils/messageVisibility';
 
 interface CommunicationLibraryViewProps {
   escola: Escola;
@@ -163,8 +163,7 @@ export const CommunicationLibraryView: React.FC<CommunicationLibraryViewProps> =
     [mensagens, currentUser, atribuicoesEscola, turmas, alunos]
   );
 
-  const ehMensagemLida = (m: Mensagem) =>
-    Boolean(m.lida || (currentUser?.id && m.lidaPorUsuarios?.[currentUser.id]));
+  const ehMensagemLida = (m: Mensagem) => ehMensagemLidaPorUsuario(m, currentUser?.id);
 
   const totalNaoLidas = mensagensVisiveis.filter(m => !ehMensagemLida(m) && m.remetenteId !== currentUser.id).length;
   const totalLidas = mensagensVisiveis.filter(m => ehMensagemLida(m)).length;

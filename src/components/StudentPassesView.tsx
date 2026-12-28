@@ -27,7 +27,9 @@ import {
 } from 'lucide-react';
 import { downloadHtmlDocument } from '../utils/curriculoAngola';
 import { downloadElementAsPdf, imprimirElementoDiretamente } from '../utils/pdfGenerator';
-import { processarFotoUpload, processarAssinaturaUpload } from '../utils/imageCompressor';
+import { processarFotoUpload, processarAssinaturaUpload, otimizarAssinaturaExistente } from '../utils/imageCompressor';
+import { SignatureAdjustmentControls } from './SignatureAdjustmentControls';
+import { calcularEstiloAssinatura } from './OfficialSignatureStamp';
 import { OfficialQrCode, gerarPayloadQrEstudante } from '../utils/qrCodeUtils';
 import { obterNomeDiretorGeral, obterTituloDiretorGeral } from '../utils/directorHelper';
 import {
@@ -1705,7 +1707,7 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
                               onChange={async (e) => {
                                 const file = e.target.files?.[0];
                                 if (file) {
-                                  const res = await processarAssinaturaUpload(file, 480);
+                                  const res = await processarAssinaturaUpload(file, 1200);
                                   if (res.sucesso && res.dataUrl) {
                                     setPassConfig(prev => ({ ...prev, assinaturaDiretorUrl: res.dataUrl }));
                                   }
@@ -1727,64 +1729,52 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
 
                         {sigPreview && (
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 rounded-lg p-3">
-                            <div className="space-y-2">
-                              <div>
-                                <div className="flex justify-between text-[10px] font-bold text-gray-700 dark:text-slate-300">
-                                  <span>Altura</span>
-                                  <span>{alturaVal}px</span>
-                                </div>
-                                <input
-                                  type="range"
-                                  min={14}
-                                  max={72}
-                                  value={alturaVal}
-                                  onChange={(e) => setPassConfig(prev => ({ ...prev, assinaturaAlturaPx: Number(e.target.value) }))}
-                                  className="w-full accent-blue-600 cursor-pointer"
-                                />
-                              </div>
-                              <div>
-                                <div className="flex justify-between text-[10px] font-bold text-gray-700 dark:text-slate-300">
-                                  <span>Comprimento (Largura)</span>
-                                  <span>{larguraVal}px</span>
-                                </div>
-                                <input
-                                  type="range"
-                                  min={40}
-                                  max={180}
-                                  value={larguraVal}
-                                  onChange={(e) => setPassConfig(prev => ({ ...prev, assinaturaLarguraPx: Number(e.target.value) }))}
-                                  className="w-full accent-blue-600 cursor-pointer"
-                                />
-                              </div>
-                              <div>
-                                <div className="flex justify-between text-[10px] font-bold text-gray-700 dark:text-slate-300">
-                                  <span>Posição Vertical</span>
-                                  <span>{offsetYVal}px</span>
-                                </div>
-                                <input
-                                  type="range"
-                                  min={-24}
-                                  max={20}
-                                  value={offsetYVal}
-                                  onChange={(e) => setPassConfig(prev => ({ ...prev, assinaturaOffsetYPx: Number(e.target.value) }))}
-                                  className="w-full accent-blue-600 cursor-pointer"
-                                />
-                              </div>
-                            </div>
-                            <div className="flex flex-col items-center justify-center rounded border border-dashed border-gray-300 dark:border-slate-600 bg-slate-50/80 p-3 min-h-[96px]">
-                              <div className="relative flex flex-col items-center justify-center w-full">
+                            <SignatureAdjustmentControls
+                              compact
+                              value={{
+                                ...(passConfig.assinaturaConfig || {}),
+                                alturaPx: alturaVal,
+                                larguraPx: larguraVal,
+                                offsetYPx: offsetYVal
+                              }}
+                              onChange={(patch) =>
+                                setPassConfig(prev => ({
+                                  ...prev,
+                                  ...(patch.alturaPx !== undefined ? { assinaturaAlturaPx: patch.alturaPx } : {}),
+                                  ...(patch.larguraPx !== undefined ? { assinaturaLarguraPx: patch.larguraPx } : {}),
+                                  ...(patch.offsetYPx !== undefined ? { assinaturaOffsetYPx: patch.offsetYPx } : {}),
+                                  assinaturaConfig: { ...(prev.assinaturaConfig || {}), ...patch }
+                                }))
+                              }
+                              onOptimizeImage={async () => {
+                                const res = await otimizarAssinaturaExistente(sigPreview, {
+                                  corTinta: passConfig.assinaturaConfig?.corTinta || 'original'
+                                });
+                                if (res.sucesso && res.dataUrl) {
+                                  setPassConfig(prev => ({ ...prev, assinaturaDiretorUrl: res.dataUrl }));
+                                }
+                              }}
+                              accentColor="blue"
+                            />
+                            <div className="flex flex-col items-center justify-center rounded border border-dashed border-gray-300 dark:border-slate-600 bg-slate-50/80 p-3 min-h-[110px] overflow-hidden">
+                              <div className="relative flex flex-col items-center justify-center w-full overflow-visible">
                                 <span className="text-[9px] font-bold text-gray-800 relative z-0">O Director</span>
                                 <div className="w-28 border-b border-gray-700 mt-5 relative z-0" />
                                 <img
                                   src={sigPreview}
                                   alt="Pré-visualização Assinatura"
-                                  style={{
-                                    height: `${alturaVal}px`,
-                                    maxWidth: `${larguraVal}px`,
-                                    width: 'auto',
-                                    transform: `translate(-50%, calc(-50% + ${offsetYVal}px))`
-                                  }}
-                                  className="pointer-events-none absolute left-1/2 top-1/2 object-contain z-10 mix-blend-multiply"
+                                  style={
+                                    calcularEstiloAssinatura(
+                                      {
+                                        ...(passConfig.assinaturaConfig || {}),
+                                        alturaPx: alturaVal,
+                                        larguraPx: larguraVal,
+                                        offsetYPx: offsetYVal
+                                      },
+                                      true
+                                    ).style
+                                  }
+                                  className="pointer-events-none absolute object-contain z-10"
                                 />
                               </div>
                               <span className="text-[9px] text-gray-500 mt-2">Pré-visualização no passe</span>
@@ -2294,7 +2284,7 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
                               onChange={async (e) => {
                                 const file = e.target.files?.[0];
                                 if (file) {
-                                  const res = await processarAssinaturaUpload(file, 480);
+                                  const res = await processarAssinaturaUpload(file, 1200);
                                   if (res.sucesso && res.dataUrl) {
                                     setStaffPassConfig(prev => ({ ...prev, assinaturaDiretorUrl: res.dataUrl }));
                                   }
@@ -2316,64 +2306,52 @@ export const StudentPassesView: React.FC<StudentPassesViewProps> = ({
 
                         {sigPreview && (
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 rounded-lg p-3">
-                            <div className="space-y-2">
-                              <div>
-                                <div className="flex justify-between text-[10px] font-bold text-gray-700 dark:text-slate-300">
-                                  <span>Altura</span>
-                                  <span>{alturaVal}px</span>
-                                </div>
-                                <input
-                                  type="range"
-                                  min={14}
-                                  max={72}
-                                  value={alturaVal}
-                                  onChange={(e) => setStaffPassConfig(prev => ({ ...prev, assinaturaAlturaPx: Number(e.target.value) }))}
-                                  className="w-full accent-blue-600 cursor-pointer"
-                                />
-                              </div>
-                              <div>
-                                <div className="flex justify-between text-[10px] font-bold text-gray-700 dark:text-slate-300">
-                                  <span>Comprimento (Largura)</span>
-                                  <span>{larguraVal}px</span>
-                                </div>
-                                <input
-                                  type="range"
-                                  min={40}
-                                  max={180}
-                                  value={larguraVal}
-                                  onChange={(e) => setStaffPassConfig(prev => ({ ...prev, assinaturaLarguraPx: Number(e.target.value) }))}
-                                  className="w-full accent-blue-600 cursor-pointer"
-                                />
-                              </div>
-                              <div>
-                                <div className="flex justify-between text-[10px] font-bold text-gray-700 dark:text-slate-300">
-                                  <span>Posição Vertical</span>
-                                  <span>{offsetYVal}px</span>
-                                </div>
-                                <input
-                                  type="range"
-                                  min={-24}
-                                  max={20}
-                                  value={offsetYVal}
-                                  onChange={(e) => setStaffPassConfig(prev => ({ ...prev, assinaturaOffsetYPx: Number(e.target.value) }))}
-                                  className="w-full accent-blue-600 cursor-pointer"
-                                />
-                              </div>
-                            </div>
-                            <div className="flex flex-col items-center justify-center rounded border border-dashed border-gray-300 dark:border-slate-600 bg-slate-50/80 p-3 min-h-[96px]">
-                              <div className="relative flex flex-col items-center justify-center w-full">
+                            <SignatureAdjustmentControls
+                              compact
+                              value={{
+                                ...(staffPassConfig.assinaturaConfig || {}),
+                                alturaPx: alturaVal,
+                                larguraPx: larguraVal,
+                                offsetYPx: offsetYVal
+                              }}
+                              onChange={(patch) =>
+                                setStaffPassConfig(prev => ({
+                                  ...prev,
+                                  ...(patch.alturaPx !== undefined ? { assinaturaAlturaPx: patch.alturaPx } : {}),
+                                  ...(patch.larguraPx !== undefined ? { assinaturaLarguraPx: patch.larguraPx } : {}),
+                                  ...(patch.offsetYPx !== undefined ? { assinaturaOffsetYPx: patch.offsetYPx } : {}),
+                                  assinaturaConfig: { ...(prev.assinaturaConfig || {}), ...patch }
+                                }))
+                              }
+                              onOptimizeImage={async () => {
+                                const res = await otimizarAssinaturaExistente(sigPreview, {
+                                  corTinta: staffPassConfig.assinaturaConfig?.corTinta || 'original'
+                                });
+                                if (res.sucesso && res.dataUrl) {
+                                  setStaffPassConfig(prev => ({ ...prev, assinaturaDiretorUrl: res.dataUrl }));
+                                }
+                              }}
+                              accentColor="blue"
+                            />
+                            <div className="flex flex-col items-center justify-center rounded border border-dashed border-gray-300 dark:border-slate-600 bg-slate-50/80 p-3 min-h-[110px] overflow-hidden">
+                              <div className="relative flex flex-col items-center justify-center w-full overflow-visible">
                                 <span className="text-[9px] font-bold text-gray-800 relative z-0">O Director</span>
                                 <div className="w-28 border-b border-gray-700 mt-5 relative z-0" />
                                 <img
                                   src={sigPreview}
                                   alt="Pré-visualização Assinatura"
-                                  style={{
-                                    height: `${alturaVal}px`,
-                                    maxWidth: `${larguraVal}px`,
-                                    width: 'auto',
-                                    transform: `translate(-50%, calc(-50% + ${offsetYVal}px))`
-                                  }}
-                                  className="pointer-events-none absolute left-1/2 top-1/2 object-contain z-10 mix-blend-multiply"
+                                  style={
+                                    calcularEstiloAssinatura(
+                                      {
+                                        ...(staffPassConfig.assinaturaConfig || {}),
+                                        alturaPx: alturaVal,
+                                        larguraPx: larguraVal,
+                                        offsetYPx: offsetYVal
+                                      },
+                                      true
+                                    ).style
+                                  }
+                                  className="pointer-events-none absolute object-contain z-10"
                                 />
                               </div>
                               <span className="text-[9px] text-gray-500 mt-2">Pré-visualização no passe</span>

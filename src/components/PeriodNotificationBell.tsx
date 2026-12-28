@@ -125,19 +125,14 @@ export const PeriodNotificationBell: React.FC<PeriodNotificationBellProps> = ({
 
   // Subscrever eventos de notificação e toast do notificationService
   useEffect(() => {
+    setToastAtivo(null);
     atualizarEstado();
     sincronizarAgendaSW();
 
     const handleToast = (e: Event) => {
       const item = (e as CustomEvent<NotificacaoSistemaItem>).detail;
       if (!item) return;
-      if (item.escolaId !== 'global' && item.escolaId !== escola.id && escola.id !== 'todas') return;
-      const ehPessoal = item.categoria === 'ALTERACAO_NOTA_DIRECAO' || item.categoria === 'SOLICITACAO_NOTA';
-      if (ehPessoal) {
-        if (!item.destinatarioUserId || item.destinatarioUserId !== currentUser.id) return;
-      } else if (item.destinatarioUserId && item.destinatarioUserId !== currentUser.id) {
-        return;
-      }
+      if (!notificationService.isNotificacaoVisivelParaUsuario(item, escola.id, currentUser.id)) return;
 
       setToastAtivo(item);
       if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
@@ -508,7 +503,7 @@ export const PeriodNotificationBell: React.FC<PeriodNotificationBellProps> = ({
   };
 
   const handleAbrirNotificacao = (item: NotificacaoSistemaItem) => {
-    notificationService.marcarLida(item.id);
+    notificationService.marcarLida(item.id, currentUser.id);
     setPainelAberto(false);
     setToastAtivo(null);
     if (item.navegacao?.tab) {

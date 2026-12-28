@@ -30,6 +30,7 @@ import {
 import { dbService } from '../services/storage';
 import { firebaseSyncEngine } from '../services/firebaseSyncEngine';
 import { normalizarClasse } from '../services/academicHierarchyService';
+import { saoMesmoAluno, saoMesmoFuncionario } from '../utils/identityMatcher';
 import {
   TipoFolhaExcelImport,
   extrairLinhasComCabecalhoAutomatico,
@@ -612,17 +613,24 @@ export const ExcelSchoolDataImportModal: React.FC<ExcelSchoolDataImportModalProp
       const matNorm = normalizarTextoComparacao(n.codigoMatricula);
       const biNorm = normalizarTextoComparacao(n.numeroBI);
 
-      const encontradoEscola = alunosEscolaBase.some(
-        a =>
-          (matNorm && a.codigoMatricula && normalizarTextoComparacao(a.codigoMatricula) === matNorm) ||
-          (biNorm && a.numeroBI && normalizarTextoComparacao(a.numeroBI) === biNorm) ||
-          (nomeNorm && normalizarTextoComparacao(a.nomeCompleto) === nomeNorm)
+      const encontradoEscola = alunosEscolaBase.some(a =>
+        saoMesmoAluno(
+          a,
+          {
+            escolaId: escola.id,
+            codigoMatricula: n.codigoMatricula,
+            numeroBI: n.numeroBI,
+            nomeCompleto: n.alunoNome,
+            anoLectivo: n.anoLectivo
+          },
+          { exigirMesmaEscola: true, permitirPorNomeSemDoc: true }
+        )
       );
       const encontradoExcel = alunosDoExcelLookup.some(
         a =>
           (matNorm && a.matNorm === matNorm) ||
           (biNorm && a.biNorm === biNorm) ||
-          (nomeNorm && a.nomeNorm === nomeNorm)
+          (!matNorm && !biNorm && !a.matNorm && !a.biNorm && nomeNorm && a.nomeNorm === nomeNorm)
       );
 
       if (!encontradoEscola && !encontradoExcel && (nomeNorm || matNorm)) {
@@ -675,11 +683,18 @@ export const ExcelSchoolDataImportModal: React.FC<ExcelSchoolDataImportModalProp
       const f = row.func;
       if (!f.nomeCompleto.trim()) return { status: 'erro', motivos: ['Nome do funcionário em falta'] };
       if (f.role === 'AdminGeral') return { status: 'erro', motivos: ['Perfil AdminGeral não importável'] };
-      const dupF = funcsEscolaBase.some(
-        ex =>
-          (f.numeroBI && ex.numeroBI && normalizarTextoComparacao(ex.numeroBI) === normalizarTextoComparacao(f.numeroBI)) ||
-          (f.numeroAgente && ex.numeroAgente && normalizarTextoComparacao(ex.numeroAgente) === normalizarTextoComparacao(f.numeroAgente)) ||
-          normalizarTextoComparacao(ex.nomeCompleto) === normalizarTextoComparacao(f.nomeCompleto)
+      const dupF = funcsEscolaBase.some(ex =>
+        saoMesmoFuncionario(
+          ex,
+          {
+            escolaId: escola.id,
+            numeroBI: f.numeroBI,
+            numeroAgente: f.numeroAgente,
+            email: f.email,
+            nomeCompleto: f.nomeCompleto
+          },
+          { exigirMesmaEscola: true, permitirPorNomeSemDoc: true }
+        )
       );
       if (dupF) return { status: 'aviso', motivos: ['Funcionário já existente'] };
       return { status: 'confirmado', motivos: ['Funcionário confirmado'] };
@@ -1143,12 +1158,18 @@ export const ExcelSchoolDataImportModal: React.FC<ExcelSchoolDataImportModalProp
           const roleF = normalizarRoleImportacao(f.role, f.cargo);
           if (roleF === 'AdminGeral') continue;
 
-          const existente = funcsExistentes.find(
-            ex =>
-              ex.escolaId === escolaId &&
-              ((f.numeroBI && ex.numeroBI && normalizarTextoComparacao(ex.numeroBI) === normalizarTextoComparacao(f.numeroBI)) ||
-                (f.numeroAgente && ex.numeroAgente && normalizarTextoComparacao(ex.numeroAgente) === normalizarTextoComparacao(f.numeroAgente)) ||
-                normalizarTextoComparacao(ex.nomeCompleto) === normalizarTextoComparacao(f.nomeCompleto))
+          const existente = funcsExistentes.find(ex =>
+            saoMesmoFuncionario(
+              ex,
+              {
+                escolaId,
+                numeroBI: f.numeroBI,
+                numeroAgente: f.numeroAgente,
+                email: f.email,
+                nomeCompleto: f.nomeCompleto
+              },
+              { exigirMesmaEscola: true, permitirPorNomeSemDoc: true }
+            )
           );
           if (existente) {
             totalDuplicadosIgnorados++;
@@ -1203,19 +1224,20 @@ export const ExcelSchoolDataImportModal: React.FC<ExcelSchoolDataImportModalProp
           const turmaObj = ensureTurma(a.turmaNome, classe, a.turno, a.curso, a.sala, anoAluno);
           const turmaId = turmaObj?.id || '';
 
-          const duplicadoExistente = alunosExistentes.find(ex => {
-            if (ex.escolaId !== escolaId) return false;
-            if (a.codigoMatricula && ex.codigoMatricula && normalizarTextoComparacao(ex.codigoMatricula) === normalizarTextoComparacao(a.codigoMatricula)) return true;
-            if (a.numeroBI && a.numeroBI !== 'S/Doc' && ex.numeroBI && normalizarTextoComparacao(ex.numeroBI) === normalizarTextoComparacao(a.numeroBI)) return true;
-            if (
-              normalizarTextoComparacao(ex.nomeCompleto) === normalizarTextoComparacao(nomeAluno) &&
-              (!anoAluno || (ex.anoLectivo || ex.anoMatricula) === anoAluno) &&
-              (!a.dataNascimento || !ex.dataNascimento || ex.dataNascimento === a.dataNascimento)
-            ) {
-              return true;
-            }
-            return false;
-          });
+          const duplicadoExistente = alunosExistentes.find(ex =>
+            saoMesmoAluno(
+              ex,
+              {
+                escolaId,
+                codigoMatricula: a.codigoMatricula,
+                numeroBI: a.numeroBI,
+                nomeCompleto: nomeAluno,
+                anoLectivo: anoAluno,
+                dataNascimento: a.dataNascimento
+              },
+              { exigirMesmaEscola: true, permitirPorNomeSemDoc: true }
+            )
+          );
 
           if (duplicadoExistente) {
             totalDuplicadosIgnorados++;
@@ -1285,12 +1307,18 @@ export const ExcelSchoolDataImportModal: React.FC<ExcelSchoolDataImportModalProp
           const anoNota = normalizarAnoLectivoImportacao(n.anoLectivo, anoAlvoNorm);
           const classeNota = normalizarClasse(normalizarClasseImportacao(n.classe || '1ª'));
 
-          let alunoTarget = alunosExistentes.find(
-            a =>
-              a.escolaId === escolaId &&
-              ((matAluno && a.codigoMatricula && normalizarTextoComparacao(a.codigoMatricula) === normalizarTextoComparacao(matAluno)) ||
-                (biAluno && a.numeroBI && normalizarTextoComparacao(a.numeroBI) === normalizarTextoComparacao(biAluno)) ||
-                (alunoNome && normalizarTextoComparacao(a.nomeCompleto) === normalizarTextoComparacao(alunoNome)))
+          let alunoTarget = alunosExistentes.find(a =>
+            saoMesmoAluno(
+              a,
+              {
+                escolaId,
+                codigoMatricula: matAluno,
+                numeroBI: biAluno,
+                nomeCompleto: alunoNome,
+                anoLectivo: anoNota
+              },
+              { exigirMesmaEscola: true, permitirPorNomeSemDoc: true }
+            )
           );
 
           if (!alunoTarget && alunoNome) {

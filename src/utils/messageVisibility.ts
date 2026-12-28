@@ -109,9 +109,46 @@ export function usuarioPertenceAreaDestino(
 }
 
 /**
+ * Indica se uma mensagem é privada/individual (direcionada a um utilizador específico).
+ * Mesmo se `tipo` ou `destinatarioTipo` não estiver preenchido, a presença de `destinatarioId`
+ * torna a mensagem estritamente direcionada a esse destinatário.
+ */
+export function ehMensagemIndividualOuPrivada(msg: MensagemInterna | null | undefined): boolean {
+  if (!msg) return false;
+  return (
+    msg.tipo === 'DIRECTA' ||
+    msg.destinatarioTipo === 'Individual' ||
+    Boolean((msg.destinatarioId || '').trim())
+  );
+}
+
+/**
+ * Avalia se a mensagem foi lida especificamente pelo utilizador informado.
+ * Para mensagens de grupo/comunicados gerais, utiliza `lidaPorUsuarios[userId]`
+ * para que a leitura por um utilizador não marque como lida para os demais.
+ */
+export function ehMensagemLidaPorUsuario(
+  msg: MensagemInterna | null | undefined,
+  userId?: string
+): boolean {
+  if (!msg) return false;
+  if (userId && msg.lidaPorUsuarios?.[userId]) return true;
+  if (ehMensagemIndividualOuPrivada(msg)) {
+    // Em mensagens individuais antigas sem mapa lidaPorUsuarios, respeita o flag `lida`
+    if (msg.lida === true && (!msg.lidaPorUsuarios || Object.keys(msg.lidaPorUsuarios).length === 0)) {
+      return true;
+    }
+    return false;
+  }
+  return false;
+}
+
+/**
  * Regra estrita de visibilidade de comunicados e mensagens diretas:
- * - Mensagens/comunicados direcionados a um grupo ou destinatário específico
- *   SÓ devem ser visíveis aos membros desse grupo (e opcionalmente ao próprio remetente).
+ * - Isola estritamente por instituição (`escolaId`) para utilizadores não-AdminGeral.
+ * - Mensagens/comunicados direcionados a um utilizador específico (`destinatarioId`,
+ *   `DIRECTA` ou `Individual`) SÓ são visíveis a esse destinatário (e opcionalmente ao remetente).
+ * - Mensagens de grupo SÓ são visíveis aos membros desse grupo.
  */
 export function usuarioPodeVerMensagem(
   msg: MensagemInterna,
@@ -131,22 +168,31 @@ export function usuarioPodeVerMensagem(
     return false;
   }
 
-  const incluirRemetente = ctx.incluirRemetente !== false;
-  if (incluirRemetente && msg.remetenteId === currentUser.id) {
-    return true;
-  }
-
-  const ehIndividual = msg.tipo === 'DIRECTA' || msg.destinatarioTipo === 'Individual';
-  if (ehIndividual) {
-    if (!msg.destinatarioId) return false;
-    if (msg.destinatarioId === currentUser.id) return true;
-    if (isAdminGeral && msg.destinatarioId === 'admin-geral') return true;
+  // Isolamento estrito de escola (exceto AdminGeral e comunicados globais)
+  if (
+    !isAdminGeral &&
+    msg.escolaId &&
+    msg.escolaId !== 'global' &&
+    currentUser.escolaId &&
+    currentUser.escolaId !== 'todas' &&
+    msg.escolaId !== currentUser.escolaId
+  ) {
     return false;
   }
 
-  // Se tiver destinatário nominal explícito além de grupo
-  if (msg.destinatarioId && msg.destinatarioId === currentUser.id) {
+  const incluirRemetente = ctx.incluirRemetente !== false;
+  const ehRemetente = msg.remetenteId === currentUser.id;
+  if (incluirRemetente && ehRemetente) {
     return true;
+  }
+
+  const ehIndividual = ehMensagemIndividualOuPrivada(msg);
+  if (ehIndividual) {
+    const destId = (msg.destinatarioId || '').trim();
+    if (!destId) return false;
+    if (destId === currentUser.id) return true;
+    if (isAdminGeral && destId === 'admin-geral') return true;
+    return false;
   }
 
   const dest = msg.destinatarioTipo || (msg.tipo === 'GERAL' ? 'Todos' : '');

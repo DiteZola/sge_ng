@@ -29,6 +29,7 @@ import { ConfiguracaoSistema } from '../types';
 import { antiSpamService } from '../services/antiSpamService';
 import { openLegalPolicyModal } from '../services/legalPoliciesService';
 import { useTheme } from '../services/themeService';
+import { filtrarCandidatosLogin } from '../utils/identityMatcher';
 
 const ParentStudentReportView = React.lazy(() =>
   import('./ParentStudentReportView').then((m) => ({ default: m.ParentStudentReportView }))
@@ -185,93 +186,92 @@ export const LoginView: React.FC<LoginViewProps> = ({
     setIsLoading(true);
 
     try {
-      // 5. Busca Real do Perfil: Busca no Firebase (Online) e no Dispositivo (Offline)
-      let utilizadorEncontrado: Funcionario | null = null;
+      // 5. Busca Real de TODOS os candidatos compatíveis (Firebase + Dispositivo)
+      let candidatos: Funcionario[] = [];
+      let matchTipo: 'admin' | 'id' | 'bi' | 'email' | 'nome' | 'nenhum' = 'nenhum';
       try {
-        utilizadorEncontrado = await firebaseSyncEngine.buscarPerfilUsuario(idLimpo);
+        const resRemoto = await firebaseSyncEngine.buscarCandidatosPerfilUsuario(identificador.trim(), selectedEscola?.id);
+        candidatos = resRemoto.candidatos;
+        matchTipo = resRemoto.matchTipo;
       } catch (err) {
         console.warn('[Login] Falha ao consultar Firebase, buscando no dispositivo:', err);
       }
 
-      // Se não encontrou no Firebase ou offline, verificar na lista carregada em memória/dispositivo com correspondência estrita
-      if (!utilizadorEncontrado) {
-        const funcsFrescos = dbService.getFuncionarios();
-        const idSemEspaco = idLimpo.replace(/\s+/g, '');
-        utilizadorEncontrado = funcsFrescos.find(f => {
-          const fEmail = (f.email || '').trim().toLowerCase();
-          const fBi = (f.numeroBI || '').toLowerCase().replace(/\s+/g, '');
-          const fNome = (f.nomeCompleto || '').trim().toLowerCase();
-          const fId = (f.id || '').trim().toLowerCase();
-          return fEmail === idLimpo ||
-                 fBi === idSemEspaco ||
-                 fNome === idLimpo ||
-                 fId === idLimpo;
-        }) || null;
+      // Complementar com memória/dispositivo para garantir que perfis recém-criados offline também sejam considerados
+      const funcsFrescos = dbService.getFuncionarios();
+      const buscaLocal = filtrarCandidatosLogin(identificador.trim(), [...candidatos, ...funcsFrescos, ...funcionarios], selectedEscola?.id);
+      if (buscaLocal.candidatos.length > 0) {
+        candidatos = buscaLocal.candidatos;
+        matchTipo = buscaLocal.matchTipo;
       }
 
-      // Se ainda não encontrado e o utilizador digitou explicitamente o utilizador admin mestre
-      if (!utilizadorEncontrado && (idLimpo === 'admin' || idLimpo === 'admin.geral' || idLimpo === 'admingeral' || idLimpo === 'superadmin')) {
-        const funcsTodos = dbService.getFuncionarios();
-        utilizadorEncontrado = funcsTodos.find(f => f.role === 'AdminGeral' && f.ativo) || null;
+      // Se ainda não encontrou e o utilizador digitou explicitamente o utilizador admin mestre
+      if (candidatos.length === 0 && (idLimpo === 'admin' || idLimpo === 'admin.geral' || idLimpo === 'admingeral' || idLimpo === 'superadmin')) {
+        const admins = funcsFrescos.filter(f => f.role === 'AdminGeral' && f.ativo !== false);
+        if (admins.length > 0) {
+          candidatos = admins;
+          matchTipo = 'admin';
+        }
       }
 
-      const ehRealmenteAdminGeral = (utilizadorEncontrado?.role === 'AdminGeral') || (idLimpo === 'admin' || idLimpo === 'admingeral' || idLimpo === 'superadmin');
+      const ehAdminTentativa = (candidatos.some(c => c.role === 'AdminGeral')) || (idLimpo === 'admin' || idLimpo === 'admingeral' || idLimpo === 'superadmin');
 
-      if (!utilizadorEncontrado) {
+      if (candidatos.length === 0) {
         const tentativa = dbService.registarTentativaLogin(identificador, false);
         setIsLoading(false);
-        if (ehRealmenteAdminGeral) {
+        if (ehAdminTentativa) {
           setErroLogin(`Perfil de Administrador Geral não encontrado. Por favor, verifique se o cadastro foi concluído.`);
         } else if (tentativa.bloqueado) {
           setErroLogin('ALERTA DE SEGURANÇA: 3 tentativas inválidas consecutivas. Acesso bloqueado por 15 minutos e alerta ministerial emitido.');
         } else {
-          setErroLogin(`Utilizador "${identificador}" não encontrado. Verifique o Email, BI ou Nome introduzido.`);
+          setErroLogin(`Utilizador "${identificador}" não encontrado. Verifique o Nº do BI, Email institucional ou Nome introduzido.`);
         }
         return;
       }
 
-      // Validar senha (com verificação direta, checksum SHA-256 e decifragem AES-256)
-      let senhaValida = utilizadorEncontrado.password || '';
-      let bateuSenha = false;
-
-      // 1. Comparação direta com texto plano
-      if (senhaValida && senha.trim() === senhaValida.trim()) {
-        bateuSenha = true;
-      }
-
-      // 2. Se a senha gravada estiver encriptada em AES-256
-      if (!bateuSenha && senhaValida && cryptoService.isEncriptado(senhaValida)) {
-        // A. Verificar pelo SHA-256 checksum embutido na serialização
-        const partes = senhaValida.split(':');
-        const checksum = partes[partes.length - 1];
-        if (checksum && checksum.length === 64) {
-          try {
-            const inputSha = await cryptoService.calcularSHA256(senha.trim());
-            if (inputSha.toLowerCase() === checksum.toLowerCase()) {
-              bateuSenha = true;
+      // Helper de verificação de palavra-passe (texto plano, SHA-256 ou AES-256)
+      const verificarSenhaCandidato = async (cand: Funcionario): Promise<boolean> => {
+        const senhaValida = cand.password || '';
+        if (!senhaValida) return false;
+        if (senha.trim() === senhaValida.trim()) return true;
+        if (cryptoService.isEncriptado(senhaValida)) {
+          const partes = senhaValida.split(':');
+          const checksum = partes[partes.length - 1];
+          if (checksum && checksum.length === 64) {
+            try {
+              const inputSha = await cryptoService.calcularSHA256(senha.trim());
+              if (inputSha.toLowerCase() === checksum.toLowerCase()) return true;
+            } catch (shaErr) {
+              console.warn('[Login] Falha ao verificar checksum SHA-256:', shaErr);
             }
-          } catch (shaErr) {
-            console.warn('[Login] Falha ao verificar checksum SHA-256:', shaErr);
           }
-        }
-
-        // B. Se o checksum não bateu, tentar decifragem direta
-        if (!bateuSenha) {
           try {
             const decifrada = await cryptoService.decriptarTexto(senhaValida);
-            if (decifrada && decifrada.trim() === senha.trim()) {
-              bateuSenha = true;
-            }
+            if (decifrada && decifrada.trim() === senha.trim()) return true;
           } catch (e) {
             console.warn('[Login] Falha ao decifrar senha AES-256:', e);
           }
         }
+        return false;
+      };
+
+      // Se existem múltiplos utilizadores com o mesmo nome (ex.: homónimos com BIs diferentes) ou mesmo email,
+      // validar a palavra-passe contra TODOS para selecionar exclusivamente a conta correta (e escola correta!)
+      const candidatosComSenhaValida: Funcionario[] = [];
+      for (const cand of candidatos) {
+        if (await verificarSenhaCandidato(cand)) {
+          candidatosComSenhaValida.push(cand);
+        }
       }
 
-      if (!bateuSenha) {
+      if (candidatosComSenhaValida.length === 0) {
         const tentativa = dbService.registarTentativaLogin(identificador, false);
         setIsLoading(false);
-        if (ehRealmenteAdminGeral) {
+        if (candidatos.length > 1 && matchTipo === 'nome') {
+          setErroLogin(
+            `Foram encontrados ${candidatos.length} utilizadores com o nome "${identificador}" (BIs/Emails distintos). Por segurança, entre com o seu Nº do Bilhete de Identidade (BI) ou Email institucional.`
+          );
+        } else if (ehAdminTentativa) {
           setErroLogin(`Palavra-passe incorreta para o Administrador Geral. Verifique a palavra-passe definida durante a configuração do sistema.`);
         } else if (tentativa.bloqueado) {
           setErroLogin('ALERTA DE SEGURANÇA: 3 tentativas com palavra-passe errada excedidas! Acesso temporariamente bloqueado.');
@@ -281,21 +281,55 @@ export const LoginView: React.FC<LoginViewProps> = ({
         return;
       }
 
+      // Se ainda houver ambiguidade entre perfis distintos (BIs diferentes ou escolas diferentes),
+      // tentar desempatar apenas pela escola selecionada; se persistir conflito, exigir BI ou Email!
+      let utilizadorEncontrado: Funcionario;
+      if (candidatosComSenhaValida.length === 1) {
+        utilizadorEncontrado = candidatosComSenhaValida[0];
+      } else {
+        const daEscolaSelecionada = selectedEscola?.id
+          ? candidatosComSenhaValida.filter(c => c.escolaId === selectedEscola.id)
+          : [];
+        if (daEscolaSelecionada.length === 1) {
+          utilizadorEncontrado = daEscolaSelecionada[0];
+        } else if (matchTipo === 'nome' || matchTipo === 'email') {
+          setIsLoading(false);
+          setErroLogin(
+            `Existem ${candidatosComSenhaValida.length} contas distintas com este ${matchTipo === 'nome' ? 'nome' : 'email'} (BIs diferentes ou escolas diferentes). Por favor, inicie sessão utilizando o seu Nº do Bilhete de Identidade (BI) para aceder corretamente à sua instituição.`
+          );
+          return;
+        } else {
+          utilizadorEncontrado = candidatosComSenhaValida[0];
+        }
+      }
+
+      const ehRealmenteAdminGeral = utilizadorEncontrado.role === 'AdminGeral';
+
       if (!ehRealmenteAdminGeral && (utilizadorEncontrado.statusConta === 'Suspensa' || utilizadorEncontrado.ativo === false)) {
         setIsLoading(false);
         setErroLogin(`A conta de ${utilizadorEncontrado.nomeCompleto} encontra-se suspensa.`);
         return;
       }
 
+      // Resolver sempre a instituição REAL à qual o utilizador pertence (lista mais recente de escolas)
+      const escolasAtuais = dbService.getEscolas();
+      const todasEscolasMap = new Map<string, Escola>();
+      [...escolas, ...escolasAtuais].forEach(e => {
+        if (e && e.id) todasEscolasMap.set(e.id, e);
+      });
+      const listaEscolasCompleta = Array.from(todasEscolasMap.values());
+
       let escolaParaLogin = selectedEscola;
-      if (utilizadorEncontrado.escolaId && utilizadorEncontrado.role !== 'AdminGeral') {
-        const escolaDoUsuario = escolas.find(e => e.id === utilizadorEncontrado.escolaId);
+      if (utilizadorEncontrado.escolaId && utilizadorEncontrado.escolaId !== 'todas' && !ehRealmenteAdminGeral) {
+        const escolaDoUsuario = listaEscolasCompleta.find(
+          e => e.id === utilizadorEncontrado.escolaId || (Boolean(e.codigoEscola) && e.codigoEscola === utilizadorEncontrado.escolaId)
+        );
         if (escolaDoUsuario) {
           escolaParaLogin = escolaDoUsuario;
         }
       }
       if (!escolaParaLogin) {
-        escolaParaLogin = escolas[0] || dbService.getEscolaAtiva();
+        escolaParaLogin = listaEscolasCompleta[0] || dbService.getEscolaAtiva();
       }
 
       // Suspensão Total da Escola: impede qualquer acesso de funcionários e direção da instituição suspensa

@@ -454,6 +454,7 @@ export const SchoolPassCard: React.FC<SchoolPassCardProps> = ({
                   alturaPx={passConfig.assinaturaAlturaPx}
                   larguraPx={passConfig.assinaturaLarguraPx}
                   offsetYPx={passConfig.assinaturaOffsetYPx}
+                  ajusteOverride={passConfig.assinaturaConfig}
                   compact
                   textColor={corTextoCorpo}
                   labelClassName="text-[6.5px] font-bold uppercase leading-[1.1] whitespace-normal break-words max-w-full relative z-0"

@@ -27,7 +27,7 @@ import { dbService } from '../services/storage';
 import { appUpdateService, AppUpdateState } from '../services/appUpdateService';
 import { InsigniaAngola } from '../constants/insignia';
 import { useTheme } from '../services/themeService';
-import { usuarioPodeVerMensagem } from '../utils/messageVisibility';
+import { usuarioPodeVerMensagem, ehMensagemLidaPorUsuario } from '../utils/messageVisibility';
 
 interface HeaderProps {
   escola: Escola;
@@ -171,8 +171,7 @@ export const Header: React.FC<HeaderProps> = ({
     const turmasEscolaHdr = dbService.getTurmas(escola?.id, anoAtivo);
     const alunosEscolaHdr = dbService.getAlunos(escola?.id, anoAtivo);
     return dbService.getMensagens(escola?.id, anoAtivo).filter(m =>
-      !m.lida &&
-      !(currentUser?.id && m.lidaPorUsuarios?.[currentUser.id]) &&
+      !ehMensagemLidaPorUsuario(m, currentUser?.id) &&
       m.remetenteId !== currentUser?.id &&
       usuarioPodeVerMensagem(m, currentUser, {
         atribuicoes: atribuicoesEscolaHdr,

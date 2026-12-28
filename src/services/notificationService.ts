@@ -14,7 +14,11 @@ import {
 import { dbService } from './storage';
 import { appUpdateService } from './appUpdateService';
 import { normalizarClasse } from './academicHierarchyService';
-import { usuarioPodeVerMensagem } from '../utils/messageVisibility';
+import {
+  usuarioPodeVerMensagem,
+  ehMensagemLidaPorUsuario,
+  ehMensagemIndividualOuPrivada
+} from '../utils/messageVisibility';
 import {
   lerEventosCalendarioEscolaLocal,
   verificarDiaLetivoParaNotificacoes,
@@ -280,25 +284,28 @@ class NotificationService {
     return this.readSignatures.has(key);
   }
 
-  public marcarPorEntidadeComoLida(entityId?: string): void {
+  public marcarPorEntidadeComoLida(entityId?: string, userId?: string): void {
     if (!entityId) return;
-    this.registrarAssinaturaLidaPermanente([
-      `entity_${entityId}`,
-      `msg_${entityId}`,
-      `alt_nota_${entityId}`
-    ]);
+    const uid = userId || dbService.getCurrentUser()?.id;
+    const scopedKeys = uid
+      ? [`${uid}::entity_${entityId}`, `${uid}::msg_${entityId}`, `${uid}::alt_nota_${entityId}`]
+      : [`entity_${entityId}`, `msg_${entityId}`, `alt_nota_${entityId}`];
+    this.registrarAssinaturaLidaPermanente(scopedKeys);
     try {
       const raw = localStorage.getItem(STORAGE_NOTIF_LIST);
       const lista: NotificacaoSistemaItem[] = raw ? JSON.parse(raw) : [];
       let mudou = false;
       const atualizada = lista.map((n) => {
+        if (!n || n.lida) return n;
+        const pertenceUsuario = !uid || !n.destinatarioUserId || n.destinatarioUserId === uid;
         if (
-          n &&
-          !n.lida &&
+          pertenceUsuario &&
           (n.navegacao?.entityId === entityId || n.dedupeKey === `msg_${entityId}` || n.dedupeKey === `alt_nota_${entityId}`)
         ) {
           mudou = true;
-          this.registrarAssinaturaLidaPermanente([n.id, n.dedupeKey, n.tagSW]);
+          this.registrarAssinaturaLidaPermanente(
+            [n.id, n.dedupeKey, n.tagSW].map((k) => (k && uid ? `${uid}::${k}` : k))
+          );
           return { ...n, lida: true };
         }
         return n;
@@ -925,20 +932,75 @@ class NotificationService {
     }
   }
 
+  /**
+   * Regra estrita de privacidade de notificações:
+   * - Exige userId autenticado (nunca exibe notificações órfãs/globais sem utilizador).
+   * - Qualquer notificação com `destinatarioUserId` só é visível a esse utilizador exato.
+   * - Categorias pessoais/direcionadas exigem sempre `destinatarioUserId === userId`.
+   * - Defesa em profundidade: se a entidade de origem existir localmente (mensagem/alteração de nota),
+   *   valida também a permissão do utilizador na entidade.
+   */
+  public isNotificacaoVisivelParaUsuario(
+    n: NotificacaoSistemaItem | null | undefined,
+    escolaId?: string,
+    userId?: string
+  ): boolean {
+    if (!n || !userId || !userId.trim()) return false;
+    const escOk = !escolaId || escolaId === 'todas' || n.escolaId === escolaId || n.escolaId === 'global';
+    if (!escOk) return false;
+
+    const destId = (n.destinatarioUserId || '').trim();
+    const ehCategoriaEstritamentePessoal =
+      n.categoria === 'ALTERACAO_NOTA_DIRECAO' ||
+      n.categoria === 'SOLICITACAO_NOTA' ||
+      n.categoria === 'OCORRENCIA_ESCOLAR' ||
+      n.categoria === 'MUDANCA_TEMPO' ||
+      n.categoria === 'TERMINO_TEMPO' ||
+      n.navegacao?.subTab === 'mensagens_diretas';
+
+    if (ehCategoriaEstritamentePessoal) {
+      if (!destId || destId !== userId) return false;
+    } else if (destId && destId !== userId) {
+      return false;
+    }
+
+    // Validação extra contra a entidade original quando disponível localmente
+    const entId = n.navegacao?.entityId;
+    if (entId && (n.categoria === 'COMUNICACAO' || n.categoria === 'MENSAGEM_BIBLIOTECA')) {
+      try {
+        const msgOrig = dbService.getMensagensBrutas().find((m) => m && m.id === entId);
+        if (msgOrig) {
+          const userAtual = dbService.getCurrentUser();
+          if (userAtual && userAtual.id === userId) {
+            const podeVer = usuarioPodeVerMensagem(msgOrig, userAtual, {
+              atribuicoes: dbService.getAtribuicoes(msgOrig.escolaId),
+              turmas: dbService.getTurmas().filter((t) => !msgOrig.escolaId || t.escolaId === msgOrig.escolaId),
+              alunos: dbService.getAlunos(msgOrig.escolaId),
+              incluirRemetente: false
+            });
+            if (!podeVer) return false;
+          } else if (ehMensagemIndividualOuPrivada(msgOrig) && msgOrig.destinatarioId !== userId) {
+            return false;
+          }
+        }
+      } catch {}
+    }
+
+    return true;
+  }
+
+  private chaveUsuario(key: string, userId?: string): string {
+    if (!key) return '';
+    return userId && userId.trim() ? `${userId.trim()}::${key}` : key;
+  }
+
   public getNotificacoes(escolaId?: string, userId?: string): NotificacaoSistemaItem[] {
+    if (!userId || !userId.trim()) return [];
     try {
       const raw = localStorage.getItem(STORAGE_NOTIF_LIST);
       const lista: NotificacaoSistemaItem[] = raw ? JSON.parse(raw) : [];
       if (!Array.isArray(lista)) return [];
-      return lista.filter((n) => {
-        if (!n) return false;
-        const escOk = !escolaId || escolaId === 'todas' || n.escolaId === escolaId || n.escolaId === 'global';
-        const ehPessoal = n.categoria === 'ALTERACAO_NOTA_DIRECAO' || n.categoria === 'SOLICITACAO_NOTA';
-        const userOk = ehPessoal
-          ? Boolean(n.destinatarioUserId && userId && n.destinatarioUserId === userId)
-          : (!n.destinatarioUserId || !userId || n.destinatarioUserId === userId);
-        return escOk && userOk;
-      });
+      return lista.filter((n) => this.isNotificacaoVisivelParaUsuario(n, escolaId, userId));
     } catch {
       return [];
     }
@@ -946,32 +1008,38 @@ class NotificationService {
 
   private gravarNotificacaoNaLista(item: NotificacaoSistemaItem) {
     try {
-      if (
-        this.readSignatures.has(item.id) ||
-        (item.dedupeKey && this.readSignatures.has(item.dedupeKey)) ||
-        (item.tagSW && this.readSignatures.has(item.tagSW)) ||
-        (item.navegacao?.entityId && this.readSignatures.has(`entity_${item.navegacao.entityId}`))
-      ) {
+      const ownerId = item.destinatarioUserId;
+      const jaLida =
+        this.readSignatures.has(this.chaveUsuario(item.id, ownerId)) ||
+        (item.dedupeKey && this.readSignatures.has(this.chaveUsuario(item.dedupeKey, ownerId))) ||
+        (item.tagSW && this.readSignatures.has(this.chaveUsuario(item.tagSW, ownerId))) ||
+        (item.navegacao?.entityId && this.readSignatures.has(this.chaveUsuario(`entity_${item.navegacao.entityId}`, ownerId)));
+      if (jaLida) {
         return;
       }
       const raw = localStorage.getItem(STORAGE_NOTIF_LIST);
       const lista: NotificacaoSistemaItem[] = raw ? JSON.parse(raw) : [];
       const filtrada = Array.isArray(lista) ? lista.filter((x) => x && x.id !== item.id) : [];
       filtrada.unshift(item);
-      if (filtrada.length > 60) {
-        filtrada.length = 60;
+      if (filtrada.length > 100) {
+        filtrada.length = 100;
       }
       localStorage.setItem(STORAGE_NOTIF_LIST, JSON.stringify(filtrada));
     } catch {}
   }
 
-  public marcarLida(id: string) {
+  public marcarLida(id: string, userId?: string) {
     try {
+      const uid = userId || dbService.getCurrentUser()?.id;
       const raw = localStorage.getItem(STORAGE_NOTIF_LIST);
       const lista: NotificacaoSistemaItem[] = raw ? JSON.parse(raw) : [];
       let alvo: NotificacaoSistemaItem | undefined;
       const atualizada = lista.map((n) => {
         if (n.id === id) {
+          // Não permitir que outro utilizador marque notificação privada alheia
+          if (n.destinatarioUserId && uid && n.destinatarioUserId !== uid) {
+            return n;
+          }
           alvo = n;
           return { ...n, lida: true };
         }
@@ -980,28 +1048,31 @@ class NotificationService {
       localStorage.setItem(STORAGE_NOTIF_LIST, JSON.stringify(atualizada));
       if (alvo) {
         this.registrarAssinaturaLidaPermanente([
-          alvo.id,
-          alvo.dedupeKey,
-          alvo.tagSW,
-          alvo.navegacao?.entityId ? `entity_${alvo.navegacao.entityId}` : undefined
+          this.chaveUsuario(alvo.id, uid),
+          alvo.dedupeKey ? this.chaveUsuario(alvo.dedupeKey, uid) : undefined,
+          alvo.tagSW ? this.chaveUsuario(alvo.tagSW, uid) : undefined,
+          alvo.navegacao?.entityId ? this.chaveUsuario(`entity_${alvo.navegacao.entityId}`, uid) : undefined
         ]);
         const entId = alvo.navegacao?.entityId;
         if (entId) {
-          const uid = dbService.getCurrentUser()?.id;
           if (alvo.categoria === 'COMUNICACAO' || alvo.categoria === 'MENSAGEM_BIBLIOTECA') {
             dbService.marcarMensagemLida(entId, uid);
           } else if (alvo.categoria === 'ALTERACAO_NOTA_DIRECAO') {
-            dbService.marcarAlteracaoNotaComoLida(entId);
+            if (!alvo.destinatarioUserId || alvo.destinatarioUserId === uid) {
+              dbService.marcarAlteracaoNotaComoLida(entId);
+            }
           }
         }
       } else {
-        this.registrarAssinaturaLidaPermanente([id]);
+        this.registrarAssinaturaLidaPermanente([this.chaveUsuario(id, uid)]);
       }
       window.dispatchEvent(new CustomEvent('sge_notificacoes_atualizadas'));
     } catch {}
   }
 
   public marcarTodasLidas(escolaId?: string, userId?: string) {
+    const uid = userId || dbService.getCurrentUser()?.id;
+    if (!uid) return;
     try {
       const raw = localStorage.getItem(STORAGE_NOTIF_LIST);
       const lista: NotificacaoSistemaItem[] = raw ? JSON.parse(raw) : [];
@@ -1009,22 +1080,17 @@ class NotificationService {
       const msgIdsToRead: string[] = [];
       const altNotaIdsToRead: string[] = [];
       const atualizada = lista.map((n) => {
-        const escOk = !escolaId || escolaId === 'todas' || n.escolaId === escolaId || n.escolaId === 'global';
-        const ehPessoal = n.categoria === 'ALTERACAO_NOTA_DIRECAO' || n.categoria === 'SOLICITACAO_NOTA';
-        const userOk = ehPessoal
-          ? Boolean(n.destinatarioUserId && userId && n.destinatarioUserId === userId)
-          : (!n.destinatarioUserId || !userId || n.destinatarioUserId === userId);
-        if (escOk && userOk) {
+        if (this.isNotificacaoVisivelParaUsuario(n, escolaId, uid)) {
           keysToPersist.push(
-            n.id,
-            n.dedupeKey,
-            n.tagSW,
-            n.navegacao?.entityId ? `entity_${n.navegacao.entityId}` : undefined
+            this.chaveUsuario(n.id, uid),
+            n.dedupeKey ? this.chaveUsuario(n.dedupeKey, uid) : undefined,
+            n.tagSW ? this.chaveUsuario(n.tagSW, uid) : undefined,
+            n.navegacao?.entityId ? this.chaveUsuario(`entity_${n.navegacao.entityId}`, uid) : undefined
           );
           if (n.navegacao?.entityId) {
             if (n.categoria === 'COMUNICACAO' || n.categoria === 'MENSAGEM_BIBLIOTECA') {
               msgIdsToRead.push(n.navegacao.entityId);
-            } else if (n.categoria === 'ALTERACAO_NOTA_DIRECAO') {
+            } else if (n.categoria === 'ALTERACAO_NOTA_DIRECAO' && n.destinatarioUserId === uid) {
               altNotaIdsToRead.push(n.navegacao.entityId);
             }
           }
@@ -1034,7 +1100,6 @@ class NotificationService {
       });
       this.registrarAssinaturaLidaPermanente(keysToPersist);
       localStorage.setItem(STORAGE_NOTIF_LIST, JSON.stringify(atualizada));
-      const uid = userId || dbService.getCurrentUser()?.id;
       msgIdsToRead.forEach((id) => dbService.marcarMensagemLida(id, uid));
       altNotaIdsToRead.forEach((id) => dbService.marcarAlteracaoNotaComoLida(id));
       window.dispatchEvent(new CustomEvent('sge_notificacoes_atualizadas'));
@@ -1042,25 +1107,28 @@ class NotificationService {
   }
 
   public limparNotificacoes(escolaId?: string, userId?: string) {
+    const uid = userId || dbService.getCurrentUser()?.id;
+    if (!uid) return;
     try {
       const raw = localStorage.getItem(STORAGE_NOTIF_LIST);
       const lista: NotificacaoSistemaItem[] = raw ? JSON.parse(raw) : [];
       const keysToPersist: Array<string | undefined> = [];
-      const uid = userId || dbService.getCurrentUser()?.id;
 
       const restantes = lista.filter((n) => {
-        const ehAlvoEscola = !escolaId || escolaId === 'todas' || n.escolaId === escolaId || n.escolaId === 'global';
-        if (!ehAlvoEscola) return true;
+        // Remover APENAS as notificações pertencentes ao utilizador atual (preserva as dos demais utilizadores)
+        if (!this.isNotificacaoVisivelParaUsuario(n, escolaId, uid)) {
+          return true;
+        }
         keysToPersist.push(
-          n.id,
-          n.dedupeKey,
-          n.tagSW,
-          n.navegacao?.entityId ? `entity_${n.navegacao.entityId}` : undefined
+          this.chaveUsuario(n.id, uid),
+          n.dedupeKey ? this.chaveUsuario(n.dedupeKey, uid) : undefined,
+          n.tagSW ? this.chaveUsuario(n.tagSW, uid) : undefined,
+          n.navegacao?.entityId ? this.chaveUsuario(`entity_${n.navegacao.entityId}`, uid) : undefined
         );
         if (n.navegacao?.entityId) {
           if (n.categoria === 'COMUNICACAO' || n.categoria === 'MENSAGEM_BIBLIOTECA') {
             dbService.marcarMensagemLida(n.navegacao.entityId, uid);
-          } else if (n.categoria === 'ALTERACAO_NOTA_DIRECAO') {
+          } else if (n.categoria === 'ALTERACAO_NOTA_DIRECAO' && n.destinatarioUserId === uid) {
             dbService.marcarAlteracaoNotaComoLida(n.navegacao.entityId);
           }
         }
@@ -1130,22 +1198,32 @@ class NotificationService {
       return null;
     }
 
+    const activeUser = dbService.getCurrentUser();
+    const ownerId = params.destinatarioUserId || activeUser?.id;
+    const dedupeScoped = params.dedupeKey ? this.chaveUsuario(params.dedupeKey, ownerId) : undefined;
+    const tagScoped = params.tagSW
+      ? (ownerId && !params.tagSW.endsWith(`-${ownerId}`) ? `${params.tagSW}-${ownerId}` : params.tagSW)
+      : `sge-${params.categoria.toLowerCase()}-${ownerId || 'u'}-${Date.now()}`;
+
     if (
-      (params.dedupeKey && (this.readSignatures.has(params.dedupeKey) || (await this.verificarChaveJaDisparada(params.dedupeKey)))) ||
-      (params.tagSW && this.readSignatures.has(params.tagSW)) ||
-      (params.navegacao?.entityId && this.readSignatures.has(`entity_${params.navegacao.entityId}`))
+      (params.dedupeKey &&
+        ((dedupeScoped && this.readSignatures.has(dedupeScoped)) ||
+          (dedupeScoped && (await this.verificarChaveJaDisparada(dedupeScoped))) ||
+          (!ownerId && (this.readSignatures.has(params.dedupeKey) || (await this.verificarChaveJaDisparada(params.dedupeKey)))))) ||
+      (params.tagSW && this.readSignatures.has(this.chaveUsuario(params.tagSW, ownerId))) ||
+      (params.navegacao?.entityId && this.readSignatures.has(this.chaveUsuario(`entity_${params.navegacao.entityId}`, ownerId)))
     ) {
       return null;
     }
 
-    if (params.dedupeKey) {
-      this.salvarSeenKey(params.dedupeKey);
+    if (dedupeScoped) {
+      this.salvarSeenKey(dedupeScoped);
     }
 
     const item: NotificacaoSistemaItem = {
       id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       escolaId: params.escolaId,
-      destinatarioUserId: params.destinatarioUserId,
+      destinatarioUserId: ownerId,
       categoria: params.categoria,
       titulo: params.titulo,
       mensagem: params.mensagem,
@@ -1153,23 +1231,31 @@ class NotificationService {
       urgente: Boolean(params.urgente),
       lida: false,
       criadaEm: new Date().toISOString(),
-      tagSW: params.tagSW || `sge-${params.categoria.toLowerCase()}-${Date.now()}`,
+      tagSW: tagScoped,
       dedupeKey: params.dedupeKey,
       navegacao: params.navegacao
     };
 
     this.gravarNotificacaoNaLista(item);
 
-    if (params.tocarSom !== false) {
-      this.tocarSomAlerta(params.categoria);
-    }
+    // Som, toast visual e push do SO SOMENTE se a notificação for do utilizador atualmente autenticado neste ecrã!
+    const ehParaUtilizadorAtivo =
+      !activeUser?.id || !item.destinatarioUserId || item.destinatarioUserId === activeUser.id;
 
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('sge_toast_notificacao', { detail: item }));
+    if (ehParaUtilizadorAtivo) {
+      if (params.tocarSom !== false) {
+        this.tocarSomAlerta(params.categoria);
+      }
+
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('sge_toast_notificacao', { detail: item }));
+        window.dispatchEvent(new CustomEvent('sge_notificacoes_atualizadas'));
+      }
+
+      await this.exibirViaServiceWorker(item, params.icon);
+    } else if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('sge_notificacoes_atualizadas'));
     }
-
-    await this.exibirViaServiceWorker(item, params.icon);
 
     return item;
   }
@@ -1209,7 +1295,8 @@ class NotificationService {
         tab: item.navegacao?.tab || 'dashboard',
         subTab: item.navegacao?.subTab || '',
         entityId: item.navegacao?.entityId || item.id,
-        categoria: item.categoria
+        categoria: item.categoria,
+        destinatarioUserId: item.destinatarioUserId || ''
       },
       actions: [
         { action: 'abrir', title: 'Abrir no Sistema' },
@@ -1275,10 +1362,10 @@ class NotificationService {
       const uidAtivo = dbService.getCurrentUser()?.id;
       const msgs = dbService.obterMensagens().filter((m) => !escolaId || m.escolaId === escolaId);
       msgs.forEach((m) => {
-        const keyMsg = `msg_${m.id}`;
+        const keyMsg = this.chaveUsuario(`msg_${m.id}`, uidAtivo);
         this.salvarSeenKey(keyMsg);
-        if (m.lida || (uidAtivo && m.lidaPorUsuarios?.[uidAtivo])) {
-          this.registrarAssinaturaLidaPermanente([keyMsg, `entity_${m.id}`]);
+        if (ehMensagemLidaPorUsuario(m, uidAtivo)) {
+          this.registrarAssinaturaLidaPermanente([keyMsg, this.chaveUsuario(`entity_${m.id}`, uidAtivo)]);
         }
       });
 
@@ -1286,17 +1373,17 @@ class NotificationService {
       alunos.forEach((al) => {
         (al.ocorrencias || []).forEach((oc) => {
           if (oc?.id) {
-            this.salvarSeenKey(`ocorr_${al.id}_${oc.id}`);
+            this.salvarSeenKey(this.chaveUsuario(`ocorr_${al.id}_${oc.id}`, uidAtivo));
           }
         });
       });
 
-      const alteracoesLidas = dbService.getRegistosAlteracoesNotas(undefined, escolaId);
+      const alteracoesLidas = dbService.getRegistosAlteracoesNotas(uidAtivo, escolaId);
       alteracoesLidas.forEach((r) => {
         if (r?.id && r.lidoPeloProfessor === true) {
-          const keyAlt = `alt_nota_${r.id}`;
+          const keyAlt = this.chaveUsuario(`alt_nota_${r.id}`, uidAtivo);
           this.salvarSeenKey(keyAlt);
-          this.registrarAssinaturaLidaPermanente([keyAlt, `entity_${r.id}`]);
+          this.registrarAssinaturaLidaPermanente([keyAlt, this.chaveUsuario(`entity_${r.id}`, uidAtivo)]);
         }
       });
     } catch {}
@@ -1552,9 +1639,16 @@ class NotificationService {
   }
 
   public processarSolicitacaoNota(sol: SolicitacaoAlteracaoNota, currentUser: Funcionario, isRemoto = false) {
-    if (!sol || !sol.id) return;
-    const key = `sol_${sol.id}_${sol.estado}`;
-    if (this.seenKeys.has(key) || this.readSignatures.has(key) || this.readSignatures.has(`entity_${sol.id}`)) return;
+    if (!sol || !sol.id || !currentUser?.id) return;
+    const rawKey = `sol_${sol.id}_${sol.estado}`;
+    const scopedKey = this.chaveUsuario(rawKey, currentUser.id);
+    if (
+      this.seenKeys.has(scopedKey) ||
+      this.readSignatures.has(scopedKey) ||
+      this.readSignatures.has(this.chaveUsuario(`entity_${sol.id}`, currentUser.id))
+    ) {
+      return;
+    }
 
     const ehStaffRevisor = STAFF_REVISAO_NOTAS_ROLES.has(currentUser.role);
     const ehProfessorSolicitante = sol.professorId === currentUser.id;
@@ -1562,7 +1656,7 @@ class NotificationService {
 
     if (sol.estado === 'Pendente') {
       if (!isRemoto && ehProfessorSolicitante && !ehStaffRevisor) {
-        this.salvarSeenKey(key);
+        this.salvarSeenKey(scopedKey);
         return;
       }
 
@@ -1575,44 +1669,43 @@ class NotificationService {
           mensagem: `Prof. ${sol.professorNome} pediu alteração de ${sol.notaAnterior} → ${sol.notaProposta} val. para ${sol.alunoNome}.`,
           detalhes: `${sol.disciplinaNome} (${sol.turmaNome}) • Motivo: ${sol.motivo}`,
           urgente: true,
-          tagSW: `sge-sol-nota-${sol.id}`,
+          tagSW: `sge-sol-nota-${sol.id}-${currentUser.id}`,
           icon: escolaObj?.logotipoUrl || escolaObj?.logotipo || './pwa-192x192.png',
           navegacao: {
             tab: 'coordenacao',
             subTab: 'solicitacoes',
             entityId: sol.id
           },
-          dedupeKey: key
+          dedupeKey: rawKey
         });
       }
     } else if (sol.estado === 'Aprovado' || sol.estado === 'Rejeitado') {
-      if (!isRemoto && ehStaffRevisor && !ehProfessorSolicitante) {
-        this.salvarSeenKey(key);
+      // Decisão sobre o pedido é privada e direcionada EXCLUSIVAMENTE ao professor solicitante
+      if (!ehProfessorSolicitante) {
+        this.salvarSeenKey(scopedKey);
         return;
       }
 
-      if (ehProfessorSolicitante || ehStaffRevisor) {
-        this.dispararNotificacaoSW({
-          escolaId: sol.escolaId,
-          destinatarioUserId: sol.professorId,
-          categoria: 'SOLICITACAO_NOTA',
-          titulo:
-            sol.estado === 'Aprovado'
-              ? `✅ Alteração de Nota Aprovada`
-              : `❌ Solicitação de Alteração Rejeitada`,
-          mensagem: `O pedido para ${sol.alunoNome} (${sol.notaAnterior} → ${sol.notaProposta} val.) foi ${sol.estado.toLowerCase()}.`,
-          detalhes: `${sol.disciplinaNome} • ${sol.respostaDirecao || 'Despacho da Direção Pedagógica'}`,
-          urgente: sol.estado === 'Rejeitado',
-          tagSW: `sge-sol-resp-${sol.id}`,
-          icon: escolaObj?.logotipoUrl || escolaObj?.logotipo || './pwa-192x192.png',
-          navegacao: {
-            tab: 'coordenacao',
-            subTab: 'solicitacoes',
-            entityId: sol.id
-          },
-          dedupeKey: key
-        });
-      }
+      this.dispararNotificacaoSW({
+        escolaId: sol.escolaId,
+        destinatarioUserId: sol.professorId,
+        categoria: 'SOLICITACAO_NOTA',
+        titulo:
+          sol.estado === 'Aprovado'
+            ? `✅ Alteração de Nota Aprovada`
+            : `❌ Solicitação de Alteração Rejeitada`,
+        mensagem: `O pedido para ${sol.alunoNome} (${sol.notaAnterior} → ${sol.notaProposta} val.) foi ${sol.estado.toLowerCase()}.`,
+        detalhes: `${sol.disciplinaNome} • ${sol.respostaDirecao || 'Despacho da Direção Pedagógica'}`,
+        urgente: sol.estado === 'Rejeitado',
+        tagSW: `sge-sol-resp-${sol.id}-${sol.professorId}`,
+        icon: escolaObj?.logotipoUrl || escolaObj?.logotipo || './pwa-192x192.png',
+        navegacao: {
+          tab: 'coordenacao',
+          subTab: 'solicitacoes',
+          entityId: sol.id
+        },
+        dedupeKey: rawKey
+      });
     }
   }
 
@@ -1620,13 +1713,20 @@ class NotificationService {
    * Avalia todas as comunicações, avisos e mensagens diretas (urgentes e regulares, online e offline).
    */
   public processarMensagem(msg: MensagemInterna, currentUser: Funcionario, isRemoto = false) {
-    if (!msg || !msg.id) return;
-    const key = `msg_${msg.id}`;
-    if (msg.lida === true || (currentUser?.id && msg.lidaPorUsuarios?.[currentUser.id])) {
-      this.registrarAssinaturaLidaPermanente([key, `entity_${msg.id}`]);
+    if (!msg || !msg.id || !currentUser?.id) return;
+    const rawKey = `msg_${msg.id}`;
+    const scopedKey = this.chaveUsuario(rawKey, currentUser.id);
+    if (ehMensagemLidaPorUsuario(msg, currentUser.id)) {
+      this.registrarAssinaturaLidaPermanente([scopedKey, this.chaveUsuario(`entity_${msg.id}`, currentUser.id)]);
       return;
     }
-    if (this.seenKeys.has(key) || this.readSignatures.has(key) || this.readSignatures.has(`entity_${msg.id}`)) return;
+    if (
+      this.seenKeys.has(scopedKey) ||
+      this.readSignatures.has(scopedKey) ||
+      this.readSignatures.has(this.chaveUsuario(`entity_${msg.id}`, currentUser.id))
+    ) {
+      return;
+    }
 
     if (
       currentUser.role !== 'AdminGeral' &&
@@ -1643,7 +1743,7 @@ class NotificationService {
 
     // Não duplicar para quem acabou de enviar no próprio dispositivo (exceto auto-mensagem)
     if (!isRemoto && msg.remetenteId === currentUser.id && msg.destinatarioId !== currentUser.id) {
-      this.salvarSeenKey(key);
+      this.salvarSeenKey(scopedKey);
       return;
     }
 
@@ -1665,9 +1765,10 @@ class NotificationService {
     }
 
     const ehBiblioteca = msg.origemModulo === 'Biblioteca';
+    const ehIndividual = ehMensagemIndividualOuPrivada(msg);
     const escolaObj = dbService.getEscolaPorId(msg.escolaId);
     const tituloAssunto = msg.assunto || msg.titulo || 'Nova Comunicação';
-    const ehComunicadoGeral = msg.tipo === 'GERAL' || msg.tipo === 'GRUPO';
+    const ehComunicadoGeral = !ehIndividual && (msg.tipo === 'GERAL' || msg.tipo === 'GRUPO');
     const tituloFinal = ehBiblioteca
       ? `📚 URGENTE — Biblioteca: ${tituloAssunto}`
       : ehUrgente
@@ -1680,20 +1781,21 @@ class NotificationService {
 
     this.dispararNotificacaoSW({
       escolaId: msg.escolaId,
-      destinatarioUserId: msg.destinatarioId || currentUser.id,
+      // Vincula explicitamente ao destinatário validado que acabou de passar `usuarioPodeVerMensagem`
+      destinatarioUserId: currentUser.id,
       categoria,
       titulo: tituloFinal,
       mensagem: msg.conteudo,
       detalhes: `Enviado por ${msg.remetenteNome} (${msg.remetenteCargo || msg.remetentePapel})`,
       urgente: ehUrgente,
-      tagSW: `${ehUrgente ? 'sge-msg-urg' : 'sge-comm'}-${msg.id}`,
+      tagSW: `${ehUrgente ? 'sge-msg-urg' : 'sge-comm'}-${msg.id}-${currentUser.id}`,
       icon: iconFinal,
       navegacao: {
         tab: ehBiblioteca ? 'biblioteca' : 'comunicacao',
         subTab: ehComunicadoGeral ? 'comunicados' : 'mensagens_diretas',
         entityId: msg.id
       },
-      dedupeKey: key
+      dedupeKey: rawKey
     });
   }
 
@@ -1737,10 +1839,11 @@ class NotificationService {
     }
 
     const key = `alt_nota_${reg.id}`;
+    const scopedKey = this.chaveUsuario(key, currentUser.id);
     if (
-      this.readSignatures.has(key) ||
-      this.readSignatures.has(`entity_${reg.id}`) ||
-      (forcarAlerta && this.seenKeys.has(key))
+      this.readSignatures.has(scopedKey) ||
+      this.readSignatures.has(this.chaveUsuario(`entity_${reg.id}`, currentUser.id)) ||
+      (forcarAlerta && this.seenKeys.has(scopedKey))
     ) {
       return;
     }
@@ -1759,7 +1862,7 @@ class NotificationService {
       mensagem: `${reg.alunoNome} (${reg.classe} • ${reg.turmaNome}): ${reg.tipoNota} de ${notaAntTexto} para ${reg.novaNota} val. (${reg.trimestre}º Tri).`,
       detalhes: `Alterado por ${reg.alteradoPorNome} (${cargoAutor}) • Motivo: ${reg.motivoJustificativa}`,
       urgente: true,
-      tagSW: `sge-alt-nota-${reg.id}`,
+      tagSW: `sge-alt-nota-${reg.id}-${reg.professorId}`,
       icon: iconFinal,
       navegacao: {
         tab: 'avaliacoes',

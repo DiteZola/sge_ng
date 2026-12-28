@@ -19,6 +19,13 @@ import { offlineStorage, base64ToBlob } from "./offlineStorage";
 import { getCachedLocal, getCachedRawMarker, invalidateLocalCache, setCachedLocalEntry } from "./localCache";
 import { Funcionario, ConfiguracaoSistema, Escola, Aluno, Turma, NotaTrimestralConsolidada, SolicitacaoApoioTecnico, Mensagem, DocumentoBiblioteca } from "../types";
 import { comprimirImagemBase64 } from "../utils/imageOptimizer";
+import {
+  filtrarCandidatosLogin,
+  normalizarDocumentoBI,
+  normalizarEmailIdentidade,
+  temConflitoBI,
+  temConflitoEscola
+} from "../utils/identityMatcher";
 
 const PDF_CHUNK_SIZE = 300000;
 
@@ -2734,19 +2741,32 @@ class FirebaseSyncEngine {
   }
 
   /**
-   * Buscar perfil do usuário no Firebase (online) ou do dispositivo (offline).
+   * Buscar TODOS os candidatos correspondentes no Firebase (online) e dispositivo (offline),
+   * respeitando prioridade estrita: Admin -> ID -> BI normalizado -> Email -> Nome exato.
+   * Nunca funde nem descarta utilizadores com BI diferente ou escolas diferentes.
    */
-  public async buscarPerfilUsuario(identificador: string): Promise<Funcionario | null> {
-    const termo = identificador.trim().toLowerCase();
-    if (!termo) return null;
+  public async buscarCandidatosPerfilUsuario(
+    identificador: string,
+    escolaPreferidaId?: string
+  ): Promise<{ candidatos: Funcionario[]; matchTipo: 'admin' | 'id' | 'bi' | 'email' | 'nome' | 'nenhum' }> {
+    const termo = (identificador || '').trim().toLowerCase();
+    if (!termo) return { candidatos: [], matchTipo: 'nenhum' };
 
-    const localCandidate = this.buscarPerfilNoDispositivo(termo);
+    const locaisBase = getCachedLocal<Funcionario[]>(STORAGE_KEYS.FUNCIONARIOS, []);
+    const buscaLocal = filtrarCandidatosLogin(identificador, Array.isArray(locaisBase) ? locaisBase : [], escolaPreferidaId);
+
     if (!this.canUseFirestore() || !firestoreDb) {
-      return localCandidate;
+      return buscaLocal;
     }
 
-    const isAdminKeyword = termo === 'admin' || termo === 'admin.geral' || termo === 'admingeral' || termo === 'superadmin' || termo === 'administrador';
-    const firestoreTimeoutMs = localCandidate ? 900 : 1800;
+    const isAdminKeyword =
+      termo === 'admin' ||
+      termo === 'admin.geral' ||
+      termo === 'admingeral' ||
+      termo === 'superadmin' ||
+      termo === 'administrador';
+    const firestoreTimeoutMs = buscaLocal.candidatos.length > 0 ? 1100 : 2200;
+    const remotos: Funcionario[] = [];
 
     try {
       const funcsRef = collection(firestoreDb, "funcionarios");
@@ -2762,110 +2782,79 @@ class FirebaseSyncEngine {
         );
         if (adminRes !== FIRESTORE_TIMEOUT_TOKEN) {
           const [snapAdmin, snapAdminUsers] = adminRes;
-          const admins = [
+          remotos.push(
             ...snapAdmin.docs.map(d => d.data() as Funcionario),
             ...snapAdminUsers.docs.map(d => d.data() as Funcionario)
-          ].filter(f => f.ativo !== false && f.nomeCompleto);
-          if (admins.length > 0) {
-            const userFromFirebase = admins[0];
-            this.atualizarUsuarioNoDispositivo(userFromFirebase);
-            return userFromFirebase;
-          }
+          );
         }
-        return localCandidate || this.buscarPerfilNoDispositivo(termo);
-      }
-
-      const biUpper = identificador.trim().toUpperCase();
-      // Consultas específicas em paralelo (inclui users por email para login imediato em dispositivo novo)
-      const parallelRes = await withTimeout(
-        Promise.all([
-          getDocs(query(funcsRef, where("email", "==", termo), limit(1))),
-          getDocs(query(funcsRef, where("numeroBI", "==", biUpper), limit(1))),
+      } else {
+        const biUpper = identificador.trim().toUpperCase();
+        const biNorm = normalizarDocumentoBI(identificador);
+        const parallelQueries: Array<Promise<any>> = [
+          getDocs(query(funcsRef, where("email", "==", termo), limit(10))),
+          getDocs(query(funcsRef, where("numeroBI", "==", biUpper), limit(10))),
           getDoc(doc(firestoreDb, "funcionarios", identificador.trim())),
-          getDocs(query(usersRef, where("email", "==", termo), limit(1)))
-        ]),
-        firestoreTimeoutMs
-      );
+          getDocs(query(usersRef, where("email", "==", termo), limit(10)))
+        ];
+        if (biNorm && biNorm !== biUpper) {
+          parallelQueries.push(getDocs(query(funcsRef, where("numeroBI", "==", biNorm), limit(10))));
+          parallelQueries.push(getDocs(query(usersRef, where("numeroBI", "==", biNorm), limit(10))));
+        }
 
-      if (parallelRes === FIRESTORE_TIMEOUT_TOKEN) {
-        return localCandidate || this.buscarPerfilNoDispositivo(termo);
-      }
+        const parallelRes = await withTimeout(Promise.all(parallelQueries), firestoreTimeoutMs);
 
-      const [snapEmail, snapBI, docDirect, snapUsersEmail] = parallelRes;
+        if (parallelRes !== FIRESTORE_TIMEOUT_TOKEN) {
+          const [snapEmail, snapBI, docDirect, snapUsersEmail, snapBINorm, snapUsersBINorm] = parallelRes;
+          if (snapEmail && !snapEmail.empty) remotos.push(...snapEmail.docs.map((d: any) => d.data() as Funcionario));
+          if (snapBI && !snapBI.empty) remotos.push(...snapBI.docs.map((d: any) => d.data() as Funcionario));
+          if (docDirect && typeof docDirect.exists === 'function' && docDirect.exists()) remotos.push(docDirect.data() as Funcionario);
+          if (snapUsersEmail && !snapUsersEmail.empty) remotos.push(...snapUsersEmail.docs.map((d: any) => d.data() as Funcionario));
+          if (snapBINorm && !snapBINorm.empty) remotos.push(...snapBINorm.docs.map((d: any) => d.data() as Funcionario));
+          if (snapUsersBINorm && !snapUsersBINorm.empty) remotos.push(...snapUsersBINorm.docs.map((d: any) => d.data() as Funcionario));
+        }
 
-      if (!snapEmail.empty) {
-        const userFromFirebase = snapEmail.docs[0].data() as Funcionario;
-        this.atualizarUsuarioNoDispositivo(userFromFirebase);
-        return userFromFirebase;
-      }
-      if (!snapBI.empty) {
-        const userFromFirebase = snapBI.docs[0].data() as Funcionario;
-        this.atualizarUsuarioNoDispositivo(userFromFirebase);
-        return userFromFirebase;
-      }
-      if (docDirect.exists()) {
-        const userFromFirebase = docDirect.data() as Funcionario;
-        this.atualizarUsuarioNoDispositivo(userFromFirebase);
-        return userFromFirebase;
-      }
-      if (!snapUsersEmail.empty) {
-        const userFromFirebase = snapUsersEmail.docs[0].data() as Funcionario;
-        this.atualizarUsuarioNoDispositivo(userFromFirebase);
-        return userFromFirebase;
-      }
-
-      if (!localCandidate) {
-        const snapAll = await withTimeout(getDocs(funcsRef), 1500);
-        if (snapAll !== FIRESTORE_TIMEOUT_TOKEN) {
-          for (const docSnap of snapAll.docs) {
-            const f = docSnap.data() as Funcionario;
-            const fEmail = (f.email || '').trim().toLowerCase();
-            const fBi = (f.numeroBI || '').toUpperCase().replace(/\s+/g, '');
-            const fNome = (f.nomeCompleto || '').trim().toLowerCase();
-            const fId = (f.id || '').trim().toLowerCase();
-
-            if (
-              fEmail === termo ||
-              fBi === biUpper ||
-              fBi === termo.toUpperCase().replace(/\s+/g, '') ||
-              fNome === termo ||
-              fId === termo ||
-              (isAdminKeyword && f.role === 'AdminGeral')
-            ) {
-              this.atualizarUsuarioNoDispositivo(f);
-              return f;
-            }
+        // Se ainda não encontrou candidatos por consultas indexadas (ex: BI com espaços/hífens ou nome), varrer coleção
+        const prelim = filtrarCandidatosLogin(
+          identificador,
+          [...remotos, ...(Array.isArray(locaisBase) ? locaisBase : [])],
+          escolaPreferidaId
+        );
+        if (prelim.candidatos.length === 0) {
+          const snapAll = await withTimeout(getDocs(funcsRef), 1800);
+          if (snapAll !== FIRESTORE_TIMEOUT_TOKEN) {
+            remotos.push(...snapAll.docs.map(d => d.data() as Funcionario));
           }
         }
       }
     } catch (err) {
-      console.warn('[SGE Firebase Sync] Falha ao consultar perfil no Firestore, recorrendo ao dispositivo:', err);
+      console.warn('[SGE Firebase Sync] Falha ao consultar perfis no Firestore, recorrendo ao dispositivo:', err);
     }
 
-    return localCandidate || this.buscarPerfilNoDispositivo(termo);
+    // Atualizar localmente todos os perfis remotos com correspondência segura (por ID, sem sobrescrever outro BI)
+    const filtradosRemotos = filtrarCandidatosLogin(identificador, remotos, escolaPreferidaId);
+    for (const r of filtradosRemotos.candidatos) {
+      this.atualizarUsuarioNoDispositivo(r);
+    }
+
+    // Combinar remotos + locais garantindo unicidade por ID (remoto mais recente prevalece se mesmo ID e sem conflito de BI)
+    const combinado = [...(Array.isArray(locaisBase) ? locaisBase : []), ...remotos];
+    return filtrarCandidatosLogin(identificador, combinado, escolaPreferidaId);
   }
 
-  public buscarPerfilNoDispositivo(termo: string): Funcionario | null {
+  /**
+   * Buscar perfil do usuário no Firebase (online) ou do dispositivo (offline).
+   */
+  public async buscarPerfilUsuario(identificador: string, escolaPreferidaId?: string): Promise<Funcionario | null> {
+    const res = await this.buscarCandidatosPerfilUsuario(identificador, escolaPreferidaId);
+    return res.candidatos[0] || null;
+  }
+
+  public buscarPerfilNoDispositivo(termo: string, escolaPreferidaId?: string): Funcionario | null {
     try {
       if (typeof window === 'undefined') return null;
       const funcs = getCachedLocal<Funcionario[]>(STORAGE_KEYS.FUNCIONARIOS, []);
       if (!Array.isArray(funcs)) return null;
-
-      if (termo === 'admin' || termo === 'admin.geral' || termo === 'admingeral' || termo === 'superadmin' || termo === 'administrador') {
-        const adminFound = funcs.find(f => f.role === 'AdminGeral' && f.ativo);
-        if (adminFound) return adminFound;
-      }
-
-      const termoBi = termo.toUpperCase().replace(/\s+/g, '');
-
-      return funcs.find(f => {
-        const fEmail = (f.email || '').trim().toLowerCase();
-        const fBi = (f.numeroBI || '').toUpperCase().replace(/\s+/g, '');
-        const fNome = (f.nomeCompleto || '').trim().toLowerCase();
-        const fId = (f.id || '').trim().toLowerCase();
-
-        return fEmail === termo || fBi === termoBi || fNome === termo || fId === termo;
-      }) || null;
+      return filtrarCandidatosLogin(termo, funcs, escolaPreferidaId).candidatos[0] || null;
     } catch {
       return null;
     }
@@ -2898,7 +2887,28 @@ class FirebaseSyncEngine {
     try {
       if (typeof window === 'undefined') return;
       const funcs = getCachedLocal<Funcionario[]>(STORAGE_KEYS.FUNCIONARIOS, []);
-      const idx = funcs.findIndex(f => f.id === user.id || (f.email && user.email && f.email.toLowerCase() === user.email.toLowerCase()));
+      const userIdTrim = (user.id || '').trim();
+      const userBiNorm = normalizarDocumentoBI(user.numeroBI);
+      const userEmailNorm = normalizarEmailIdentidade(user.email);
+
+      // Correspondência estrita:
+      // 1) Sempre priorizar o ID exato (sem conflito de BI diferente)
+      let idx = userIdTrim ? funcs.findIndex(f => (f.id || '').trim() === userIdTrim && !temConflitoBI(f, user)) : -1;
+      // 2) Se não existir pelo ID, só reaproveitar registo se o BI for IDÊNTICO (mesma pessoa física) ou se não houver ID e e-mail+escola coincidirem sem conflito de BI
+      if (idx < 0 && userBiNorm) {
+        idx = funcs.findIndex(f => {
+          const fBi = normalizarDocumentoBI(f.numeroBI);
+          return fBi && fBi === userBiNorm && !temConflitoEscola(f.escolaId, user.escolaId);
+        });
+      }
+      if (idx < 0 && !userIdTrim && userEmailNorm) {
+        idx = funcs.findIndex(f =>
+          normalizarEmailIdentidade(f.email) === userEmailNorm &&
+          !temConflitoBI(f, user) &&
+          !temConflitoEscola(f.escolaId, user.escolaId)
+        );
+      }
+
       const fotoResolvida =
         user.fotoUrl === '__idb_media__'
           ? (offlineStorage.obterMidiaEmCache('funcionario', user.id) || '')
@@ -2908,6 +2918,8 @@ class FirebaseSyncEngine {
         ? {
             ...funcs[idx],
             ...user,
+            id: funcs[idx].id || user.id,
+            escolaId: (user.escolaId && user.escolaId !== 'todas') ? user.escolaId : (funcs[idx].escolaId || user.escolaId),
             password: user.password || funcs[idx].password || '',
             fotoUrl: fotoResolvida
           }

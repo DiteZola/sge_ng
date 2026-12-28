@@ -34,7 +34,9 @@ import {
   TipoDocumentoAssinaturaEscola
 } from '../types';
 import { dbService } from '../services/storage';
-import { processarFotoUpload, processarAssinaturaUpload } from '../utils/imageCompressor';
+import { processarFotoUpload, processarAssinaturaUpload, otimizarAssinaturaExistente } from '../utils/imageCompressor';
+import { SignatureAdjustmentControls } from './SignatureAdjustmentControls';
+import { calcularEstiloAssinatura } from './OfficialSignatureStamp';
 import { firebaseSyncEngine } from '../services/firebaseSyncEngine';
 import { cryptoService } from '../services/cryptoService';
 import { useTheme, ThemeMode } from '../services/themeService';
@@ -105,6 +107,9 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
   const [assinaturaAlturaPx, setAssinaturaAlturaPx] = useState<number>(currentUser.assinaturaAlturaPx ?? 48);
   const [assinaturaLarguraPx, setAssinaturaLarguraPx] = useState<number>(currentUser.assinaturaLarguraPx ?? 148);
   const [assinaturaOffsetYPx, setAssinaturaOffsetYPx] = useState<number>(currentUser.assinaturaOffsetYPx ?? 0);
+  const [assinaturaConfig, setAssinaturaConfig] = useState<AjusteAssinaturaDocumento>(
+    currentUser.assinaturaConfig || {}
+  );
   const [assinaturaPorDocumento, setAssinaturaPorDocumento] = useState<Partial<Record<TipoDocumentoAssinaturaEscola, AjusteAssinaturaDocumento>>>(
     currentUser.assinaturaPorDocumento || {}
   );
@@ -174,6 +179,7 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
     setAssinaturaAlturaPx(currentUser.assinaturaAlturaPx ?? 48);
     setAssinaturaLarguraPx(currentUser.assinaturaLarguraPx ?? 148);
     setAssinaturaOffsetYPx(currentUser.assinaturaOffsetYPx ?? 0);
+    setAssinaturaConfig(currentUser.assinaturaConfig || {});
     setAssinaturaPorDocumento(currentUser.assinaturaPorDocumento || {});
   }, [currentUser]);
 
@@ -197,7 +203,7 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
     setMensagemErro(null);
     setMensagemSucesso(null);
     try {
-      const res = await processarAssinaturaUpload(file, 480);
+      const res = await processarAssinaturaUpload(file, 1200);
       if (res.sucesso && res.dataUrl) {
         setAssinaturaDigitalUrl(res.dataUrl);
         setAssinaturaAtiva(true);
@@ -212,16 +218,60 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
     }
   };
 
+  const handleOtimizarAssinaturaPessoal = async () => {
+    if (!assinaturaDigitalUrl.trim()) return;
+    setComprimindoAssinatura(true);
+    setMensagemErro(null);
+    setMensagemSucesso(null);
+    try {
+      const res = await otimizarAssinaturaExistente(assinaturaDigitalUrl, {
+        maxDimensao: 1200,
+        removerFundoBranco: true,
+        recortarMargens: true,
+        realcarContraste: true,
+        corTinta: assinaturaConfig.corTinta || 'original'
+      });
+      if (res.sucesso && res.dataUrl) {
+        setAssinaturaDigitalUrl(res.dataUrl);
+        setMensagemSucesso('Qualidade da assinatura otimizada (fundo removido, margens recortadas e traço realçado). Guarde as alterações para aplicar.');
+      } else {
+        setMensagemErro(res.erro || 'Não foi possível melhorar a qualidade desta assinatura.');
+      }
+    } finally {
+      setComprimindoAssinatura(false);
+    }
+  };
+
+  const atualizarConfigAssinaturaPadrao = (patch: Partial<AjusteAssinaturaDocumento>) => {
+    if (patch.alturaPx !== undefined) setAssinaturaAlturaPx(patch.alturaPx);
+    if (patch.larguraPx !== undefined) setAssinaturaLarguraPx(patch.larguraPx);
+    if (patch.offsetYPx !== undefined) setAssinaturaOffsetYPx(patch.offsetYPx);
+    setAssinaturaConfig(prev => ({ ...prev, ...patch }));
+  };
+
   const atualizarAjusteDoc = (
     docId: TipoDocumentoAssinaturaEscola,
     campo: keyof AjusteAssinaturaDocumento,
-    valor: boolean | number
+    valor: boolean | number | string
   ) => {
     setAssinaturaPorDocumento(prev => ({
       ...prev,
       [docId]: {
         ...(prev[docId] || {}),
         [campo]: valor
+      }
+    }));
+  };
+
+  const atualizarAjusteDocPatch = (
+    docId: TipoDocumentoAssinaturaEscola,
+    patch: Partial<AjusteAssinaturaDocumento>
+  ) => {
+    setAssinaturaPorDocumento(prev => ({
+      ...prev,
+      [docId]: {
+        ...(prev[docId] || {}),
+        ...patch
       }
     }));
   };
@@ -340,6 +390,13 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
         assinaturaAlturaPx,
         assinaturaLarguraPx,
         assinaturaOffsetYPx,
+        assinaturaConfig: {
+          ...assinaturaConfig,
+          ativa: assinaturaAtiva,
+          alturaPx: assinaturaAlturaPx,
+          larguraPx: assinaturaLarguraPx,
+          offsetYPx: assinaturaOffsetYPx
+        },
         assinaturaPorDocumento
       };
 
@@ -375,6 +432,7 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
               ...escolaAlvo,
               [mapCargo.urlKey]: sigParaEscola,
               [mapCargo.cfgKey]: {
+                ...assinaturaConfig,
                 ativa: assinaturaAtiva,
                 alturaPx: assinaturaAlturaPx,
                 larguraPx: assinaturaLarguraPx,
@@ -1382,54 +1440,24 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
                 )}
               </div>
 
-              <div className="space-y-2 pt-1">
-                <div>
-                  <div className="flex justify-between text-[11px] font-bold text-slate-700 dark:text-slate-300">
-                    <span>Altura padrão</span>
-                    <span>{assinaturaAlturaPx}px</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={18}
-                    max={96}
-                    value={assinaturaAlturaPx}
-                    onChange={(e) => setAssinaturaAlturaPx(Number(e.target.value))}
-                    className="w-full accent-indigo-600 cursor-pointer"
-                  />
-                </div>
-                <div>
-                  <div className="flex justify-between text-[11px] font-bold text-slate-700 dark:text-slate-300">
-                    <span>Comprimento (Largura) padrão</span>
-                    <span>{assinaturaLarguraPx}px</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={50}
-                    max={240}
-                    value={assinaturaLarguraPx}
-                    onChange={(e) => setAssinaturaLarguraPx(Number(e.target.value))}
-                    className="w-full accent-indigo-600 cursor-pointer"
-                  />
-                </div>
-                <div>
-                  <div className="flex justify-between text-[11px] font-bold text-slate-700 dark:text-slate-300">
-                    <span>Posição vertical padrão</span>
-                    <span>{assinaturaOffsetYPx}px</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={-30}
-                    max={24}
-                    value={assinaturaOffsetYPx}
-                    onChange={(e) => setAssinaturaOffsetYPx(Number(e.target.value))}
-                    className="w-full accent-indigo-600 cursor-pointer"
-                  />
-                </div>
+              <div className="bg-slate-50/70 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 rounded-xl p-3">
+                <SignatureAdjustmentControls
+                  value={{
+                    ...assinaturaConfig,
+                    alturaPx: assinaturaAlturaPx,
+                    larguraPx: assinaturaLarguraPx,
+                    offsetYPx: assinaturaOffsetYPx
+                  }}
+                  onChange={atualizarConfigAssinaturaPadrao}
+                  onOptimizeImage={assinaturaDigitalUrl ? handleOtimizarAssinaturaPessoal : undefined}
+                  otimizando={comprimindoAssinatura}
+                  accentColor="indigo"
+                />
               </div>
             </div>
 
-            <div className="bg-slate-50 border border-dashed border-slate-300 dark:border-slate-700 rounded-xl p-6 flex flex-col items-center justify-center min-h-[140px]">
-              <div className="relative inline-flex flex-col items-center justify-center min-w-[200px] py-2">
+            <div className="bg-slate-50 border border-dashed border-slate-300 dark:border-slate-700 rounded-xl p-6 flex flex-col items-center justify-center min-h-[160px] overflow-hidden">
+              <div className="relative inline-flex flex-col items-center justify-center min-w-[200px] py-3 overflow-visible">
                 <p className="text-[11px] font-bold text-slate-900 relative z-0">{currentUser.cargo || 'O Signatário'}</p>
                 <div className="w-44 border-b border-slate-800 mt-6 relative z-0" />
                 <p className="text-[11px] font-bold text-slate-900 mt-1 relative z-0">{nomeCompleto || currentUser.nomeCompleto}</p>
@@ -1437,13 +1465,18 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
                   <img
                     src={assinaturaDigitalUrl}
                     alt="Pré-visualização da assinatura"
-                    style={{
-                      height: `${assinaturaAlturaPx}px`,
-                      maxWidth: `${assinaturaLarguraPx}px`,
-                      width: 'auto',
-                      transform: `translate(-50%, calc(-55% + ${assinaturaOffsetYPx}px))`
-                    }}
-                    className="pointer-events-none absolute left-1/2 top-1/2 object-contain z-10 mix-blend-multiply"
+                    style={
+                      calcularEstiloAssinatura(
+                        {
+                          ...assinaturaConfig,
+                          alturaPx: assinaturaAlturaPx,
+                          larguraPx: assinaturaLarguraPx,
+                          offsetYPx: assinaturaOffsetYPx
+                        },
+                        false
+                      ).style
+                    }
+                    className="pointer-events-none absolute object-contain z-10"
                   />
                 )}
               </div>
@@ -1486,46 +1519,19 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
                         />
                       </label>
                       {ativaDoc && (
-                        <div className="space-y-1.5 pt-1 border-t border-slate-200/70 dark:border-slate-700/70">
-                          <div>
-                            <div className="flex justify-between text-[10px] text-slate-600 dark:text-slate-400">
-                              <span>Altura</span><span>{altDoc}px</span>
-                            </div>
-                            <input
-                              type="range"
-                              min={doc.compact ? 14 : 18}
-                              max={doc.compact ? 72 : 96}
-                              value={altDoc}
-                              onChange={(e) => atualizarAjusteDoc(doc.id, 'alturaPx', Number(e.target.value))}
-                              className="w-full accent-indigo-600 cursor-pointer"
-                            />
-                          </div>
-                          <div>
-                            <div className="flex justify-between text-[10px] text-slate-600 dark:text-slate-400">
-                              <span>Comprimento</span><span>{largDoc}px</span>
-                            </div>
-                            <input
-                              type="range"
-                              min={doc.compact ? 40 : 50}
-                              max={doc.compact ? 180 : 240}
-                              value={largDoc}
-                              onChange={(e) => atualizarAjusteDoc(doc.id, 'larguraPx', Number(e.target.value))}
-                              className="w-full accent-indigo-600 cursor-pointer"
-                            />
-                          </div>
-                          <div>
-                            <div className="flex justify-between text-[10px] text-slate-600 dark:text-slate-400">
-                              <span>Posição vertical</span><span>{offDoc}px</span>
-                            </div>
-                            <input
-                              type="range"
-                              min={-30}
-                              max={24}
-                              value={offDoc}
-                              onChange={(e) => atualizarAjusteDoc(doc.id, 'offsetYPx', Number(e.target.value))}
-                              className="w-full accent-indigo-600 cursor-pointer"
-                            />
-                          </div>
+                        <div className="pt-1.5 border-t border-slate-200/70 dark:border-slate-700/70">
+                          <SignatureAdjustmentControls
+                            compact={Boolean(doc.compact)}
+                            value={{
+                              ...assinaturaConfig,
+                              ...cfg,
+                              alturaPx: altDoc,
+                              larguraPx: largDoc,
+                              offsetYPx: offDoc
+                            }}
+                            onChange={(patch) => atualizarAjusteDocPatch(doc.id, patch)}
+                            accentColor="indigo"
+                          />
                         </div>
                       )}
                     </div>

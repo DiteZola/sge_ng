@@ -30,6 +30,8 @@ interface OfficialSignatureStampProps {
   larguraPx?: number;
   /** Ajuste vertical em px (negativo = sobe, positivo = desce) */
   offsetYPx?: number;
+  /** Ajustes avançados completos (sobrepõem escola/utilizador quando informados) */
+  ajusteOverride?: AjusteAssinaturaDocumento;
   compact?: boolean;
   align?: 'center' | 'left' | 'right';
   className?: string;
@@ -37,6 +39,104 @@ interface OfficialSignatureStampProps {
   nameClassName?: string;
   lineWidthClassName?: string;
   textColor?: string;
+}
+
+export const LIMITES_AJUSTE_ASSINATURA = {
+  offsetPercentMin: -300,
+  offsetPercentMax: 500,
+  escalaPercentMin: 20,
+  escalaPercentMax: 500,
+  alturaMin: 10,
+  alturaMax: 280,
+  larguraMin: 24,
+  larguraMax: 560,
+  offsetPxMin: -260,
+  offsetPxMax: 260,
+  rotacaoMin: -45,
+  rotacaoMax: 45,
+  opacidadeMin: 15,
+  opacidadeMax: 100,
+  contrasteMin: 50,
+  contrasteMax: 220
+} as const;
+
+export function clampNum(val: number, min: number, max: number, fallback: number): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+/**
+ * Calcula o CSS exato e unificado de uma assinatura digital (usado nos documentos reais,
+ * passes e pré-visualizações dos painéis de configuração).
+ */
+export function calcularEstiloAssinatura(
+  cfg: AjusteAssinaturaDocumento | undefined,
+  compact = false
+): {
+  style: React.CSSProperties;
+  alinhamento: 'left' | 'center' | 'right';
+  modoMistura: 'multiply' | 'darken' | 'normal';
+} {
+  const baseAltura = compact ? 32 : 48;
+  const baseLargura = compact ? 96 : 148;
+  const lim = LIMITES_AJUSTE_ASSINATURA;
+
+  const finalAltura = clampNum(cfg?.alturaPx ?? baseAltura, lim.alturaMin, lim.alturaMax, baseAltura);
+  const finalLargura = clampNum(cfg?.larguraPx ?? baseLargura, lim.larguraMin, lim.larguraMax, baseLargura);
+  const finalOffsetY = clampNum(cfg?.offsetYPx ?? 0, lim.offsetPxMin, lim.offsetPxMax, 0);
+  const finalOffsetX = clampNum(cfg?.offsetXPx ?? 0, lim.offsetPxMin, lim.offsetPxMax, 0);
+  const finalOffsetYPercent = clampNum(cfg?.offsetYPercent ?? 0, lim.offsetPercentMin, lim.offsetPercentMax, 0);
+  const finalOffsetXPercent = clampNum(cfg?.offsetXPercent ?? 0, lim.offsetPercentMin, lim.offsetPercentMax, 0);
+  const finalEscala = clampNum(cfg?.escalaPercent ?? 100, lim.escalaPercentMin, lim.escalaPercentMax, 100) / 100;
+  const finalRotacao = clampNum(cfg?.rotacaoDeg ?? 0, lim.rotacaoMin, lim.rotacaoMax, 0);
+  const finalOpacidade = clampNum(cfg?.opacidadePercent ?? 100, lim.opacidadeMin, lim.opacidadeMax, 100) / 100;
+  const finalContraste = clampNum(cfg?.contrastePercent ?? 112, lim.contrasteMin, lim.contrasteMax, 112);
+  const corTinta = cfg?.corTinta || 'original';
+  const modoMistura = cfg?.modoMistura || 'multiply';
+  const alinhamento = cfg?.alinhamento || 'center';
+
+  // Filtro de nitidez e tom de tinta
+  const filtros: string[] = [];
+  if (corTinta === 'preto') {
+    filtros.push('grayscale(100%)', `contrast(${Math.round(finalContraste * 1.18)}%)`, 'brightness(0.88)');
+  } else if (corTinta === 'azul_caneta') {
+    filtros.push(
+      'grayscale(100%)',
+      'sepia(100%)',
+      'hue-rotate(192deg)',
+      'saturate(420%)',
+      `contrast(${Math.round(finalContraste * 1.08)}%)`,
+      'brightness(0.82)'
+    );
+  } else if (finalContraste !== 100) {
+    filtros.push(`contrast(${Math.round(finalContraste)}%)`);
+  }
+
+  // Posicionamento relativo limpo (-300% a +500% somado ao offset em px)
+  const baseYPercent = compact ? -56 : -58;
+  const totalXExpr = `calc(-50% + ${finalOffsetXPercent}% + ${finalOffsetX}px)`;
+  const totalYExpr = `calc(${baseYPercent}% + ${finalOffsetYPercent}% + ${finalOffsetY}px)`;
+
+  const anchorLeft = alinhamento === 'left' ? '22%' : alinhamento === 'right' ? '78%' : '50%';
+
+  return {
+    alinhamento,
+    modoMistura,
+    style: {
+      height: `${finalAltura}px`,
+      width: `${finalLargura}px`,
+      maxWidth: 'none',
+      left: anchorLeft,
+      top: '50%',
+      opacity: finalOpacidade,
+      mixBlendMode: modoMistura,
+      filter: filtros.length > 0 ? filtros.join(' ') : undefined,
+      transform: `translate(${totalXExpr}, ${totalYExpr}) scale(${finalEscala}) rotate(${finalRotacao}deg)`,
+      transformOrigin: 'center center',
+      imageRendering: 'auto'
+    }
+  };
 }
 
 const DEFAULT_ENABLED_BY_DOC: Record<
@@ -183,7 +283,7 @@ function obterAjusteEscola(
  * Componente Oficial de Assinatura Sobreposta ao Cargo:
  * Suporta assinaturas pessoais carregadas por qualquer utilizador (Meu Perfil),
  * assinaturas institucionais da direção, ativação/desativação por documento e
- * ajuste fino de altura, comprimento (largura) e posição vertical.
+ * ajuste fino completo (-300% a 500% X/Y, escala até 500%, rotação, contraste, cor de tinta e alinhamento).
  */
 export const OfficialSignatureStamp: React.FC<OfficialSignatureStampProps> = ({
   escola,
@@ -197,6 +297,7 @@ export const OfficialSignatureStamp: React.FC<OfficialSignatureStampProps> = ({
   alturaPx,
   larguraPx,
   offsetYPx,
+  ajusteOverride,
   compact = false,
   align = 'center',
   className = '',
@@ -220,13 +321,32 @@ export const OfficialSignatureStamp: React.FC<OfficialSignatureStampProps> = ({
 
   const ajusteDocUser = func?.assinaturaPorDocumento?.[documentoTipo];
   const ajusteEscola = obterAjusteEscola(escola, cargoRole, documentoTipo);
+  const baseUserCfg: AjusteAssinaturaDocumento = {
+    ...(func?.assinaturaConfig || {}),
+    ...(func?.assinaturaAlturaPx !== undefined ? { alturaPx: func.assinaturaAlturaPx } : {}),
+    ...(func?.assinaturaLarguraPx !== undefined ? { larguraPx: func.assinaturaLarguraPx } : {}),
+    ...(func?.assinaturaOffsetYPx !== undefined ? { offsetYPx: func.assinaturaOffsetYPx } : {})
+  };
+
+  // Mesclar com prioridade: props explícitas > ajuste por documento do utilizador > ajuste da escola > padrão do utilizador
+  const ajusteMesclado: AjusteAssinaturaDocumento = {
+    ...baseUserCfg,
+    ...ajusteEscola,
+    ...(ajusteDocUser || {}),
+    ...(ajusteOverride || {}),
+    ...(alturaPx !== undefined ? { alturaPx } : {}),
+    ...(larguraPx !== undefined ? { larguraPx } : {}),
+    ...(offsetYPx !== undefined ? { offsetYPx } : {})
+  };
 
   const ativaPeloUtilizador =
     func?.assinaturaAtiva === false
       ? false
       : ajusteDocUser?.ativa !== undefined
         ? Boolean(ajusteDocUser.ativa)
-        : true;
+        : ajusteEscola.ativa !== undefined
+          ? Boolean(ajusteEscola.ativa)
+          : true;
 
   const podeMostrarAssinatura =
     Boolean(assinaturaUrl) &&
@@ -234,26 +354,16 @@ export const OfficialSignatureStamp: React.FC<OfficialSignatureStampProps> = ({
     ativaPeloUtilizador &&
     deveExibirAssinaturaCargoNoDocumento(escola, cargoRole, documentoTipo, chancelaAtiva);
 
-  const baseAltura = compact ? 32 : 48;
-  const baseLargura = compact ? 96 : 148;
-  const finalAltura = Math.max(
-    14,
-    Math.min(120, Number(alturaPx ?? ajusteDocUser?.alturaPx ?? ajusteEscola.alturaPx ?? func?.assinaturaAlturaPx ?? baseAltura))
-  );
-  const finalLargura = Math.max(
-    36,
-    Math.min(280, Number(larguraPx ?? ajusteDocUser?.larguraPx ?? ajusteEscola.larguraPx ?? func?.assinaturaLarguraPx ?? baseLargura))
-  );
-  const finalOffsetY = Math.max(
-    -40,
-    Math.min(40, Number(offsetYPx ?? ajusteDocUser?.offsetYPx ?? ajusteEscola.offsetYPx ?? func?.assinaturaOffsetYPx ?? 0))
-  );
+  const { style: imgStyle } = calcularEstiloAssinatura(ajusteMesclado, compact);
 
   const alignClasses =
     align === 'left' ? 'items-start text-left' : align === 'right' ? 'items-end text-right' : 'items-center text-center';
 
   return (
-    <div className={`relative inline-flex flex-col ${alignClasses} justify-center ${compact ? 'py-1' : 'py-1.5'} ${className}`}>
+    <div
+      data-official-signature="true"
+      className={`relative inline-flex flex-col ${alignClasses} justify-center overflow-visible ${compact ? 'py-1' : 'py-1.5'} ${className}`}
+    >
       <p
         className={
           labelClassName ||
@@ -291,13 +401,9 @@ export const OfficialSignatureStamp: React.FC<OfficialSignatureStampProps> = ({
         <img
           src={assinaturaUrl}
           alt={`Assinatura ${tituloCargo}`}
-          style={{
-            height: `${finalAltura}px`,
-            width: `${finalLargura}px`,
-            maxWidth: 'none',
-            transform: `translate(-50%, calc(${compact ? '-56%' : '-58%'} + ${finalOffsetY}px))`
-          }}
-          className="pointer-events-none select-none absolute left-1/2 top-1/2 object-contain z-10 mix-blend-multiply"
+          data-official-signature-img="true"
+          style={imgStyle}
+          className="pointer-events-none select-none absolute object-contain z-10"
           referrerPolicy="no-referrer"
         />
       )}

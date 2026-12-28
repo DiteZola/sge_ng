@@ -47,6 +47,7 @@ import { isEnsinoPrimario, isPrimeiroCiclo, isSegundoCiclo } from '../services/a
 import { normalizarMovimentosReceita } from '../utils/financialAnalytics';
 import { formatarDataHoraAngolana } from '../utils/dateFormat';
 import { avaliarEstadoDocumento, getDataValidadeAluno, getDataValidadeFuncionario } from '../utils/documentExpiryHelper';
+import { calcularAproveitamentoPautaGeralAlunos } from '../services/macEngine';
 
 interface AdminGlobalSchoolsViewProps {
   escolas: Escola[];
@@ -2011,6 +2012,23 @@ export const AdminGlobalSchoolsView: React.FC<AdminGlobalSchoolsViewProps> = ({
         const comissoesEsc = dbService.getComissoesTrabalho(esc.id);
         const planoEsc = dbService.getAtividadesPlano(esc.id);
         const relPedEsc = dbService.getRelatoriosPedagogicos(esc.id);
+        const anoAtivoEsc = (esc.anoLectivoActivo || '').trim() || undefined;
+        const resumoAcademicoEsc = calcularAproveitamentoPautaGeralAlunos({
+          alunos: alunosEsc,
+          notasConsolidadas: dbService.obterNotasConsolidadas(esc.id, anoAtivoEsc),
+          avaliacoes: avaliacoesEsc,
+          notas: dbService.getNotas(esc.id, anoAtivoEsc),
+          turmas: turmasEsc,
+          disciplinas: disciplinasEsc,
+          regrasMAC: regrasMacEsc,
+          juris: jurisEsc,
+          trimestreFiltro: 'anual',
+          anoLectivo: anoAtivoEsc,
+          nppAtivo: esc.nppAtivo !== false,
+          regimePeriodos: dbService.getRegimePeriodosAtivo(esc.id, anoAtivoEsc),
+          periodosConfig: dbService.getPeriodosLetivos(esc.id, anoAtivoEsc),
+          escolaId: esc.id
+        });
 
         // Assiduidade, Biblioteca, Património, Limpeza & Apoio
         const presencasFuncEsc = dbService.getPresencas(esc.id);
@@ -2440,6 +2458,28 @@ export const AdminGlobalSchoolsView: React.FC<AdminGlobalSchoolsViewProps> = ({
 
               {abaDetalhes360 === 'academico' && (
                 <div className="space-y-4 text-xs">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="p-3 rounded-xl bg-sky-50 border border-sky-200">
+                      <span className="text-[10px] font-bold uppercase text-sky-700">Avaliados (M / F)</span>
+                      <p className="text-lg font-black text-sky-950 tabular-nums mt-0.5">{resumoAcademicoEsc.totalAvaliados}</p>
+                      <p className="text-[10px] text-sky-700 tabular-nums">M: {resumoAcademicoEsc.avaliadosM} · F: {resumoAcademicoEsc.avaliadosF}</p>
+                    </div>
+                    <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+                      <span className="text-[10px] font-bold uppercase text-emerald-700">Aprovados (M / F)</span>
+                      <p className="text-lg font-black text-emerald-950 tabular-nums mt-0.5">{resumoAcademicoEsc.aprovados}</p>
+                      <p className="text-[10px] text-emerald-700 tabular-nums">M: {resumoAcademicoEsc.aprovadosM} · F: {resumoAcademicoEsc.aprovadosF}</p>
+                    </div>
+                    <div className="p-3 rounded-xl bg-rose-50 border border-rose-200">
+                      <span className="text-[10px] font-bold uppercase text-rose-700">Reprov. / Recurso (M / F)</span>
+                      <p className="text-lg font-black text-rose-950 tabular-nums mt-0.5">{resumoAcademicoEsc.recurso + resumoAcademicoEsc.reprovados}</p>
+                      <p className="text-[10px] text-rose-700 tabular-nums">M: {resumoAcademicoEsc.recursoM + resumoAcademicoEsc.reprovadosM} · F: {resumoAcademicoEsc.recursoF + resumoAcademicoEsc.reprovadosF}</p>
+                    </div>
+                    <div className="p-3 rounded-xl bg-violet-50 border border-violet-200">
+                      <span className="text-[10px] font-bold uppercase text-violet-700">Média & Taxa Real</span>
+                      <p className="text-lg font-black text-violet-950 tabular-nums mt-0.5">{resumoAcademicoEsc.totalAvaliados > 0 ? resumoAcademicoEsc.mediaNotas.toFixed(1) : '—'} val</p>
+                      <p className="text-[10px] text-violet-700 tabular-nums">Aprovação: {resumoAcademicoEsc.taxaAprovacao}%</p>
+                    </div>
+                  </div>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200">
                       <span className="text-[10px] font-bold uppercase text-indigo-700">Currículo & Atribuições</span>

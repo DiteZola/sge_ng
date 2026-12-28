@@ -866,42 +866,10 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
         periodosConfig,
         escolaId: isVisaoRedeTodas ? 'todas' : escolaExibida.id
       });
-      const resMCls = calcularAproveitamentoPautaGeralAlunos({
-        alunos: alunosCls.filter(a => a.genero === 'M'),
-        notasConsolidadas: notasFiltradas,
-        avaliacoes: avaliacoesStat,
-        notas: notasAvStat,
-        turmas: turmasCls,
-        disciplinas: disciplinasPermitidas,
-        regrasMAC,
-        juris: jurisTodos,
-        trimestreFiltro: triFiltroCanonical,
-        anoLectivo: anoFiltroCanonical,
-        nppAtivo: nppAtivoEfetivo,
-        regimePeriodos,
-        periodosConfig,
-        escolaId: isVisaoRedeTodas ? 'todas' : escolaExibida.id
-      });
-      const resFCls = calcularAproveitamentoPautaGeralAlunos({
-        alunos: alunosCls.filter(a => a.genero === 'F'),
-        notasConsolidadas: notasFiltradas,
-        avaliacoes: avaliacoesStat,
-        notas: notasAvStat,
-        turmas: turmasCls,
-        disciplinas: disciplinasPermitidas,
-        regrasMAC,
-        juris: jurisTodos,
-        trimestreFiltro: triFiltroCanonical,
-        anoLectivo: anoFiltroCanonical,
-        nppAtivo: nppAtivoEfetivo,
-        regimePeriodos,
-        periodosConfig,
-        escolaId: isVisaoRedeTodas ? 'todas' : escolaExibida.id
-      });
       const taxa = resCls.totalAvaliados > 0 ? ((resCls.aprovados / resCls.totalAvaliados) * 100).toFixed(1) : '0.0';
       const taxaReprov = resCls.totalAvaliados > 0 ? (((resCls.recurso + resCls.reprovados) / resCls.totalAvaliados) * 100).toFixed(1) : '0.0';
-      const taxaM = resMCls.totalAvaliados > 0 ? ((resMCls.aprovados / resMCls.totalAvaliados) * 100).toFixed(1) : '0.0';
-      const taxaF = resFCls.totalAvaliados > 0 ? ((resFCls.aprovados / resFCls.totalAvaliados) * 100).toFixed(1) : '0.0';
+      const taxaM = resCls.avaliadosM > 0 ? ((resCls.aprovadosM / resCls.avaliadosM) * 100).toFixed(1) : '0.0';
+      const taxaF = resCls.avaliadosF > 0 ? ((resCls.aprovadosF / resCls.avaliadosF) * 100).toFixed(1) : '0.0';
       const media = resMediaCls.mediaGeral !== null
         ? resMediaCls.mediaGeral.toFixed(1)
         : (resCls.totalAvaliados > 0 ? resCls.mediaNotas.toFixed(1) : '—');
@@ -913,9 +881,17 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
       return {
         classe,
         matriculados: alunosCls.length,
+        matriculadosM: alunosCls.filter(a => a.genero === 'M').length,
+        matriculadosF: alunosCls.filter(a => a.genero === 'F').length,
         avaliados: resCls.totalAvaliados,
+        avaliadosM: resCls.avaliadosM,
+        avaliadosF: resCls.avaliadosF,
         aprovados: resCls.aprovados,
+        aprovadosM: resCls.aprovadosM,
+        aprovadosF: resCls.aprovadosF,
         reprovados: resCls.recurso + resCls.reprovados,
+        reprovadosM: resCls.recursoM + resCls.reprovadosM,
+        reprovadosF: resCls.recursoF + resCls.reprovadosF,
         somaMedias: mediaNum * resCls.totalAvaliados,
         taxaAprovacao: parseFloat(taxa),
         taxaReprovacao: parseFloat(taxaReprov),
@@ -923,6 +899,8 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
         taxaAprovacaoF: parseFloat(taxaF),
         mediaNormalizadaPct,
         mediaGeral: media,
+        mediaM: resCls.avaliadosM > 0 ? resCls.mediaNotasM.toFixed(1) : '—',
+        mediaF: resCls.avaliadosF > 0 ? resCls.mediaNotasF.toFixed(1) : '—',
         disciplinasComNotas: resMediaCls.disciplinasComNotas,
         totalDisciplinasNecessarias: resMediaCls.totalDisciplinasNecessarias
       };
@@ -1041,9 +1019,17 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
         ordem: s.ordem
       } as Disciplina,
       avaliados: s.avaliados,
+      avaliadosM: s.avaliadosM,
+      avaliadosF: s.avaliadosF,
       positivas: s.positivas,
+      positivasM: s.positivasM,
+      positivasF: s.positivasF,
       negativas: s.negativas,
+      negativasM: s.negativasM,
+      negativasF: s.negativasF,
       taxa: s.taxaAprovacao,
+      taxaM: s.taxaAprovacaoM,
+      taxaF: s.taxaAprovacaoF,
       media: s.media !== null ? s.media.toFixed(1) : '—'
     }));
   }, [isVisaoRedeTodas, disciplinasPermitidas, notasFiltradas, avaliacoesStat, notasAvStat, turmasFiltradas, alunosFiltrados, regrasMAC, jurisTodos, triFiltroCanonical, anoFiltroCanonical, nppAtivoEfetivo, regimePeriodosStat, periodosConfigStat, escolaExibida.id]);
@@ -1074,48 +1060,17 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
         periodosConfig: periodosConfigStat,
         escolaId: t.escolaId || escolaExibida.id
       });
-      const resM = calcularAproveitamentoPautaGeralAlunos({
-        alunos: alunosDaTurma.filter(a => a.genero === 'M'),
-        notasConsolidadas: notasFiltradas,
-        avaliacoes: avaliacoesStat,
-        notas: notasAvStat,
-        turmas: [t],
-        disciplinas: disciplinasPermitidas,
-        regrasMAC,
-        juris: jurisTodos,
-        trimestreFiltro: triFiltroCanonical,
-        anoLectivo: anoFiltroCanonical,
-        nppAtivo: nppAtivoEfetivo,
-        regimePeriodos: regimePeriodosStat,
-        periodosConfig: periodosConfigStat,
-        escolaId: t.escolaId || escolaExibida.id
-      });
-      const resF = calcularAproveitamentoPautaGeralAlunos({
-        alunos: alunosDaTurma.filter(a => a.genero === 'F'),
-        notasConsolidadas: notasFiltradas,
-        avaliacoes: avaliacoesStat,
-        notas: notasAvStat,
-        turmas: [t],
-        disciplinas: disciplinasPermitidas,
-        regrasMAC,
-        juris: jurisTodos,
-        trimestreFiltro: triFiltroCanonical,
-        anoLectivo: anoFiltroCanonical,
-        nppAtivo: nppAtivoEfetivo,
-        regimePeriodos: regimePeriodosStat,
-        periodosConfig: periodosConfigStat,
-        escolaId: t.escolaId || escolaExibida.id
-      });
-
       const desistentesTotal = resTurma.desistentesOuTransferidos;
       const avaliadosTotal = resTurma.totalAvaliados;
-      const avaliadosM = resM.totalAvaliados;
-      const avaliadosF = resF.totalAvaliados;
+      const avaliadosM = resTurma.avaliadosM;
+      const avaliadosF = resTurma.avaliadosF;
 
       const aprovadosTotal = resTurma.aprovados;
-      const aprovadosM = resM.aprovados;
-      const aprovadosF = resF.aprovados;
+      const aprovadosM = resTurma.aprovadosM;
+      const aprovadosF = resTurma.aprovadosF;
       const reprovadosTotal = resTurma.recurso + resTurma.reprovados;
+      const reprovadosM = resTurma.recursoM + resTurma.reprovadosM;
+      const reprovadosF = resTurma.recursoF + resTurma.reprovadosF;
 
       const percAprovados = avaliadosTotal > 0 ? ((aprovadosTotal / avaliadosTotal) * 100).toFixed(1) : '0.0';
       const percReprovados = avaliadosTotal > 0 ? ((reprovadosTotal / avaliadosTotal) * 100).toFixed(1) : '0.0';
@@ -1136,6 +1091,8 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
         aprovadosF,
         percAprovados,
         reprovadosTotal,
+        reprovadosM,
+        reprovadosF,
         percReprovados,
         mediaTurma,
         ehTerminal: isClasseFinal(t.classe)
@@ -1145,17 +1102,39 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
 
   const totaisGeraisMapa = useMemo(() => {
     let matriculados = 0;
+    let matriculadosM = 0;
+    let matriculadosF = 0;
     let avaliados = 0;
+    let avaliadosM = 0;
+    let avaliadosF = 0;
     let aprovados = 0;
+    let aprovadosM = 0;
+    let aprovadosF = 0;
     let reprovados = 0;
+    let reprovadosM = 0;
+    let reprovadosF = 0;
     mapaRendimentoTurmas.forEach(m => {
       matriculados += m.matriculadosTotal;
+      matriculadosM += m.matriculadosM;
+      matriculadosF += m.matriculadosF;
       avaliados += m.avaliadosTotal;
+      avaliadosM += m.avaliadosM;
+      avaliadosF += m.avaliadosF;
       aprovados += m.aprovadosTotal;
+      aprovadosM += m.aprovadosM;
+      aprovadosF += m.aprovadosF;
       reprovados += m.reprovadosTotal;
+      reprovadosM += m.reprovadosM;
+      reprovadosF += m.reprovadosF;
     });
     const taxaGeral = avaliados > 0 ? ((aprovados / avaliados) * 100).toFixed(1) : '0.0';
-    return { matriculados, avaliados, aprovados, reprovados, taxaGeral };
+    return {
+      matriculados, matriculadosM, matriculadosF,
+      avaliados, avaliadosM, avaliadosF,
+      aprovados, aprovadosM, aprovadosF,
+      reprovados, reprovadosM, reprovadosF,
+      taxaGeral
+    };
   }, [mapaRendimentoTurmas]);
 
   const rendimentoDetalhadoPorDisciplina = useMemo(() => {
@@ -1219,8 +1198,14 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
         } as Disciplina,
         ordem: s.ordem,
         totalAvaliados: s.avaliados,
+        avaliadosM: s.avaliadosM,
+        avaliadosF: s.avaliadosF,
         totalPositivas: s.positivas,
+        positivasM: s.positivasM,
+        positivasF: s.positivasF,
         totalNegativas: s.negativas,
+        negativasM: s.negativasM,
+        negativasF: s.negativasF,
         taxaAproveitamento,
         mediaDisciplina,
         statusQualitativo
@@ -1366,24 +1351,31 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
         (f.role === 'Professor' || f.ehProfessor || f.categoriaProfissional?.toLowerCase().includes('prof') || f.categoriaProfissional?.toLowerCase().includes('doc'))
       ).length;
 
+      const disciplinasEsc = dbService.getDisciplinas(esc.id, anoEsc || undefined);
+      const regimePeriodosEsc = dbService.getRegimePeriodosAtivo(esc.id, anoEsc || undefined);
+      const periodosConfigEsc = dbService.getPeriodosLetivos(esc.id, anoEsc || undefined);
+
       const resEsc = calcularAproveitamentoPautaGeralAlunos({
         alunos: alunosEsc,
         notasConsolidadas: notasBase.filter(n => (n.escolaId === esc.id || (!n.escolaId && alunosEscIds.has(n.alunoId))) && (!anoEsc || n.anoLectivo === anoEsc)),
         avaliacoes: avaliacoesStat.filter(av => (!av.escolaId || av.escolaId === esc.id) && (!anoEsc || av.anoLectivo === anoEsc)),
         notas: notasAvStat.filter(nt => (!nt.escolaId || nt.escolaId === esc.id) && (!anoEsc || nt.anoLectivo === anoEsc)),
         turmas: turmasEsc,
+        disciplinas: disciplinasEsc,
         regrasMAC,
         juris: jurisTodos.filter(j => (!j.escolaId || j.escolaId === esc.id) && (!anoEsc || j.anoLectivo === anoEsc)),
         trimestreFiltro: triFiltroCanonical,
-        anoLectivo: anoEsc || 'todos',
+        anoLectivo: anoEsc || undefined,
         nppAtivo: esc.nppAtivo !== false,
+        regimePeriodos: regimePeriodosEsc,
+        periodosConfig: periodosConfigEsc,
         escolaId: esc.id
       });
 
       const avaliados = resEsc.totalAvaliados;
       const aprovados = resEsc.aprovados;
       const taxaAprovacao = avaliados > 0 ? parseFloat(((aprovados / avaliados) * 100).toFixed(1)) : 0;
-      const mediaGeral = avaliados > 0 ? String(Math.round(resEsc.mediaNotas)) : '—';
+      const mediaGeral = avaliados > 0 ? resEsc.mediaNotas.toFixed(1) : '—';
 
       const presEsc = presencasTodas.filter(p => p.escolaId === esc.id && (!anoEsc || p.anoLectivo === anoEsc));
       const assiduidadePct = presEsc.length > 0
@@ -1401,7 +1393,11 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
         matriculadosF,
         desistentes,
         avaliados,
+        avaliadosM: resEsc.avaliadosM,
+        avaliadosF: resEsc.avaliadosF,
         aprovados,
+        aprovadosM: resEsc.aprovadosM,
+        aprovadosF: resEsc.aprovadosF,
         taxaAprovacao,
         mediaGeral,
         assiduidadePct
@@ -1444,11 +1440,14 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
           avaliacoes: avaliacoesStat,
           notas: notasAvStat,
           turmas: g.turmasCurso,
+          disciplinas: disciplinasPermitidas,
           regrasMAC,
           juris: jurisTodos,
           trimestreFiltro: triFiltroCanonical,
           anoLectivo: anoFiltroCanonical,
           nppAtivo: nppAtivoEfetivo,
+          regimePeriodos: regimePeriodosStat,
+          periodosConfig: periodosConfigStat,
           escolaId: isVisaoRedeTodas ? 'todas' : escolaExibida.id
         });
         return {
@@ -1457,14 +1456,19 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
           turmasCount: g.turmasCurso.length,
           matriculados: g.alunosCurso.length,
           avaliados: resC.totalAvaliados,
+          avaliadosM: resC.avaliadosM,
+          avaliadosF: resC.avaliadosF,
           aprovados: resC.aprovados,
+          aprovadosM: resC.aprovadosM,
+          aprovadosF: resC.aprovadosF,
+          reprovados: resC.recurso + resC.reprovados,
           somaMedias: resC.mediaNotas * resC.totalAvaliados,
           taxaAprovacao: resC.totalAvaliados > 0 ? Number(((resC.aprovados / resC.totalAvaliados) * 100).toFixed(1)) : 0,
-          mediaGeral: resC.totalAvaliados > 0 ? String(Math.round(resC.mediaNotas)) : '—'
+          mediaGeral: resC.totalAvaliados > 0 ? resC.mediaNotas.toFixed(1) : '—'
         };
       })
       .sort((a, b) => b.matriculados - a.matriculados || a.curso.localeCompare(b.curso, 'pt'));
-  }, [isVisaoRedeTodas, escolaExibida.id, turmasFiltradas, alunos, notasFiltradas, regrasMAC, jurisTodos, triFiltroCanonical, anoFiltroCanonical, nppAtivoEfetivo]);
+  }, [isVisaoRedeTodas, escolaExibida.id, turmasFiltradas, alunos, notasFiltradas, avaliacoesStat, notasAvStat, disciplinasPermitidas, regrasMAC, jurisTodos, triFiltroCanonical, anoFiltroCanonical, nppAtivoEfetivo, regimePeriodosStat, periodosConfigStat]);
 
   // Ações
   const handleImprimir = () => {
@@ -2757,7 +2761,7 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
           </div>
 
           <div className="h-56 border border-slate-200 rounded-xl p-3 bg-slate-50/30">
-            <p className="text-xs font-black text-slate-800 mb-2">Positivas vs Negativas por Disciplina (%)</p>
+            <p className="text-xs font-black text-slate-800 mb-2">Positivas vs Negativas (M / F) por Disciplina</p>
             {aproveitamentoDisciplinas.length === 0 ? (
               <div className="h-40 flex items-center justify-center text-xs text-slate-400">Sem notas por disciplina.</div>
             ) : (
@@ -2765,28 +2769,40 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
                 <AreaChart
                   data={aproveitamentoDisciplinas.slice(0, 10).map(d => ({
                     disc: (d.disciplina.codigo && d.disciplina.codigo !== '—' ? d.disciplina.codigo : d.disciplina.nome.slice(0, 6)).toUpperCase(),
-                    positivasPct: d.taxa,
-                    negativasPct: parseFloat(Math.max(0, 100 - d.taxa).toFixed(1))
+                    posM: d.positivasM,
+                    posF: d.positivasF,
+                    negM: d.negativasM,
+                    negF: d.negativasF
                   }))}
                   margin={{ top: 4, right: 8, left: -16, bottom: 0 }}
                 >
                   <defs>
-                    <linearGradient id="statDiscPos" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#0ea5e9" stopOpacity={0.32} />
-                      <stop offset="95%" stopColor="#0ea5e9" stopOpacity={0.02} />
+                    <linearGradient id="statDiscPosM" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#2563eb" stopOpacity={0.32} />
+                      <stop offset="95%" stopColor="#2563eb" stopOpacity={0.02} />
                     </linearGradient>
-                    <linearGradient id="statDiscNeg" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#f97316" stopOpacity={0.28} />
+                    <linearGradient id="statDiscPosF" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#10b981" stopOpacity={0.3} />
+                      <stop offset="95%" stopColor="#10b981" stopOpacity={0.02} />
+                    </linearGradient>
+                    <linearGradient id="statDiscNegM" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#f97316" stopOpacity={0.26} />
                       <stop offset="95%" stopColor="#f97316" stopOpacity={0.02} />
+                    </linearGradient>
+                    <linearGradient id="statDiscNegF" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#e11d48" stopOpacity={0.24} />
+                      <stop offset="95%" stopColor="#e11d48" stopOpacity={0.02} />
                     </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
                   <XAxis dataKey="disc" stroke="#64748b" fontSize={9} />
-                  <YAxis stroke="#64748b" fontSize={10} unit="%" domain={[0, 100]} />
-                  <Tooltip formatter={(v: any, n: any) => [`${v}%`, n]} />
-                  <Legend wrapperStyle={{ fontSize: '10px' }} />
-                  <Area type="monotone" dataKey="positivasPct" name="Positivas (%)" stroke="#0ea5e9" strokeWidth={2.2} fill="url(#statDiscPos)" />
-                  <Area type="monotone" dataKey="negativasPct" name="Negativas (%)" stroke="#f97316" strokeWidth={2} fill="url(#statDiscNeg)" />
+                  <YAxis stroke="#64748b" fontSize={10} allowDecimals={false} />
+                  <Tooltip />
+                  <Legend wrapperStyle={{ fontSize: '9px' }} />
+                  <Area type="monotone" dataKey="posM" name="Pos. M" stroke="#2563eb" strokeWidth={2} fill="url(#statDiscPosM)" />
+                  <Area type="monotone" dataKey="posF" name="Pos. F" stroke="#10b981" strokeWidth={2} fill="url(#statDiscPosF)" />
+                  <Area type="monotone" dataKey="negM" name="Neg. M" stroke="#f97316" strokeWidth={1.8} fill="url(#statDiscNegM)" />
+                  <Area type="monotone" dataKey="negF" name="Neg. F" stroke="#e11d48" strokeWidth={1.8} fill="url(#statDiscNegF)" />
                 </AreaChart>
               </ResponsiveContainer>
             )}

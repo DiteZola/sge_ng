@@ -45,7 +45,7 @@ import {
   Palette,
   PenTool
 } from 'lucide-react';
-import { LogAuditoria, Escola, Funcionario, Aluno, ConfiguracaoSistema, UserRole, RegraCalculoMAC, NivelEnsino, TipoDocumentoAssinaturaEscola } from '../types';
+import { LogAuditoria, Escola, Funcionario, Aluno, ConfiguracaoSistema, UserRole, RegraCalculoMAC, NivelEnsino, TipoDocumentoAssinaturaEscola, AjusteAssinaturaDocumento } from '../types';
 import {
   dbService,
   IncrementalBackupSummary,
@@ -58,7 +58,9 @@ import { DocumentTemplateConfigModal } from './DocumentTemplateConfigModal';
 import { PDF_DOCUMENT_DEFINITIONS } from '../utils/documentTemplateResolver';
 import { avaliarExpressaoNota } from '../services/macEngine';
 import { comprimirImagemBase64 } from '../utils/imageOptimizer';
-import { processarAssinaturaUpload } from '../utils/imageCompressor';
+import { processarAssinaturaUpload, otimizarAssinaturaExistente } from '../utils/imageCompressor';
+import { SignatureAdjustmentControls } from './SignatureAdjustmentControls';
+import { calcularEstiloAssinatura } from './OfficialSignatureStamp';
 import {
   enforceHttpsTransport,
   getTransportSecurityInfo,
@@ -133,6 +135,7 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
   const [senhaDespNovaInput, setSenhaDespNovaInput] = useState('');
   const [senhaDespConfirmInput, setSenhaDespConfirmInput] = useState('');
   const [salvandoSenhaDesp, setSalvandoSenhaDesp] = useState(false);
+  const [otimizandoAssinaturaKey, setOtimizandoAssinaturaKey] = useState<string | null>(null);
 
   useEffect(() => {
     if (initialTab) {
@@ -928,7 +931,7 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
       e.target.value = '';
       return;
     }
-    const res = await processarAssinaturaUpload(file, 480);
+    const res = await processarAssinaturaUpload(file, 1200);
     if (!res.sucesso || !res.dataUrl) {
       notificarErro(res.erro || 'Não foi possível processar a imagem da assinatura.');
       e.target.value = '';
@@ -942,26 +945,59 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
     dbService.salvarEscola(escolaAtualizada);
     setEscolaData(escolaAtualizada);
     if (onAtualizarEscola) onAtualizarEscola(escolaAtualizada);
-    notificar(`Assinatura de ${cargoLabel} carregada (transparência preservada), gravada e sincronizada.`);
+    notificar(`Assinatura de ${cargoLabel} carregada em alta nitidez (fundo limpo e margens ajustadas), gravada e sincronizada.`);
     e.target.value = '';
   };
 
   const handleAjusteAssinaturaCargo = (
     cfgKey: 'assinaturaDiretorConfig' | 'assinaturaSubdiretorPedagogicoConfig' | 'assinaturaSubdiretorAdministrativoConfig',
-    campo: 'alturaPx' | 'larguraPx' | 'offsetYPx',
-    valor: number
+    patch: Partial<AjusteAssinaturaDocumento>
   ) => {
     const escolaAtualizada: Escola = {
       ...escolaData,
       [cfgKey]: {
         ...(escolaData[cfgKey] || {}),
-        [campo]: valor
+        ...patch
       },
       atualizadoEm: new Date().toISOString()
     };
     dbService.salvarEscola(escolaAtualizada);
     setEscolaData(escolaAtualizada);
     if (onAtualizarEscola) onAtualizarEscola(escolaAtualizada);
+  };
+
+  const handleOtimizarAssinaturaCargo = async (
+    cargoKey: 'assinaturaDiretorUrl' | 'assinaturaSubdiretorPedagogicoUrl' | 'assinaturaSubdiretorAdministrativoUrl',
+    cargoLabel: string,
+    corTinta?: 'original' | 'preto' | 'azul_caneta'
+  ) => {
+    const urlAtual = (escolaData[cargoKey] || '').trim();
+    if (!urlAtual) return;
+    setOtimizandoAssinaturaKey(cargoKey);
+    try {
+      const res = await otimizarAssinaturaExistente(urlAtual, {
+        maxDimensao: 1200,
+        removerFundoBranco: true,
+        recortarMargens: true,
+        realcarContraste: true,
+        corTinta: corTinta || 'original'
+      });
+      if (!res.sucesso || !res.dataUrl) {
+        notificarErro(res.erro || 'Não foi possível melhorar a qualidade desta assinatura.');
+        return;
+      }
+      const escolaAtualizada: Escola = {
+        ...escolaData,
+        [cargoKey]: res.dataUrl,
+        atualizadoEm: new Date().toISOString()
+      };
+      dbService.salvarEscola(escolaAtualizada);
+      setEscolaData(escolaAtualizada);
+      if (onAtualizarEscola) onAtualizarEscola(escolaAtualizada);
+      notificar(`Qualidade da assinatura de ${cargoLabel} otimizada (fundo removido, bordas recortadas e traço realçado).`);
+    } finally {
+      setOtimizandoAssinaturaKey(null);
+    }
   };
 
   const handleRemoverAssinaturaCargo = (
@@ -3918,9 +3954,7 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
                 const logoNorm = (escolaData.logotipoUrl || (escolaData as { logotipo?: string }).logotipo || '').trim();
                 const urlTrim = (sig.url || '').trim();
                 const urlValida = urlTrim && urlTrim !== logoNorm && urlTrim !== '__idb_media__' && urlTrim !== '[CHUNKED]' ? urlTrim : '';
-                const alturaPx = sig.cfg?.alturaPx ?? 48;
-                const larguraPx = sig.cfg?.larguraPx ?? 148;
-                const offsetYPx = sig.cfg?.offsetYPx ?? 0;
+                const { style: previewImgStyle } = calcularEstiloAssinatura(sig.cfg, false);
                 return (
                   <div key={sig.key} className="p-4 rounded-2xl border border-gray-200 bg-slate-50/70 space-y-3 flex flex-col justify-between">
                     <div className="space-y-2">
@@ -3932,22 +3966,17 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
                       </div>
 
                       {/* Pré-visualização Real: Assinatura à frente do cargo */}
-                      <div className="bg-white border border-slate-200 rounded-xl p-4 text-center">
-                        <div className="relative inline-flex flex-col items-center justify-center min-w-[170px] py-2">
+                      <div className="bg-white border border-slate-200 rounded-xl p-5 text-center overflow-hidden min-h-[120px] flex items-center justify-center">
+                        <div className="relative inline-flex flex-col items-center justify-center min-w-[170px] py-3 overflow-visible">
                           <p className="text-[11px] font-bold text-gray-900 relative z-0">{sig.cargoTexto}</p>
-                          <div className="w-40 border-b border-gray-800 mt-4 relative z-0" />
+                          <div className="w-40 border-b border-gray-800 mt-5 relative z-0" />
                           <p className="text-[11px] font-bold text-gray-900 mt-1 relative z-0">{sig.nomeTexto}</p>
                           {urlValida && (
                             <img
                               src={urlValida}
                               alt={`Assinatura ${sig.label}`}
-                              style={{
-                                height: `${alturaPx}px`,
-                                maxWidth: `${larguraPx}px`,
-                                width: 'auto',
-                                transform: `translate(-50%, calc(-58% + ${offsetYPx}px))`
-                              }}
-                              className="pointer-events-none absolute left-1/2 top-1/2 object-contain z-10 mix-blend-multiply"
+                              style={previewImgStyle}
+                              className="pointer-events-none absolute object-contain z-10"
                               referrerPolicy="no-referrer"
                             />
                           )}
@@ -3955,49 +3984,14 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
                       </div>
 
                       {urlValida && (
-                        <div className="bg-white border border-slate-200 rounded-xl p-2.5 space-y-1.5">
-                          <div>
-                            <div className="flex justify-between text-[10px] font-bold text-gray-700">
-                              <span>Altura</span>
-                              <span>{alturaPx}px</span>
-                            </div>
-                            <input
-                              type="range"
-                              min={18}
-                              max={96}
-                              value={alturaPx}
-                              onChange={(e) => handleAjusteAssinaturaCargo(sig.cfgKey, 'alturaPx', Number(e.target.value))}
-                              className="w-full accent-indigo-600 cursor-pointer"
-                            />
-                          </div>
-                          <div>
-                            <div className="flex justify-between text-[10px] font-bold text-gray-700">
-                              <span>Comprimento</span>
-                              <span>{larguraPx}px</span>
-                            </div>
-                            <input
-                              type="range"
-                              min={50}
-                              max={240}
-                              value={larguraPx}
-                              onChange={(e) => handleAjusteAssinaturaCargo(sig.cfgKey, 'larguraPx', Number(e.target.value))}
-                              className="w-full accent-indigo-600 cursor-pointer"
-                            />
-                          </div>
-                          <div>
-                            <div className="flex justify-between text-[10px] font-bold text-gray-700">
-                              <span>Posição vertical</span>
-                              <span>{offsetYPx}px</span>
-                            </div>
-                            <input
-                              type="range"
-                              min={-30}
-                              max={24}
-                              value={offsetYPx}
-                              onChange={(e) => handleAjusteAssinaturaCargo(sig.cfgKey, 'offsetYPx', Number(e.target.value))}
-                              className="w-full accent-indigo-600 cursor-pointer"
-                            />
-                          </div>
+                        <div className="bg-white border border-slate-200 rounded-xl p-3">
+                          <SignatureAdjustmentControls
+                            value={sig.cfg || {}}
+                            onChange={(patch) => handleAjusteAssinaturaCargo(sig.cfgKey, patch)}
+                            onOptimizeImage={() => handleOtimizarAssinaturaCargo(sig.key, sig.label, sig.cfg?.corTinta)}
+                            otimizando={otimizandoAssinaturaKey === sig.key}
+                            accentColor="indigo"
+                          />
                         </div>
                       )}
                     </div>

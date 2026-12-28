@@ -184,6 +184,25 @@ export interface AjusteAssinaturaDocumento {
   alturaPx?: number;
   larguraPx?: number;
   offsetYPx?: number;
+  offsetXPx?: number;
+  /** Ajuste vertical percentual (-300% a 500%) */
+  offsetYPercent?: number;
+  /** Ajuste horizontal percentual (-300% a 500%) */
+  offsetXPercent?: number;
+  /** Escala / zoom percentual (20% a 500%, padrão 100%) */
+  escalaPercent?: number;
+  /** Rotação em graus (-45 a 45) */
+  rotacaoDeg?: number;
+  /** Opacidade percentual (15 a 100) */
+  opacidadePercent?: number;
+  /** Contraste / nitidez percentual (50 a 220) */
+  contrastePercent?: number;
+  /** Tom da tinta da assinatura */
+  corTinta?: 'original' | 'preto' | 'azul_caneta';
+  /** Modo de mistura com o papel */
+  modoMistura?: 'multiply' | 'darken' | 'normal';
+  /** Alinhamento horizontal relativo à linha de assinatura */
+  alinhamento?: 'left' | 'center' | 'right';
 }
 
 export type TipoDocumentoAssinaturaEscola =
@@ -577,6 +596,7 @@ export interface Funcionario {
   assinaturaAlturaPx?: number;
   assinaturaLarguraPx?: number;
   assinaturaOffsetYPx?: number;
+  assinaturaConfig?: AjusteAssinaturaDocumento;
   assinaturaPorDocumento?: Partial<Record<TipoDocumentoAssinaturaEscola, AjusteAssinaturaDocumento>>;
   password?: string;
   role: UserRole;
@@ -1792,6 +1812,7 @@ export interface ConfiguracaoPassesEscola {
   assinaturaAlturaPx?: number;
   assinaturaLarguraPx?: number;
   assinaturaOffsetYPx?: number;
+  assinaturaConfig?: AjusteAssinaturaDocumento;
   tamanhoFoto?: 'padrao' | 'grande' | 'maximo'; // Tamanho ampliado da foto 3x4
   passesFuncionarios?: ConfiguracaoPassesFuncionariosEscola;
   atualizadoEm?: string;
@@ -1845,6 +1866,7 @@ export interface ConfiguracaoPassesFuncionariosEscola {
   assinaturaAlturaPx?: number;
   assinaturaLarguraPx?: number;
   assinaturaOffsetYPx?: number;
+  assinaturaConfig?: AjusteAssinaturaDocumento;
   tamanhoFoto?: 'padrao' | 'grande' | 'maximo';
   validadeAnos?: 1 | 2 | 3 | 4 | 5;
   modoValidade?: 'anos_letivos' | 'anos_civis' | 'manual';

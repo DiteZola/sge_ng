@@ -2,6 +2,13 @@ import { offlineStorage } from './offlineStorage';
 import { cryptoService } from './cryptoService';
 import { securityEngine } from './securityEngine';
 import { firebaseSyncEngine } from './firebaseSyncEngine';
+import {
+  normalizarDocumentoBI,
+  resolverEscolaIdValida,
+  saoMesmoAluno,
+  saoMesmoFuncionario,
+  temConflitoBI
+} from '../utils/identityMatcher';
 import { 
   Escola, 
   Aluno, 
@@ -2054,7 +2061,7 @@ export const dbService = {
       if (porId) return porId;
     }
 
-    // 3. Fallback por e-mail ou nome caso pertença à escola ou ainda não tenha escolaId atribuída
+    // 3. Fallback apenas por e-mail explícito (nunca por nome isolado para evitar conflito entre homónimos com BIs diferentes)
     if (emailEscDir) {
       const porEmail = funcs.find(f =>
         isDiretorCargo(f) &&
@@ -2065,13 +2072,15 @@ export const dbService = {
       if (porEmail) return porEmail;
     }
 
+    // Nome isolado só é aceite se não houver conflito de BI/escola e houver correspondência única
     if (nomeEscDir && !placeholders.includes(nomeEscDir)) {
-      return funcs.find(f =>
+      const porNome = funcs.filter(f =>
         isDiretorCargo(f) &&
         f.nomeCompleto &&
         f.nomeCompleto.trim().toLowerCase() === nomeEscDir &&
-        pertenceAEscolaOuSemVinculo(f)
+        (f.escolaId === esc.id || (Boolean(esc.codigoEscola) && f.escolaId === esc.codigoEscola))
       );
+      if (porNome.length === 1) return porNome[0];
     }
 
     return undefined;
@@ -2904,15 +2913,32 @@ export const dbService = {
       throw new Error('Acesso negado: não possui permissão para criar perfil de Administrador Geral.');
     }
     const funcs = dbService.getFuncionariosBruto();
+    const escolaIdValidado = dados.role === 'AdminGeral'
+      ? (dados.escolaId || 'todas')
+      : resolverEscolaIdValida(dados.escolaId, undefined, dbService.getEscolaAtiva()?.id);
+    if (dados.role !== 'AdminGeral' && !escolaIdValidado) {
+      throw new Error('Selecione uma instituição válida antes de registar este utilizador.');
+    }
+    // Impedir duplicação de BI real (homónimos com BIs DIFERENTES são 100% permitidos!)
+    const biNovoNorm = normalizarDocumentoBI(dados.numeroBI);
+    if (biNovoNorm && !dados.id) {
+      const conflitoBI = funcs.find(f =>
+        f.ativo !== false &&
+        normalizarDocumentoBI(f.numeroBI) === biNovoNorm
+      );
+      if (conflitoBI) {
+        throw new Error(`Já existe um utilizador registado com o BI "${dados.numeroBI}" (${conflitoBI.nomeCompleto}). Verifique o documento de identidade.`);
+      }
+    }
     const agora = new Date().toISOString();
     const novoFunc: Funcionario = {
-      id: dados.id || `func-${Date.now()}`,
-      escolaId: dados.escolaId,
-      nomeCompleto: dados.nomeCompleto,
-      numeroBI: dados.numeroBI,
+      id: dados.id || `func-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      escolaId: escolaIdValidado,
+      nomeCompleto: dados.nomeCompleto.trim(),
+      numeroBI: (dados.numeroBI || '').trim().toUpperCase(),
       genero: dados.genero || 'M',
-      telefone: dados.telefone || '',
-      email: dados.email,
+      telefone: (dados.telefone || '').trim(),
+      email: (dados.email || '').trim().toLowerCase(),
       password: dados.password || '',
       cargo: dados.cargo,
       role: dados.role,
@@ -4456,8 +4482,8 @@ export const dbService = {
     let idx = funcs.findIndex(f => f.id === funcionarioId);
     if (idx < 0 && current) {
       idx = funcs.findIndex(f =>
-        (current.email && f.email && f.email.trim().toLowerCase() === current.email.trim().toLowerCase()) ||
-        (current.numeroBI && f.numeroBI && f.numeroBI.trim().toUpperCase() === current.numeroBI.trim().toUpperCase())
+        !temConflitoBI(f, current) &&
+        saoMesmoFuncionario(f, current, { exigirMesmaEscola: true, permitirPorNomeSemDoc: false })
       );
     }
     if (idx < 0 && current && (current.id === funcionarioId || !funcionarioId)) {
@@ -4991,7 +5017,10 @@ export const dbService = {
   },
   salvarAluno: (aluno: Aluno) => {
     const escolaAtiva = dbService.getEscolaAtiva();
-    aluno.escolaId = aluno.escolaId || escolaAtiva?.id || '';
+    const turmaEscolaId = aluno.turmaId
+      ? dbService.getTurmas().find(t => t.id === aluno.turmaId)?.escolaId
+      : undefined;
+    aluno.escolaId = resolverEscolaIdValida(aluno.escolaId, turmaEscolaId, escolaAtiva?.id);
     if (!aluno.anoLectivo) {
       aluno.anoLectivo = aluno.anoMatricula || escolaAtiva?.anoLectivoActivo || '';
     }
@@ -5060,10 +5089,11 @@ export const dbService = {
   salvarAlunos: (alunos: Aluno[]) => {
     const escolaAtiva = dbService.getEscolaAtiva();
     const fallbackEscolaId = escolaAtiva?.id && escolaAtiva.id !== 'todas' ? escolaAtiva.id : '';
+    const turmasByIdMap = new Map<string, Turma>(dbService.getTurmas().map(t => [t.id, t]));
     const agora = new Date().toISOString();
     const alunosComAno = alunos.map(a => ({
       ...a,
-      escolaId: a.escolaId || fallbackEscolaId,
+      escolaId: resolverEscolaIdValida(a.escolaId, a.turmaId ? turmasByIdMap.get(a.turmaId)?.escolaId : undefined, fallbackEscolaId),
       anoLectivo: a.anoLectivo || a.anoMatricula || escolaAtiva?.anoLectivoActivo || '',
       anoMatricula: a.anoMatricula || a.anoLectivo || escolaAtiva?.anoLectivoActivo || '',
       atualizadoEm: a.atualizadoEm || agora
@@ -6685,11 +6715,13 @@ export const dbService = {
     setLocal(STORAGE_KEYS.AUDITORIA, []);
   },
 
-  // Mensagens (isoladas por escola e ano letivo)
+  // Mensagens (isoladas por escola, ano letivo e destinatário em mensagens privadas)
   getMensagens: (escolaId?: string, anoLectivo?: string): MensagemInterna[] => {
     const msgs = dbService.getMensagensBrutas();
     const nonAdmin = isSessaoAutenticadaNaoAdminGeral();
     const { ids } = nonAdmin ? getAdminGeralIdsAndNomes() : { ids: new Set<string>() };
+    const currentUser = dbService.getCurrentUser();
+    const uid = currentUser?.id;
     const filtroAno = isFiltroAnoEspecifico(anoLectivo);
     return msgs.filter(m => {
       if (!m) return false;
@@ -6702,6 +6734,14 @@ export const dbService = {
       }
       if (escolaId && escolaId !== 'todas' && m.escolaId !== escolaId) return false;
       if (filtroAno && m.anoLectivo !== anoLectivo) return false;
+      // Blindagem extra: mensagens privadas só são devolvidas ao remetente ou destinatário
+      const ehPrivada =
+        m.tipo === 'DIRECTA' ||
+        m.destinatarioTipo === 'Individual' ||
+        Boolean((m.destinatarioId || '').trim());
+      if (ehPrivada && uid && nonAdmin) {
+        if (m.destinatarioId !== uid && m.remetenteId !== uid) return false;
+      }
       return true;
     });
   },
@@ -6723,13 +6763,25 @@ export const dbService = {
     const msgs = dbService.getMensagensBrutas();
     const idx = msgs.findIndex(m => m.id === id);
     if (idx !== -1) {
+      const m = msgs[idx];
       const uid = userId || dbService.getCurrentUser()?.id;
+      const ehPrivada =
+        m.tipo === 'DIRECTA' ||
+        m.destinatarioTipo === 'Individual' ||
+        Boolean((m.destinatarioId || '').trim());
+      // Nunca permitir que outro utilizador marque como lida uma mensagem privada alheia
+      if (ehPrivada && uid && m.destinatarioId && m.destinatarioId !== uid && m.remetenteId !== uid) {
+        return;
+      }
       const agora = new Date().toISOString();
-      const lidaMap = { ...(msgs[idx].lidaPorUsuarios || {}) };
+      const lidaMap = { ...(m.lidaPorUsuarios || {}) };
       if (uid) lidaMap[uid] = agora;
+      // Só marcar flag global `lida: true` se for mensagem individual lida pelo destinatário;
+      // em comunicados gerais/grupos o estado de leitura é estritamente por utilizador (`lidaPorUsuarios`).
+      const marcarGlobal = ehPrivada && (!uid || m.destinatarioId === uid);
       msgs[idx] = {
-        ...msgs[idx],
-        lida: true,
+        ...m,
+        lida: marcarGlobal ? true : Boolean(m.lida && ehPrivada),
         ...(Object.keys(lidaMap).length > 0 ? { lidaPorUsuarios: lidaMap } : {}),
         atualizadoEm: agora
       };
@@ -6745,6 +6797,7 @@ export const dbService = {
     const isNonAdmin = isSessaoAutenticadaNaoAdminGeral();
     const { ids } = getAdminGeralIdsAndNomes();
     const uid = userId || dbService.getCurrentUser()?.id;
+    if (!uid) return;
     const agora = new Date().toISOString();
     let mudou = false;
     const atualizadas = msgs.map(m => {
@@ -6753,15 +6806,22 @@ export const dbService = {
         return m;
       }
       if (!escolaId || escolaId === 'todas' || m.escolaId === escolaId) {
-        const jaLidaPorUser = Boolean(m.lida && (!uid || m.lidaPorUsuarios?.[uid]));
+        const ehPrivada =
+          m.tipo === 'DIRECTA' ||
+          m.destinatarioTipo === 'Individual' ||
+          Boolean((m.destinatarioId || '').trim());
+        // Ignorar mensagens privadas de outros utilizadores
+        if (ehPrivada && m.destinatarioId !== uid) {
+          return m;
+        }
+        const jaLidaPorUser = Boolean(m.lidaPorUsuarios?.[uid] || (ehPrivada && m.lida));
         if (!jaLidaPorUser) {
           mudou = true;
-          const lidaMap = { ...(m.lidaPorUsuarios || {}) };
-          if (uid) lidaMap[uid] = agora;
+          const lidaMap = { ...(m.lidaPorUsuarios || {}), [uid]: agora };
           const updated: MensagemInterna = {
             ...m,
-            lida: true,
-            ...(Object.keys(lidaMap).length > 0 ? { lidaPorUsuarios: lidaMap } : {}),
+            lida: ehPrivada ? true : Boolean(m.lida && ehPrivada),
+            lidaPorUsuarios: lidaMap,
             atualizadoEm: agora
           };
           firebaseSyncEngine.salvarMensagem(updated);
@@ -8341,12 +8401,18 @@ export const dbService = {
             const dnF = converterValorDataExcel(obterCampoBrutoFlexivel(row, ALIASES_FUNCIONARIO.dataNascimento)) || '1990-01-01';
             const admF = converterValorDataExcel(obterCampoBrutoFlexivel(row, ALIASES_FUNCIONARIO.dataAdmissao)) || new Date().toISOString().split('T')[0];
 
-            const existenteIdx = funcionariosExistentes.findIndex(
-              f =>
-                f.escolaId === escolaAtiva.id &&
-                ((biF && f.numeroBI && normalizarTextoComparacao(f.numeroBI) === normalizarTextoComparacao(biF)) ||
-                  (agenteF && f.numeroAgente && normalizarTextoComparacao(f.numeroAgente) === normalizarTextoComparacao(agenteF)) ||
-                  normalizarTextoComparacao(f.nomeCompleto) === normalizarTextoComparacao(nomeF))
+            const existenteIdx = funcionariosExistentes.findIndex(f =>
+              saoMesmoFuncionario(
+                f,
+                {
+                  escolaId: escolaAtiva.id,
+                  numeroBI: biF,
+                  numeroAgente: agenteF,
+                  email: emailF,
+                  nomeCompleto: nomeF
+                },
+                { exigirMesmaEscola: true, permitirPorNomeSemDoc: true }
+              )
             );
             const baseExist = existenteIdx >= 0 ? funcionariosExistentes[existenteIdx] : null;
             const funcObj: Funcionario = {
@@ -8394,12 +8460,19 @@ export const dbService = {
             const turmaResolvida = ensureTurma(turmaNomeA, classeA, turnoA, cursoA, salaA, anoA);
             const dnA = converterValorDataExcel(obterCampoBrutoFlexivel(row, ALIASES_ALUNO.dataNascimento)) || '2014-01-01';
 
-            const idxExist = alunosExistentes.findIndex(
-              a =>
-                a.escolaId === escolaAtiva.id &&
-                ((matA && a.codigoMatricula && normalizarTextoComparacao(a.codigoMatricula) === normalizarTextoComparacao(matA)) ||
-                  (biA && a.numeroBI && normalizarTextoComparacao(a.numeroBI) === normalizarTextoComparacao(biA)) ||
-                  (normalizarTextoComparacao(a.nomeCompleto) === normalizarTextoComparacao(nomeA) && a.anoLectivo === anoA))
+            const idxExist = alunosExistentes.findIndex(a =>
+              saoMesmoAluno(
+                a,
+                {
+                  escolaId: escolaAtiva.id,
+                  codigoMatricula: matA,
+                  numeroBI: biA,
+                  nomeCompleto: nomeA,
+                  anoLectivo: anoA,
+                  dataNascimento: dnA
+                },
+                { exigirMesmaEscola: true, permitirPorNomeSemDoc: true }
+              )
             );
             const baseExist = idxExist >= 0 ? alunosExistentes[idxExist] : null;
             const novoAluno: Aluno = {
@@ -8451,12 +8524,18 @@ export const dbService = {
             const classeNota = normalizarClasseImportacao(obterCampoFlexivel(row, ALIASES_NOTA.classe) || folha.metadados.classeDetectada || '');
             const turmaNomeNota = obterCampoFlexivel(row, ALIASES_NOTA.turmaNome) || folha.metadados.turmaDetectada || '';
 
-            let alunoTarget = alunosExistentes.find(
-              a =>
-                a.escolaId === escolaAtiva.id &&
-                ((matAluno && a.codigoMatricula && normalizarTextoComparacao(a.codigoMatricula) === normalizarTextoComparacao(matAluno)) ||
-                  (biAluno && a.numeroBI && normalizarTextoComparacao(a.numeroBI) === normalizarTextoComparacao(biAluno)) ||
-                  (alunoNome && normalizarTextoComparacao(a.nomeCompleto) === normalizarTextoComparacao(alunoNome)))
+            let alunoTarget = alunosExistentes.find(a =>
+              saoMesmoAluno(
+                a,
+                {
+                  escolaId: escolaAtiva.id,
+                  codigoMatricula: matAluno,
+                  numeroBI: biAluno,
+                  nomeCompleto: alunoNome,
+                  anoLectivo: anoNota
+                },
+                { exigirMesmaEscola: true, permitirPorNomeSemDoc: true }
+              )
             );
 
             if (!alunoTarget && alunoNome) {

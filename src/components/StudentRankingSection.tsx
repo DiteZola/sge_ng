@@ -22,12 +22,25 @@ import { downloadExcelFile } from '../utils/curriculoAngola';
 import { normalizarClasse, TODAS_CLASSES_OFICIAIS_MED, filtrarDisciplinasDaClasse } from '../services/academicHierarchyService';
 import { ordenarClassesMED } from '../utils/enrollmentProgression';
 import {
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend
+} from 'recharts';
+import {
   calcularMACEstudante,
   calcularValorDisciplinaPeriodo,
   classificarTipoAvaliacao,
   obterDisciplinasDaClasseComCurso,
   normalizarNomeDisc,
-  obterInformacaoEscala
+  obterInformacaoEscala,
+  calcularRankingAlunosCanonico,
+  calcularEstatisticasProfessorCanonico,
+  calcularEstatisticasDisciplinaPauta
 } from '../services/macEngine';
 import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
 
@@ -60,6 +73,16 @@ export interface ProfessorRankeado {
   posicao: number;
   taxaAssiduidade: number;
   mediaAlunos: number;
+  taxaAprovacao: number;
+  avaliados: number;
+  avaliadosM: number;
+  avaliadosF: number;
+  positivas: number;
+  positivasM: number;
+  positivasF: number;
+  negativas: number;
+  negativasM: number;
+  negativasF: number;
   indiceGlobal: number;
   disciplinasNomes: string[];
   totalTurmas: number;
@@ -71,6 +94,16 @@ export interface DisciplinaRankeada {
   mediaGeral: number;
   taxaAprovacao: number;
   totalAvaliados: number;
+  avaliadosM: number;
+  avaliadosF: number;
+  positivas: number;
+  positivasM: number;
+  positivasF: number;
+  negativas: number;
+  negativasM: number;
+  negativasF: number;
+  taxaAprovacaoM: number;
+  taxaAprovacaoF: number;
   nivel: string;
   escala?: 10 | 20;
   limiarAprovacao?: number;
@@ -254,11 +287,13 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
 }) => {
   // Separamos estritamente o Quadro de Excelência (Top 5), Atenção Pedagógica (Risco) e Classificação Geral
   const [rankingTab, setRankingTab] = useState<'top5' | 'risco' | 'todos' | 'professores' | 'disciplinas'>('top5');
+  const [filtroNivel, setFiltroNivel] = useState<string>('todos');
   const [filtroClasse, setFiltroClasse] = useState<string>('todas');
   const [filtroTurma, setFiltroTurma] = useState<string>('todas');
   const [filtroCurso, setFiltroCurso] = useState<string>('todos');
   const [filtroTurno, setFiltroTurno] = useState<string>('todos');
   const [filtroSala, setFiltroSala] = useState<string>('todas');
+  const [filtroDisciplina, setFiltroDisciplina] = useState<string>('todas');
   const [termoPesquisa, setTermoPesquisa] = useState<string>('');
   const [apenasMinhasTurmas, setApenasMinhasTurmas] = useState<boolean>(() => {
     return currentUser?.ehProfessor || currentUser?.role === 'Professor' || false;
@@ -319,6 +354,19 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
   );
   const todasNotasIndividuais = useMemo(
     () => dbService.getNotas(escola.id, anoActivo),
+    [escola.id, anoActivo, refreshTick]
+  );
+  const todosJuris = useMemo(
+    () => dbService.getJuris(escola.id, anoActivo),
+    [escola.id, anoActivo, refreshTick]
+  );
+  const regrasMACAtivas = useMemo(() => dbService.obterRegrasMAC(), [refreshTick]);
+  const regimePeriodosAtivo = useMemo(
+    () => dbService.getRegimePeriodosAtivo(escola.id, anoActivo),
+    [escola.id, anoActivo, refreshTick]
+  );
+  const periodosConfigAtivo = useMemo(
+    () => dbService.getPeriodosLetivos(escola.id, anoActivo),
     [escola.id, anoActivo, refreshTick]
   );
 
@@ -389,123 +437,125 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
       base = base.filter(t => turmasDoProfessorIds.includes(t.id));
     }
     return base.filter(t => {
+      if (filtroNivel !== 'todos') {
+        const nvT = (t.nivelEnsino || '').toLowerCase();
+        if (!nvT.includes(filtroNivel.toLowerCase())) return false;
+      }
       if (filtroClasse !== 'todas' && normalizarClasse(t.classe) !== normalizarClasse(filtroClasse)) return false;
       if (filtroCurso !== 'todos' && (t.curso || '').trim().toLowerCase() !== filtroCurso.trim().toLowerCase()) return false;
       if (filtroTurno !== 'todos' && (t.turno || '').trim().toLowerCase() !== filtroTurno.trim().toLowerCase()) return false;
       if (filtroSala !== 'todas' && (t.sala || '').trim().toLowerCase() !== filtroSala.trim().toLowerCase()) return false;
       return true;
     });
-  }, [todasTurmas, filtroClasse, filtroCurso, filtroTurno, filtroSala, isProfessor, apenasMinhasTurmas, turmasDoProfessorIds]);
+  }, [todasTurmas, filtroNivel, filtroClasse, filtroCurso, filtroTurno, filtroSala, isProfessor, apenasMinhasTurmas, turmasDoProfessorIds]);
 
-  // Alunos filtrados e com médias
+  // Alunos filtrados e com médias (100% canónico com macEngine)
   const alunosComMedia = useMemo(() => {
-    const anoActivo = escola.anoLectivoActivo || '';
-    let filtrados = todosAlunos.filter(a => {
-      // Filtrar estritamente por escola ativa
+    const filtrados = todosAlunos.filter(a => {
       if (escola.id && escola.id !== 'todas' && a.escolaId !== escola.id) return false;
-
-      // Filtrar por ano letivo ativo: se houver ano ativo definido, filtrar discentes desse ano
       const anoDoAluno = a.anoLectivo || a.anoMatricula;
       if (anoActivo && anoDoAluno && anoDoAluno !== anoActivo) return false;
-
-      if (isProfessor && apenasMinhasTurmas) {
-        if (turmasDoProfessorIds.length > 0 && !turmasDoProfessorIds.includes(a.turmaId)) return false;
-      }
-
+      if (isProfessor && apenasMinhasTurmas && turmasDoProfessorIds.length > 0 && !turmasDoProfessorIds.includes(a.turmaId)) return false;
       const turma = turmasMap.get(a.turmaId);
-
+      if (filtroNivel !== 'todos') {
+        const nvT = (turma?.nivelEnsino || '').toLowerCase();
+        if (!nvT.includes(filtroNivel.toLowerCase())) return false;
+      }
       if (filtroClasse !== 'todas') {
         const classeDoAluno = normalizarClasse(turma?.classe || a.classeId);
         if (classeDoAluno !== normalizarClasse(filtroClasse)) return false;
       }
-
-      if (filtroTurma !== 'todas') {
-        if (a.turmaId !== filtroTurma) return false;
-      }
-
+      if (filtroTurma !== 'todas' && a.turmaId !== filtroTurma) return false;
       if (filtroCurso !== 'todos') {
         const cursoDoAluno = (turma?.curso || a.curso || '').trim().toLowerCase();
         if (cursoDoAluno !== filtroCurso.trim().toLowerCase()) return false;
       }
-
       if (filtroTurno !== 'todos') {
         const turnoDoAluno = (turma?.turno || a.periodo || '').trim().toLowerCase();
         if (turnoDoAluno !== filtroTurno.trim().toLowerCase()) return false;
       }
-
       if (filtroSala !== 'todas') {
         const salaDoAluno = (turma?.sala || '').trim().toLowerCase();
         if (salaDoAluno !== filtroSala.trim().toLowerCase()) return false;
       }
-
       if (termoPesquisa.trim()) {
         const t = termoPesquisa.toLowerCase();
-        const nomeMatch = a.nomeCompleto.toLowerCase().includes(t);
-        const biMatch = a.numeroBI?.toLowerCase().includes(t);
-        const procMatch = a.numeroProcesso?.toLowerCase().includes(t);
-        if (!nomeMatch && !biMatch && !procMatch) return false;
+        if (
+          !a.nomeCompleto.toLowerCase().includes(t) &&
+          !a.numeroBI?.toLowerCase().includes(t) &&
+          !a.numeroProcesso?.toLowerCase().includes(t)
+        ) return false;
       }
-
       return true;
     });
 
-    const anoRef = (escola.anoLectivoActivo || '').trim();
-    const regrasMAC = dbService.obterRegrasMAC();
-    const regimePeriodos = dbService.getRegimePeriodosAtivo(escola.id, anoRef);
-    const periodosConfig = dbService.getPeriodosLetivos(escola.id, anoRef);
-    const turmasComNotas = new Set<string>(
-      todasNotas.filter(n => !anoRef || n.anoLectivo === anoRef).map(n => n.turmaId).filter(Boolean)
-    );
-    todasAvaliacoes
-      .filter(av => av.escolaId === escola.id && (!anoRef || av.anoLectivo === anoRef) && todasNotasIndividuais.some(ni => ni.avaliacaoId === av.id))
-      .forEach(av => { if (av.turmaId) turmasComNotas.add(av.turmaId); });
+    const canonRanking = calcularRankingAlunosCanonico({
+      alunos: filtrados,
+      turmas: turmasFiltradas,
+      disciplinas: todasDisciplinas,
+      notasConsolidadas: todasNotas,
+      avaliacoes: todasAvaliacoes,
+      notas: todasNotasIndividuais,
+      regrasMAC: regrasMACAtivas,
+      juris: todosJuris,
+      trimestreFiltro: 'anual',
+      anoLectivo: anoActivo || undefined,
+      nppAtivo: escola.nppAtivo !== false,
+      regimePeriodos: regimePeriodosAtivo,
+      periodosConfig: periodosConfigAtivo,
+      escolaId: escola.id,
+      disciplinaFiltro: filtroDisciplina !== 'todas' ? filtroDisciplina : undefined
+    });
 
-    return filtrados.map(aluno => {
-      const media = calcularMediaGeralAluno(aluno, {
-        turmas: todasTurmas,
-        disciplinas: todasDisciplinas,
-        notasConsolidadas: todasNotas,
-        avaliacoes: todasAvaliacoes,
-        notasIndividuais: todasNotasIndividuais,
-        regrasMAC,
-        regimePeriodos,
-        periodosConfig,
-        nppAtivo: escola.nppAtivo !== false
-      });
-      const temNotas =
-        todasNotas.some(n => n.alunoId === aluno.id) ||
-        todasNotasIndividuais.some(ni => ni.alunoId === aluno.id) ||
-        (aluno.estado !== 'Desistente' && aluno.estado !== 'Transferido' && turmasComNotas.has(aluno.turmaId));
-      const turma = turmasMap.get(aluno.turmaId);
-      const classeNome = turma?.classe || aluno.classeId || '—';
-      const turmaNome = turma?.nome || aluno.turmaId || '—';
-      const cursoNome = turma?.curso || aluno.curso || '—';
-      const primario = isClassePrimariaRanking(classeNome);
-      const escala: 10 | 20 = primario ? 10 : 20;
-      const notaAprovacao = primario ? 5.0 : 9.5;
-      const notaExcelencia = primario ? 8.0 : 14.0;
-      const notaCritico = primario ? 3.5 : 7.0;
-
+    return canonRanking.map(r => {
+      const notaExcelencia = r.escala === 10 ? 8.0 : 14.0;
+      const notaCritico = r.escala === 10 ? 3.5 : 7.0;
       let status: 'Excelente' | 'Bom' | 'Atenção' | 'Crítico' = 'Bom';
-      if (media >= notaExcelencia) status = 'Excelente';
-      else if (media >= notaAprovacao) status = 'Bom';
-      else if (media >= notaCritico) status = 'Atenção';
+      if (r.mediaGeral >= notaExcelencia) status = 'Excelente';
+      else if (r.mediaGeral >= r.notaAprovacao) status = 'Bom';
+      else if (r.mediaGeral >= notaCritico) status = 'Atenção';
       else status = 'Crítico';
 
       return {
-        aluno,
-        posicao: 0,
-        mediaGeral: media,
-        temNotas,
-        classeNome,
-        turmaNome,
-        cursoNome,
+        aluno: r.aluno,
+        posicao: r.posicao,
+        mediaGeral: r.mediaGeral,
+        temNotas: r.temNotas,
+        classeNome: r.classeNome,
+        turmaNome: r.turmaNome,
+        cursoNome: r.cursoNome,
         status,
-        escala,
-        notaAprovacao
+        escala: r.escala,
+        notaAprovacao: r.notaAprovacao
       };
     });
-  }, [todosAlunos, todasTurmas, todasDisciplinas, todasNotas, todasAvaliacoes, todasNotasIndividuais, filtroClasse, filtroTurma, filtroCurso, filtroTurno, filtroSala, termoPesquisa, turmasMap, escola.id, escola.anoLectivoActivo, escola.nppAtivo, isProfessor, apenasMinhasTurmas, turmasDoProfessorIds, refreshTick]);
+  }, [
+    todosAlunos,
+    turmasFiltradas,
+    todasDisciplinas,
+    todasNotas,
+    todasAvaliacoes,
+    todasNotasIndividuais,
+    regrasMACAtivas,
+    todosJuris,
+    regimePeriodosAtivo,
+    periodosConfigAtivo,
+    filtroNivel,
+    filtroClasse,
+    filtroTurma,
+    filtroCurso,
+    filtroTurno,
+    filtroSala,
+    filtroDisciplina,
+    termoPesquisa,
+    turmasMap,
+    escola.id,
+    anoActivo,
+    escola.nppAtivo,
+    isProfessor,
+    apenasMinhasTurmas,
+    turmasDoProfessorIds
+  ]);
 
   // Quadro Geral de Todos os Estudantes Matriculados e Confirmados no Ano Activo
   const todosEstudantesRankeados: AlunoRankeado[] = useMemo(() => {
@@ -547,238 +597,164 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
     return ordenados.slice(0, 15).map((item, idx) => ({ ...item, posicao: idx + 1 }));
   }, [alunosComMedia, top5Melhores]);
 
-  // 3. RANKING DE PROFESSORES (ESCOPO DA ESCOLA ATIVA)
+  // 3. RANKING DE PROFESSORES (CANÓNICO — ESTRITAMENTE POR PAR TURMA + DISCIPLINA ATRIBUÍDA, COM M/F)
   const rankingProfessores: ProfessorRankeado[] = useMemo(() => {
-    const profs = todosFuncionarios.filter(f => {
+    const profsEscola = todosFuncionarios.filter(f => {
       const belongsSchool = !escola.id || escola.id === 'todas' || f.escolaId === escola.id;
-      return belongsSchool && f.role !== 'AdminGeral' && (f.ehProfessor || f.role === 'Professor' || f.cargo?.toLowerCase().includes('prof'));
+      return (
+        belongsSchool &&
+        f.role !== 'AdminGeral' &&
+        (f.ehProfessor || f.role === 'Professor' || (f.cargo || '').toLowerCase().includes('prof') || (f.categoriaProfissional || '').toLowerCase().includes('prof'))
+      );
     });
-    if (profs.length === 0) return [];
+    if (profsEscola.length === 0) return [];
 
-    return profs.map(prof => {
-      const registos = todosAssiduidade.filter(a => a.funcionarioId === prof.id);
-      let taxaAssiduidade = 0;
-      if (registos.length > 0) {
-        const presentes = registos.filter(r => r.estado === 'Presente').length;
-        taxaAssiduidade = Number(((presentes / registos.length) * 100).toFixed(1));
-      }
+    const canonProfs = calcularEstatisticasProfessorCanonico({
+      professores: profsEscola,
+      atribuicoes: todasAtribuicoes,
+      presencas: todosAssiduidade,
+      alunos: todosAlunos,
+      turmas: todasTurmas,
+      disciplinas: todasDisciplinas,
+      notasConsolidadas: todasNotas,
+      avaliacoes: todasAvaliacoes,
+      notas: todasNotasIndividuais,
+      regrasMAC: regrasMACAtivas,
+      juris: todosJuris,
+      trimestreFiltro: 'anual',
+      anoLectivo: anoActivo || undefined,
+      nppAtivo: escola.nppAtivo !== false,
+      regimePeriodos: regimePeriodosAtivo,
+      periodosConfig: periodosConfigAtivo,
+      escolaId: escola.id
+    });
 
-      const atribs = todasAtribuicoes.filter(at => at.professorId === prof.id && (!escola.id || escola.id === 'todas' || at.escolaId === escola.id));
-      const disciplinasNomes = Array.from(new Set(atribs.map(at => (at as any).disciplinaNome || todasDisciplinas.find(d => d.id === at.disciplinaId)?.nome || at.disciplinaId))).filter(Boolean).slice(0, 3);
-      const turmasIds = Array.from(new Set(atribs.map(at => at.turmaId)));
-
-      const notasTurmas = todasNotas.filter(nc => turmasIds.includes(nc.turmaId));
-      let mediaAlunos = 0;
-      if (notasTurmas.length > 0) {
-        const soma = notasTurmas.reduce((acc, n) => acc + (n.notaFinal ?? n.mediaTrimestral ?? 0), 0);
-        mediaAlunos = Math.round(soma / notasTurmas.length);
-      }
-
-      const indiceGlobal = (taxaAssiduidade > 0 || mediaAlunos > 0) 
-        ? Number(((taxaAssiduidade * 0.4) + ((mediaAlunos / 20) * 100 * 0.6)).toFixed(1))
-        : 0;
-
+    return canonProfs.map((p, idx) => {
+      const nomesFromStats = Array.from(new Set(p.porTurmaDisc.map(td => td.disciplinaNome).filter(Boolean)));
+      const nomesFromAtrib =
+        nomesFromStats.length > 0
+          ? nomesFromStats
+          : Array.from(
+              new Set(
+                todasAtribuicoes
+                  .filter(at => at.professorId === p.professor.id && (!escola.id || escola.id === 'todas' || at.escolaId === escola.id))
+                  .map(at => (at as any).disciplinaNome || todasDisciplinas.find(d => d.id === at.disciplinaId)?.nome || '')
+                  .filter(Boolean)
+              )
+            );
       return {
-        professor: prof,
-        posicao: 0,
-        taxaAssiduidade,
-        mediaAlunos,
-        indiceGlobal,
-        disciplinasNomes: disciplinasNomes.length > 0 ? disciplinasNomes : ['Sem disciplina atribuída'],
-        totalTurmas: turmasIds.length
+        professor: p.professor,
+        posicao: idx + 1,
+        taxaAssiduidade: p.assiduidade,
+        mediaAlunos: p.mediaGeral,
+        taxaAprovacao: p.taxaAprovacao,
+        avaliados: p.avaliados,
+        avaliadosM: p.avaliadosM,
+        avaliadosF: p.avaliadosF,
+        positivas: p.positivas,
+        positivasM: p.positivasM,
+        positivasF: p.positivasF,
+        negativas: p.negativas,
+        negativasM: p.negativasM,
+        negativasF: p.negativasF,
+        indiceGlobal: p.score,
+        disciplinasNomes: nomesFromAtrib.length > 0 ? nomesFromAtrib : ['Sem disciplina atribuída'],
+        totalTurmas: p.totalTurmas
       };
-    })
-    .sort((a, b) => b.indiceGlobal - a.indiceGlobal)
-    .map((item, idx) => ({ ...item, posicao: idx + 1 }));
-  }, [todosFuncionarios, todosAssiduidade, todasAtribuicoes, todasNotas, todasDisciplinas, escola.id, anoActivo, refreshTick]);
+    });
+  }, [
+    todosFuncionarios,
+    todasAtribuicoes,
+    todosAssiduidade,
+    todosAlunos,
+    todasTurmas,
+    todasDisciplinas,
+    todasNotas,
+    todasAvaliacoes,
+    todasNotasIndividuais,
+    regrasMACAtivas,
+    todosJuris,
+    regimePeriodosAtivo,
+    periodosConfigAtivo,
+    escola.id,
+    anoActivo,
+    escola.nppAtivo
+  ]);
 
-  // 4. RANKING DE DISCIPLINAS (NOTAS CONSOLIDADAS + FALLBACK AVALIAÇÕES MAC DA ESCOLA ATIVA & FILTROS ACADÉMICOS)
+  // 4. RANKING DE DISCIPLINAS (100% CANÓNICO COM AS PAUTAS OFICIAIS & M/F)
   const rankingDisciplinas: DisciplinaRankeada[] = useMemo(() => {
-    const anoActivo = escola.anoLectivoActivo || '';
-    const temFiltroTurmaAluno =
-      filtroClasse !== 'todas' ||
-      filtroTurma !== 'todas' ||
-      filtroCurso !== 'todos' ||
-      filtroTurno !== 'todos' ||
-      filtroSala !== 'todas';
-
-    const alunosFiltradosMap = new Map<string, Aluno>();
-    todosAlunos.forEach(a => {
-      if (escola.id && escola.id !== 'todas' && a.escolaId !== escola.id) return;
+    const alunosFiltrados = todosAlunos.filter(a => {
+      if (escola.id && escola.id !== 'todas' && a.escolaId !== escola.id) return false;
       const turma = turmasMap.get(a.turmaId);
       const anoAl = a.anoLectivo || a.anoMatricula || turma?.anoLectivo;
-      if (anoActivo && anoAl && anoAl !== anoActivo) return;
-      if (isProfessor && apenasMinhasTurmas && turmasDoProfessorIds.length > 0 && !turmasDoProfessorIds.includes(a.turmaId)) {
-        return;
-      }
-      if (filtroClasse !== 'todas') {
-        const cl = normalizarClasse(turma?.classe || a.classeId);
-        if (cl !== normalizarClasse(filtroClasse)) return;
-      }
-      if (filtroTurma !== 'todas' && a.turmaId !== filtroTurma) return;
-      if (filtroCurso !== 'todos') {
-        const cur = (turma?.curso || a.curso || '').trim().toLowerCase();
-        if (cur !== filtroCurso.trim().toLowerCase()) return;
-      }
-      if (filtroTurno !== 'todos') {
-        const trn = (turma?.turno || a.periodo || '').trim().toLowerCase();
-        if (trn !== filtroTurno.trim().toLowerCase()) return;
-      }
-      if (filtroSala !== 'todas') {
-        const sl = (turma?.sala || '').trim().toLowerCase();
-        if (sl !== filtroSala.trim().toLowerCase()) return;
-      }
-      alunosFiltradosMap.set(a.id, a);
+      if (anoActivo && anoAl && anoAl !== anoActivo) return false;
+      if (isProfessor && apenasMinhasTurmas && turmasDoProfessorIds.length > 0 && !turmasDoProfessorIds.includes(a.turmaId)) return false;
+      if (filtroNivel !== 'todos' && !(turma?.nivelEnsino || '').toLowerCase().includes(filtroNivel.toLowerCase())) return false;
+      if (filtroClasse !== 'todas' && normalizarClasse(turma?.classe || a.classeId) !== normalizarClasse(filtroClasse)) return false;
+      if (filtroTurma !== 'todas' && a.turmaId !== filtroTurma) return false;
+      if (filtroCurso !== 'todos' && (turma?.curso || a.curso || '').trim().toLowerCase() !== filtroCurso.trim().toLowerCase()) return false;
+      if (filtroTurno !== 'todos' && (turma?.turno || a.periodo || '').trim().toLowerCase() !== filtroTurno.trim().toLowerCase()) return false;
+      if (filtroSala !== 'todas' && (turma?.sala || '').trim().toLowerCase() !== filtroSala.trim().toLowerCase()) return false;
+      return true;
     });
 
-    const turmasFiltradasIds = new Set(
-      turmasFiltradas
-        .filter(t => !escola.id || escola.id === 'todas' || t.escolaId === escola.id)
-        .filter(t => !anoActivo || t.anoLectivo === anoActivo)
-        .filter(t => filtroTurma === 'todas' || t.id === filtroTurma)
-        .map(t => t.id)
-    );
+    const turmasAlvo = turmasFiltradas.filter(t => filtroTurma === 'todas' || t.id === filtroTurma);
+    const disciplinasAlvo =
+      filtroDisciplina !== 'todas'
+        ? todasDisciplinas.filter(d => d.id === filtroDisciplina)
+        : filtroClasse !== 'todas'
+          ? filtrarDisciplinasDaClasse(todasDisciplinas, filtroClasse, filtroCurso !== 'todos' ? filtroCurso : undefined)
+          : undefined;
 
-    let disciplinasEscola = todasDisciplinas.filter(
-      d => !escola.id || escola.id === 'todas' || d.escolaId === escola.id
-    );
-    if (filtroClasse !== 'todas') {
-      disciplinasEscola = filtrarDisciplinasDaClasse(
-        disciplinasEscola,
-        filtroClasse,
-        filtroCurso !== 'todos' ? filtroCurso : undefined
-      );
-    }
+    const stats = calcularEstatisticasDisciplinaPauta({
+      alunos: alunosFiltrados,
+      turmas: turmasAlvo,
+      disciplinas: todasDisciplinas,
+      disciplinasAlvo,
+      notasConsolidadas: todasNotas,
+      avaliacoes: todasAvaliacoes,
+      notas: todasNotasIndividuais,
+      regrasMAC: regrasMACAtivas,
+      juris: todosJuris,
+      trimestreFiltro: 'anual',
+      anoLectivo: anoActivo || undefined,
+      nppAtivo: escola.nppAtivo !== false,
+      regimePeriodos: regimePeriodosAtivo,
+      periodosConfig: periodosConfigAtivo,
+      escolaId: escola.id,
+      agruparPorNome: true,
+      separarPorEscala: true
+    });
 
-    return disciplinasEscola.map(disc => {
-      const nomeNormDisc = (disc.nome || '').trim().toLowerCase();
-      const primarioDisc =
-        (filtroClasse !== 'todas' && isClassePrimariaRanking(filtroClasse)) ||
-        (disc.nivelEnsino || '').toLowerCase().includes('prim');
-      const escala: 10 | 20 = primarioDisc ? 10 : 20;
-      const limiarAprovacao = primarioDisc ? 5.0 : 9.5;
-
-      const notasConsDisc = todasNotas.filter(n => {
-        const pertenceEscola =
-          !escola.id ||
-          escola.id === 'todas' ||
-          (n as any).escolaId === escola.id ||
-          alunosFiltradosMap.has(n.alunoId) ||
-          turmasFiltradasIds.has(n.turmaId);
-        if (!pertenceEscola) return false;
-        if (anoActivo && n.anoLectivo !== anoActivo) return false;
-        if (temFiltroTurmaAluno || (isProfessor && apenasMinhasTurmas)) {
-          if (!alunosFiltradosMap.has(n.alunoId) && !turmasFiltradasIds.has(n.turmaId)) return false;
-        }
-        const matchId = n.disciplinaId === disc.id;
-        const matchNome = normalizarNomeDisc((n as any).disciplinaNome) === normalizarNomeDisc(nomeNormDisc);
-        return matchId || (Boolean(nomeNormDisc) && matchNome);
-      });
-
-      const valores: number[] = [];
-      const avaliadosSet = new Set<string>();
-      const turmasComLancamento = new Set<string>();
-      const regrasMACDisc = dbService.obterRegrasMAC();
-      const regimePeriodosDisc = dbService.getRegimePeriodosAtivo(escola.id, anoActivo);
-      const periodosConfigDisc = dbService.getPeriodosLetivos(escola.id, anoActivo);
-
-      if (notasConsDisc.length > 0) {
-        const porAlunoDisc = new Map<string, typeof notasConsDisc>();
-        notasConsDisc.forEach(n => {
-          const arr = porAlunoDisc.get(n.alunoId) || [];
-          arr.push(n);
-          porAlunoDisc.set(n.alunoId, arr);
-          if (n.turmaId) turmasComLancamento.add(n.turmaId);
-        });
-        porAlunoDisc.forEach((recs, alunoIdKey) => {
-          const alObj = alunosFiltradosMap.get(alunoIdKey) || todosAlunos.find(a => a.id === alunoIdKey);
-          const tObj = alObj?.turmaId ? turmasMap.get(alObj.turmaId) : (recs[0]?.turmaId ? turmasMap.get(recs[0].turmaId) : undefined);
-          const clsAl = tObj?.classe || alObj?.classeId || '7ª';
-          const regra = regrasMACDisc.find(r => (r.classe || '').toLowerCase() === clsAl.toLowerCase()) || regrasMACDisc[0];
-          const val = calcularValorDisciplinaPeriodo(recs, 'anual', clsAl, regra, escola.nppAtivo !== false, regimePeriodosDisc, periodosConfigDisc);
-          if (val !== null && !isNaN(val) && val >= 0) {
-            valores.push(val);
-            avaliadosSet.add(alunoIdKey);
-          }
-        });
-
-        // Alunos ativos das turmas que já consolidaram notas desta disciplina mas estão sem nota recebem 0
-        turmasComLancamento.forEach(tId => {
-          alunosFiltradosMap.forEach(al => {
-            if (al.turmaId === tId && al.estado !== 'Desistente' && al.estado !== 'Transferido' && !avaliadosSet.has(al.id)) {
-              valores.push(0);
-              avaliadosSet.add(al.id);
-            }
-          });
-        });
-      }
-
-      if (valores.length === 0) {
-        const avsDisc = todasAvaliacoes.filter(av => {
-          const pertenceEscola = !escola.id || escola.id === 'todas' || av.escolaId === escola.id;
-          if (!pertenceEscola) return false;
-          if (anoActivo && av.anoLectivo !== anoActivo) return false;
-          if (temFiltroTurmaAluno || (isProfessor && apenasMinhasTurmas)) {
-            if (av.turmaId && !turmasFiltradasIds.has(av.turmaId)) return false;
-          }
-          return av.disciplinaId === disc.id || normalizarNomeDisc((av as any).disciplinaNome) === normalizarNomeDisc(nomeNormDisc);
-        });
-        const avIdsDisc = new Set(avsDisc.map(av => av.id));
-        const temAlgumaNotaInd = todasNotasIndividuais.some(ni => avIdsDisc.has(ni.avaliacaoId) && typeof (ni.valorNota ?? (ni as any).valor) === 'number');
-
-        if (temAlgumaNotaInd) {
-          const turmasAv = Array.from(new Set(avsDisc.map(a => a.turmaId).filter(Boolean)));
-          turmasAv.forEach(tId => {
-            const tObj = turmasMap.get(tId);
-            const clsAl = tObj?.classe || '7ª';
-            const regra = regrasMACDisc.find(r => (r.classe || '').toLowerCase() === clsAl.toLowerCase()) || regrasMACDisc[0];
-            const avsT = avsDisc.filter(a => a.turmaId === tId && classificarTipoAvaliacao(a) === 'MAC');
-            const alunosT = Array.from(alunosFiltradosMap.values()).filter(a => a.turmaId === tId && a.estado !== 'Desistente' && a.estado !== 'Transferido');
-            if (alunosT.length > 0 && regra) {
-              alunosT.forEach(al => {
-                const resM = calcularMACEstudante(al.id, avsT, todasNotasIndividuais, regra, tObj?.nivelEnsino || 'ICiclo', clsAl);
-                valores.push(resM.macCalculada);
-              });
-            }
-          });
-
-          if (valores.length === 0) {
-            todasNotasIndividuais.forEach(ni => {
-              if (avIdsDisc.has(ni.avaliacaoId)) {
-                if (temFiltroTurmaAluno && !alunosFiltradosMap.has(ni.alunoId)) return;
-                const val = ni.valorNota ?? (ni as any).valor;
-                if (typeof val === 'number' && !isNaN(val) && val >= 0) {
-                  valores.push(val);
-                }
-              }
-            });
-          }
-        }
-      }
-
-      let mediaGeral = 0;
-      let taxaAprovacao = 0;
-      if (valores.length > 0) {
-        const soma = valores.reduce((acc, v) => acc + v, 0);
-        mediaGeral = Math.round((soma / valores.length) * 10) / 10;
-        const positivas = valores.filter(v => v >= limiarAprovacao).length;
-        taxaAprovacao = Math.round((positivas / valores.length) * 100);
-      }
-
-      return {
-        disciplina: disc,
-        posicao: 0,
-        mediaGeral,
-        taxaAprovacao,
-        totalAvaliados: valores.length,
-        nivel: disc.nivelEnsino || 'Geral',
-        escala,
-        limiarAprovacao
-      };
-    })
-    .filter(d => d.totalAvaliados > 0)
-    .sort((a, b) => (b.mediaGeral / (b.escala || 20)) - (a.mediaGeral / (a.escala || 20)))
-    .map((item, idx) => ({ ...item, posicao: idx + 1 }));
+    return stats
+      .filter(s => s.avaliados > 0)
+      .map(s => {
+        const discObj =
+          todasDisciplinas.find(d => d.id === s.disciplinaId) ||
+          ({ id: s.disciplinaId, nome: s.disciplinaNome, sigla: s.codigo, ordem: s.ordem } as Disciplina);
+        return {
+          disciplina: discObj,
+          posicao: 0,
+          mediaGeral: s.media !== null ? Number(s.media.toFixed(1)) : 0,
+          taxaAprovacao: Number(s.taxaAprovacao.toFixed(1)),
+          totalAvaliados: s.avaliados,
+          avaliadosM: s.avaliadosM,
+          avaliadosF: s.avaliadosF,
+          positivas: s.positivas,
+          positivasM: s.positivasM,
+          positivasF: s.positivasF,
+          negativas: s.negativas,
+          negativasM: s.negativasM,
+          negativasF: s.negativasF,
+          taxaAprovacaoM: s.taxaAprovacaoM,
+          taxaAprovacaoF: s.taxaAprovacaoF,
+          nivel: s.escalaMaxima === 10 ? 'Primário (0-10)' : (discObj.nivelEnsino || 'Secundário (0-20)'),
+          escala: s.escalaMaxima,
+          limiarAprovacao: s.notaAprovacao
+        };
+      })
+      .sort((a, b) => (b.mediaGeral / (b.escala || 20)) - (a.mediaGeral / (a.escala || 20)))
+      .map((item, idx) => ({ ...item, posicao: idx + 1 }));
   }, [
     todasDisciplinas,
     todasNotas,
@@ -787,17 +763,23 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
     todosAlunos,
     turmasFiltradas,
     turmasMap,
+    regrasMACAtivas,
+    todosJuris,
+    regimePeriodosAtivo,
+    periodosConfigAtivo,
+    filtroNivel,
     filtroClasse,
     filtroTurma,
     filtroCurso,
     filtroTurno,
     filtroSala,
+    filtroDisciplina,
     isProfessor,
     apenasMinhasTurmas,
     turmasDoProfessorIds,
     escola.id,
-    escola.anoLectivoActivo,
-    refreshTick
+    anoActivo,
+    escola.nppAtivo
   ]);
 
   const topDisciplinas = useMemo(() => {
@@ -917,6 +899,16 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
         'BI': item.professor.numeroBI,
         'Assiduidade': `${item.taxaAssiduidade}%`,
         'Média dos Alunos': item.mediaAlunos,
+        'Avaliados': item.avaliados,
+        'Aval. M': item.avaliadosM,
+        'Aval. F': item.avaliadosF,
+        'Positivas': item.positivas,
+        'Pos. M': item.positivasM,
+        'Pos. F': item.positivasF,
+        'Negativas': item.negativas,
+        'Neg. M': item.negativasM,
+        'Neg. F': item.negativasF,
+        'Taxa Aprovação': `${item.taxaAprovacao}%`,
         'Índice Global': item.indiceGlobal,
         'Turmas': item.totalTurmas,
         'Disciplinas': item.disciplinasNomes.join(', ')
@@ -930,7 +922,15 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
         'Ciclo / Nível': item.nivel,
         'Média Geral': item.mediaGeral,
         'Taxa de Aprovação': `${item.taxaAprovacao}%`,
-        'Total Alunos Avaliados': item.totalAvaliados
+        'Total Alunos Avaliados': item.totalAvaliados,
+        'Aval. M': item.avaliadosM,
+        'Aval. F': item.avaliadosF,
+        'Positivas': item.positivas,
+        'Pos. M': item.positivasM,
+        'Pos. F': item.positivasF,
+        'Negativas': item.negativas,
+        'Neg. M': item.negativasM,
+        'Neg. F': item.negativasF
       }));
       downloadExcelFile('Rendimento_Disciplinas', linhas, `Rendimento_Disciplinas_${escola.sigla || 'MED'}_${anoLimpo}.xlsx`);
     }
@@ -1211,6 +1211,40 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
                 {turmasFiltradas.map(t => (
                   <option key={t.id} value={t.id}>{t.nome} ({t.turno})</option>
                 ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Nível:</label>
+              <select
+                value={filtroNivel}
+                onChange={(e) => {
+                  setFiltroNivel(e.target.value);
+                  setFiltroTurma('todas');
+                }}
+                className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-semibold text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-blue-600"
+              >
+                <option value="todos">Todos os Níveis</option>
+                <option value="prim">Ensino Primário</option>
+                <option value="iciclo">Iº Ciclo</option>
+                <option value="iiciclo">IIº Ciclo</option>
+                <option value="tecn">Técnico / Pedagógico</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">Disciplina:</label>
+              <select
+                value={filtroDisciplina}
+                onChange={(e) => setFiltroDisciplina(e.target.value)}
+                className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs font-semibold text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-blue-600"
+              >
+                <option value="todas">Todas (Média Geral)</option>
+                {todasDisciplinas
+                  .filter(d => !escola.id || escola.id === 'todas' || d.escolaId === escola.id)
+                  .map(d => (
+                    <option key={d.id} value={d.id}>{d.nome}</option>
+                  ))}
               </select>
             </div>
 
@@ -1565,6 +1599,52 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
               </h4>
             </div>
 
+            {rankingProfessores.length > 0 && (
+              <div className="h-56 border border-slate-200 rounded-xl p-3 bg-slate-50/40 no-print">
+                <p className="text-xs font-black text-slate-800 mb-2">Comparativo Ondulado por Professor (Positivas vs Negativas M / F)</p>
+                <ResponsiveContainer width="100%" height="84%">
+                  <AreaChart
+                    data={rankingProfessores.slice(0, 10).map(p => ({
+                      nome: p.professor.nomeCompleto.split(' ').slice(0, 2).join(' '),
+                      posM: p.positivasM,
+                      posF: p.positivasF,
+                      negM: p.negativasM,
+                      negF: p.negativasF
+                    }))}
+                    margin={{ top: 4, right: 8, left: -16, bottom: 0 }}
+                  >
+                    <defs>
+                      <linearGradient id="rankProfPosM" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#2563eb" stopOpacity={0.32} />
+                        <stop offset="95%" stopColor="#2563eb" stopOpacity={0.02} />
+                      </linearGradient>
+                      <linearGradient id="rankProfPosF" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#10b981" stopOpacity={0.3} />
+                        <stop offset="95%" stopColor="#10b981" stopOpacity={0.02} />
+                      </linearGradient>
+                      <linearGradient id="rankProfNegM" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#f97316" stopOpacity={0.25} />
+                        <stop offset="95%" stopColor="#f97316" stopOpacity={0.02} />
+                      </linearGradient>
+                      <linearGradient id="rankProfNegF" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#e11d48" stopOpacity={0.24} />
+                        <stop offset="95%" stopColor="#e11d48" stopOpacity={0.02} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                    <XAxis dataKey="nome" stroke="#64748b" fontSize={9} />
+                    <YAxis stroke="#64748b" fontSize={10} allowDecimals={false} />
+                    <Tooltip />
+                    <Legend wrapperStyle={{ fontSize: '9px' }} />
+                    <Area type="monotone" dataKey="posM" name="Pos. M" stroke="#2563eb" strokeWidth={2} fill="url(#rankProfPosM)" />
+                    <Area type="monotone" dataKey="posF" name="Pos. F" stroke="#10b981" strokeWidth={2} fill="url(#rankProfPosF)" />
+                    <Area type="monotone" dataKey="negM" name="Neg. M" stroke="#f97316" strokeWidth={1.8} fill="url(#rankProfNegM)" />
+                    <Area type="monotone" dataKey="negF" name="Neg. F" stroke="#e11d48" strokeWidth={1.8} fill="url(#rankProfNegF)" />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+
             <div className="overflow-x-auto border border-slate-300 rounded-xl">
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
@@ -1573,6 +1653,8 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
                     <th className="py-2.5 px-4">Nome do Professor</th>
                     <th className="py-2.5 px-4">Disciplinas Lecionadas</th>
                     <th className="py-2.5 px-3 text-center">Turmas</th>
+                    <th className="py-2.5 px-3 text-center">Positivas (M/F)</th>
+                    <th className="py-2.5 px-3 text-center">Negativas (M/F)</th>
                     <th className="py-2.5 px-3 text-center">Assiduidade</th>
                     <th className="py-2.5 px-3 text-center">Média Alunos</th>
                     <th className="py-2.5 px-4 text-right">Índice Global</th>
@@ -1597,6 +1679,12 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
                       </td>
                       <td className="py-2.5 px-3 text-center font-semibold text-slate-800">
                         {item.totalTurmas}
+                      </td>
+                      <td className="py-2.5 px-3 text-center font-mono text-[11px] font-bold text-emerald-800">
+                        {item.positivas} <span className="font-normal text-slate-500">(M:{item.positivasM}/F:{item.positivasF})</span>
+                      </td>
+                      <td className="py-2.5 px-3 text-center font-mono text-[11px] font-bold text-rose-700">
+                        {item.negativas} <span className="font-normal text-slate-500">(M:{item.negativasM}/F:{item.negativasF})</span>
                       </td>
                       <td className="py-2.5 px-3 text-center">
                         <span className="font-bold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
@@ -1624,6 +1712,52 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
         {/* 4. SECÇÃO ISOLADA: RENDIMENTO POR DISCIPLINAS */}
         {rankingTab === 'disciplinas' && (
           <div className="space-y-6">
+            {rankingDisciplinas.length > 0 && (
+              <div className="h-56 border border-slate-200 rounded-xl p-3 bg-slate-50/40 no-print">
+                <p className="text-xs font-black text-slate-800 mb-2">Comparativo Ondulado por Disciplina (Positivas vs Negativas M / F)</p>
+                <ResponsiveContainer width="100%" height="84%">
+                  <AreaChart
+                    data={rankingDisciplinas.slice(0, 10).map(d => ({
+                      disc: (d.disciplina.sigla || d.disciplina.nome.slice(0, 6)).toUpperCase(),
+                      posM: d.positivasM,
+                      posF: d.positivasF,
+                      negM: d.negativasM,
+                      negF: d.negativasF
+                    }))}
+                    margin={{ top: 4, right: 8, left: -16, bottom: 0 }}
+                  >
+                    <defs>
+                      <linearGradient id="rankDiscPosM" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#2563eb" stopOpacity={0.32} />
+                        <stop offset="95%" stopColor="#2563eb" stopOpacity={0.02} />
+                      </linearGradient>
+                      <linearGradient id="rankDiscPosF" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#10b981" stopOpacity={0.3} />
+                        <stop offset="95%" stopColor="#10b981" stopOpacity={0.02} />
+                      </linearGradient>
+                      <linearGradient id="rankDiscNegM" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#f97316" stopOpacity={0.25} />
+                        <stop offset="95%" stopColor="#f97316" stopOpacity={0.02} />
+                      </linearGradient>
+                      <linearGradient id="rankDiscNegF" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#e11d48" stopOpacity={0.24} />
+                        <stop offset="95%" stopColor="#e11d48" stopOpacity={0.02} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                    <XAxis dataKey="disc" stroke="#64748b" fontSize={9} />
+                    <YAxis stroke="#64748b" fontSize={10} allowDecimals={false} />
+                    <Tooltip />
+                    <Legend wrapperStyle={{ fontSize: '9px' }} />
+                    <Area type="monotone" dataKey="posM" name="Pos. M" stroke="#2563eb" strokeWidth={2} fill="url(#rankDiscPosM)" />
+                    <Area type="monotone" dataKey="posF" name="Pos. F" stroke="#10b981" strokeWidth={2} fill="url(#rankDiscPosF)" />
+                    <Area type="monotone" dataKey="negM" name="Neg. M" stroke="#f97316" strokeWidth={1.8} fill="url(#rankDiscNegM)" />
+                    <Area type="monotone" dataKey="negF" name="Neg. F" stroke="#e11d48" strokeWidth={1.8} fill="url(#rankDiscNegF)" />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+
             <div className="space-y-3">
               <div className="flex items-center space-x-2 bg-gradient-to-r from-emerald-600 to-teal-700 text-white px-4 py-2.5 rounded-xl shadow-xs">
                 <TrendingUp className="h-5 w-5 text-emerald-200 shrink-0" />
@@ -1664,7 +1798,7 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
                           </td>
                           <td className="py-2.5 px-4 text-center">
                             <span className="px-2 py-0.5 bg-emerald-100 text-emerald-900 border border-emerald-300 rounded-full font-bold text-[11px]">
-                              {item.taxaAprovacao}% Aprovados
+                              {item.taxaAprovacao}% (M:{item.positivasM} · F:{item.positivasF} pos.)
                             </span>
                           </td>
                           <td className="py-2.5 px-4 text-right">
@@ -1720,7 +1854,7 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
                           </td>
                           <td className="py-2.5 px-4 text-center">
                             <span className="px-2 py-0.5 bg-rose-100 text-rose-900 border border-rose-300 rounded-full font-bold text-[11px]">
-                              {item.taxaAprovacao}% Aprovados
+                              {item.taxaAprovacao}% (M:{item.negativasM} · F:{item.negativasF} neg.)
                             </span>
                           </td>
                           <td className="py-2.5 px-4 text-right">

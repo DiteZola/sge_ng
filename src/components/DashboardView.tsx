@@ -92,7 +92,8 @@ import {
   classificarTipoAvaliacao,
   resolverTrimestresEsperadosScope,
   EstadoComponentesPeriodoTurma,
-  calcularEstatisticasDisciplinaPauta
+  calcularEstatisticasDisciplinaPauta,
+  calcularRankingAlunosCanonico
 } from '../services/macEngine';
 import {
   calcularEvolucaoFinanceiraMensal,
@@ -364,215 +365,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return norm.includes('inicia') || ['1ª', '2ª', '3ª', '4ª', '5ª', '6ª', '1a', '2a', '3a', '4a', '5a', '6a', '1', '2', '3', '4', '5', '6'].includes(norm);
   };
 
-  // Métricas do Painel do Aluno e Rendimento (100% Reais com motor MAC/MED e ausentes = 0)
-  const alunosComNota = useMemo(() => {
-    const anoRef = (escola.anoLectivoActivo || '').trim();
-    const presencasAlunos = dbService.obterPresencasAlunos(undefined, undefined, escola.id, anoRef);
-    const notasIndividuais = dbService.getNotas(escola.id, anoRef);
-    const avaliacoes = dbService.getAvaliacoes(escola.id, anoRef);
-    const disciplinasAno = dbService.getDisciplinas(escola.id, anoRef);
-    const regrasMAC = dbService.obterRegrasMAC();
-    const regimePeriodos = dbService.getRegimePeriodosAtivo(escola.id, anoRef);
-    const periodosConfig = dbService.getPeriodosLetivos(escola.id, anoRef);
-    const nppAtivo = escola.nppAtivo !== false;
-
-    const turmasById = new Map<string, Turma>(turmas.map(t => [t.id, t]));
-    const notasConsAno = anoRef ? notasConsolidadas.filter(n => n.anoLectivo === anoRef) : notasConsolidadas;
-    const notasConsPorTurma = new Map<string, NotaTrimestralConsolidada[]>();
-    notasConsAno.forEach(n => {
-      const tId = n.turmaId || alunos.find(a => a.id === n.alunoId)?.turmaId || '';
-      if (!tId) return;
-      const arr = notasConsPorTurma.get(tId) || [];
-      arr.push(n);
-      notasConsPorTurma.set(tId, arr);
-    });
-
-    const avsEscola = avaliacoes.filter(av => av.escolaId === escola.id && (!anoRef || av.anoLectivo === anoRef));
-    const avEscolaIds = new Set(avsEscola.map(av => av.id));
-
-    return alunos
-      .filter(a => a.estado !== 'Desistente' && a.estado !== 'Transferido')
-      .map(aluno => {
-        const turmaAluno = turmasById.get(aluno.turmaId);
-        const classeEfetiva = turmaAluno?.classe || aluno.classeId || '7ª';
-        const cursoEfetivo = isSegundoCiclo(classeEfetiva) ? turmaAluno?.curso : undefined;
-        const escalaInfo = obterInformacaoEscala(classeEfetiva, turmaAluno?.nivelEnsino);
-        const escAl = obterEscalaMaximaPorNivel(turmaAluno?.nivelEnsino, classeEfetiva);
-        const regraComp = (r: typeof regrasMAC[number]) =>
-          obterEscalaMaximaPorNivel(r.nivelEnsino, r.classe && r.classe !== 'Todas' ? r.classe : classeEfetiva) === escAl;
-        const regra =
-          regrasMAC.find(r => r.escolaId === escola.id && regraComp(r) && (r.classe || '').toLowerCase() === classeEfetiva.toLowerCase()) ||
-          regrasMAC.find(r => r.escolaId === escola.id && regraComp(r) && turmaAluno?.nivelEnsino && r.nivelEnsino === turmaAluno.nivelEnsino) ||
-          regrasMAC.find(r => r.escolaId === escola.id && regraComp(r)) ||
-          regrasMAC[0];
-
-        const notasDoAluno = notasConsAno.filter(n => n.alunoId === aluno.id);
-        const notasTurma = aluno.turmaId ? (notasConsPorTurma.get(aluno.turmaId) || []) : [];
-        let mediaGeral = 0;
-        let faltasNotas = 0;
-
-        if (notasDoAluno.length > 0 || notasTurma.length > 0) {
-          const porDisc = new Map<string, NotaTrimestralConsolidada[]>();
-          notasDoAluno.forEach(n => {
-            const discCanon = resolverDisciplinaCanonicalNoContexto({
-              disciplinas: disciplinasAno,
-              disciplinaId: n.disciplinaId,
-              disciplinaNome: n.disciplinaNome,
-              classe: classeEfetiva,
-              curso: cursoEfetivo,
-              escolaId: escola.id,
-              anoLectivo: anoRef
-            });
-            const k = (discCanon?.id || n.disciplinaId || normalizarNomeDisc(n.disciplinaNome)).trim();
-            if (!k) return;
-            const list = porDisc.get(k) || [];
-            list.push(n);
-            porDisc.set(k, list);
-          });
-
-          const maxPeriodReg = (regimePeriodos === 'Semestral' ? 2 : 3) as 1 | 2 | 3;
-          const finalFechadoDash = isPeriodoGenuinamenteFechado(maxPeriodReg, periodosConfig, notasTurma, regimePeriodos);
-          const obrigatorias =
-            finalFechadoDash && turmaAluno
-              ? obterDisciplinasDaClasseComCurso(disciplinasAno, classeEfetiva, [turmaAluno])
-              : [];
-          const discKeys = new Set<string>(Array.from(porDisc.keys()));
-          obrigatorias.forEach(d => { if (d.id) discKeys.add(d.id); });
-          notasTurma.forEach(n => {
-            const discCanon = resolverDisciplinaCanonicalNoContexto({
-              disciplinas: disciplinasAno,
-              disciplinaId: n.disciplinaId,
-              disciplinaNome: n.disciplinaNome,
-              classe: classeEfetiva,
-              curso: cursoEfetivo,
-              escolaId: escola.id,
-              anoLectivo: anoRef
-            });
-            const k = (discCanon?.id || n.disciplinaId || normalizarNomeDisc(n.disciplinaNome)).trim();
-            if (k) discKeys.add(k);
-          });
-
-          if (discKeys.size === 0) return null;
-
-          const valoresDisc: number[] = [];
-          discKeys.forEach(k => {
-            const recs = porDisc.get(k) || [];
-            if (recs.length === 0) {
-              if (notasTurma.length > 0) valoresDisc.push(0);
-              return;
-            }
-            const compPeriodo = new Map<1 | 2 | 3, EstadoComponentesPeriodoTurma>();
-            ([1, 2, 3] as Array<1 | 2 | 3>).forEach((p) => {
-              const recsPeriodoTurma = notasTurma.filter(nt => {
-                const ntK = (resolverDisciplinaCanonicalNoContexto({
-                  disciplinas: disciplinasAno,
-                  disciplinaId: nt.disciplinaId,
-                  disciplinaNome: nt.disciplinaNome,
-                  classe: classeEfetiva,
-                  curso: cursoEfetivo,
-                  escolaId: escola.id,
-                  anoLectivo: anoRef
-                })?.id || nt.disciplinaId || normalizarNomeDisc(nt.disciplinaNome)).trim();
-                const pn = extrairNumeroPeriodo(nt.trimestre) || 1;
-                return ntK === k && (regimePeriodos === 'Semestral' && pn === 3 ? 2 : pn) === p;
-              });
-              if (recsPeriodoTurma.length > 0) {
-                const hasNpp = nppAtivo && recsPeriodoTurma.some(r => toNotaNumber(r.npp) !== undefined);
-                const hasNpt = recsPeriodoTurma.some(r => extrairNptCanonico(r) !== undefined);
-                const hasMac = recsPeriodoTurma.some(r => {
-                  const m = toNotaNumber(r.mac);
-                  return m !== undefined && (m > 0 || (!hasNpp && !hasNpt));
-                });
-                const triFech = isPeriodoGenuinamenteFechado(p, periodosConfig, notasTurma, regimePeriodos);
-                compPeriodo.set(p, {
-                  mac: hasMac,
-                  npp: hasNpp,
-                  npt: hasNpt,
-                  fecharTotal: triFech || (hasMac && (!nppAtivo || hasNpp) && hasNpt)
-                });
-              }
-            });
-            const trimestresEsperadosAl = resolverTrimestresEsperadosScope(notasTurma, periodosConfig, regimePeriodos, 'anual');
-            const exameEsperadoAl = notasTurma.some(nt => toNotaNumber(nt.notaExame) !== undefined);
-            const val = calcularValorDisciplinaPeriodo(
-              recs,
-              'anual',
-              classeEfetiva,
-              regra,
-              nppAtivo,
-              regimePeriodos,
-              periodosConfig,
-              trimestresEsperadosAl,
-              exameEsperadoAl,
-              compPeriodo
-            );
-            valoresDisc.push(val !== null && !isNaN(val) ? val : 0);
-          });
-
-          if (valoresDisc.length === 0) return null;
-          mediaGeral = valoresDisc.reduce((acc, v) => acc + v, 0) / valoresDisc.length;
-          faltasNotas = notasDoAluno.reduce((acc, curr) => acc + (curr.faltas || 0), 0);
-        } else {
-          const avsTurma = avsEscola.filter(av => av.turmaId === aluno.turmaId && classificarTipoAvaliacao(av) === 'MAC');
-          const avsTurmaAtivas = avsTurma.filter(av =>
-            notasIndividuais.some(ni => ni.avaliacaoId === av.id && toNotaNumber(ni.valorNota) !== undefined)
-          );
-          if (avsTurmaAtivas.length > 0 && regra) {
-            const resMac = calcularMACEstudante(
-              aluno.id,
-              avsTurmaAtivas,
-              notasIndividuais,
-              regra,
-              turmaAluno?.nivelEnsino || 'ICiclo',
-              classeEfetiva
-            );
-            mediaGeral = resMac.macCalculada;
-          } else {
-            const macAluno = notasIndividuais
-              .filter(ni => ni.alunoId === aluno.id && avEscolaIds.has(ni.avaliacaoId))
-              .map(ni => toNotaNumber(ni.valorNota ?? (ni as any).valor))
-              .filter((v): v is number => v !== undefined);
-            if (macAluno.length === 0) return null;
-            mediaGeral = macAluno.reduce((acc, v) => acc + v, 0) / macAluno.length;
-          }
-        }
-
-        const faltasFolha = presencasAlunos.filter(
-          p => p.alunoId === aluno.id && (p.estado === 'Falta_Injustificada' || p.estado === 'Falta_Justificada')
-        ).length;
-        const faltasTotal = Math.max(faltasNotas, faltasFolha);
-
-        const escala = escalaInfo.escalaMaxima;
-        const notaAprov = regra?.notaMinimaAprovacao ?? (escala === 10 ? 5.0 : 9.5);
-        const isAprovado = mediaGeral >= notaAprov;
-
-        return {
-          aluno,
-          media: Math.round(mediaGeral * 10) / 10,
-          faltas: faltasTotal,
-          escala,
-          isAprovado
-        };
-      })
-      .filter((a): a is NonNullable<typeof a> => a !== null);
-  }, [alunos, notasConsolidadas, turmas, escola.id, escola.anoLectivoActivo, escola.nppAtivo, syncTick]);
-
-  // Quadro de Honra: estritamente alunos APROVADOS e com < 3 faltas
-  const melhoresAlunos = useMemo(() => {
-    return [...alunosComNota]
-      .filter(a => a.isAprovado && a.faltas < 3)
-      .sort((a, b) => (b.media / b.escala) - (a.media / a.escala))
-      .slice(0, 5);
-  }, [alunosComNota]);
-
-  // Atenção Especial: estritamente abaixo da média ou >= 3 faltas, SEM sobreposição ao Quadro de Honra
-  const alunosEmRisco = useMemo(() => {
-    const melhoresIds = new Set(melhoresAlunos.map(m => m.aluno.id));
-    return alunosComNota
-      .filter(a => !melhoresIds.has(a.aluno.id) && (a.faltas >= 3 || !a.isAprovado))
-      .sort((a, b) => (a.media / a.escala) - (b.media / b.escala));
-  }, [alunosComNota, melhoresAlunos]);
-
   const regrasMACDash = useMemo(() => dbService.obterRegrasMAC(), [syncTick]);
   const jurisTodasDash = useMemo(
     () => isAdminGeral ? dbService.getJuris() : dbService.getJuris(escola.id, escola.anoLectivoActivo),
@@ -604,6 +396,67 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     [escola.id, escola.anoLectivoActivo, syncTick]
   );
 
+  // Métricas do Painel do Aluno e Rendimento (100% Reais com motor canónico MAC/MED)
+  const alunosComNota = useMemo(() => {
+    const anoRef = (escola.anoLectivoActivo || '').trim();
+    const presencasAlunos = dbService.obterPresencasAlunos(undefined, undefined, escola.id, anoRef);
+    const disciplinasAno = dbService.getDisciplinas(escola.id, anoRef);
+    const regimePeriodos = dbService.getRegimePeriodosAtivo(escola.id, anoRef);
+    const periodosConfig = dbService.getPeriodosLetivos(escola.id, anoRef);
+    const nppAtivo = escola.nppAtivo !== false;
+
+    const canonRanking = calcularRankingAlunosCanonico({
+      alunos,
+      turmas,
+      disciplinas: disciplinasAno,
+      notasConsolidadas,
+      avaliacoes: avaliacoesTodasDash,
+      notas: notasIndividuaisTodasDash,
+      regrasMAC: regrasMACDash,
+      juris: jurisTodasDash,
+      trimestreFiltro: 'anual',
+      anoLectivo: anoRef || undefined,
+      nppAtivo,
+      regimePeriodos,
+      periodosConfig,
+      escolaId: escola.id
+    });
+
+    return canonRanking
+      .filter(r => r.temNotas)
+      .map(r => {
+        const faltasNotas = notasConsolidadas
+          .filter(n => n.alunoId === r.aluno.id && (!anoRef || n.anoLectivo === anoRef))
+          .reduce((acc, curr) => acc + (curr.faltas || 0), 0);
+        const faltasFolha = presencasAlunos.filter(
+          p => p.alunoId === r.aluno.id && (p.estado === 'Falta_Injustificada' || p.estado === 'Falta_Justificada')
+        ).length;
+        return {
+          aluno: r.aluno,
+          media: r.mediaGeral,
+          faltas: Math.max(faltasNotas, faltasFolha),
+          escala: r.escala,
+          isAprovado: r.aprovado
+        };
+      });
+  }, [alunos, notasConsolidadas, avaliacoesTodasDash, notasIndividuaisTodasDash, turmas, escola.id, escola.anoLectivoActivo, escola.nppAtivo, regrasMACDash, jurisTodasDash, syncTick]);
+
+  // Quadro de Honra: estritamente alunos APROVADOS e com < 3 faltas
+  const melhoresAlunos = useMemo(() => {
+    return [...alunosComNota]
+      .filter(a => a.isAprovado && a.faltas < 3)
+      .sort((a, b) => (b.media / b.escala) - (a.media / a.escala))
+      .slice(0, 5);
+  }, [alunosComNota]);
+
+  // Atenção Especial: estritamente abaixo da média ou >= 3 faltas, SEM sobreposição ao Quadro de Honra
+  const alunosEmRisco = useMemo(() => {
+    const melhoresIds = new Set(melhoresAlunos.map(m => m.aluno.id));
+    return alunosComNota
+      .filter(a => !melhoresIds.has(a.aluno.id) && (a.faltas >= 3 || !a.isAprovado))
+      .sort((a, b) => (a.media / a.escala) - (b.media / b.escala));
+  }, [alunosComNota, melhoresAlunos]);
+
   const resumoPautaEscola = useMemo(() => {
     return calcularAproveitamentoPautaGeralAlunos({
       alunos,
@@ -615,7 +468,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       regrasMAC: regrasMACDash,
       juris: jurisTodasDash,
       trimestreFiltro: 'anual',
-      anoLectivo: escola.anoLectivoActivo || 'todos',
+      anoLectivo: (escola.anoLectivoActivo || '').trim() || undefined,
       nppAtivo: escola.nppAtivo !== false,
       regimePeriodos: regimePeriodosDash,
       periodosConfig: periodosConfigDash,
@@ -654,7 +507,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         regrasMAC: regrasMACDash,
         juris: jurisTodasDash,
         trimestreFiltro: 'anual',
-        anoLectivo: esc.anoLectivoActivo || 'todos',
+        anoLectivo: anoEsc || undefined,
         nppAtivo: esc.nppAtivo !== false,
         regimePeriodos: dbService.getRegimePeriodosAtivo(esc.id, esc.anoLectivoActivo),
         periodosConfig: dbService.getPeriodosLetivos(esc.id, esc.anoLectivoActivo),
@@ -748,7 +601,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         regrasMAC: regrasMACDash,
         juris: jurisTodasDash,
         trimestreFiltro: 'anual',
-        anoLectivo: esc.anoLectivoActivo || 'todos',
+        anoLectivo: anoEsc || undefined,
         nppAtivo: esc.nppAtivo !== false,
         regimePeriodos: dbService.getRegimePeriodosAtivo(esc.id, esc.anoLectivoActivo),
         periodosConfig: dbService.getPeriodosLetivos(esc.id, esc.anoLectivoActivo),
@@ -1069,16 +922,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const regimePeriodos = dbService.getRegimePeriodosAtivo(escola.id, anoRef);
     const periodosConfig = dbService.getPeriodosLetivos(escola.id, anoRef);
     const nppAtivo = escola.nppAtivo !== false;
-    const avaliacoesEscola = avaliacoesTodasDash.filter(av => av.escolaId === escola.id && (!anoRef || !av.anoLectivo || av.anoLectivo === anoRef));
-    const notasIndividuais = notasIndividuaisTodasDash.filter(n => !anoRef || !n.anoLectivo || n.anoLectivo === anoRef);
-
     const stats = calcularEstatisticasDisciplinaPauta({
       alunos,
       turmas,
       disciplinas: disciplinasAno,
       notasConsolidadas,
-      avaliacoes: avaliacoesEscola,
-      notas: notasIndividuais,
+      avaliacoes: avaliacoesTodasDash,
+      notas: notasIndividuaisTodasDash,
       regrasMAC,
       juris: jurisTodasDash,
       trimestreFiltro: 'anual',
@@ -1110,7 +960,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         nomeCompleto: nomeExibido,
         media: Number(mediaVal.toFixed(1)),
         positivas: s.positivas,
+        positivasM: s.positivasM,
+        positivasF: s.positivasF,
         negativas: s.negativas,
+        negativasM: s.negativasM,
+        negativasF: s.negativasF,
+        avaliadosM: s.avaliadosM,
+        avaliadosF: s.avaliadosF,
         totalNotas: s.avaliados,
         escala: s.escalaMaxima,
         limiar: s.notaAprovacao,
@@ -1377,8 +1233,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         masculino: masc,
         feminino: fem,
         avaliados,
+        avaliadosM: resumoClasse.avaliadosM,
+        avaliadosF: resumoClasse.avaliadosF,
         aprovados,
+        aprovadosM: resumoClasse.aprovadosM,
+        aprovadosF: resumoClasse.aprovadosF,
         reprovados,
+        reprovadosM: resumoClasse.recursoM + resumoClasse.reprovadosM,
+        reprovadosF: resumoClasse.recursoF + resumoClasse.reprovadosF,
         desistentes,
         percAvaliados,
         percAprovados,
@@ -1392,45 +1254,100 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }).filter(c => c.matriculados > 0 || c.numTurmas > 0);
   }, [alunos, turmas, notasConsolidadas, avaliacoesTodasDash, notasIndividuaisTodasDash, escola.id, escola.anoLectivoActivo, escola.nppAtivo, syncTick]);
 
-  // 2. Estatísticas Completas por Nível de Ensino
+  // 2. Estatísticas Completas por Nível de Ensino (sem dupla contagem entre IIº Ciclo Geral e Técnico)
   const estatisticasPorNivel = useMemo(() => {
+    const anoAtivo = (escola.anoLectivoActivo || '').trim();
+    const disciplinasDoAno = dbService.getDisciplinas(escola.id, anoAtivo);
+    const regimePeriodos = dbService.getRegimePeriodosAtivo(escola.id, anoAtivo);
+    const periodosConfig = dbService.getPeriodosLetivos(escola.id, anoAtivo);
+
     const niveisDef = [
-      { id: 'Primario', nome: 'Ensino Primário', classes: ['Iniciação', '1ª', '2ª', '3ª', '4ª', '5ª', '6ª'] },
-      { id: 'ICiclo', nome: 'Iº Ciclo do Ensino Secundário Geral', classes: ['7ª', '8ª', '9ª'] },
-      { id: 'IICicloGeral', nome: 'IIº Ciclo do Ensino Secundário Geral', classes: ['10ª', '11ª', '12ª'] },
-      { id: 'Tecnico', nome: 'Ensino Técnico-Profissional / Pedagógico', classes: ['10ª', '11ª', '12ª', '13ª'] }
+      { id: 'Primario', nome: 'Ensino Primário' },
+      { id: 'ICiclo', nome: 'Iº Ciclo do Ensino Secundário Geral' },
+      { id: 'IICicloGeral', nome: 'IIº Ciclo do Ensino Secundário Geral' },
+      { id: 'Tecnico', nome: 'Ensino Técnico-Profissional / Pedagógico' }
     ];
 
-    return niveisDef.map(nv => {
-      const classesDoNivel = estatisticasPorClasse.filter(c => nv.classes.includes(c.classe));
-      const matriculados = classesDoNivel.reduce((acc, c) => acc + c.matriculados, 0);
-      const desistentes = classesDoNivel.reduce((acc, c) => acc + c.desistentes, 0);
-      const avaliados = classesDoNivel.reduce((acc, c) => acc + c.avaliados, 0);
-      const aprovados = classesDoNivel.reduce((acc, c) => acc + c.aprovados, 0);
-      const reprovados = classesDoNivel.reduce((acc, c) => acc + c.reprovados, 0);
-      const numTurmas = classesDoNivel.reduce((acc, c) => acc + c.numTurmas, 0);
+    const classificarNivelTurma = (t: Turma): string => {
+      const nv = (t.nivelEnsino || '').toLowerCase();
+      const cls = normalizarClasse(t.classe);
+      const curso = (t.curso || '').toLowerCase();
+      if (nv.includes('prim') || ['Iniciação', '1ª', '2ª', '3ª', '4ª', '5ª', '6ª'].includes(cls)) return 'Primario';
+      if (nv.includes('iciclo') || nv.includes('1') || ['7ª', '8ª', '9ª'].includes(cls)) return 'ICiclo';
+      if (
+        cls === '13ª' ||
+        nv.includes('tecn') ||
+        nv.includes('técn') ||
+        nv.includes('pedag') ||
+        curso.includes('técn') ||
+        curso.includes('tecn') ||
+        curso.includes('informática') ||
+        curso.includes('enfermagem') ||
+        curso.includes('contabilidade') ||
+        curso.includes('magistério') ||
+        curso.includes('pedagog')
+      ) {
+        return 'Tecnico';
+      }
+      return 'IICicloGeral';
+    };
 
-      const percAvaliados = matriculados > 0 ? Math.round((avaliados / matriculados) * 100) : 0;
-      const percAprovados = avaliados > 0 ? Math.round((aprovados / avaliados) * 100) : 0;
-      const percReprovados = avaliados > 0 ? Math.round((reprovados / avaliados) * 100) : 0;
-      const percDesistentes = matriculados > 0 ? Math.round((desistentes / matriculados) * 100) : 0;
+    const turmasPorNivel = new Map<string, Turma[]>();
+    turmas.forEach(t => {
+      const key = classificarNivelTurma(t);
+      const arr = turmasPorNivel.get(key) || [];
+      arr.push(t);
+      turmasPorNivel.set(key, arr);
+    });
+
+    return niveisDef.map(nv => {
+      const turmasNv = turmasPorNivel.get(nv.id) || [];
+      const turmaIdsNv = new Set(turmasNv.map(t => t.id));
+      const alunosNv = alunos.filter(a => turmaIdsNv.has(a.turmaId));
+      const resNv = calcularAproveitamentoPautaGeralAlunos({
+        alunos: alunosNv,
+        notasConsolidadas,
+        avaliacoes: avaliacoesTodasDash,
+        notas: notasIndividuaisTodasDash,
+        turmas: turmasNv,
+        disciplinas: disciplinasDoAno,
+        regrasMAC: regrasMACDash,
+        juris: jurisTodasDash,
+        trimestreFiltro: 'anual',
+        anoLectivo: anoAtivo || undefined,
+        nppAtivo: escola.nppAtivo !== false,
+        regimePeriodos,
+        periodosConfig,
+        escolaId: escola.id
+      });
+      const matriculados = resNv.totalMatriculados;
+      const desistentes = resNv.desistentesOuTransferidos;
+      const avaliados = resNv.totalAvaliados;
+      const aprovados = resNv.aprovados;
+      const reprovados = resNv.recurso + resNv.reprovados;
 
       return {
         id: nv.id,
         nivel: nv.nome,
-        numTurmas,
+        numTurmas: turmasNv.length,
         matriculados,
         avaliados,
+        avaliadosM: resNv.avaliadosM,
+        avaliadosF: resNv.avaliadosF,
         aprovados,
+        aprovadosM: resNv.aprovadosM,
+        aprovadosF: resNv.aprovadosF,
         reprovados,
+        reprovadosM: resNv.recursoM + resNv.reprovadosM,
+        reprovadosF: resNv.recursoF + resNv.reprovadosF,
         desistentes,
-        percAvaliados,
-        percAprovados,
-        percReprovados,
-        percDesistentes
+        percAvaliados: matriculados > 0 ? Math.round((avaliados / matriculados) * 100) : 0,
+        percAprovados: avaliados > 0 ? Math.round((aprovados / avaliados) * 100) : 0,
+        percReprovados: avaliados > 0 ? Math.round((reprovados / avaliados) * 100) : 0,
+        percDesistentes: matriculados > 0 ? Math.round((desistentes / matriculados) * 100) : 0
       };
     }).filter(n => n.matriculados > 0 || n.numTurmas > 0);
-  }, [estatisticasPorClasse]);
+  }, [turmas, alunos, notasConsolidadas, avaliacoesTodasDash, notasIndividuaisTodasDash, escola.id, escola.anoLectivoActivo, escola.nppAtivo, regrasMACDash, jurisTodasDash]);
 
   // 3. Estatísticas Globais da Escola
   const estatisticasEscolaGlobal = useMemo(() => {
@@ -1468,9 +1385,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
     return {
       matriculados,
+      matriculadosM: alunos.filter(a => a.genero === 'M').length,
+      matriculadosF: alunos.filter(a => a.genero === 'F').length,
       avaliados,
+      avaliadosM: resumoGlobal.avaliadosM,
+      avaliadosF: resumoGlobal.avaliadosF,
       aprovados,
+      aprovadosM: resumoGlobal.aprovadosM,
+      aprovadosF: resumoGlobal.aprovadosF,
       reprovados,
+      reprovadosM: resumoGlobal.recursoM + resumoGlobal.reprovadosM,
+      reprovadosF: resumoGlobal.recursoF + resumoGlobal.reprovadosF,
       desistentes,
       percAvaliados,
       percAprovados,
@@ -1521,8 +1446,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         total: alunosDaTurma.length,
         masculino: masc,
         feminino: fem,
+        avaliados,
+        avaliadosM: resTurma.avaliadosM,
+        avaliadosF: resTurma.avaliadosF,
         aprovados,
+        aprovadosM: resTurma.aprovadosM,
+        aprovadosF: resTurma.aprovadosF,
         reprovados,
+        reprovadosM: resTurma.recursoM + resTurma.reprovadosM,
+        reprovadosF: resTurma.recursoF + resTurma.reprovadosF,
         taxaSucesso: taxa,
         capacidade: t.capacidade || 45,
         ocupacao: Math.min(100, Math.round((alunosDaTurma.length / (t.capacidade || 45)) * 100))
@@ -1583,6 +1515,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       });
       return {
         ...c,
+        avaliados: resCurso.totalAvaliados,
+        avaliadosM: resCurso.avaliadosM,
+        avaliadosF: resCurso.avaliadosF,
+        aprovados: resCurso.aprovados,
+        aprovadosM: resCurso.aprovadosM,
+        aprovadosF: resCurso.aprovadosF,
+        reprovados: resCurso.recurso + resCurso.reprovados,
+        reprovadosM: resCurso.recursoM + resCurso.reprovadosM,
+        reprovadosF: resCurso.recursoF + resCurso.reprovadosF,
         aproveitamento: resCurso.taxaAprovacao
       };
     });
@@ -3371,7 +3312,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         <div className="min-w-0">
                           <div className="font-bold text-gray-900 dark:text-white truncate">{disc.nomeCompleto}</div>
                           <div className="text-[10px] text-gray-500 dark:text-slate-400 tabular-nums">
-                            {disc.positivas} positivas em {disc.totalNotas} avaliações ({disc.taxaAprovacao}% aprovação)
+                            {disc.positivas} pos. (M:{disc.positivasM} · F:{disc.positivasF}) / {disc.totalNotas} aval. ({disc.taxaAprovacao}%)
                           </div>
                         </div>
                       </div>
@@ -3415,7 +3356,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         <div className="min-w-0">
                           <div className="font-bold text-gray-900 dark:text-white truncate">{disc.nomeCompleto}</div>
                           <div className="text-[10px] text-rose-800 dark:text-rose-300 tabular-nums">
-                            {disc.negativas} negativa(s) · {disc.taxaAprovacao}% aprovação ({disc.totalNotas} notas)
+                            {disc.negativas} neg. (M:{disc.negativasM} · F:{disc.negativasF}) · {disc.taxaAprovacao}% aprov. ({disc.totalNotas} aval.)
                           </div>
                         </div>
                       </div>
@@ -3958,7 +3899,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <div className="text-2xl font-black text-blue-700 dark:text-blue-300 font-mono tabular-nums">
                       {estatisticasEscolaGlobal.matriculados}
                     </div>
-                    <p className="text-[10px] text-blue-800/80 dark:text-blue-300/80">Efetivo geral inscrito na instituição</p>
+                    <p className="text-[10px] text-blue-800/80 dark:text-blue-300/80 tabular-nums">M: {estatisticasEscolaGlobal.matriculadosM} · F: {estatisticasEscolaGlobal.matriculadosF}</p>
                   </div>
 
                   {/* Total Avaliados (Índigo) */}
@@ -3972,7 +3913,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <div className="text-2xl font-black text-indigo-700 dark:text-indigo-300 font-mono tabular-nums">
                       {estatisticasEscolaGlobal.avaliados}
                     </div>
-                    <p className="text-[10px] text-indigo-800/80 dark:text-indigo-300/80">Alunos com notas e assiduidade ativa</p>
+                    <p className="text-[10px] text-indigo-800/80 dark:text-indigo-300/80 tabular-nums">M: {estatisticasEscolaGlobal.avaliadosM} · F: {estatisticasEscolaGlobal.avaliadosF}</p>
                   </div>
 
                   {/* Total Aprovados (Verde) */}
@@ -3986,7 +3927,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <div className="text-2xl font-black text-emerald-600 dark:text-emerald-400 font-mono tabular-nums">
                       {estatisticasEscolaGlobal.aprovados}
                     </div>
-                    <p className="text-[10px] text-emerald-800/80 dark:text-emerald-300/80">Média &ge; 9.5 valores (Positivos)</p>
+                    <p className="text-[10px] text-emerald-800/80 dark:text-emerald-300/80 tabular-nums">M: {estatisticasEscolaGlobal.aprovadosM} · F: {estatisticasEscolaGlobal.aprovadosF}</p>
                   </div>
 
                   {/* Total Reprovados (Vermelho) */}
@@ -4000,7 +3941,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <div className="text-2xl font-black text-red-600 dark:text-red-400 font-mono tabular-nums">
                       {estatisticasEscolaGlobal.reprovados}
                     </div>
-                    <p className="text-[10px] text-red-800/80 dark:text-red-300/80">Média &lt; 9.5 valores (Negativos)</p>
+                    <p className="text-[10px] text-red-800/80 dark:text-red-300/80 tabular-nums">M: {estatisticasEscolaGlobal.reprovadosM} · F: {estatisticasEscolaGlobal.reprovadosF}</p>
                   </div>
 
                   {/* Total Desistentes (Âmbar/Laranja) */}

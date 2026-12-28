@@ -840,24 +840,24 @@ export default function App() {
           notificationService.warmOfflineCache();
           return;
         }
-        const batchSize = conexao3g() ? 1 : 2;
-        const intervalGap = conexao3g() ? 450 : 250;
+        const batchSize = 1;
+        const intervalGap = conexao3g() ? 900 : 600;
         const slice = PRELOAD_MODULE_IMPORTERS.slice(nextIdx, nextIdx + batchSize);
         nextIdx += slice.length;
         Promise.allSettled(slice.map((fn) => (fn ? fn().catch(() => null) : Promise.resolve(null)))).finally(() => {
           if (!ativo) return;
           if (typeof (window as any).requestIdleCallback === 'function') {
-            (window as any).requestIdleCallback(() => setTimeout(runBatch, intervalGap), { timeout: 2500 });
+            (window as any).requestIdleCallback(() => setTimeout(runBatch, intervalGap), { timeout: 3000 });
           } else {
-            setTimeout(runBatch, intervalGap + 50);
+            setTimeout(runBatch, intervalGap + 100);
           }
         });
       };
 
       if (typeof (window as any).requestIdleCallback === 'function') {
-        (window as any).requestIdleCallback(() => runBatch(), { timeout: 2500 });
+        (window as any).requestIdleCallback(() => runBatch(), { timeout: 3000 });
       } else {
-        setTimeout(runBatch, 300);
+        setTimeout(runBatch, 1200);
       }
     };
 
@@ -2060,7 +2060,7 @@ export default function App() {
 
   const handleMarcarMensagemLida = (id: string) => {
     dbService.marcarMensagemLida(id, currentUser?.id);
-    notificationService.marcarPorEntidadeComoLida(id);
+    notificationService.marcarPorEntidadeComoLida(id, currentUser?.id);
     setMensagens(dbService.obterMensagens());
   };
 
