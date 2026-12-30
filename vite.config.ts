@@ -5,6 +5,14 @@ import path from 'path';
 import {defineConfig, Plugin} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
+const PKG_VERSION = (() => {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8'));
+    return typeof pkg?.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '1.6.0';
+  } catch {
+    return '1.6.0';
+  }
+})();
 const BUILD_TIMESTAMP = new Date().toISOString();
 const APP_BUILD_VERSION = `sge-${BUILD_TIMESTAMP.replace(/[:.TZ-]/g, '').slice(0, 14)}`;
 
@@ -34,8 +42,8 @@ function sgeSyncDocsPlugin(): Plugin {
   };
 }
 
-function sgeBuildVersionPlugin(version: string, buildTime: string): Plugin {
-  const payload = JSON.stringify({ version, buildTime }, null, 2);
+function sgeBuildVersionPlugin(version: string, buildTime: string, appVersion: string): Plugin {
+  const payload = JSON.stringify({ version, appVersion, buildTime }, null, 2);
   const handleSubpathRewrite = (req: any, res: any, next: () => void, isPreview: boolean) => {
     const rawUrl = req.url || '/';
     const qIdx = rawUrl.indexOf('?');
@@ -89,7 +97,7 @@ function sgeBuildVersionPlugin(version: string, buildTime: string): Plugin {
     transformIndexHtml: {
       order: 'pre',
       handler(html: string) {
-        const metaTags = `<meta name="sge-build-version" content="${version}" />\n    <meta name="sge-build-time" content="${buildTime}" />`;
+        const metaTags = `<meta name="sge-build-version" content="${version}" />\n    <meta name="sge-app-version" content="${appVersion}" />\n    <meta name="sge-build-time" content="${buildTime}" />`;
         if (html.includes('name="sge-build-version"')) return html;
         return html.replace('</head>', `    ${metaTags}\n  </head>`);
       }
@@ -107,8 +115,7 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
-      sgeBuildVersionPlugin(APP_BUILD_VERSION, BUILD_TIMESTAMP),
-      sgeSyncDocsPlugin(),
+      sgeBuildVersionPlugin(APP_BUILD_VERSION, BUILD_TIMESTAMP, PKG_VERSION),
       VitePWA({
         registerType: 'prompt',
         injectRegister: false,
@@ -217,6 +224,7 @@ export default defineConfig(() => {
           type: 'classic',
         },
       }),
+      sgeSyncDocsPlugin(),
     ],
     build: {
       chunkSizeWarningLimit: 1200,

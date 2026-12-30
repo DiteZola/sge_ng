@@ -99,6 +99,7 @@ export const AcademicPeriodsManager: React.FC<AcademicPeriodsManagerProps> = ({
   const [regime, setRegime] = useState<RegimePeriodosLetivos>(() => carregarConfigDoAno(anoSelecionado).regimeAtual);
   const [periodos, setPeriodos] = useState<PeriodoLetivoConfig[]>(() => carregarConfigDoAno(anoSelecionado).periodosAtual);
   const [calculoSegmentado, setCalculoSegmentado] = useState<boolean>(() => carregarConfigDoAno(anoSelecionado).segmentadoAtual);
+  const [fecharOutrosAoAtivar, setFecharOutrosAoAtivar] = useState<boolean>(true);
   const [feedback, setFeedback] = useState<{ tipo: 'sucesso' | 'erro'; texto: string } | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
 
@@ -189,8 +190,16 @@ export const AcademicPeriodsManager: React.FC<AcademicPeriodsManagerProps> = ({
 
   const handleAtivarPeriodo = (numero: 1 | 2 | 3) => {
     // Garante que o regime e os períodos atuais estejam salvos antes de ativar
-    dbService.salvarPeriodosLetivos(escola.id, anoSelecionado, regime, periodos, calculoSegmentado);
-    dbService.definirPeriodoLetivoAtivo(escola.id, numero);
+    const periodosParaAtivar = periodos.map((p) => ({
+      ...p,
+      estado: Number(p.numero) === numero
+        ? ('Aberto' as const)
+        : (fecharOutrosAoAtivar ? ('Fechado' as const) : p.estado),
+      bloquearLancamentoSeFechado: true
+    }));
+    dbService.salvarPeriodosLetivos(escola.id, anoSelecionado, regime, periodosParaAtivar, calculoSegmentado);
+    dbService.definirPeriodoLetivoAtivo(escola.id, numero, fecharOutrosAoAtivar);
+    setPeriodos(periodosParaAtivar);
     const escolaAtualizada = dbService.getEscolaPorId(escola.id) || dbService.getEscolaAtiva();
     if (onSalvarEscola && escolaAtualizada) {
       onSalvarEscola(escolaAtualizada);
@@ -198,9 +207,9 @@ export const AcademicPeriodsManager: React.FC<AcademicPeriodsManagerProps> = ({
     setRefreshTick((t) => t + 1);
     setFeedback({
       tipo: 'sucesso',
-      texto: `${numero}º ${regime === 'Semestral' ? 'Semestre' : 'Trimestre'} definido como período letivo ativo!`
+      texto: `${numero}º ${regime === 'Semestral' ? 'Semestre' : 'Trimestre'} aberto e em vigor${fecharOutrosAoAtivar ? ' — os restantes períodos foram fechados automaticamente para lançamento de notas pelos professores.' : '!'}`
     });
-    setTimeout(() => setFeedback(null), 4000);
+    setTimeout(() => setFeedback(null), 5000);
   };
 
   // Dados reais do ano selecionado para demonstrar cálculos segmentados imediatos
@@ -233,6 +242,10 @@ export const AcademicPeriodsManager: React.FC<AcademicPeriodsManagerProps> = ({
     });
   }, [escola.id, anoSelecionado, alunosDoAno, refreshTick]);
 
+  const disciplinasCatalogo = useMemo(() => dbService.getDisciplinas(escola.id), [escola.id, refreshTick]);
+  const avaliacoesDoAno = useMemo(() => dbService.getAvaliacoes(escola.id, anoSelecionado), [escola.id, anoSelecionado, refreshTick]);
+  const notasAvaliacoesDoAno = useMemo(() => dbService.getNotas(escola.id, anoSelecionado), [escola.id, anoSelecionado, refreshTick]);
+
   const regrasMAC = useMemo(() => dbService.obterRegrasMAC(), []);
   const nppAtivo = escola.nppAtivo !== false;
 
@@ -244,13 +257,15 @@ export const AcademicPeriodsManager: React.FC<AcademicPeriodsManagerProps> = ({
       turmas: turmasDoAno,
       disciplinas: disciplinasDoAno,
       notasConsolidadas: notasDoAno,
+      avaliacoes: avaliacoesDoAno,
+      notas: notasAvaliacoesDoAno,
       regrasMAC,
       juris,
       anoLectivo: anoSelecionado,
       nppAtivo,
       escolaId: escola.id
     });
-  }, [regime, periodos, alunosDoAno, turmasDoAno, disciplinasDoAno, notasDoAno, regrasMAC, juris, anoSelecionado, nppAtivo, escola.id]);
+  }, [regime, periodos, alunosDoAno, turmasDoAno, disciplinasDoAno, notasDoAno, avaliacoesDoAno, notasAvaliacoesDoAno, regrasMAC, juris, anoSelecionado, nppAtivo, escola.id]);
 
   // Cálculo segmentado e Média Geral por Classe (considerando todas as disciplinas obrigatórias de cada classe)
   const resumoPorClasseSegmentado = useMemo(() => {
@@ -278,7 +293,10 @@ export const AcademicPeriodsManager: React.FC<AcademicPeriodsManagerProps> = ({
           turmasDaClasse: turmasCls,
           alunosDaClasse: alunosCls,
           disciplinas: disciplinasDoAno,
+          disciplinasCatalogo,
           notasConsolidadas: notasDoAno,
+          avaliacoes: avaliacoesDoAno,
+          notas: notasAvaliacoesDoAno,
           regrasMAC,
           juris,
           trimestreFiltro: String(num) as '1' | '2' | '3',
@@ -295,7 +313,10 @@ export const AcademicPeriodsManager: React.FC<AcademicPeriodsManagerProps> = ({
         turmasDaClasse: turmasCls,
         alunosDaClasse: alunosCls,
         disciplinas: disciplinasDoAno,
+        disciplinasCatalogo,
         notasConsolidadas: notasDoAno,
+        avaliacoes: avaliacoesDoAno,
+        notas: notasAvaliacoesDoAno,
         regrasMAC,
         juris,
         trimestreFiltro: 'anual',
@@ -313,7 +334,7 @@ export const AcademicPeriodsManager: React.FC<AcademicPeriodsManagerProps> = ({
         anual
       };
     });
-  }, [turmasDoAno, alunosDoAno, disciplinasDoAno, notasDoAno, regrasMAC, juris, anoSelecionado, nppAtivo, regime, periodos, escola.id]);
+  }, [turmasDoAno, alunosDoAno, disciplinasDoAno, disciplinasCatalogo, notasDoAno, avaliacoesDoAno, notasAvaliacoesDoAno, regrasMAC, juris, anoSelecionado, nppAtivo, regime, periodos, escola.id]);
 
   const periodoAtivoNum = Number(String(escola.trimestreActivo || '1').replace(/[^0-9]/g, '')) || 1;
   const ehAnoAtivo = !escola.anoLectivoActivo || anoSelecionado === escola.anoLectivoActivo;
@@ -428,6 +449,16 @@ export const AcademicPeriodsManager: React.FC<AcademicPeriodsManagerProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex items-center space-x-2 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 cursor-pointer text-xs font-semibold text-amber-900">
+              <input
+                type="checkbox"
+                checked={fecharOutrosAoAtivar}
+                onChange={(e) => setFecharOutrosAoAtivar(e.target.checked)}
+                className="rounded text-amber-600"
+              />
+              <span>Ao ativar um período, fechar automaticamente os restantes</span>
+            </label>
+
             <label className="inline-flex items-center space-x-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer text-xs font-semibold text-slate-800">
               <input
                 type="checkbox"
