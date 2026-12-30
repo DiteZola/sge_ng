@@ -97,9 +97,13 @@ function sgeBuildVersionPlugin(version: string, buildTime: string, appVersion: s
     transformIndexHtml: {
       order: 'pre',
       handler(html: string) {
+        const cleaned = html.replace(
+          /\s*<script[^>]*data-sge-dev-root-redirect="true"[^>]*>[\s\S]*?<\/script>/i,
+          ''
+        );
         const metaTags = `<meta name="sge-build-version" content="${version}" />\n    <meta name="sge-app-version" content="${appVersion}" />\n    <meta name="sge-build-time" content="${buildTime}" />`;
-        if (html.includes('name="sge-build-version"')) return html;
-        return html.replace('</head>', `    ${metaTags}\n  </head>`);
+        if (cleaned.includes('name="sge-build-version"')) return cleaned;
+        return cleaned.replace('</head>', `    ${metaTags}\n  </head>`);
       }
     }
   };
@@ -122,17 +126,16 @@ export default defineConfig(() => {
         manifest: false,
         includeAssets: [],
         workbox: {
-          maximumFileSizeToCacheInBytes: 24 * 1024 * 1024,
+          maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
           importScripts: ['./sw-notifications.js'],
-          // Pre-cache dos módulos JS/CSS imutáveis e ícones; HTML fica fora do precache para usar NetworkFirst (atualizações imediatas no GitHub)
+          // Pre-cache apenas shell leve (ícones, manifest e CSS); módulos JS são cacheados sob demanda via StaleWhileRevalidate para arranque rápido
           globPatterns: [
             'manifest.json',
             'sw-notifications.js',
             'robots.txt',
             'sitemap.xml',
             '*.{ico,png,svg}',
-            '**/*.css',
-            'assets/**/*.{js,css,woff2}'
+            'assets/**/*.css'
           ],
           globIgnores: [
             '**/version.json',
@@ -231,6 +234,9 @@ export default defineConfig(() => {
       rollupOptions: {
         output: {
           manualChunks(id) {
+            if (/preload-helper|commonjsHelpers/i.test(id)) {
+              return 'vendor-preload';
+            }
             if (!id.includes('node_modules')) return;
             if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) {
               return 'vendor-react';
@@ -243,9 +249,6 @@ export default defineConfig(() => {
             }
             if (/[\\/]node_modules[\\/](xlsx)[\\/]/.test(id)) {
               return 'vendor-xlsx';
-            }
-            if (/[\\/]node_modules[\\/](jspdf|html2canvas)[\\/]/.test(id)) {
-              return 'vendor-pdf';
             }
             if (/[\\/]node_modules[\\/]lucide-react[\\/]/.test(id)) {
               return 'vendor-icons';

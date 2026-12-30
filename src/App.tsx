@@ -218,15 +218,14 @@ const SystemInitialSetupView = lazyResilient(() => import('./components/SystemIn
 const WorkCommissionsModule = lazyResilient(() => import('./components/WorkCommissionsModule').then(m => ({ default: m.WorkCommissionsModule })), 'Comissões e Supervisão', true);
 const DelegationsManagementView = lazyResilient(() => import('./components/DelegationsManagementView').then(m => ({ default: m.DelegationsManagementView })), 'Delegação de Poderes', true);
 
-// Pré-carregar também utilitários dinâmicos pesados (PDF, Excel e Leitor QR) após todos os módulos
-PRELOAD_MODULE_IMPORTERS.push(
-  () => import('./components/QrScannerModal'),
-  () => import('./utils/pdfGenerator'),
-  () => import('./utils/pautaExcelExporter'),
-  () => import('xlsx'),
-  () => import('jspdf'),
-  () => import('html2canvas')
-);
+// Pré-carregar apenas os 5 módulos principais em segundo plano após login; bibliotecas pesadas (PDF/Excel/QR) carregam sob demanda
+const CORE_PRELOAD_IMPORTERS: Array<() => Promise<any>> = [
+  () => import('./components/DashboardView'),
+  () => import('./components/AcademicManagementView'),
+  () => import('./components/EvaluationMacView'),
+  () => import('./components/StudentsView'),
+  () => import('./components/PrintingDocumentsView')
+];
 
 export default function App() {
   const { isDark } = useTheme();
@@ -821,43 +820,39 @@ export default function App() {
     };
 
     const precarregarModulosOffline = () => {
-      if (!ativo || preloadEmCurso || conexaoMuitoLenta() || filaOcupada()) return;
+      if (!ativo || !isAuthenticated || preloadEmCurso || conexaoMuitoLenta() || conexao3g() || filaOcupada()) return;
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-      if (nextIdx >= PRELOAD_MODULE_IMPORTERS.length) {
-        notificationService.warmOfflineCache();
+      if (nextIdx >= CORE_PRELOAD_IMPORTERS.length) {
         return;
       }
 
       preloadEmCurso = true;
 
       const runBatch = () => {
-        if (!ativo || (typeof navigator !== 'undefined' && !navigator.onLine) || conexaoMuitoLenta() || filaOcupada()) {
+        if (!ativo || !isAuthenticated || (typeof navigator !== 'undefined' && !navigator.onLine) || conexaoMuitoLenta() || conexao3g() || filaOcupada()) {
           preloadEmCurso = false;
           return;
         }
-        if (nextIdx >= PRELOAD_MODULE_IMPORTERS.length) {
+        if (nextIdx >= CORE_PRELOAD_IMPORTERS.length) {
           preloadEmCurso = false;
-          notificationService.warmOfflineCache();
           return;
         }
-        const batchSize = 1;
-        const intervalGap = conexao3g() ? 900 : 600;
-        const slice = PRELOAD_MODULE_IMPORTERS.slice(nextIdx, nextIdx + batchSize);
+        const slice = CORE_PRELOAD_IMPORTERS.slice(nextIdx, nextIdx + 1);
         nextIdx += slice.length;
         Promise.allSettled(slice.map((fn) => (fn ? fn().catch(() => null) : Promise.resolve(null)))).finally(() => {
           if (!ativo) return;
           if (typeof (window as any).requestIdleCallback === 'function') {
-            (window as any).requestIdleCallback(() => setTimeout(runBatch, intervalGap), { timeout: 3000 });
+            (window as any).requestIdleCallback(() => setTimeout(runBatch, 1500), { timeout: 5000 });
           } else {
-            setTimeout(runBatch, intervalGap + 100);
+            setTimeout(runBatch, 1800);
           }
         });
       };
 
       if (typeof (window as any).requestIdleCallback === 'function') {
-        (window as any).requestIdleCallback(() => runBatch(), { timeout: 3000 });
+        (window as any).requestIdleCallback(() => runBatch(), { timeout: 5000 });
       } else {
-        setTimeout(runBatch, 1200);
+        setTimeout(runBatch, 2500);
       }
     };
 
@@ -868,7 +863,7 @@ export default function App() {
       }
     };
 
-    const delayMs = isAuthenticated ? 3500 : 5000;
+    const delayMs = isAuthenticated ? 8000 : 15000;
     const startTimer = setTimeout(precarregarModulosOffline, delayMs);
     window.addEventListener('online', precarregarModulosOffline);
     window.addEventListener('sge_rede_status_changed', precarregarModulosOffline);
