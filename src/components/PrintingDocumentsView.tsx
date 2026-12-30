@@ -35,7 +35,8 @@ import {
   FileDown,
   Smartphone,
   Sparkles,
-  ClipboardList
+  ClipboardList,
+  Camera
 } from 'lucide-react';
 import {
   getTurmasPorClasse,
@@ -101,6 +102,7 @@ import { OfficialQrCode, gerarPayloadQrDocumento, gerarPayloadQrEstudante } from
 import { processarFotoUpload } from '../utils/imageCompressor';
 import { DocumentTemplateConfigModal } from './DocumentTemplateConfigModal';
 import { BatchPautasExportModal } from './BatchPautasExportModal';
+import { PautaOcrImportModal } from './PautaOcrImportModal';
 import { SchoolPassCard } from './SchoolPassCard';
 import {
   interpolarTextoDocumento,
@@ -324,6 +326,12 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
   }, [isProfessor, currentUser?.role, turmasCoordenadasDocente.length]);
 
   const [showBatchPautasModal, setShowBatchPautasModal] = useState(false);
+  const [showPautaOcrModal, setShowPautaOcrModal] = useState(false);
+  const [ocrFeedbackMsg, setOcrFeedbackMsg] = useState<string | null>(null);
+  const podeUsarOcrPauta = useMemo(
+    () => dbService.isRoleDigitalizarPauta(currentUser?.role),
+    [currentUser?.role]
+  );
 
   const [docType, setDocType] = useState<DocumentType>(() => {
     if (initialDocType && tiposDocsPermitidos.includes(initialDocType)) {
@@ -2472,15 +2480,28 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
             </button>
 
             {docType === 'pautas' && (
-              <button
-                type="button"
-                onClick={() => setShowBatchPautasModal(true)}
-                className="px-3 py-2 text-xs font-black text-indigo-950 bg-indigo-50 hover:bg-indigo-100 border border-indigo-300 rounded-xl transition-colors inline-flex items-center space-x-1.5 cursor-pointer shadow-2xs"
-                title="Baixar várias pautas juntas num único ficheiro Excel (várias folhas) ou PDF único"
-              >
-                <Layers className="h-4 w-4 text-indigo-700" />
-                <span>Pautas em Lote (Excel/PDF)</span>
-              </button>
+              <>
+                {podeUsarOcrPauta && (
+                  <button
+                    type="button"
+                    onClick={() => setShowPautaOcrModal(true)}
+                    className="px-3 py-2 text-xs font-black text-white bg-sky-600 hover:bg-sky-700 border border-sky-700 rounded-xl transition-colors inline-flex items-center space-x-1.5 cursor-pointer shadow-2xs"
+                    title="Digitalizar pauta manuscrita ou impressa (A4 ou A3), de 1 disciplina ou geral (trimestral ou anual)"
+                  >
+                    <Camera className="h-4 w-4" />
+                    <span>Digitalizar Pauta (A4/A3)</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowBatchPautasModal(true)}
+                  className="px-3 py-2 text-xs font-black text-indigo-950 bg-indigo-50 hover:bg-indigo-100 border border-indigo-300 rounded-xl transition-colors inline-flex items-center space-x-1.5 cursor-pointer shadow-2xs"
+                  title="Baixar várias pautas juntas num único ficheiro Excel (várias folhas) ou PDF único"
+                >
+                  <Layers className="h-4 w-4 text-indigo-700" />
+                  <span>Pautas em Lote (Excel/PDF)</span>
+                </button>
+              </>
             )}
 
             <button
@@ -7381,6 +7402,36 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
           initialModo={pautaSubTipo}
           initialTrimestre={pautaSubTipo === 'disciplina' ? pautaDisciplinaPeriodo : pautaTrimestre}
           provaProfessorAtiva={provaProfessorAtiva}
+        />
+      )}
+      {ocrFeedbackMsg && (
+        <div className="fixed bottom-4 right-4 z-50 max-w-md bg-emerald-700 text-white px-4 py-3 rounded-xl shadow-2xl border border-emerald-500 text-xs font-bold flex items-center justify-between gap-3">
+          <span>{ocrFeedbackMsg}</span>
+          <button
+            type="button"
+            onClick={() => setOcrFeedbackMsg(null)}
+            className="text-emerald-100 hover:text-white cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+      {showPautaOcrModal && (
+        <PautaOcrImportModal
+          isOpen={showPautaOcrModal}
+          onClose={() => setShowPautaOcrModal(false)}
+          escola={escola}
+          currentUser={currentUser}
+          turmas={turmas}
+          disciplinas={disciplinas}
+          alunos={alunos}
+          initialTurmaId={selectedTurmaId !== 'TODAS' ? selectedTurmaId : undefined}
+          initialDisciplinaId={pautaDisciplinaId || undefined}
+          initialTrimestre={(pautaSubTipo === 'disciplina' && pautaDisciplinaPeriodo !== 'anual' ? pautaDisciplinaPeriodo : pautaTrimestre) as '1' | '2' | '3'}
+          onImportacaoConcluida={(msg) => {
+            setOcrFeedbackMsg(msg);
+            setTimeout(() => setOcrFeedbackMsg(null), 7000);
+          }}
         />
       )}
     </div>

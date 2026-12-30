@@ -70,7 +70,12 @@ import { dbService } from '../services/storage';
 import { InsigniaAngola } from '../constants/insignia';
 import { StudentRankingSection } from './StudentRankingSection';
 import { SchoolTrimesterProgressionChart } from './SchoolTrimesterProgressionChart';
-import { obterInformacaoEscala } from '../services/macEngine';
+import {
+  calcularEstatisticasDisciplinaPauta,
+  normalizarNomeDisc,
+  obterInformacaoEscala,
+  toNotaNumber
+} from '../services/macEngine';
 import {
   calcularEvolucaoFinanceiraMensal,
   calcularDividaRealPropinas,
@@ -1300,6 +1305,11 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
   }, [turmas, minhasTurmasIds]);
 
   const disciplinas = useMemo(() => dbService.getDisciplinas(escola.id, escola.anoLectivoActivo), [escola.id, escola.anoLectivoActivo]);
+  const disciplinasCatalogo = useMemo(() => dbService.getDisciplinas(escola.id), [escola.id]);
+  const regrasMACProf = useMemo(() => dbService.obterRegrasMAC(), []);
+  const jurisProf = useMemo(() => dbService.getJuris(escola.id, escola.anoLectivoActivo), [escola.id, escola.anoLectivoActivo]);
+  const regimePeriodosProf = useMemo(() => dbService.getRegimePeriodosAtivo(escola.id, escola.anoLectivoActivo), [escola.id, escola.anoLectivoActivo]);
+  const periodosConfigProf = useMemo(() => dbService.getPeriodosLetivos(escola.id, escola.anoLectivoActivo), [escola.id, escola.anoLectivoActivo]);
   const avaliacoesEscola = useMemo(() => dbService.getAvaliacoes(escola.id, escola.anoLectivoActivo), [escola.id, escola.anoLectivoActivo]);
   const notasEstudantesEscola = useMemo(() => dbService.getNotas(escola.id, escola.anoLectivoActivo), [escola.id, escola.anoLectivoActivo]);
   const horariosProvasEscola = useMemo(() => dbService.getHorariosProvas(escola.id, escola.anoLectivoActivo), [escola.id, escola.anoLectivoActivo]);
@@ -1617,31 +1627,48 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
       return 'MAC' as const;
     };
 
+    const discByIdCat = new Map<string, (typeof disciplinasCatalogo)[number]>();
+    disciplinasCatalogo.forEach(dc => {
+      if (dc?.id) discByIdCat.set(dc.id, dc);
+    });
+    const correspondeDiscProf = (
+      discIdAlvo: string,
+      nomeNormAlvo: string,
+      regDiscId?: string,
+      regDiscNome?: string
+    ) => {
+      if (regDiscId && regDiscId === discIdAlvo) return true;
+      const nnReg = normalizarNomeDisc(regDiscNome || (regDiscId ? discByIdCat.get(regDiscId)?.nome : ''));
+      return Boolean(nomeNormAlvo && nnReg && nnReg === nomeNormAlvo);
+    };
+
     const notasPorAval = new Map<string, Map<string, number>>();
     for (const ne of notasEstudantesEscola) {
-      if (ne.valorNota === undefined || ne.valorNota === null) continue;
+      const valNum = toNotaNumber(ne.valorNota);
+      if (valNum === undefined) continue;
       const mapa = notasPorAval.get(ne.avaliacaoId) || new Map<string, number>();
-      mapa.set(ne.alunoId, Number(ne.valorNota));
+      mapa.set(ne.alunoId, valNum);
       notasPorAval.set(ne.avaliacaoId, mapa);
     }
 
     return minhasAtribuicoes.map((at) => {
       const t = turmas.find(tm => tm.id === at.turmaId);
-      const d = disciplinas.find(dc => dc.id === at.disciplinaId);
+      const d = disciplinas.find(dc => dc.id === at.disciplinaId) || discByIdCat.get(at.disciplinaId);
       const classeLabel = t?.classe || at.classe || '—';
       const turmaLabel = t?.nome || 'Turma';
       const discLabel = d?.nome || 'Disciplina';
+      const discNomeNorm = normalizarNomeDisc(discLabel);
       const discCurto = discLabel.length > 12 ? `${discLabel.slice(0, 11)}.` : discLabel;
       const infoEscala = obterInformacaoEscala(classeLabel, t?.nivelEnsino);
 
-      const ativosTurma = alunos.filter(a => a.turmaId === at.turmaId && a.estado === 'Ativo');
+      const ativosTurma = alunos.filter(a => a.turmaId === at.turmaId && a.estado !== 'Desistente' && a.estado !== 'Transferido');
       const alunosBase = ativosTurma.length > 0 ? ativosTurma : alunos.filter(a => a.turmaId === at.turmaId);
       const totalAlunos = alunosBase.length;
 
       const notasPar = notasConsolidadas.filter(
         n =>
           n.turmaId === at.turmaId &&
-          n.disciplinaId === at.disciplinaId &&
+          correspondeDiscProf(at.disciplinaId, discNomeNorm, n.disciplinaId, n.disciplinaNome) &&
           normTrim(n.trimestre) === trimestreAtivo &&
           (!anoAtivo || !n.anoLectivo || n.anoLectivo.trim() === anoAtivo)
       );
@@ -1651,7 +1678,7 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
       const avalsPar = avaliacoesEscola.filter(
         av =>
           av.turmaId === at.turmaId &&
-          av.disciplinaId === at.disciplinaId &&
+          correspondeDiscProf(at.disciplinaId, discNomeNorm, av.disciplinaId, av.disciplinaNome) &&
           normTrim(av.trimestre) === trimestreAtivo &&
           (!anoAtivo || !av.anoLectivo || av.anoLectivo.trim() === anoAtivo)
       );
@@ -1679,7 +1706,7 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
       const temExameHorario = horariosProvasEscola.some(
         h =>
           h.turmaId === at.turmaId &&
-          h.disciplinaId === at.disciplinaId &&
+          correspondeDiscProf(at.disciplinaId, discNomeNorm, h.disciplinaId, undefined) &&
           String(h.tipoProva || '').toLowerCase().includes('exame')
       );
 
@@ -1687,7 +1714,7 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
         (trimestreAtivo === '3' && isClasseTerminalExame(classeLabel)) ||
         temExameHorario ||
         mapAvalExame.size > 0 ||
-        notasPar.some(n => n.notaExame !== undefined && n.notaExame !== null && n.notaExame > 0);
+        notasPar.some(n => toNotaNumber(n.notaExame) !== undefined);
 
       let lancMAC = 0;
       let lancNPP = 0;
@@ -1702,47 +1729,50 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
         const nc = notaPorAluno.get(al.id);
 
         const macVals = mapAvalMAC.get(al.id) || [];
-        const macOk = Boolean(macVals.length > 0 || (nc && (nc.mac > 0 || nc.validadaPelaDirecao)));
+        const macCons = toNotaNumber(nc?.mac);
+        const macOk = Boolean(macVals.length > 0 || (nc && ((macCons !== undefined && (macCons > 0 || (toNotaNumber(nc.npp) === undefined && toNotaNumber(nc.npt ?? nc.provaTrimestral) === undefined))) || nc.validadaPelaDirecao)));
         if (macOk) {
           lancMAC += 1;
-          const v = nc && nc.mac > 0 ? nc.mac : macVals.length > 0 ? macVals.reduce((s, x) => s + x, 0) / macVals.length : 0;
-          if (v > 0) scoresMAC.push(v);
+          const v = macCons !== undefined && (macCons > 0 || macVals.length === 0)
+            ? macCons
+            : macVals.reduce((s, x) => s + x, 0) / macVals.length;
+          scoresMAC.push(v);
         }
 
         if (nppAtivo) {
           const nppVals = mapAvalNPP.get(al.id) || [];
-          const nppOk = Boolean(nppVals.length > 0 || (nc && nc.npp !== undefined && nc.npp !== null && nc.npp > 0));
+          const nppCons = toNotaNumber(nc?.npp);
+          const nppOk = Boolean(nppVals.length > 0 || nppCons !== undefined);
           if (nppOk) {
             lancNPP += 1;
-            const v = nc && nc.npp !== undefined && nc.npp !== null && nc.npp > 0
-              ? nc.npp
-              : nppVals.length > 0
-                ? nppVals.reduce((s, x) => s + x, 0) / nppVals.length
-                : 0;
-            if (v > 0) scoresNPP.push(v);
+            const v = nppCons !== undefined
+              ? nppCons
+              : nppVals.reduce((s, x) => s + x, 0) / nppVals.length;
+            scoresNPP.push(v);
           }
         }
 
         const nptVals = mapAvalNPT.get(al.id) || [];
-        const nptCons = nc ? (nc.npt ?? nc.provaTrimestral ?? 0) : 0;
-        const nptOk = Boolean(nptVals.length > 0 || nptCons > 0);
+        const nptCons = toNotaNumber(nc?.npt ?? nc?.provaTrimestral);
+        const nptOk = Boolean(nptVals.length > 0 || nptCons !== undefined);
         if (nptOk) {
           lancNPT += 1;
-          const v = nptCons > 0 ? nptCons : nptVals.length > 0 ? nptVals.reduce((s, x) => s + x, 0) / nptVals.length : 0;
-          if (v > 0) scoresNPT.push(v);
+          const v = nptCons !== undefined
+            ? nptCons
+            : nptVals.reduce((s, x) => s + x, 0) / nptVals.length;
+          scoresNPT.push(v);
         }
 
         if (requerExame) {
           const exVals = mapAvalExame.get(al.id) || [];
-          const exOk = Boolean(exVals.length > 0 || (nc && nc.notaExame !== undefined && nc.notaExame !== null && nc.notaExame > 0));
+          const exCons = toNotaNumber(nc?.notaExame);
+          const exOk = Boolean(exVals.length > 0 || exCons !== undefined);
           if (exOk) {
             lancExame += 1;
-            const v = nc && nc.notaExame !== undefined && nc.notaExame !== null && nc.notaExame > 0
-              ? nc.notaExame
-              : exVals.length > 0
-                ? exVals.reduce((s, x) => s + x, 0) / exVals.length
-                : 0;
-            if (v > 0) scoresExame.push(v);
+            const v = exCons !== undefined
+              ? exCons
+              : exVals.reduce((s, x) => s + x, 0) / exVals.length;
+            scoresExame.push(v);
           }
         }
       }
@@ -1779,6 +1809,29 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
       const maiorNota = todasNotasPar.length > 0 ? Number(Math.max(...todasNotasPar).toFixed(1)) : null;
       const menorNota = todasNotasPar.length > 0 ? Number(Math.min(...todasNotasPar).toFixed(1)) : null;
 
+      // Média canónica da disciplina (100% idêntica à Direção, Subdireções, Secretaria, Estatísticas e Pautas)
+      const statCanon = t && d
+        ? calcularEstatisticasDisciplinaPauta({
+            alunos: alunosBase,
+            turmas: [t],
+            disciplinas,
+            disciplinasCatalogo,
+            disciplinasAlvo: [d],
+            notasConsolidadas,
+            avaliacoes: avaliacoesEscola,
+            notas: notasEstudantesEscola,
+            regrasMAC: regrasMACProf,
+            juris: jurisProf,
+            trimestreFiltro: trimestreAtivo,
+            anoLectivo: anoAtivo || undefined,
+            nppAtivo,
+            regimePeriodos: regimePeriodosProf,
+            periodosConfig: periodosConfigProf,
+            escolaId: escola.id,
+            agruparPorNome: true
+          })[0]
+        : undefined;
+
       return {
         atribuicao: at,
         turmaObj: t,
@@ -1800,6 +1853,9 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
         nppMedia,
         nptMedia,
         exameMedia,
+        mediaDisciplina: statCanon?.media ?? null,
+        avaliadosDisciplina: statCanon?.avaliados ?? 0,
+        taxaAprovacaoDisciplina: statCanon?.taxaAprovacao ?? 0,
         maiorNota,
         menorNota,
         requerExame
@@ -1809,11 +1865,17 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
     minhasAtribuicoes,
     turmas,
     disciplinas,
+    disciplinasCatalogo,
     alunos,
     notasConsolidadas,
     avaliacoesEscola,
     notasEstudantesEscola,
     horariosProvasEscola,
+    regrasMACProf,
+    jurisProf,
+    regimePeriodosProf,
+    periodosConfigProf,
+    escola.id,
     trimestreAtivo,
     anoAtivo,
     nppAtivo
@@ -1850,12 +1912,35 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
 
   const dadosReaisTurmas = useMemo(() => {
     return turmasExibidas.map(t => {
-      const discIdsProfTurma = new Set(minhasAtribuicoes.filter(a => a.turmaId === t.id).map(a => a.disciplinaId));
-      const notasT = notasConsolidadas.filter(
-        n => n.turmaId === t.id && (discIdsProfTurma.size === 0 || discIdsProfTurma.has(n.disciplinaId))
-      );
-      const validas = notasT.map(n => n.mediaTrimestral || n.notaFinal || n.mac || 0).filter(v => v > 0);
-      const mediaReal = validas.length > 0 ? Number((validas.reduce((a, b) => a + b, 0) / validas.length).toFixed(1)) : 0;
+      const discsProfTurma = minhasAtribuicoes
+        .filter(a => a.turmaId === t.id)
+        .map(a => disciplinas.find(d => d.id === a.disciplinaId) || disciplinasCatalogo.find(d => d.id === a.disciplinaId))
+        .filter((d): d is NonNullable<typeof d> => Boolean(d));
+      const alunosTurma = alunos.filter(a => a.turmaId === t.id && a.estado !== 'Desistente' && a.estado !== 'Transferido');
+
+      const statsTurma = calcularEstatisticasDisciplinaPauta({
+        alunos: alunosTurma,
+        turmas: [t],
+        disciplinas,
+        disciplinasCatalogo,
+        disciplinasAlvo: discsProfTurma.length > 0 ? discsProfTurma : undefined,
+        notasConsolidadas,
+        avaliacoes: avaliacoesEscola,
+        notas: notasEstudantesEscola,
+        regrasMAC: regrasMACProf,
+        juris: jurisProf,
+        trimestreFiltro: trimestreAtivo,
+        anoLectivo: anoAtivo || undefined,
+        nppAtivo,
+        regimePeriodos: regimePeriodosProf,
+        periodosConfig: periodosConfigProf,
+        escolaId: escola.id,
+        agruparPorNome: true
+      });
+      const comNotas = statsTurma.filter(s => s.avaliados > 0 && s.media !== null);
+      const mediaReal = comNotas.length > 0
+        ? Number((comNotas.reduce((acc, s) => acc + (s.media as number), 0) / comNotas.length).toFixed(1))
+        : 0;
 
       const presT = presencasAlunos.filter(p => p.turmaId === t.id);
       const taxaAssid = presT.length > 0
@@ -1866,11 +1951,29 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
         turma: t.nome,
         MediaNotas: mediaReal,
         Assiduidade: taxaAssid,
-        temNotas: validas.length > 0,
+        temNotas: comNotas.length > 0,
         temAssid: presT.length > 0
       };
     });
-  }, [turmasExibidas, minhasAtribuicoes, notasConsolidadas, presencasAlunos]);
+  }, [
+    turmasExibidas,
+    minhasAtribuicoes,
+    disciplinas,
+    disciplinasCatalogo,
+    alunos,
+    notasConsolidadas,
+    avaliacoesEscola,
+    notasEstudantesEscola,
+    regrasMACProf,
+    jurisProf,
+    regimePeriodosProf,
+    periodosConfigProf,
+    escola.id,
+    trimestreAtivo,
+    anoAtivo,
+    nppAtivo,
+    presencasAlunos
+  ]);
 
   const temDadosGrafico = dadosReaisTurmas.some(d => d.temNotas || d.temAssid);
 
@@ -2804,6 +2907,7 @@ export const ProfessorDashboard: React.FC<SharedRoleDashboardProps> = ({
                             <div className="font-black text-white">{item.labelCompleto}</div>
                             <div className="text-[11px] text-slate-400 tabular-nums">
                               {item.totalAlunos} alunos · Escala 0–{item.escalaMaxima} · Geral {item.geralPct}%
+                              {item.mediaDisciplina !== null ? ` · Média Real ${item.mediaDisciplina.toFixed(1)}` : ''}
                             </div>
                           </div>
                           <div className="space-y-1.5 tabular-nums">
