@@ -28,6 +28,20 @@
           base = segs.length > 0 ? '/' + segs[0] + '/' : '/';
         }
         var target = l.protocol + '//' + l.hostname + (l.port ? ':' + l.port : '') + (base || '/') + l.search + l.hash;
+        if (target === l.href && host.endsWith('.github.io')) {
+          var segs2 = path.split('/').filter(Boolean);
+          var repoRoot = segs2.length > 0 && segs2[0].toLowerCase() !== 'docs' ? '/' + segs2[0] + '/' : '/';
+          try {
+            if (!sessionStorage.getItem('sge_404_fallback')) {
+              sessionStorage.setItem('sge_404_fallback', '1');
+              var fallbackTarget = l.protocol + '//' + l.hostname + (l.port ? ':' + l.port : '') + repoRoot + l.search + l.hash;
+              if (fallbackTarget !== l.href) {
+                l.replace(fallbackTarget);
+                return;
+              }
+            }
+          } catch (e) {}
+        }
         if (target !== l.href) {
           l.replace(target);
         }

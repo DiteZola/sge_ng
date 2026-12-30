@@ -16,6 +16,7 @@
           var s = window.location.search || '';
           var h = window.location.hash || '';
           if (/\/docs(?:\/|$)/i.test(p)) return;
+          p = p.replace(/\/index\.html$/i, '/');
           if (/\/documentos\/?$/i.test(p)) {
             try { sessionStorage.setItem('sge_entry_route', 'documentos'); } catch (e) {}
             p = p.replace(/\/documentos\/?$/i, '/');
