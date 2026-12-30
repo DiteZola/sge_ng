@@ -1,103 +1,40 @@
 <!DOCTYPE html>
 <html lang="pt">
   <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>SGE-NG - A redirecionar...</title>
+    <meta charset="utf-8">
+    <title>SGE-NG - A carregar...</title>
     <script>
-      // Redirecionamento SPA seguro para raiz (/), raiz do GitHub (/repo/), /docs/ e /documentos sem loop nem ecrã preso
+      // Redirecionamento SPA seguro para raiz (/), raiz do GitHub (/repo/), /docs/ e /documentos sem loop
       (function () {
         var l = window.location;
         var host = (l.hostname || '').toLowerCase();
         var path = l.pathname || '/';
-        var isGithubPages = host.endsWith('.github.io');
-        var segs = path.split('/').filter(Boolean);
-        var firstSeg = segs.length > 0 ? segs[0].toLowerCase() : '';
-        var repoRoot = isGithubPages && segs.length > 0 && firstSeg !== 'docs' && firstSeg !== 'documentos'
-          ? '/' + segs[0] + '/'
-          : '/';
-
+        var base = '/';
         try {
           if (/\/documentos(?:\/|$)/i.test(path)) {
             sessionStorage.setItem('sge_entry_route', 'documentos');
           }
         } catch (e) {}
-
-        var hitDocs404 = /\/docs(?:\/index\.html|\/)?$/i.test(path);
-        var hitDocsSub = /\/docs\//i.test(path);
-        var hitDocsDocumentos = /\/docs\/documentos(?:\/|$)/i.test(path);
-        var hitDocumentos = /\/documentos(?:\/|$)/i.test(path);
-        var alreadyRetried = l.search.indexOf('_sge_nr=1') !== -1;
-
-        var targetBase = repoRoot;
-        var addLoopGuard = false;
-
-        if (hitDocsDocumentos || hitDocumentos) {
-          // Redireciona para a raiz ativa do site preservando sge_entry_route='documentos'
-          targetBase = repoRoot;
-        } else if (hitDocs404) {
-          // Se o próprio /docs/ devolveu 404, o GitHub Pages provavelmente serve /docs como raiz:
-          // volta imediatamente para a raiz do repositório com guarda anti-loop.
-          targetBase = repoRoot;
-          addLoopGuard = true;
-        } else if (hitDocsSub) {
-          // Sub-rota inválida dentro de /docs/: tenta raiz do repositório
-          targetBase = repoRoot;
-          addLoopGuard = true;
-        } else {
-          targetBase = repoRoot;
-          addLoopGuard = true;
+        if (/\/docs\/documentos(?:\/|$)/i.test(path)) {
+          base = path.replace(/\/documentos.*$/i, '/');
+        } else if (/\/documentos(?:\/|$)/i.test(path)) {
+          base = path.replace(/\/documentos.*$/i, '/');
+        } else if (path.indexOf('/docs/') !== -1) {
+          base = path.slice(0, path.indexOf('/docs/') + 6);
+        } else if (/\/docs$/i.test(path)) {
+          base = path + '/';
+        } else if (host.endsWith('.github.io')) {
+          var segs = path.split('/').filter(Boolean);
+          base = segs.length > 0 ? '/' + segs[0] + '/' : '/';
         }
-
-        function buildSearch(withGuard) {
-          var s = l.search || '';
-          if (!withGuard || s.indexOf('_sge_nr=1') !== -1) return s;
-          return s ? s + '&_sge_nr=1' : '?_sge_nr=1';
-        }
-
-        function showManualFallback() {
-          var statusEl = document.getElementById('sge-404-status');
-          var actionsEl = document.getElementById('sge-404-actions');
-          var rootLink = document.getElementById('sge-404-root');
-          var docsLink = document.getElementById('sge-404-docs');
-          if (statusEl) {
-            statusEl.textContent = 'Não foi possível redirecionar automaticamente. Escolha uma das opções abaixo:';
-          }
-          if (rootLink) rootLink.setAttribute('href', repoRoot);
-          if (docsLink) docsLink.setAttribute('href', repoRoot + 'docs/');
-          if (actionsEl) actionsEl.style.display = 'flex';
-        }
-
-        var origin = l.protocol + '//' + l.hostname + (l.port ? ':' + l.port : '');
-        var target = origin + targetBase + buildSearch(addLoopGuard) + l.hash;
-
-        if (!alreadyRetried && target !== l.href) {
+        var target = l.protocol + '//' + l.hostname + (l.port ? ':' + l.port : '') + (base || '/') + l.search + l.hash;
+        if (target !== l.href) {
           l.replace(target);
-          setTimeout(showManualFallback, 1800);
-        } else {
-          if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', showManualFallback);
-          } else {
-            showManualFallback();
-          }
         }
       })();
     </script>
   </head>
-  <body style="margin:0;min-height:100vh;background:#0F2942;color:#f8fafc;display:flex;align-items:center;justify-content:center;font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;padding:24px;box-sizing:border-box;">
-    <div style="text-align:center;max-width:360px;width:100%;">
-      <div style="font-size:24px;font-weight:800;letter-spacing:-0.5px;margin-bottom:8px;">SGE-NG</div>
-      <p id="sge-404-status" style="margin:0 0 18px;font-size:13px;color:#cbd5e1;line-height:1.5;">
-        A redirecionar para o SGE-NG...
-      </p>
-      <div id="sge-404-actions" style="display:none;flex-direction:column;gap:10px;align-items:center;">
-        <a id="sge-404-root" href="./" style="display:inline-block;width:100%;max-width:260px;padding:11px 18px;background:#2563eb;color:#ffffff;text-decoration:none;border-radius:10px;font-size:13px;font-weight:700;">
-          Abrir Página Principal
-        </a>
-        <a id="sge-404-docs" href="./docs/" style="display:inline-block;width:100%;max-width:260px;padding:11px 18px;background:rgba(255,255,255,0.1);color:#e2e8f0;text-decoration:none;border:1px solid rgba(255,255,255,0.2);border-radius:10px;font-size:13px;font-weight:600;">
-          Abrir pasta /docs/
-        </a>
-      </div>
-    </div>
+  <body style="margin:0;min-height:100vh;background:#0F2942;color:#cbd5e1;display:flex;align-items:center;justify-content:center;font-family:system-ui,-apple-system,sans-serif;font-size:13px;">
+    <p>A redirecionar para o SGE-NG...</p>
   </body>
 </html>

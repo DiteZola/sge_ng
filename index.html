@@ -6,40 +6,6 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
-    <script data-sge-dev-root-redirect="true">
-      // Quando o GitHub Pages serve diretamente a raiz do repositório (HTML não compilado), redireciona para ./docs/
-      (function() {
-        try {
-          var host = (window.location.hostname || '').toLowerCase();
-          if (!host.endsWith('.github.io')) return;
-          var p = window.location.pathname || '/';
-          var s = window.location.search || '';
-          var h = window.location.hash || '';
-          if (s.indexOf('_sge_nr=1') !== -1) {
-            document.addEventListener('DOMContentLoaded', function() {
-              var loader = document.getElementById('sge-loader');
-              if (!loader) return;
-              loader.id = 'sge-gh-help';
-              loader.innerHTML =
-                '<div style="text-align:center;max-width:360px;padding:0 20px;">' +
-                '<div style="font-size:24px;font-weight:800;margin-bottom:8px;">SGE-NG</div>' +
-                '<p style="font-size:13px;color:#cbd5e1;line-height:1.5;margin:0 0 18px;">A versão compilada em <strong>/docs/</strong> não foi encontrada nesta publicação do GitHub Pages. No repositório, ative <strong>Settings → Pages → GitHub Actions</strong> (ou branch <strong>main</strong> / pasta <strong>/docs</strong>).</p>' +
-                '<a href="./docs/" style="display:inline-block;padding:10px 20px;background:#2563eb;color:#fff;text-decoration:none;border-radius:10px;font-size:13px;font-weight:700;">Tentar abrir /docs/</a>' +
-                '</div>';
-            });
-            return;
-          }
-          if (/\/docs(?:\/|$)/i.test(p)) return;
-          p = p.replace(/\/index\.html$/i, '/');
-          if (/\/documentos\/?$/i.test(p)) {
-            try { sessionStorage.setItem('sge_entry_route', 'documentos'); } catch (e) {}
-            p = p.replace(/\/documentos\/?$/i, '/');
-          }
-          if (!p.endsWith('/')) p = p + '/';
-          window.location.replace(p + 'docs/' + s + h);
-        } catch (e) {}
-      })();
-    </script>
     <script>
       // Suporte imediato à raiz (/), raiz do GitHub (/repo/), /docs/ e /documentos sem quebrar carregamento relativo de assets
       (function() {
@@ -202,19 +168,6 @@
               btn.onclick = function() {
                 btn.disabled = true;
                 btn.textContent = 'A atualizar...';
-                var reloaded = false;
-                function doReload() {
-                  if (reloaded) return;
-                  reloaded = true;
-                  try {
-                    var u = new URL(window.location.href);
-                    u.searchParams.set('_sge_v', String(Date.now()));
-                    window.location.replace(u.toString());
-                  } catch (e) {
-                    window.location.reload();
-                  }
-                }
-                setTimeout(doReload, 2500);
                 try {
                   sessionStorage.setItem('sge_force_mount', 'true');
                   var clearAll = Promise.resolve();
@@ -242,45 +195,39 @@
                     }
                     clearAll = Promise.all(tasks);
                   }
-                  clearAll.finally(doReload);
+                  clearAll.finally(function() {
+                    try {
+                      var u = new URL(window.location.href);
+                      u.searchParams.set('_sge_v', String(Date.now()));
+                      window.location.replace(u.toString());
+                    } catch (e) {
+                      window.location.reload();
+                    }
+                  });
                   return;
                 } catch (e) {}
-                doReload();
+                window.location.reload();
               };
             }
           }
           if (reason) {
             var hint = document.getElementById('sge-emergency-hint');
             if (hint) {
-              var safeReason = String(reason).slice(0, 140);
               hint.textContent = navigator.onLine
-                ? 'Falha ao iniciar (' + safeReason + '). Clique acima para recarregar sem cache antiga.'
+                ? 'Foi detetada uma versão em cache desatualizada. Clique acima para recarregar o sistema.'
                 : 'Sem ligação à internet neste momento. Verifique a rede ou aguarde alguns segundos.';
             }
           }
-        }
-
-        function describeErrorEvent(ev) {
-          if (!ev) return 'erro_inicializacao';
-          var target = ev.target || ev.srcElement;
-          if (target && (target.tagName === 'SCRIPT' || target.tagName === 'LINK')) {
-            var src = target.src || target.href || '';
-            var file = src.split('/').pop() || src;
-            return 'falha ao carregar ' + file.split('?')[0];
-          }
-          if (ev.message) return ev.message;
-          if (ev.reason) return (ev.reason && ev.reason.message) || String(ev.reason);
-          return 'erro_desconhecido';
         }
 
         function onBootError(ev) {
           if (preMountTriggered) return;
           if (!document.getElementById('sge-loader')) return;
           preMountTriggered = true;
-          showEmergencyPanel(describeErrorEvent(ev));
+          showEmergencyPanel((ev && ev.message) || 'boot_error');
         }
 
-        window.addEventListener('error', onBootError, true);
+        window.addEventListener('error', onBootError);
         window.addEventListener('unhandledrejection', onBootError);
         window.addEventListener('vite:preloadError', onBootError);
 
@@ -288,7 +235,7 @@
           if (document.getElementById('sge-loader')) {
             showEmergencyPanel('');
           }
-        }, 4500);
+        }, 4000);
       })();
     </script>
   </body>

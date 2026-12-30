@@ -43,10 +43,9 @@ try {
 }
 
 try {
-  if (typeof window !== 'undefined' && (window.location.search.includes('_sge_v=') || window.location.search.includes('_sge_nr='))) {
+  if (typeof window !== 'undefined' && window.location.search.includes('_sge_v=')) {
     const cleanUrl = new URL(window.location.href);
     cleanUrl.searchParams.delete('_sge_v');
-    cleanUrl.searchParams.delete('_sge_nr');
     window.history.replaceState({}, document.title, cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
   }
 } catch {}

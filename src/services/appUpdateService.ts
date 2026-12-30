@@ -370,16 +370,16 @@ class AppUpdateService {
       } catch {}
     }
 
-    // Verificação inicial leve após a pintura inicial + periódica (3 min) + foco + reconexão
+    // Verificação imediata + periódica (30s) + foco + reconexão
     setTimeout(() => {
       this.verificarAtualizacaoAgora().catch(() => {});
-    }, 4000);
+    }, 150);
 
     setInterval(() => {
       if ((typeof navigator === 'undefined' || navigator.onLine) && (typeof document === 'undefined' || document.visibilityState === 'visible')) {
         this.verificarAtualizacaoAgora().catch(() => {});
       }
-    }, 180 * 1000);
+    }, 30 * 1000);
 
     window.addEventListener('online', () => {
       this.verificarAtualizacaoAgora().catch(() => {});
@@ -470,9 +470,7 @@ class AppUpdateService {
     const ts = Date.now();
     const rand = Math.random().toString(36).slice(2, 7);
     const candidatos = new Set<string>();
-    const bases = this.obterCandidatosBaseUrl();
-    const alvo = bases.slice(0, 2);
-    for (const base of alvo) {
+    for (const base of this.obterCandidatosBaseUrl()) {
       try {
         candidatos.add(new URL(`version.json?t=${ts}&_r=${rand}&sge_check=${ts}`, base).href);
       } catch {}
@@ -484,9 +482,7 @@ class AppUpdateService {
     const ts = Date.now();
     const rand = Math.random().toString(36).slice(2, 7);
     const candidatos = new Set<string>();
-    const bases = this.obterCandidatosBaseUrl();
-    const alvo = bases.slice(0, 1);
-    for (const base of alvo) {
+    for (const base of this.obterCandidatosBaseUrl()) {
       try {
         candidatos.add(new URL(`index.html?_r=${rand}&sge_check=${ts}`, base).href);
       } catch {}
