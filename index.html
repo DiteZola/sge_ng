@@ -15,6 +15,20 @@
           var p = window.location.pathname || '/';
           var s = window.location.search || '';
           var h = window.location.hash || '';
+          if (s.indexOf('_sge_nr=1') !== -1) {
+            document.addEventListener('DOMContentLoaded', function() {
+              var loader = document.getElementById('sge-loader');
+              if (!loader) return;
+              loader.id = 'sge-gh-help';
+              loader.innerHTML =
+                '<div style="text-align:center;max-width:360px;padding:0 20px;">' +
+                '<div style="font-size:24px;font-weight:800;margin-bottom:8px;">SGE-NG</div>' +
+                '<p style="font-size:13px;color:#cbd5e1;line-height:1.5;margin:0 0 18px;">A versão compilada em <strong>/docs/</strong> não foi encontrada nesta publicação do GitHub Pages. No repositório, ative <strong>Settings → Pages → GitHub Actions</strong> (ou branch <strong>main</strong> / pasta <strong>/docs</strong>).</p>' +
+                '<a href="./docs/" style="display:inline-block;padding:10px 20px;background:#2563eb;color:#fff;text-decoration:none;border-radius:10px;font-size:13px;font-weight:700;">Tentar abrir /docs/</a>' +
+                '</div>';
+            });
+            return;
+          }
           if (/\/docs(?:\/|$)/i.test(p)) return;
           p = p.replace(/\/index\.html$/i, '/');
           if (/\/documentos\/?$/i.test(p)) {
