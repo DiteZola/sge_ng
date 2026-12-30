@@ -11,6 +11,8 @@ const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const MAX_BASE64_BYTES = 8 * 1024 * 1024; // 8 MB decoded
 const RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
 const RATE_LIMIT_MAX_REQUESTS = 20;
+const MAX_ALUNOS = 120;
+const MAX_DISCIPLINAS = 25;
 
 const rateLimitStore = new Map<string, number[]>();
 
@@ -37,15 +39,35 @@ function verificarRateLimit(chave: string): boolean {
 const OCR_PAUTA_SCHEMA = {
   type: 'object',
   properties: {
+    tipoPauta: {
+      type: 'string',
+      enum: ['disciplina', 'geral'],
+      description: 'disciplina para pauta/mini-pauta de 1 disciplina; geral para pauta de conjunto de disciplinas (várias colunas de disciplinas).'
+    },
+    tipoEscrita: {
+      type: 'string',
+      enum: ['manuscrita', 'impressa', 'mista'],
+      description: 'Indica se a folha foi preenchida à mão, impressa/computadorizada ou mista.'
+    },
     anoLectivo: { type: 'string', description: 'Ano letivo encontrado no cabeçalho (ex: 2025/2026 ou 2025).' },
-    classe: { type: 'string', description: 'Classe identificada (ex: 6ª Classe, 10ª Classe).' },
-    turma: { type: 'string', description: 'Turma identificada (ex: A, B, 10ª A).' },
-    curso: { type: 'string', description: 'Curso ou área de formação, se constar na pauta.' },
-    disciplina: { type: 'string', description: 'Disciplina da pauta, se constar.' },
+    classe: { type: 'string', description: 'Classe identificada (ex: 6ª Classe, 10ª Classe, 12ª).' },
+    turma: { type: 'string', description: 'Turma identificada (ex: A, B, 10ª A, 12ª CFB-1).' },
+    curso: { type: 'string', description: 'Curso ou área de formação para o IIº Ciclo (ex: Ciências Físicas e Biológicas, Económico-Jurídicas, Informática, Enfermagem).' },
+    turno: { type: 'string', description: 'Turno identificado (Manhã, Tarde, Noite).' },
+    sala: { type: 'string', description: 'Número ou nome da sala se indicado.' },
+    disciplina: { type: 'string', description: 'Disciplina principal quando tipoPauta = disciplina.' },
+    disciplinasDetectadas: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Lista ordenada das disciplinas encontradas como colunas quando tipoPauta = geral.'
+    },
     trimestre: { type: 'string', description: 'Trimestre/período detetado: 1, 2, 3, ou anual.' },
-    escalaMaxima: { type: 'number', description: 'Escala máxima inferida: 10 (Primário) ou 20 (Secundário).' },
+    escalaMaxima: { type: 'number', description: 'Escala máxima inferida: 10 (Primário 1ª-6ª) ou 20 (Secundário 7ª-13ª).' },
     confiancaGeral: { type: 'string', enum: ['alta', 'media', 'baixa'] },
-    observacoesLeitura: { type: 'string', description: 'Resumo curto de dificuldades de leitura (rasuras, sombra, ângulo, colunas em falta).' },
+    observacoesLeitura: {
+      type: 'string',
+      description: 'Resumo curto de dificuldades de leitura (caligrafia, rasuras, sombra, ângulo, colunas em falta).'
+    },
     alunos: {
       type: 'array',
       items: {
@@ -54,6 +76,8 @@ const OCR_PAUTA_SCHEMA = {
           numero: { type: 'number' },
           nomeCompleto: { type: 'string' },
           genero: { type: 'string', description: 'M, F, ou vazio se não indicado.' },
+          numeroProcesso: { type: 'string', description: 'Número de processo/matrícula se visível.' },
+          numeroBI: { type: 'string', description: 'Número do BI/documento se visível.' },
           mac: { type: ['number', 'null'] },
           npp: { type: ['number', 'null'] },
           npt: { type: ['number', 'null'] },
@@ -61,13 +85,31 @@ const OCR_PAUTA_SCHEMA = {
           exame: { type: ['number', 'null'] },
           mf: { type: ['number', 'null'] },
           observacao: { type: 'string' },
-          confiancaLinha: { type: 'string', enum: ['alta', 'media', 'baixa'] }
+          confiancaLinha: { type: 'string', enum: ['alta', 'media', 'baixa'] },
+          notasPorDisciplina: {
+            type: 'array',
+            description: 'Para pautas gerais com várias disciplinas, inclui as notas de cada coluna/disciplina para este aluno.',
+            items: {
+              type: 'object',
+              properties: {
+                disciplina: { type: 'string' },
+                mac: { type: ['number', 'null'] },
+                npp: { type: ['number', 'null'] },
+                npt: { type: ['number', 'null'] },
+                mt: { type: ['number', 'null'] },
+                exame: { type: ['number', 'null'] },
+                mf: { type: ['number', 'null'] },
+                observacao: { type: 'string' }
+              },
+              required: ['disciplina']
+            }
+          }
         },
         required: ['nomeCompleto', 'confiancaLinha']
       }
     }
   },
-  required: ['alunos', 'confiancaGeral', 'observacoesLeitura']
+  required: ['tipoPauta', 'tipoEscrita', 'alunos', 'confiancaGeral', 'observacoesLeitura']
 };
 
 function limparTexto(val: unknown, maxLen = 120): string {
@@ -83,11 +125,22 @@ function normalizarNota(val: unknown, escalaMax: number): number | null {
   return Math.round(num * 10) / 10;
 }
 
-function sanitizarResultadoOcr(raw: Record<string, unknown>, anoSugerido: string) {
+export function sanitizarResultadoOcr(raw: Record<string, unknown>, anoSugerido: string, tipoPautaSolicitado = 'auto') {
   const escalaInferida = Number(raw.escalaMaxima) === 10 ? 10 : 20;
+
+  const disciplinasSet = new Map<string, string>();
+  if (Array.isArray(raw.disciplinasDetectadas)) {
+    for (const d of raw.disciplinasDetectadas.slice(0, MAX_DISCIPLINAS)) {
+      const nome = limparTexto(d, 80);
+      if (!nome) continue;
+      const key = nome.toLowerCase();
+      if (!disciplinasSet.has(key)) disciplinasSet.set(key, nome);
+    }
+  }
+
   const rawAlunos = Array.isArray(raw.alunos) ? raw.alunos : [];
   const alunos = rawAlunos
-    .slice(0, 120)
+    .slice(0, MAX_ALUNOS)
     .map((item, idx) => {
       const r = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
       const nomeCompleto = limparTexto(r.nomeCompleto, 140);
@@ -95,10 +148,35 @@ function sanitizarResultadoOcr(raw: Record<string, unknown>, anoSugerido: string
       const gRaw = limparTexto(r.genero, 12).toUpperCase();
       const genero = gRaw.startsWith('F') ? 'F' : gRaw.startsWith('M') ? 'M' : '';
       const conf = r.confiancaLinha === 'alta' || r.confiancaLinha === 'baixa' ? r.confiancaLinha : 'media';
+
+      const notasPorDisciplinaRaw = Array.isArray(r.notasPorDisciplina) ? r.notasPorDisciplina : [];
+      const notasPorDisciplina = notasPorDisciplinaRaw
+        .slice(0, MAX_DISCIPLINAS)
+        .map((entry) => {
+          const e = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
+          const discNome = limparTexto(e.disciplina, 80);
+          if (!discNome) return null;
+          const key = discNome.toLowerCase();
+          if (!disciplinasSet.has(key)) disciplinasSet.set(key, discNome);
+          return {
+            disciplina: disciplinasSet.get(key) || discNome,
+            mac: normalizarNota(e.mac, escalaInferida),
+            npp: normalizarNota(e.npp, escalaInferida),
+            npt: normalizarNota(e.npt, escalaInferida),
+            mt: normalizarNota(e.mt, escalaInferida),
+            exame: normalizarNota(e.exame, escalaInferida),
+            mf: normalizarNota(e.mf, escalaInferida),
+            observacao: limparTexto(e.observacao, 60)
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+
       return {
         numero: Number.isFinite(Number(r.numero)) && Number(r.numero) > 0 ? Math.floor(Number(r.numero)) : idx + 1,
         nomeCompleto,
         genero,
+        numeroProcesso: limparTexto(r.numeroProcesso, 40),
+        numeroBI: limparTexto(r.numeroBI, 32),
         mac: normalizarNota(r.mac, escalaInferida),
         npp: normalizarNota(r.npp, escalaInferida),
         npt: normalizarNota(r.npt, escalaInferida),
@@ -106,13 +184,29 @@ function sanitizarResultadoOcr(raw: Record<string, unknown>, anoSugerido: string
         exame: normalizarNota(r.exame, escalaInferida),
         mf: normalizarNota(r.mf, escalaInferida),
         observacao: limparTexto(r.observacao, 100),
-        confiancaLinha: conf
+        confiancaLinha: conf,
+        notasPorDisciplina
       };
     })
     .filter((x): x is NonNullable<typeof x> => x !== null);
 
+  const disciplinasDetectadas = Array.from(disciplinasSet.values()).slice(0, MAX_DISCIPLINAS);
+  const temMultiNotas = disciplinasDetectadas.length > 1 || alunos.some((a) => a.notasPorDisciplina.length > 1);
+  const tipoPauta: 'disciplina' | 'geral' =
+    tipoPautaSolicitado === 'geral'
+      ? 'geral'
+      : tipoPautaSolicitado === 'disciplina'
+        ? 'disciplina'
+        : raw.tipoPauta === 'geral' || temMultiNotas
+          ? 'geral'
+          : 'disciplina';
+
+  const tipoEscritaRaw = limparTexto(raw.tipoEscrita, 20).toLowerCase();
+  const tipoEscrita: 'manuscrita' | 'impressa' | 'mista' =
+    tipoEscritaRaw === 'manuscrita' || tipoEscritaRaw === 'mista' ? tipoEscritaRaw : 'impressa';
+
   const trimRaw = limparTexto(raw.trimestre, 20).toLowerCase();
-  const trimestre = trimRaw.includes('anual')
+  const trimestre = trimRaw.includes('anual') || trimRaw.includes('final')
     ? 'anual'
     : trimRaw.includes('3')
       ? '3'
@@ -122,15 +216,35 @@ function sanitizarResultadoOcr(raw: Record<string, unknown>, anoSugerido: string
           ? '1'
           : '';
 
+  const turnoRaw = limparTexto(raw.turno, 24).toLowerCase();
+  const turno = turnoRaw.includes('manh') || turnoRaw.includes('matin')
+    ? 'Manhã'
+    : turnoRaw.includes('tard') || turnoRaw.includes('vesp')
+      ? 'Tarde'
+      : turnoRaw.includes('noit') || turnoRaw.includes('notur')
+        ? 'Noite'
+        : limparTexto(raw.turno, 24);
+
   const confiancaGeral =
     raw.confiancaGeral === 'alta' || raw.confiancaGeral === 'baixa' ? raw.confiancaGeral : 'media';
 
+  const disciplinaPrincipal = limparTexto(raw.disciplina, 80) || (disciplinasDetectadas.length === 1 ? disciplinasDetectadas[0] : '');
+
   return {
+    tipoPauta,
+    tipoEscrita,
     anoLectivo: limparTexto(raw.anoLectivo, 24) || anoSugerido,
     classe: limparTexto(raw.classe, 40),
     turma: limparTexto(raw.turma, 40),
     curso: limparTexto(raw.curso, 80),
-    disciplina: limparTexto(raw.disciplina, 80),
+    turno,
+    sala: limparTexto(raw.sala, 30),
+    disciplina: disciplinaPrincipal,
+    disciplinasDetectadas: disciplinasDetectadas.length > 0
+      ? disciplinasDetectadas
+      : disciplinaPrincipal
+        ? [disciplinaPrincipal]
+        : [],
     trimestre,
     escalaMaxima: escalaInferida,
     confiancaGeral,
@@ -172,7 +286,7 @@ async function startServer() {
     });
   });
 
-  // Leitura OCR de pautas impressas (A4 / A3) com Gemini Multimodal
+  // Leitura OCR de pautas impressas ou manuscritas (A4 / A3), disciplina única ou geral
   app.post('/api/ocr/pauta', async (req: Request, res: Response) => {
     const clientKey = req.ip || req.socket.remoteAddress || 'local';
     if (!verificarRateLimit(String(clientKey))) {
@@ -195,6 +309,12 @@ async function startServer() {
     const rawBase64 = typeof body.imageBase64 === 'string' ? body.imageBase64.trim() : '';
     const formatoFolhaRaw = limparTexto(body.formatoFolha, 12).toUpperCase();
     const formatoFolha = formatoFolhaRaw === 'A3' ? 'A3' : formatoFolhaRaw === 'A4' ? 'A4' : 'A4/A3';
+    const tipoPautaRaw = limparTexto(body.tipoPauta, 20).toLowerCase();
+    const tipoPautaSolicitado: 'auto' | 'disciplina' | 'geral' =
+      tipoPautaRaw === 'geral' ? 'geral' : tipoPautaRaw === 'disciplina' ? 'disciplina' : 'auto';
+    const tipoEscritaRaw = limparTexto(body.tipoEscrita, 20).toLowerCase();
+    const tipoEscritaSolicitado: 'auto' | 'manuscrita' | 'impressa' =
+      tipoEscritaRaw === 'manuscrita' ? 'manuscrita' : tipoEscritaRaw === 'impressa' ? 'impressa' : 'auto';
     const anoSugerido = limparTexto(body.anoLectivoSugerido, 20);
     const escolaNome = limparTexto(body.escolaNome, 100);
 
@@ -221,15 +341,33 @@ async function startServer() {
       return;
     }
 
+    const instrucaoTipo =
+      tipoPautaSolicitado === 'geral'
+        ? 'Trata esta folha como PAUTA GERAL (várias disciplinas em colunas): extrai TODAS as colunas de disciplinas em disciplinasDetectadas e preenche notasPorDisciplina para cada aluno.'
+        : tipoPautaSolicitado === 'disciplina'
+          ? 'Trata esta folha como PAUTA/MINI-PAUTA DE 1 DISCIPLINA: extrai mac, npp, npt, mt, exame, mf para cada aluno e o nome da disciplina.'
+          : 'Deteta automaticamente se é uma pauta de 1 disciplina ("disciplina") ou pauta geral com várias disciplinas ("geral").';
+
+    const instrucaoEscrita =
+      tipoEscritaSolicitado === 'manuscrita'
+        ? 'A folha contém texto e notas MANUSCRITAS (escritas à mão). Lê com cuidado a caligrafia e sinaliza com confiancaLinha="baixa" qualquer célula duvidosa.'
+        : tipoEscritaSolicitado === 'impressa'
+          ? 'A folha é impressa/computadorizada. Extrai com máxima fidelidade cada valor impresso.'
+          : 'A folha pode ser manuscrita, impressa/computadorizada ou mista (ex: cabeçalho/nomes impressos e notas escritas à mão). Indica tipoEscrita corretamente.';
+
     const promptText = [
-      `És um especialista em leitura óptica de pautas escolares oficiais de Angola (Ministério da Educação - MED).`,
-      `Analisa esta fotografia de uma folha impressa formato ${formatoFolha}${escolaNome ? ` da instituição "${escolaNome}"` : ''}.`,
-      `Extrai com máxima precisão TODOS os dados visíveis da pauta/mini-pauta:`,
-      `- Cabeçalho: anoLectivo, classe, turma, curso, disciplina, trimestre (1, 2, 3 ou anual) e escalaMaxima (10 para Ensino Primário 1ª-6ª, 20 para Iº/IIº Ciclo 7ª-13ª).`,
-      `- Para cada linha de aluno: numero (Nº de ordem), nomeCompleto (preservando acentos e maiúsculas corretamente), genero (M ou F se indicado), mac, npp (Prova do Professor), npt (Prova Trimestral / PT / CPP), mt (Média Trimestral), exame (NE/Exame se houver), mf (Média Final / CFD), observacao (ex: Aprovado, Reprovado, Transita, Não Transita).`,
+      `És um especialista em leitura óptica (OCR) de pautas escolares oficiais de Angola (Ministério da Educação - MED).`,
+      `Analisa esta fotografia de uma folha formato ${formatoFolha}${escolaNome ? ` da instituição "${escolaNome}"` : ''}.`,
+      instrucaoTipo,
+      instrucaoEscrita,
+      `Extrai com máxima precisão TODOS os dados visíveis:`,
+      `- Cabeçalho: anoLectivo, classe, turma, curso (ou área de formação, sobretudo para 10ª, 11ª, 12ª e 13ª Classe / IIº Ciclo), turno (Manhã/Tarde/Noite), sala, trimestre (1, 2, 3 ou anual/final) e escalaMaxima (10 para Ensino Primário 1ª-6ª, 20 para Iº/IIº Ciclo 7ª-13ª).`,
+      `- Para pauta de 1 disciplina: preenche "disciplina" e, por aluno, mac, npp (Prova do Professor), npt (Prova Trimestral / PT / CPP), mt (Média Trimestral), exame (NE/Exame se existir) e mf (Média Final / CFD).`,
+      `- Para pauta geral (conjunto de disciplinas, trimestral ou anual): lista TODAS as disciplinas/siglas de colunas em "disciplinasDetectadas" (expande siglas óbvias de Angola quando claro, ex: LP -> Língua Portuguesa, MAT -> Matemática, FIS -> Física, QUI -> Química, BIO -> Biologia, HIS -> História, GEO -> Geografia, ING -> Inglês, EDF -> Educação Física, EMC -> Educação Moral e Cívica, FIL -> Filosofia, INF -> Informática, ou mantém o texto da coluna). Em cada aluno, preenche "notasPorDisciplina" com cada disciplina e as notas visíveis (se houver apenas uma nota final/trimestral por coluna de disciplina, coloca em mt quando trimestral ou mf quando anual).`,
+      `- Por aluno, extrai também: numero (Nº de ordem), nomeCompleto (preservando acentos), genero (M ou F), numeroProcesso (se visível), numeroBI (se visível) e observacao (Aprovado, Reprovado, Transita, Não Transita, Desistente, etc.).`,
       `- Usa null quando uma célula de nota estiver vazia, riscada ou ilegível. NUNCA inventes notas nem nomes.`,
       `- Em confiancaLinha e confiancaGeral indica "alta", "media" ou "baixa".`,
-      `- Em observacoesLeitura descreve brevemente se houve sombra, ângulo inclinado, rasuras ou colunas cortadas.`,
+      `- Em observacoesLeitura descreve brevemente se houve sombra, ângulo inclinado, rasuras, caligrafia difícil ou colunas cortadas.`,
       anoSugerido ? `Nota de contexto: o ano letivo selecionado atualmente é "${anoSugerido}", mas dá prioridade ao ano escrito no documento.` : ''
     ].filter(Boolean).join('\n');
 
@@ -284,7 +422,7 @@ async function startServer() {
         }
       }
 
-      const resultado = sanitizarResultadoOcr(parsed, anoSugerido);
+      const resultado = sanitizarResultadoOcr(parsed, anoSugerido, tipoPautaSolicitado);
       res.setHeader('Cache-Control', 'no-store');
       res.json({ ok: true, resultado });
     } catch (err) {

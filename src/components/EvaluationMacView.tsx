@@ -333,8 +333,12 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
   const [tickDesbloqueio, setTickDesbloqueio] = useState(0);
   const [showExcelImportModal, setShowExcelImportModal] = useState(false);
   const [showPautaOcrModal, setShowPautaOcrModal] = useState(false);
-  const podeUsarOcrPauta = useMemo(
+  const podeGerirPeriodos = useMemo(
     () => dbService.isRoleDirecaoPedagogica(currentUser.role),
+    [currentUser.role]
+  );
+  const podeUsarOcrPauta = useMemo(
+    () => dbService.isRoleDigitalizarPauta(currentUser.role),
     [currentUser.role]
   );
   const [pautaOrientacaoPdf, setPautaOrientacaoPdf] = useState<'landscape' | 'portrait'>(() =>
@@ -398,7 +402,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
   }, [escola.id, escola.anoLectivoActivo, escola.estadoAno, escola.trimestreActivo, escola.solicitacoesDesbloqueioPeriodo, currentUser.id, currentUser.role, tickDesbloqueio]);
 
   const bloqueioPeriodo = estadosTrimestres[selectedTrimestre];
-  const periodoTravado = bloqueioPeriodo.bloqueado && !podeUsarOcrPauta;
+  const periodoTravado = bloqueioPeriodo.bloqueado && !podeGerirPeriodos;
 
   const cursosDisponiveisClasse = useMemo(() => {
     if (!isSegundoCiclo(selectedClasse)) return [];
@@ -2173,10 +2177,10 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                   type="button"
                   onClick={() => setShowPautaOcrModal(true)}
                   className="px-3 py-1.5 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-lg transition-colors flex items-center space-x-1.5 shadow-xs cursor-pointer text-xs whitespace-nowrap shrink-0"
-                  title="Fotografar pauta impressa (A4 ou A3) ou carregar foto para extrair e confirmar notas automaticamente"
+                  title="Digitalizar pauta manuscrita ou impressa (A4 ou A3), de 1 disciplina ou geral (trimestral ou anual)"
                 >
                   <Camera className="h-4 w-4" />
-                  <span>Ler Pauta (Foto A4/A3)</span>
+                  <span>Digitalizar Pauta (A4/A3)</span>
                 </button>
               )}
               {isDirecao && (

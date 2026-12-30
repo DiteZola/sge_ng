@@ -1503,6 +1503,24 @@ const isRoleDirecaoPedagogica = (role?: string | null): boolean => {
   return Boolean(role && ROLES_DIRECAO_PEDAGOGICA.has(String(role)));
 };
 
+const ROLES_DIGITALIZAR_PAUTA = new Set<string>([
+  'AdminGeral',
+  'DiretorGeral',
+  'SubdiretorPedagogico',
+  'SubdirectorPedagogico',
+  'SubdiretorAdministrativo',
+  'SubdirectorAdministrativo',
+  'Secretaria',
+  'ChefeSecretaria',
+  'Secretario',
+  'SecretarioEscolar',
+  'Professor'
+]);
+
+const isRoleDigitalizarPauta = (role?: string | null): boolean => {
+  return Boolean(role && ROLES_DIGITALIZAR_PAUTA.has(String(role)));
+};
+
 const notificarTentativaPeriodoBloqueado = (info: { motivo: string; anoLectivo: string; trimestre?: string; nivel: 'ano' | 'trimestre' | null }) => {
   if (typeof window !== 'undefined') {
     try {
@@ -14096,6 +14114,7 @@ export const dbService = {
   // BLOQUEIO ESTRITO DO ANO LETIVO / TRIMESTRE & PEDIDOS À DIREÇÃO
   // ============================================================================
   isRoleDirecaoPedagogica: (role?: string | null): boolean => isRoleDirecaoPedagogica(role),
+  isRoleDigitalizarPauta: (role?: string | null): boolean => isRoleDigitalizarPauta(role),
 
   verificarBloqueioPeriodo: (
     escolaId: string,
