@@ -710,7 +710,6 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
       alunos: alunosFiltrados,
       turmas: turmasAlvo,
       disciplinas: todasDisciplinas,
-      disciplinasCatalogo: dbService.getDisciplinas(escola.id),
       disciplinasAlvo,
       notasConsolidadas: todasNotas,
       avaliacoes: todasAvaliacoes,

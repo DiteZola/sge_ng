@@ -13,13 +13,8 @@ const ROLE_DEFAULT_TAB: Record<string, ChaveSecaoEncerramento> = {
   AdminGeral: 'diretorGeral',
   DiretorGeral: 'diretorGeral',
   SubdiretorPedagogico: 'subdiretorPedagogico',
-  SubdirectorPedagogico: 'subdiretorPedagogico',
   SubdiretorAdministrativo: 'subdiretorAdministrativo',
-  SubdirectorAdministrativo: 'subdiretorAdministrativo',
-  Secretaria: 'secretaria',
-  ChefeSecretaria: 'secretaria',
-  Secretario: 'secretaria',
-  SecretarioEscolar: 'secretaria'
+  Secretaria: 'secretaria'
 };
 
 const ROLE_LABELS: Array<{ key: Exclude<ChaveSecaoEncerramento, 'completo'>; label: string }> = [
@@ -35,7 +30,6 @@ export const YearEndClosureReportBanner: React.FC<YearEndClosureReportBannerProp
 }) => {
   const [tick, setTick] = useState(0);
   const [modalAberto, setModalAberto] = useState(false);
-  const [relatorioSelecionadoId, setRelatorioSelecionadoId] = useState<string>('');
   const roleDefaultTab = ROLE_DEFAULT_TAB[currentUser.role];
   const [abaAtiva, setAbaAtiva] = useState<Exclude<ChaveSecaoEncerramento, 'completo'>>(
     (roleDefaultTab && roleDefaultTab !== 'completo' ? roleDefaultTab : 'diretorGeral')
@@ -59,15 +53,13 @@ export const YearEndClosureReportBanner: React.FC<YearEndClosureReportBannerProp
 
   const relatorios = useMemo(() => {
     void tick;
-    return [...dbService.getRelatoriosEncerramentoAno(escola.id)].sort((a, b) =>
-      String(b.dataEncerramento || '').localeCompare(String(a.dataEncerramento || ''))
-    );
+    return dbService.getRelatoriosEncerramentoAno(escola.id);
   }, [escola.id, tick]);
 
   // Apenas perfis de direção e secretaria recebem o banner automático
   if (!roleDefaultTab || relatorios.length === 0) return null;
 
-  const relatorio = relatorios.find((r) => r.id === relatorioSelecionadoId) || relatorios[0];
+  const relatorio = relatorios[0];
   const podeVerTodos = currentUser.role === 'DiretorGeral' || currentUser.role === 'AdminGeral';
   const naoVisto = !(relatorio.vistoPorUsuariosIds || []).includes(currentUser.id);
   const secaoAtual = relatorio.secoes[abaAtiva];
@@ -93,20 +85,6 @@ export const YearEndClosureReportBanner: React.FC<YearEndClosureReportBannerProp
               <span className="text-xs font-black uppercase tracking-wider text-amber-300">
                 Ano Lectivo {relatorio.anoLectivo} Encerrado
               </span>
-              {relatorios.length > 1 && (
-                <select
-                  value={relatorio.id}
-                  onChange={(e) => setRelatorioSelecionadoId(e.target.value)}
-                  className="bg-slate-900/90 border border-white/25 text-white text-[11px] font-bold rounded-lg px-2 py-0.5"
-                  aria-label="Selecionar ano letivo encerrado"
-                >
-                  {relatorios.map((r) => (
-                    <option key={r.id} value={r.id} className="bg-slate-900 text-white">
-                      {r.anoLectivo}
-                    </option>
-                  ))}
-                </select>
-              )}
               {naoVisto && (
                 <span className="px-2 py-0.5 rounded-full bg-emerald-500 text-white text-[10px] font-black uppercase">
                   Novo Relatório

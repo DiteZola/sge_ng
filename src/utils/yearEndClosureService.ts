@@ -33,25 +33,12 @@ export function gerarRelatorioEncerramentoAno(
   const fem = alunos.filter((a) => a.genero === 'F').length;
   const alunosIds = new Set(alunos.map((a) => a.id));
 
-  // Aproveitamento por aluno usando a nota final ou média trimestral mais recente por disciplina (ordenado por trimestre crescente)
+  // Aproveitamento por aluno usando a nota final ou média trimestral mais recente por disciplina
   const ultimaNotaPorAlunoDisc = new Map<string, { alunoId: string; disciplinaId: string; nota: number; turmaId?: string; escalaMin: number }>();
   const turmaMap = new Map(turmas.map((t) => [t.id, t]));
-  const alunoTurmaMap = new Map(alunos.map((a) => [a.id, a.turmaId]));
   const discMap = new Map(disciplinas.map((d) => [d.id, d]));
 
-  const extrairNumTrimestre = (val: unknown): number => {
-    const n = Number(String(val ?? '').replace(/[^0-9]/g, ''));
-    return Number.isFinite(n) && n > 0 ? n : 0;
-  };
-
-  const notasConsOrdenadas = [...notasCons].sort((a, b) => {
-    const ta = extrairNumTrimestre(a.trimestre);
-    const tb = extrairNumTrimestre(b.trimestre);
-    if (ta !== tb) return ta - tb;
-    return String(a.atualizadoEm || '').localeCompare(String(b.atualizadoEm || ''));
-  });
-
-  notasConsOrdenadas.forEach((nc) => {
+  notasCons.forEach((nc) => {
     if (alunosIds.size > 0 && !alunosIds.has(nc.alunoId)) return;
     const val = typeof nc.notaFinal === 'number' && !isNaN(nc.notaFinal)
       ? nc.notaFinal
@@ -59,15 +46,14 @@ export function gerarRelatorioEncerramentoAno(
         ? nc.mediaTrimestral
         : null;
     if (val === null) return;
-    const tId = nc.turmaId || alunoTurmaMap.get(nc.alunoId);
-    const t = tId ? turmaMap.get(tId) : undefined;
+    const t = nc.turmaId ? turmaMap.get(nc.turmaId) : undefined;
     const esc = obterInformacaoEscala(t?.classe, t?.nivelEnsino as any);
     const key = `${nc.alunoId}::${nc.disciplinaId}`;
     ultimaNotaPorAlunoDisc.set(key, {
       alunoId: nc.alunoId,
       disciplinaId: nc.disciplinaId,
       nota: val,
-      turmaId: tId,
+      turmaId: nc.turmaId,
       escalaMin: esc.notaAprovacao
     });
   });
@@ -81,7 +67,7 @@ export function gerarRelatorioEncerramentoAno(
   const taxaAprovacaoGeral = todasNotasValidas.length > 0 ? Math.round((totalPositivas / todasNotasValidas.length) * 1000) / 10 : 0;
 
   // Por turma
-  const linhasTurmas = turmas.slice(0, 40).map((t) => {
+  const linhasTurmas = turmas.slice(0, 25).map((t) => {
     const alTurma = alunos.filter((a) => a.turmaId === t.id);
     const notasT = todasNotasValidas.filter((x) => x.turmaId === t.id);
     const medT = notasT.length > 0 ? (notasT.reduce((a, b) => a + b.nota, 0) / notasT.length).toFixed(1) : '—';
@@ -110,11 +96,11 @@ export function gerarRelatorioEncerramentoAno(
     }))
     .sort((a, b) => b.taxa - a.taxa);
 
-  // Financeiro (usa os campos oficiais valorTotalKz/valorKz e status Confirmado)
+  // Financeiro
   const receitaTotal = transacoes
-    .filter((t) => t && t.status === 'Confirmado')
-    .reduce((acc, t) => acc + (Number(t.valorTotalKz ?? t.valorKz ?? 0) || 0), 0);
-  const despesaTotal = despesas.reduce((acc, d) => acc + (Number(d.valorKz ?? (d as any).valor ?? 0) || 0), 0);
+    .filter((t: any) => !t.estornado && t.status !== 'Cancelado' && t.tipo !== 'Despesa')
+    .reduce((acc, t: any) => acc + (Number(t.valorPago ?? t.valor ?? 0) || 0), 0);
+  const despesaTotal = despesas.reduce((acc, d: any) => acc + (Number(d.valor ?? 0) || 0), 0);
   const saldoLiquido = receitaTotal - despesaTotal;
 
   // Assiduidade docentes
@@ -124,9 +110,9 @@ export function gerarRelatorioEncerramentoAno(
   const taxaAssidDoc = totalPres > 0 ? Math.round((presentes / totalPres) * 1000) / 10 : 0;
 
   // Alunos com documentação pendente/sem BI
-  const comBi = alunos.filter((a) => Boolean((a.numeroBI || '').trim() || (a.numeroDocumento || '').trim())).length;
-  const transferidos = alunos.filter((a) => a.estado === 'Transferido').length;
-  const desistentes = alunos.filter((a) => a.estado === 'Desistente').length;
+  const comBi = alunos.filter((a) => Boolean((a as any).biNumero || (a as any).numeroBI)).length;
+  const transferidos = alunos.filter((a) => a.estado === 'Transferido' || (a as any).situacao === 'Transferido').length;
+  const desistentes = alunos.filter((a) => a.estado === 'Desistente' || (a as any).situacao === 'Desistente').length;
   const ativos = Math.max(0, alunos.length - transferidos - desistentes);
   const jurisHomologados = juris.filter((j) => j.estado === 'Validada' || j.pautaHomologada).length;
 

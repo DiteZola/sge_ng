@@ -918,7 +918,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const dadosDesempenhoDisciplinas = useMemo(() => {
     const anoRef = (escola.anoLectivoActivo || '').trim();
     const disciplinasAno = dbService.getDisciplinas(escola.id, anoRef);
-    const disciplinasCatalogo = dbService.getDisciplinas(escola.id);
     const regrasMAC = dbService.obterRegrasMAC();
     const regimePeriodos = dbService.getRegimePeriodosAtivo(escola.id, anoRef);
     const periodosConfig = dbService.getPeriodosLetivos(escola.id, anoRef);
@@ -927,7 +926,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       alunos,
       turmas,
       disciplinas: disciplinasAno,
-      disciplinasCatalogo,
       notasConsolidadas,
       avaliacoes: avaliacoesTodasDash,
       notas: notasIndividuaisTodasDash,
@@ -1165,9 +1163,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const classesTurmas = turmas.map(t => normalizarClasse(t.classe)).filter(Boolean);
     const classesNomes = ordenarClassesMED([...TODAS_CLASSES_OFICIAIS_MED, ...classesCfg, ...classesTurmas]);
     const disciplinasDoAno = dbService.getDisciplinas(escola.id, anoAtivo);
-    const disciplinasCatalogo = dbService.getDisciplinas(escola.id);
-    const regrasMAC = regrasMACDash;
-    const juris = jurisTodasDash;
+    const regrasMAC = dbService.obterRegrasMAC();
+    const juris = dbService.getJuris(escola.id, anoAtivo);
     const regimePeriodos = dbService.getRegimePeriodosAtivo(escola.id, anoAtivo);
     const periodosConfig = dbService.getPeriodosLetivos(escola.id, anoAtivo);
 
@@ -1214,7 +1211,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         turmasDaClasse: turmasDestaClasse,
         alunosDaClasse: alunosDestaClasse,
         disciplinas: disciplinasDoAno,
-        disciplinasCatalogo,
         notasConsolidadas,
         avaliacoes: avaliacoesTodasDash,
         notas: notasIndividuaisTodasDash,
@@ -1256,7 +1252,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         totalDisciplinasNecessarias: resMedia.totalDisciplinasNecessarias
       };
     }).filter(c => c.matriculados > 0 || c.numTurmas > 0);
-  }, [alunos, turmas, notasConsolidadas, avaliacoesTodasDash, notasIndividuaisTodasDash, escola.id, escola.anoLectivoActivo, escola.nppAtivo, regrasMACDash, jurisTodasDash, syncTick]);
+  }, [alunos, turmas, notasConsolidadas, avaliacoesTodasDash, notasIndividuaisTodasDash, escola.id, escola.anoLectivoActivo, escola.nppAtivo, syncTick]);
 
   // 2. Estatísticas Completas por Nível de Ensino (sem dupla contagem entre IIº Ciclo Geral e Técnico)
   const estatisticasPorNivel = useMemo(() => {
@@ -1351,7 +1347,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         percDesistentes: matriculados > 0 ? Math.round((desistentes / matriculados) * 100) : 0
       };
     }).filter(n => n.matriculados > 0 || n.numTurmas > 0);
-  }, [turmas, alunos, notasConsolidadas, avaliacoesTodasDash, notasIndividuaisTodasDash, escola.id, escola.anoLectivoActivo, escola.nppAtivo, regrasMACDash, jurisTodasDash, syncTick]);
+  }, [turmas, alunos, notasConsolidadas, avaliacoesTodasDash, notasIndividuaisTodasDash, escola.id, escola.anoLectivoActivo, escola.nppAtivo, regrasMACDash, jurisTodasDash]);
 
   // 3. Estatísticas Globais da Escola
   const estatisticasEscolaGlobal = useMemo(() => {
@@ -1547,7 +1543,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       'Aprovados': c.aprovados,
       'Reprovados': c.reprovados,
       'Taxa de Sucesso': `${c.taxaAprovacao}%`,
-      'Média Geral Real': c.mediaGeral
+      'Média Geral Estimada': c.mediaGeral
     })));
     XLSX.utils.book_append_sheet(wb, wsClasses, 'Estatistica_Classes');
 

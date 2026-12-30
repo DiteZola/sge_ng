@@ -167,12 +167,6 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
   const [snapshotParaRestaurar, setSnapshotParaRestaurar] = useState<PeriodicSnapshotMetadata | null>(null);
   const [snapshotParaEliminar, setSnapshotParaEliminar] = useState<PeriodicSnapshotMetadata | null>(null);
   const [restaurandoSnapshotIDB, setRestaurandoSnapshotIDB] = useState(false);
-  const [backupPendente, setBackupPendente] = useState<{
-    fileName: string;
-    jsonContent: string;
-    validacao: Awaited<ReturnType<typeof dbService.validarBackupJSONAsync>>;
-  } | null>(null);
-  const [restaurandoBackupJson, setRestaurandoBackupJson] = useState(false);
 
   const carregarDadosSnapshotsIDB = async () => {
     const [snaps, persisted] = await Promise.all([
@@ -1133,7 +1127,7 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
     );
   };
 
-  // Importar / Restaurar Backup JSON (Valida integridade SHA-256 e mostra pré-visualização antes de aplicar)
+  // Importar / Restaurar Backup JSON (Suporta Completo e Incremental com Mídias e PDFs)
   const handleImportBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -1141,51 +1135,30 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
     const reader = new FileReader();
     reader.onload = async (event) => {
       const content = event.target?.result as string;
-      if (!content) return;
-      const validacao = await dbService.validarBackupJSONAsync(content, isAdminGeral ? undefined : escola.id);
-      if (!validacao.valido) {
-        notificarErro(validacao.erro || 'O ficheiro selecionado não possui um formato JSON válido do SGE-NG.');
-        return;
+      if (content) {
+        let ehIncremental = false;
+        try {
+          const parsed = JSON.parse(content);
+          ehIncremental = parsed?.tipoBackup === 'INCREMENTAL';
+        } catch {}
+
+        notificar(ehIncremental ? 'A aplicar backup incremental...' : 'A restaurar cópia de segurança completa (dados e mídias)...');
+        const sucesso = await dbService.restaurarBackupJSONAsync(content);
+        if (sucesso) {
+          if (onRestaurarBackup) onRestaurarBackup('__REFRESH_ONLY__');
+          setResumoIncremental(dbService.obterResumoBackupIncremental(escola.id));
+          notificar(
+            ehIncremental
+              ? 'Backup incremental aplicado com sucesso (registos mesclados sem perda dos dados existentes)!'
+              : 'Cópia de segurança completa restaurada com sucesso (dados, fotos, insígnias e documentos)!'
+          );
+        } else {
+          notificarErro('Erro ao restaurar cópia de segurança. O ficheiro não possui um formato JSON válido do SGE-NG.');
+        }
       }
-      setBackupPendente({
-        fileName: file.name,
-        jsonContent: content,
-        validacao
-      });
     };
     reader.readAsText(file);
     e.target.value = '';
-  };
-
-  const handleConfirmarRestauroBackup = async () => {
-    if (!backupPendente) return;
-    setRestaurandoBackupJson(true);
-    try {
-      const ehIncremental = backupPendente.validacao.tipoBackup === 'INCREMENTAL';
-      // Cria salvaguarda automática no IndexedDB antes de substituir dados
-      await periodicBackupService.criarSnapshotAgora(
-        'pre_atualizacao',
-        `Salvaguarda automática pré-restauro (${backupPendente.fileName})`,
-        isAdminGeral ? 'todas' : escola.id
-      ).catch(() => null);
-
-      const sucesso = await dbService.restaurarBackupJSONAsync(backupPendente.jsonContent);
-      if (sucesso) {
-        if (onRestaurarBackup) onRestaurarBackup('__REFRESH_ONLY__');
-        setResumoIncremental(dbService.obterResumoBackupIncremental(escola.id));
-        await carregarDadosSnapshotsIDB();
-        setBackupPendente(null);
-        notificar(
-          ehIncremental
-            ? 'Backup incremental aplicado com sucesso (registos mesclados com salvaguarda prévia criada no IndexedDB)!'
-            : 'Cópia de segurança completa restaurada com sucesso (dados, mídias e configurações; salvaguarda prévia criada no IndexedDB)!'
-        );
-      } else {
-        notificarErro('Não foi possível restaurar o backup. Verifique o conteúdo do ficheiro e tente novamente.');
-      }
-    } finally {
-      setRestaurandoBackupJson(false);
-    }
   };
 
   // Forçar Sincronização Nuvem / Offline
@@ -6059,116 +6032,6 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
           initialDocType={docConfigSelecionado}
           onSaved={() => notificar('Dizeres e disposição do documento guardados com sucesso!')}
         />
-      )}
-      {backupPendente && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-xl w-full p-6 shadow-2xl border border-gray-200 space-y-4">
-            <div className="flex items-start justify-between gap-3 border-b border-gray-100 pb-3">
-              <div className="flex items-center space-x-2.5">
-                <ShieldCheck className="w-6 h-6 text-emerald-600 shrink-0" />
-                <div>
-                  <h3 className="text-base font-black text-gray-900">Pré-visualização &amp; Integridade do Backup</h3>
-                  <p className="text-[11px] text-gray-500 break-all">{backupPendente.fileName}</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={restaurandoBackupJson}
-                onClick={() => setBackupPendente(null)}
-                className="p-1.5 rounded-lg hover:bg-gray-100 cursor-pointer"
-              >
-                <X className="w-4 h-4 text-gray-500" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
-              <div className="p-2 rounded-xl bg-slate-50 border border-slate-200">
-                <div className="text-[10px] font-bold uppercase text-slate-500">Tipo</div>
-                <div className="text-xs font-black text-slate-900 mt-0.5">{backupPendente.validacao.tipoBackup}</div>
-              </div>
-              <div className="p-2 rounded-xl bg-slate-50 border border-slate-200">
-                <div className="text-[10px] font-bold uppercase text-slate-500">Escopo</div>
-                <div className="text-xs font-black text-slate-900 mt-0.5">{backupPendente.validacao.escopoBackup}</div>
-              </div>
-              <div className="p-2 rounded-xl bg-slate-50 border border-slate-200">
-                <div className="text-[10px] font-bold uppercase text-slate-500">Tamanho</div>
-                <div className="text-xs font-black text-slate-900 mt-0.5">
-                  {(backupPendente.validacao.tamanhoBytes / 1024).toFixed(1)} KB
-                </div>
-              </div>
-              <div className={`p-2 rounded-xl border ${
-                backupPendente.validacao.integridade === 'verificada'
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                  : backupPendente.validacao.integridade === 'falhou'
-                    ? 'bg-red-50 border-red-200 text-red-900'
-                    : 'bg-amber-50 border-amber-200 text-amber-900'
-              }`}>
-                <div className="text-[10px] font-bold uppercase opacity-75">SHA-256</div>
-                <div className="text-xs font-black mt-0.5">
-                  {backupPendente.validacao.integridade === 'verificada'
-                    ? 'Verificado'
-                    : backupPendente.validacao.integridade === 'falhou'
-                      ? 'Alterado'
-                      : 'Legado'}
-                </div>
-              </div>
-            </div>
-
-            {backupPendente.validacao.dataExportacao && (
-              <p className="text-xs text-gray-600">
-                <strong>Exportado em:</strong> {new Date(backupPendente.validacao.dataExportacao).toLocaleString('pt-AO')} • <strong>Versão:</strong> {backupPendente.validacao.versaoSGE}
-              </p>
-            )}
-
-            <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-40 overflow-y-auto">
-              {Object.entries(backupPendente.validacao.contagens).map(([chave, qtd]) => (
-                <div key={chave} className="p-2 rounded-lg bg-blue-50/70 border border-blue-100 text-center">
-                  <div className="text-sm font-black text-blue-950">{qtd}</div>
-                  <div className="text-[10px] font-semibold text-blue-800 capitalize">{chave.replace(/([A-Z])/g, ' $1')}</div>
-                </div>
-              ))}
-            </div>
-
-            {backupPendente.validacao.avisos.length > 0 && (
-              <div className={`p-3 rounded-xl border text-xs space-y-1 ${
-                backupPendente.validacao.integridade === 'falhou'
-                  ? 'bg-red-50 border-red-200 text-red-900'
-                  : 'bg-amber-50 border-amber-200 text-amber-900'
-              }`}>
-                {backupPendente.validacao.avisos.map((av, idx) => (
-                  <p key={idx} className="flex items-start gap-1.5">
-                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                    <span>{av}</span>
-                  </p>
-                ))}
-              </div>
-            )}
-
-            <p className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl p-2.5">
-              Antes de aplicar este restauro, o sistema gravará automaticamente um <strong>snapshot de salvaguarda no IndexedDB</strong> com o estado atual dos dados.
-            </p>
-
-            <div className="flex justify-end gap-2 pt-2 border-t border-gray-100">
-              <button
-                type="button"
-                disabled={restaurandoBackupJson}
-                onClick={() => setBackupPendente(null)}
-                className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded-xl text-xs font-bold cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                disabled={restaurandoBackupJson}
-                onClick={handleConfirmarRestauroBackup}
-                className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-xl text-xs font-black cursor-pointer inline-flex items-center gap-1.5"
-              >
-                {restaurandoBackupJson ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
-                <span>{restaurandoBackupJson ? 'A restaurar...' : 'Confirmar e Restaurar Agora'}</span>
-              </button>
-            </div>
-          </div>
-        </div>
       )}
     </div>
   );

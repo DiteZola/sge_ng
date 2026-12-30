@@ -28,8 +28,7 @@ import {
   Bell,
   CheckCheck,
   Edit3,
-  RotateCcw,
-  Camera
+  RotateCcw
 } from 'lucide-react';
 import { StudentRankingSection } from './StudentRankingSection';
 import { PeriodLockedBanner } from './PeriodUnlockComponents';
@@ -110,7 +109,6 @@ import {
 } from '../utils/directorHelper';
 import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
 import { ExcelSchoolDataImportModal } from './ExcelSchoolDataImportModal';
-import { PautaOcrImportModal } from './PautaOcrImportModal';
 
 interface EvaluationMacViewProps {
   escola: Escola;
@@ -332,15 +330,6 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
   const [buscaAlunoTabela, setBuscaAlunoTabela] = useState<string>('');
   const [tickDesbloqueio, setTickDesbloqueio] = useState(0);
   const [showExcelImportModal, setShowExcelImportModal] = useState(false);
-  const [showPautaOcrModal, setShowPautaOcrModal] = useState(false);
-  const podeGerirPeriodos = useMemo(
-    () => dbService.isRoleDirecaoPedagogica(currentUser.role),
-    [currentUser.role]
-  );
-  const podeUsarOcrPauta = useMemo(
-    () => dbService.isRoleDigitalizarPauta(currentUser.role),
-    [currentUser.role]
-  );
   const [pautaOrientacaoPdf, setPautaOrientacaoPdf] = useState<'landscape' | 'portrait'>(() =>
     resolverOrientacaoPdfDocumento(
       dbService.getConfiguracaoDocumentoPorTipo(escola.id, 'pauta_trimestral'),
@@ -370,39 +359,17 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
     return false;
   }, [currentUser.id, currentUser.role, escola.id]);
 
-  useEffect(() => {
-    const onPeriodoAlterado = () => setTickDesbloqueio((t) => t + 1);
-    const onBloqueioTentativa = (ev: Event) => {
-      const detail = (ev as CustomEvent)?.detail;
-      if (detail?.motivo) {
-        setRetificacaoSucessoMsg(`Ação bloqueada: ${detail.motivo}`);
-        setTimeout(() => setRetificacaoSucessoMsg(null), 6000);
-      }
-      setTickDesbloqueio((t) => t + 1);
-    };
-    window.addEventListener('sge_periodos_letivos_alterados', onPeriodoAlterado);
-    window.addEventListener('sge_periodo_bloqueado_tentativa', onBloqueioTentativa);
-    return () => {
-      window.removeEventListener('sge_periodos_letivos_alterados', onPeriodoAlterado);
-      window.removeEventListener('sge_periodo_bloqueado_tentativa', onBloqueioTentativa);
-    };
-  }, []);
-
-  const estadosTrimestres = useMemo(() => {
-    void tickDesbloqueio;
-    const check = (t: '1' | '2' | '3') =>
+  const bloqueioPeriodo = useMemo(
+    () =>
       dbService.verificarBloqueioPeriodo(
         escola.id,
         escola.anoLectivoActivo,
-        t,
-        currentUser.id,
-        currentUser.role
-      );
-    return { '1': check('1'), '2': check('2'), '3': check('3') };
-  }, [escola.id, escola.anoLectivoActivo, escola.estadoAno, escola.trimestreActivo, escola.solicitacoesDesbloqueioPeriodo, currentUser.id, currentUser.role, tickDesbloqueio]);
-
-  const bloqueioPeriodo = estadosTrimestres[selectedTrimestre];
-  const periodoTravado = bloqueioPeriodo.bloqueado && !podeGerirPeriodos;
+        selectedTrimestre,
+        currentUser.id
+      ),
+    [escola.id, escola.anoLectivoActivo, escola.estadoAno, escola.solicitacoesDesbloqueioPeriodo, selectedTrimestre, currentUser.id, tickDesbloqueio]
+  );
+  const periodoTravado = bloqueioPeriodo.bloqueado;
 
   const cursosDisponiveisClasse = useMemo(() => {
     if (!isSegundoCiclo(selectedClasse)) return [];
@@ -1572,7 +1539,6 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
     comportamentoNota?: number;
     comportamentoConceito?: string;
   }) => {
-    if (periodoTravado) return;
     const notasConsolid = [...notasConsolidadas];
     const idx = notasConsolid.findIndex(c => 
       c.alunoId === alunoId && 
@@ -2098,9 +2064,9 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                   onChange={(e) => setSelectedTrimestre(e.target.value as any)}
                   className="w-full text-xs font-bold text-gray-900 bg-gray-50 border border-gray-300 rounded-md p-2 focus:ring-2 focus:ring-blue-600 focus:outline-none"
                 >
-                  <option value="1">1º Trimestre {estadosTrimestres['1'].bloqueado ? '(Fechado)' : '(Aberto)'}</option>
-                  <option value="2">2º Trimestre {estadosTrimestres['2'].bloqueado ? '(Fechado)' : '(Aberto)'}</option>
-                  <option value="3">3º Trimestre {estadosTrimestres['3'].bloqueado ? '(Fechado)' : '(Aberto)'}</option>
+                  <option value="1">1º Trimestre</option>
+                  <option value="2">2º Trimestre</option>
+                  <option value="3">3º Trimestre</option>
                 </select>
               </div>
             </div>
@@ -2172,17 +2138,6 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {podeUsarOcrPauta && (
-                <button
-                  type="button"
-                  onClick={() => setShowPautaOcrModal(true)}
-                  className="px-3 py-1.5 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-lg transition-colors flex items-center space-x-1.5 shadow-xs cursor-pointer text-xs whitespace-nowrap shrink-0"
-                  title="Digitalizar pauta manuscrita ou impressa (A4 ou A3), de 1 disciplina ou geral (trimestral ou anual)"
-                >
-                  <Camera className="h-4 w-4" />
-                  <span>Digitalizar Pauta (A4/A3)</span>
-                </button>
-              )}
               {isDirecao && (
                 <button
                   type="button"
@@ -4769,24 +4724,6 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
           onImportacaoConcluida={(msg) => {
             setRetificacaoSucessoMsg(msg);
             setTimeout(() => setRetificacaoSucessoMsg(null), 5000);
-          }}
-        />
-      )}
-      {showPautaOcrModal && (
-        <PautaOcrImportModal
-          isOpen={showPautaOcrModal}
-          onClose={() => setShowPautaOcrModal(false)}
-          escola={escola}
-          currentUser={currentUser}
-          turmas={turmas}
-          disciplinas={disciplinas}
-          alunos={alunos}
-          initialTurmaId={selectedTurmaId}
-          initialDisciplinaId={selectedDisciplinaId}
-          initialTrimestre={selectedTrimestre}
-          onImportacaoConcluida={(msg) => {
-            setRetificacaoSucessoMsg(msg);
-            setTimeout(() => setRetificacaoSucessoMsg(null), 6000);
           }}
         />
       )}

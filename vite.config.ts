@@ -5,14 +5,6 @@ import path from 'path';
 import {defineConfig, Plugin} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
-const PKG_VERSION = (() => {
-  try {
-    const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8'));
-    return typeof pkg?.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '1.6.0';
-  } catch {
-    return '1.6.0';
-  }
-})();
 const BUILD_TIMESTAMP = new Date().toISOString();
 const APP_BUILD_VERSION = `sge-${BUILD_TIMESTAMP.replace(/[:.TZ-]/g, '').slice(0, 14)}`;
 
@@ -42,8 +34,8 @@ function sgeSyncDocsPlugin(): Plugin {
   };
 }
 
-function sgeBuildVersionPlugin(version: string, buildTime: string, appVersion: string): Plugin {
-  const payload = JSON.stringify({ version, appVersion, buildTime }, null, 2);
+function sgeBuildVersionPlugin(version: string, buildTime: string): Plugin {
+  const payload = JSON.stringify({ version, buildTime }, null, 2);
   const handleSubpathRewrite = (req: any, res: any, next: () => void, isPreview: boolean) => {
     const rawUrl = req.url || '/';
     const qIdx = rawUrl.indexOf('?');
@@ -97,13 +89,9 @@ function sgeBuildVersionPlugin(version: string, buildTime: string, appVersion: s
     transformIndexHtml: {
       order: 'pre',
       handler(html: string) {
-        const cleaned = html.replace(
-          /\s*<script[^>]*data-sge-dev-root-redirect="true"[^>]*>[\s\S]*?<\/script>/i,
-          ''
-        );
-        const metaTags = `<meta name="sge-build-version" content="${version}" />\n    <meta name="sge-app-version" content="${appVersion}" />\n    <meta name="sge-build-time" content="${buildTime}" />`;
-        if (cleaned.includes('name="sge-build-version"')) return cleaned;
-        return cleaned.replace('</head>', `    ${metaTags}\n  </head>`);
+        const metaTags = `<meta name="sge-build-version" content="${version}" />\n    <meta name="sge-build-time" content="${buildTime}" />`;
+        if (html.includes('name="sge-build-version"')) return html;
+        return html.replace('</head>', `    ${metaTags}\n  </head>`);
       }
     }
   };
@@ -119,23 +107,25 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
-      sgeBuildVersionPlugin(APP_BUILD_VERSION, BUILD_TIMESTAMP, PKG_VERSION),
+      sgeBuildVersionPlugin(APP_BUILD_VERSION, BUILD_TIMESTAMP),
+      sgeSyncDocsPlugin(),
       VitePWA({
         registerType: 'prompt',
         injectRegister: false,
         manifest: false,
         includeAssets: [],
         workbox: {
-          maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
+          maximumFileSizeToCacheInBytes: 24 * 1024 * 1024,
           importScripts: ['./sw-notifications.js'],
-          // Pre-cache apenas shell leve (ícones, manifest e CSS); módulos JS são cacheados sob demanda via StaleWhileRevalidate para arranque rápido
+          // Pre-cache dos módulos JS/CSS imutáveis e ícones; HTML fica fora do precache para usar NetworkFirst (atualizações imediatas no GitHub)
           globPatterns: [
             'manifest.json',
             'sw-notifications.js',
             'robots.txt',
             'sitemap.xml',
             '*.{ico,png,svg}',
-            'assets/**/*.css'
+            '**/*.css',
+            'assets/**/*.{js,css,woff2}'
           ],
           globIgnores: [
             '**/version.json',
@@ -227,17 +217,12 @@ export default defineConfig(() => {
           type: 'classic',
         },
       }),
-      sgeSyncDocsPlugin(),
     ],
     build: {
-      target: 'es2020',
       chunkSizeWarningLimit: 1200,
       rollupOptions: {
         output: {
           manualChunks(id) {
-            if (/preload-helper|commonjsHelpers/i.test(id)) {
-              return 'vendor-preload';
-            }
             if (!id.includes('node_modules')) return;
             if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) {
               return 'vendor-react';
@@ -250,6 +235,9 @@ export default defineConfig(() => {
             }
             if (/[\\/]node_modules[\\/](xlsx)[\\/]/.test(id)) {
               return 'vendor-xlsx';
+            }
+            if (/[\\/]node_modules[\\/](jspdf|html2canvas)[\\/]/.test(id)) {
+              return 'vendor-pdf';
             }
             if (/[\\/]node_modules[\\/]lucide-react[\\/]/.test(id)) {
               return 'vendor-icons';

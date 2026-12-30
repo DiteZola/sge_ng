@@ -1,11 +1,10 @@
 {
   "name": "react-example",
   "private": true,
-  "version": "1.9.4",
+  "version": "1.5.0",
   "type": "module",
   "scripts": {
-    "dev": "tsx server.ts",
-    "start": "node server.ts",
+    "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "vite build && rm -rf docs && cp -r dist docs && touch docs/.nojekyll && cp dist/404.html 404.html",
     "build:pages": "vite build && rm -rf docs && cp -r dist docs && touch docs/.nojekyll && cp dist/404.html 404.html",
     "preview": "vite preview",

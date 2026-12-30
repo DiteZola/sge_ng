@@ -1492,43 +1492,6 @@ const isAdminGeralUserObj = (f: Partial<Funcionario> | null | undefined): boolea
   return f.role === 'AdminGeral' || f.id === 'admin-geral';
 };
 
-const ROLES_DIRECAO_PEDAGOGICA = new Set<string>([
-  'AdminGeral',
-  'DiretorGeral',
-  'SubdiretorPedagogico',
-  'SubdirectorPedagogico'
-]);
-
-const isRoleDirecaoPedagogica = (role?: string | null): boolean => {
-  return Boolean(role && ROLES_DIRECAO_PEDAGOGICA.has(String(role)));
-};
-
-const ROLES_DIGITALIZAR_PAUTA = new Set<string>([
-  'AdminGeral',
-  'DiretorGeral',
-  'SubdiretorPedagogico',
-  'SubdirectorPedagogico',
-  'SubdiretorAdministrativo',
-  'SubdirectorAdministrativo',
-  'Secretaria',
-  'ChefeSecretaria',
-  'Secretario',
-  'SecretarioEscolar',
-  'Professor'
-]);
-
-const isRoleDigitalizarPauta = (role?: string | null): boolean => {
-  return Boolean(role && ROLES_DIGITALIZAR_PAUTA.has(String(role)));
-};
-
-const notificarTentativaPeriodoBloqueado = (info: { motivo: string; anoLectivo: string; trimestre?: string; nivel: 'ano' | 'trimestre' | null }) => {
-  if (typeof window !== 'undefined') {
-    try {
-      window.dispatchEvent(new CustomEvent('sge_periodo_bloqueado_tentativa', { detail: info }));
-    } catch {}
-  }
-};
-
 const getAdminGeralIdsAndNomes = (): { ids: Set<string>; nomes: Set<string> } => {
   const rawFuncs = getLocal<Funcionario[]>(STORAGE_KEYS.FUNCIONARIOS, []);
   const ids = new Set<string>(['admin-geral']);
@@ -3378,22 +3341,7 @@ export const dbService = {
     );
     if (target) {
       target.estado = estado;
-      const fecharTodos = estado === 'Fechado' || estado === 'Encerrado' || estado === 'Arquivado';
-      if (fecharTodos) {
-        if (Array.isArray(target.periodos)) {
-          target.periodos = target.periodos.map(p => ({ ...p, estado: 'Fechado' as const, bloquearLancamentoSeFechado: true }));
-        }
-        if (Array.isArray(target.trimestres)) {
-          target.trimestres = target.trimestres.map(t => ({ ...t, estado: 'Fechado' as const }));
-        }
-      }
-      target.atualizadoEm = new Date().toISOString();
       dbService.salvarAnoLectivoConfig(target);
-      if (typeof window !== 'undefined') {
-        try {
-          window.dispatchEvent(new CustomEvent('sge_periodos_letivos_alterados', { detail: { escolaId: target.escolaId, anoLectivo: rotulo, estado } }));
-        } catch {}
-      }
     }
   },
   gerarPeriodosLetivosPadrao: (
@@ -3420,7 +3368,7 @@ export const dbService = {
           dataFim: `${anoFim}-02-15`,
           estado: 'Aberto',
           pesoPercentual: 50,
-          bloquearLancamentoSeFechado: true
+          bloquearLancamentoSeFechado: false
         },
         {
           id: 'periodo-sem-2',
@@ -3430,9 +3378,9 @@ export const dbService = {
           nome: '2º Semestre',
           dataInicio: `${anoFim}-02-23`,
           dataFim: fim,
-          estado: 'Fechado',
+          estado: 'Aberto',
           pesoPercentual: 50,
-          bloquearLancamentoSeFechado: true
+          bloquearLancamentoSeFechado: false
         }
       ];
     }
@@ -3448,7 +3396,7 @@ export const dbService = {
         dataFim: `${anoIni}-12-19`,
         estado: 'Aberto',
         pesoPercentual: 33.3,
-        bloquearLancamentoSeFechado: true
+        bloquearLancamentoSeFechado: false
       },
       {
         id: 'periodo-trim-2',
@@ -3458,9 +3406,9 @@ export const dbService = {
         nome: '2º Trimestre',
         dataInicio: `${anoFim}-01-05`,
         dataFim: `${anoFim}-04-10`,
-        estado: 'Fechado',
+        estado: 'Aberto',
         pesoPercentual: 33.3,
-        bloquearLancamentoSeFechado: true
+        bloquearLancamentoSeFechado: false
       },
       {
         id: 'periodo-trim-3',
@@ -3470,9 +3418,9 @@ export const dbService = {
         nome: '3º Trimestre',
         dataInicio: `${anoFim}-04-27`,
         dataFim: fim,
-        estado: 'Fechado',
+        estado: 'Aberto',
         pesoPercentual: 33.4,
-        bloquearLancamentoSeFechado: true
+        bloquearLancamentoSeFechado: false
       }
     ];
   },
@@ -3627,46 +3575,24 @@ export const dbService = {
     );
     return atualizado;
   },
-  definirPeriodoLetivoAtivo: (escolaId: string, numeroPeriodo: 1 | 2 | 3, fecharOutros: boolean = true) => {
+  definirPeriodoLetivoAtivo: (escolaId: string, numeroPeriodo: 1 | 2 | 3) => {
     const escolaAlvo = dbService.getEscolaPorId(escolaId) || dbService.getEscolaAtiva();
     if (!escolaAlvo || !escolaAlvo.id) return;
-    const anoAlvo = (escolaAlvo.anoLectivoActivo || '').trim();
-    const regime = dbService.getRegimePeriodosAtivo(escolaAlvo.id, anoAlvo);
-    const numEfetivo = (regime === 'Semestral' && numeroPeriodo > 2 ? 2 : numeroPeriodo) as 1 | 2 | 3;
-
-    // Atualiza o estado dos períodos no ano letivo ativo (opcionalmente fechando todos os outros períodos)
-    const configs = dbService.getAnosLectivosConfigs(escolaAlvo.id);
-    const cfg = configs.find(c => (c.rotulo || c.ano || '').trim() === anoAlvo);
-    const periodosAtuais = dbService.getPeriodosLetivos(escolaAlvo.id, anoAlvo);
-    const periodosAtualizados = periodosAtuais.map(p => ({
-      ...p,
-      estado: Number(p.numero) === numEfetivo
-        ? ('Aberto' as const)
-        : (fecharOutros ? ('Fechado' as const) : p.estado),
-      bloquearLancamentoSeFechado: true
-    }));
-    dbService.salvarPeriodosLetivos(
-      escolaAlvo.id,
-      anoAlvo,
-      regime,
-      periodosAtualizados,
-      cfg?.calculoSegmentadoAtivo !== false
-    );
-
-    const escAtualizada = dbService.getEscolaPorId(escolaAlvo.id) || escolaAlvo;
+    const regime = dbService.getRegimePeriodosAtivo(escolaAlvo.id, escolaAlvo.anoLectivoActivo);
+    const numEfetivo = regime === 'Semestral' && numeroPeriodo > 2 ? 2 : numeroPeriodo;
     dbService.salvarEscola({
-      ...escAtualizada,
+      ...escolaAlvo,
       regimePeriodos: regime,
       trimestreActivo: String(numEfetivo) as Trimestre
     });
     if (typeof window !== 'undefined') {
       try {
-        window.dispatchEvent(new CustomEvent('sge_periodos_letivos_alterados', { detail: { escolaId: escolaAlvo.id, trimestreActivo: String(numEfetivo), fecharOutros } }));
+        window.dispatchEvent(new CustomEvent('sge_periodos_letivos_alterados', { detail: { escolaId: escolaAlvo.id, trimestreActivo: String(numEfetivo) } }));
       } catch {}
     }
     dbService.registarLog(
       'Ativação de Período Letivo',
-      `Período letivo ativo definido para ${numEfetivo}º ${regime === 'Semestral' ? 'Semestre' : 'Trimestre'}${fecharOutros ? ' (demais períodos fechados automaticamente para lançamento docente)' : ''}.`,
+      `Período letivo ativo definido para ${numEfetivo}º ${regime === 'Semestral' ? 'Semestre' : 'Trimestre'}.`,
       escolaAlvo.id
     );
   },
@@ -5993,14 +5919,6 @@ export const dbService = {
       anoLectivo: av.anoLectivo || escRef?.anoLectivoActivo || escolaAtiva?.anoLectivoActivo || '',
       atualizadoEm: new Date().toISOString()
     };
-    const userAtivo = getAuthenticatedUserFromStorage();
-    if (userAtivo && !isRoleDirecaoPedagogica(userAtivo.role)) {
-      const blk = dbService.verificarBloqueioPeriodo(avComTs.escolaId, avComTs.anoLectivo, avComTs.trimestre, userAtivo.id);
-      if (blk.bloqueado) {
-        notificarTentativaPeriodoBloqueado(blk);
-        return;
-      }
-    }
     const avs = dbService.getAvaliacoes();
     const idx = avs.findIndex(a => a.id === avComTs.id);
     if (idx >= 0) avs[idx] = avComTs;
@@ -6010,17 +5928,7 @@ export const dbService = {
     dbService.registarLog('Criação de Avaliação', `Avaliação "${avComTs.titulo}" criada na turma ${avComTs.turmaId}.`);
   },
   excluirAvaliacao: (id: string) => {
-    const todasAvs = dbService.getAvaliacoes();
-    const alvoAv = todasAvs.find(a => a.id === id);
-    const userAtivo = getAuthenticatedUserFromStorage();
-    if (alvoAv && userAtivo && !isRoleDirecaoPedagogica(userAtivo.role)) {
-      const blk = dbService.verificarBloqueioPeriodo(alvoAv.escolaId, alvoAv.anoLectivo, alvoAv.trimestre, userAtivo.id);
-      if (blk.bloqueado) {
-        notificarTentativaPeriodoBloqueado(blk);
-        return;
-      }
-    }
-    const avs = todasAvs.filter(a => a.id !== id);
+    const avs = dbService.getAvaliacoes().filter(a => a.id !== id);
     setLocal(STORAGE_KEYS.AVALIACOES, avs);
     firebaseSyncEngine.eliminarAvaliacao(id);
     // Remove notas vinculadas no dispositivo e no Firebase
@@ -6054,19 +5962,6 @@ export const dbService = {
       anoLectivo: nota.anoLectivo || avObj?.anoLectivo || escolaAtiva?.anoLectivoActivo || undefined,
       atualizadoEm: new Date().toISOString()
     };
-    const userAtivo = getAuthenticatedUserFromStorage();
-    if (userAtivo && !isRoleDirecaoPedagogica(userAtivo.role)) {
-      const blk = dbService.verificarBloqueioPeriodo(
-        notaComTs.escolaId || '',
-        notaComTs.anoLectivo,
-        avObj?.trimestre,
-        userAtivo.id
-      );
-      if (blk.bloqueado) {
-        notificarTentativaPeriodoBloqueado(blk);
-        return;
-      }
-    }
     const notas = dbService.getNotas();
     const idx = notas.findIndex(n => n.avaliacaoId === notaComTs.avaliacaoId && n.alunoId === notaComTs.alunoId);
     if (idx >= 0) notas[idx] = notaComTs;
@@ -6081,9 +5976,6 @@ export const dbService = {
     const escolaAtiva = dbService.getEscolaAtiva();
     const avals = dbService.getAvaliacoes();
     const avalMap = new Map(avals.map(a => [a.id, a]));
-    const userAtivo = getAuthenticatedUserFromStorage();
-    const aplicarBloqueio = Boolean(userAtivo && !isRoleDirecaoPedagogica(userAtivo.role));
-    let bloqueioNotificado = false;
 
     const mapExist = new Map<string, NotaEstudante>();
     for (const ex of existentes) {
@@ -6111,22 +6003,6 @@ export const dbService = {
         prev.dataLancamento !== candidatoSemSync.dataLancamento ||
         prev.origemNota !== candidatoSemSync.origemNota ||
         semCamposSync(prev) !== semCamposSync(candidatoSemSync);
-
-      if (mudou && aplicarBloqueio) {
-        const blk = dbService.verificarBloqueioPeriodo(
-          candidatoSemSync.escolaId || '',
-          candidatoSemSync.anoLectivo,
-          avObj?.trimestre,
-          userAtivo?.id
-        );
-        if (blk.bloqueado) {
-          if (!bloqueioNotificado) {
-            bloqueioNotificado = true;
-            notificarTentativaPeriodoBloqueado(blk);
-          }
-          continue;
-        }
-      }
 
       const itemFinal: NotaEstudante = {
         ...candidatoSemSync,
@@ -6164,19 +6040,6 @@ export const dbService = {
       anoLectivo: cons.anoLectivo || escRef?.anoLectivoActivo || escolaAtiva?.anoLectivoActivo || '',
       atualizadoEm: new Date().toISOString()
     };
-    const userAtivo = getAuthenticatedUserFromStorage();
-    if (userAtivo && !isRoleDirecaoPedagogica(userAtivo.role)) {
-      const blk = dbService.verificarBloqueioPeriodo(
-        consComTs.escolaId || '',
-        consComTs.anoLectivo,
-        consComTs.trimestre,
-        userAtivo.id
-      );
-      if (blk.bloqueado) {
-        notificarTentativaPeriodoBloqueado(blk);
-        return;
-      }
-    }
     const lista = getLocal<NotaTrimestralConsolidada[]>(STORAGE_KEYS.NOTAS_CONSOLIDADAS, DEFAULT_NOTAS_CONSOLIDADAS);
     const idx = lista.findIndex(
       c => c.alunoId === consComTs.alunoId &&
@@ -6194,9 +6057,6 @@ export const dbService = {
     const agora = new Date().toISOString();
     const existentes = getLocal<NotaTrimestralConsolidada[]>(STORAGE_KEYS.NOTAS_CONSOLIDADAS, DEFAULT_NOTAS_CONSOLIDADAS);
     const escolaAtiva = dbService.getEscolaAtiva();
-    const userAtivo = getAuthenticatedUserFromStorage();
-    const aplicarBloqueio = Boolean(userAtivo && !isRoleDirecaoPedagogica(userAtivo.role));
-    let bloqueioNotificado = false;
 
     const chaveLogica = (c: NotaTrimestralConsolidada) =>
       `${c.alunoId}::${c.disciplinaId}::${String(c.trimestre)}::${c.anoLectivo || ''}`;
@@ -6248,22 +6108,6 @@ export const dbService = {
         prev.validadaPelaDirecao !== candComId.validadaPelaDirecao ||
         prev.origemNota !== candComId.origemNota ||
         semCamposSync(prev) !== semCamposSync(candComId);
-
-      if (mudou && aplicarBloqueio) {
-        const blk = dbService.verificarBloqueioPeriodo(
-          candComId.escolaId || '',
-          candComId.anoLectivo,
-          candComId.trimestre,
-          userAtivo?.id
-        );
-        if (blk.bloqueado) {
-          if (!bloqueioNotificado) {
-            bloqueioNotificado = true;
-            notificarTentativaPeriodoBloqueado(blk);
-          }
-          continue;
-        }
-      }
 
       const finalItem: NotaTrimestralConsolidada = {
         ...candComId,
@@ -9358,15 +9202,7 @@ export const dbService = {
       mergeMapaEscolar(STORAGE_KEYS.HISTORICO_COMPLETO, data.historicoCompleto);
 
       if (data.configuracaoSistema && !nonAdmin) setLocal(STORAGE_KEYS.CONFIGURACAO_SISTEMA, data.configuracaoSistema);
-      if (Array.isArray(data.anosLectivos)) {
-        if (!modoMergeEscola) {
-          setLocal(STORAGE_KEYS.ANOS_LECTIVOS, data.anosLectivos);
-        } else {
-          const atuaisAnos = getLocal<string[]>(STORAGE_KEYS.ANOS_LECTIVOS, []);
-          const uniaoAnos = Array.from(new Set([...atuaisAnos, ...data.anosLectivos].filter(Boolean)));
-          setLocal(STORAGE_KEYS.ANOS_LECTIVOS, uniaoAnos);
-        }
-      }
+      if (data.anosLectivos && !modoMergeEscola) setLocal(STORAGE_KEYS.ANOS_LECTIVOS, data.anosLectivos);
       mergeColecaoPorEscolaOuIntegral(STORAGE_KEYS.ANOS_LECTIVOS_CONFIGS, data.anosLectivosConfigs);
       mergeColecaoPorEscolaOuIntegral(STORAGE_KEYS.TURNOS_CONFIGS, data.turnosConfigs);
       mergeColecaoPorEscolaOuIntegral(STORAGE_KEYS.CLASSES_CONFIGS, data.classesConfigs);
@@ -10181,145 +10017,7 @@ export const dbService = {
       console.warn('[SGE Backup Async] Aviso ao hidratar mídias/PDFs no backup:', err);
     }
 
-    // Selo criptográfico SHA-256 de integridade do pacote de backup
-    try {
-      const payloadParaHash = JSON.stringify(data);
-      if (typeof globalThis !== 'undefined' && globalThis.crypto?.subtle) {
-        const bytes = new TextEncoder().encode(payloadParaHash);
-        const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
-        const hex = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
-        data.integridadeSha256 = hex;
-        data.versaoSchemaBackup = 3;
-      }
-    } catch {}
-
     return JSON.stringify(data, null, 2);
-  },
-
-  validarBackupJSONAsync: async (jsonString: string, escolaAtualId?: string): Promise<{
-    valido: boolean;
-    erro?: string;
-    tipoBackup: 'COMPLETO' | 'INCREMENTAL' | 'DESCONHECIDO';
-    escopoBackup: string;
-    escolaIdAlvo: string;
-    versaoSGE: string;
-    dataExportacao: string;
-    integridade: 'verificada' | 'falhou' | 'legado';
-    checksumDeclarado?: string;
-    tamanhoBytes: number;
-    contagens: Record<string, number>;
-    avisos: string[];
-  }> => {
-    const tamanhoBytes = typeof Blob !== 'undefined' ? new Blob([jsonString || '']).size : (jsonString || '').length;
-    const baseInvalid = (erro: string) => ({
-      valido: false,
-      erro,
-      tipoBackup: 'DESCONHECIDO' as const,
-      escopoBackup: '—',
-      escolaIdAlvo: '—',
-      versaoSGE: '—',
-      dataExportacao: '—',
-      integridade: 'falhou' as const,
-      tamanhoBytes,
-      contagens: {},
-      avisos: []
-    });
-
-    if (!jsonString || !jsonString.trim()) {
-      return baseInvalid('O ficheiro selecionado está vazio.');
-    }
-
-    let data: any;
-    try {
-      data = JSON.parse(jsonString);
-    } catch {
-      return baseInvalid('O ficheiro não é um JSON válido ou está truncado/corrompido.');
-    }
-
-    if (!data || typeof data !== 'object' || Array.isArray(data)) {
-      return baseInvalid('A estrutura raiz do ficheiro não corresponde a um backup SGE-NG.');
-    }
-
-    const ehIncremental = data.tipoBackup === 'INCREMENTAL' && Boolean(data.deltas || data.eliminados || data.configsAlteradas);
-    const ehCompleto = Boolean(
-      data.tipoBackup === 'COMPLETO' ||
-      Array.isArray(data.escolas) ||
-      Array.isArray(data.alunos) ||
-      Array.isArray(data.funcionarios) ||
-      Array.isArray(data.notasConsolidadas)
-    );
-
-    if (!ehIncremental && !ehCompleto) {
-      return baseInvalid('Este ficheiro JSON não contém dados reconhecíveis de backup do SGE-NG.');
-    }
-
-    const avisos: string[] = [];
-    let integridade: 'verificada' | 'falhou' | 'legado' = 'legado';
-    const checksumDeclarado = typeof data.integridadeSha256 === 'string' && data.integridadeSha256.trim()
-      ? data.integridadeSha256.trim()
-      : undefined;
-
-    if (checksumDeclarado) {
-      try {
-        if (typeof globalThis !== 'undefined' && globalThis.crypto?.subtle) {
-          const clone = { ...data };
-          delete clone.integridadeSha256;
-          delete clone.versaoSchemaBackup;
-          const bytes = new TextEncoder().encode(JSON.stringify(clone));
-          const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
-          const hex = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
-          integridade = hex === checksumDeclarado ? 'verificada' : 'falhou';
-          if (integridade === 'falhou') {
-            avisos.push('A assinatura SHA-256 não coincide com o conteúdo do ficheiro (o backup pode ter sido alterado ou danificado).');
-          }
-        }
-      } catch {
-        integridade = 'legado';
-      }
-    } else {
-      avisos.push('Cópia de segurança de versão anterior (sem selo SHA-256). O restauro continua disponível.');
-    }
-
-    const escIdAlvo = String(data.escolaIdAlvo || (ehCompleto ? 'todas' : 'todas'));
-    if (escolaAtualId && escIdAlvo !== 'todas' && escIdAlvo !== escolaAtualId) {
-      avisos.push(`Este backup pertence a outra instituição (ID: ${escIdAlvo}). Confirme antes de aplicar.`);
-    }
-
-    const contagens: Record<string, number> = ehIncremental
-      ? {
-          alteracoes: Number(data.totalAlterados || 0),
-          eliminacoes: Number(data.totalEliminados || 0),
-          sequencia: Number(data.sequenciaIncremental || 1)
-        }
-      : {
-          escolas: Array.isArray(data.escolas) ? data.escolas.length : 0,
-          alunos: Array.isArray(data.alunos) ? data.alunos.length : 0,
-          funcionarios: Array.isArray(data.funcionarios) ? data.funcionarios.length : 0,
-          turmas: Array.isArray(data.turmas) ? data.turmas.length : 0,
-          disciplinas: Array.isArray(data.disciplinas) ? data.disciplinas.length : 0,
-          avaliacoes: Array.isArray(data.avaliacoes) ? data.avaliacoes.length : 0,
-          notas: Array.isArray(data.notas) ? data.notas.length : 0,
-          notasConsolidadas: Array.isArray(data.notasConsolidadas) ? data.notasConsolidadas.length : 0,
-          juris: Array.isArray(data.juris) ? data.juris.length : 0,
-          anosLectivosConfigs: Array.isArray(data.anosLectivosConfigs) ? data.anosLectivosConfigs.length : 0,
-          relatoriosEncerramento: Array.isArray(data.relatoriosEncerramentoAno) ? data.relatoriosEncerramentoAno.length : 0,
-          recibos: Array.isArray(data.recibos) ? data.recibos.length : 0,
-          documentos: Array.isArray(data.biblioteca) ? data.biblioteca.length : 0
-        };
-
-    return {
-      valido: true,
-      tipoBackup: ehIncremental ? 'INCREMENTAL' : 'COMPLETO',
-      escopoBackup: String(data.escopoBackup || (escIdAlvo === 'todas' ? 'SISTEMA_COMPLETO' : 'ESCOLA')),
-      escolaIdAlvo: escIdAlvo,
-      versaoSGE: String(data.versaoSGE || 'SGE-NG'),
-      dataExportacao: String(data.dataExportacao || ''),
-      integridade,
-      checksumDeclarado,
-      tamanhoBytes,
-      contagens,
-      avisos
-    };
   },
   exportarParaExcel: async () => dbService.exportarExcelCompleto(),
   descarregarRelatorioEstatisticoNacionalExcel: async () => {
@@ -14113,15 +13811,11 @@ export const dbService = {
   // ============================================================================
   // BLOQUEIO ESTRITO DO ANO LETIVO / TRIMESTRE & PEDIDOS À DIREÇÃO
   // ============================================================================
-  isRoleDirecaoPedagogica: (role?: string | null): boolean => isRoleDirecaoPedagogica(role),
-  isRoleDigitalizarPauta: (role?: string | null): boolean => isRoleDigitalizarPauta(role),
-
   verificarBloqueioPeriodo: (
     escolaId: string,
     anoLectivo?: string,
     trimestre?: string | number,
-    usuarioId?: string,
-    usuarioRole?: string
+    usuarioId?: string
   ): {
     bloqueado: boolean;
     nivel: 'ano' | 'trimestre' | null;
@@ -14150,9 +13844,7 @@ export const dbService = {
     const anoBloqueado = anoFechadoCfg || anoFechadoEsc;
 
     let trimBloqueado = false;
-    let motivoTrimestreCustom = '';
-    const tipoPeriodoNome = cfgAno?.regimePeriodos === 'Semestral' ? 'Semestre' : 'Trimestre';
-    let nomePeriodo = trimStr ? `${trimStr}º ${tipoPeriodoNome}` : '';
+    let nomePeriodo = trimStr ? `${trimStr}º Trimestre` : '';
     if (trimStr) {
       const numTrim = Number(trimStr);
       const perFound = cfgAno?.periodos?.find(p => Number(p.numero) === numTrim)
@@ -14160,13 +13852,6 @@ export const dbService = {
       if (perFound) {
         nomePeriodo = perFound.nome || nomePeriodo;
         trimBloqueado = perFound.estado === 'Fechado';
-      } else {
-        // Sem configuração explícita de períodos: apenas o trimestre ativo da escola permanece aberto para lançamento
-        const trimAtivoEsc = String(esc.trimestreActivo || '1').replace(/[^0-9]/g, '') || '1';
-        if (trimStr !== trimAtivoEsc) {
-          trimBloqueado = true;
-          motivoTrimestreCustom = `Apenas o ${trimAtivoEsc}º ${tipoPeriodoNome} está aberto pela Direção para lançamento de notas. O ${nomePeriodo} (${anoAlvo}) encontra-se fechado.`;
-        }
       }
     }
 
@@ -14196,18 +13881,13 @@ export const dbService = {
       };
     }
 
-    // Direção Pedagógica pode consultar/gerir, mas o retorno sinaliza bloqueado para exibição do aviso
-    const sufixoRole = usuarioRole && isRoleDirecaoPedagogica(usuarioRole)
-      ? ' (Como Direção Pedagógica, pode reabri-lo em Gestão de Períodos Letivos.)'
-      : ' Solicite desbloqueio à Direção da Escola para efetuar alterações.';
-
     if (anoBloqueado) {
       return {
         bloqueado: true,
         nivel: 'ano',
         anoLectivo: anoAlvo,
         trimestre: trimStr || undefined,
-        motivo: `O Ano Lectivo ${anoAlvo} encontra-se bloqueado/encerrado. Nenhuma alteração docente é permitida sem autorização expressa da Direção da Escola.${usuarioRole && isRoleDirecaoPedagogica(usuarioRole) ? sufixoRole : ''}`
+        motivo: `O Ano Lectivo ${anoAlvo} encontra-se bloqueado/encerrado. Nenhuma alteração é permitida sem autorização expressa da Direção da Escola.`
       };
     }
 
@@ -14216,7 +13896,7 @@ export const dbService = {
       nivel: 'trimestre',
       anoLectivo: anoAlvo,
       trimestre: trimStr || undefined,
-      motivo: (motivoTrimestreCustom || `O ${nomePeriodo} (${anoAlvo}) encontra-se fechado pela Direção. Nenhum lançamento ou edição de notas é permitido neste período.`) + sufixoRole
+      motivo: `O ${nomePeriodo} (${anoAlvo}) encontra-se bloqueado/fechado. Solicite desbloqueio à Direção da Escola para efetuar alterações.`
     };
   },
 

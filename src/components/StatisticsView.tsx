@@ -601,10 +601,6 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
     () => dbService.getNotas(isVisaoRedeTodas ? undefined : escolaExibida.id, anoRefStat),
     [isVisaoRedeTodas, escolaExibida.id, anoRefStat, statRefreshTick]
   );
-  const disciplinasCatalogoStat = useMemo(
-    () => dbService.getDisciplinas(isVisaoRedeTodas ? undefined : escolaExibida.id),
-    [isVisaoRedeTodas, escolaExibida.id, statRefreshTick]
-  );
   const nppAtivoEfetivo = isVisaoRedeTodas ? true : escolaExibida.nppAtivo !== false;
   const regimePeriodosStat = useMemo(
     () => dbService.getRegimePeriodosAtivo(escolaExibida.id, anoRefStat),
@@ -626,35 +622,18 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
       notas: notasAvStat,
       turmasById,
       regrasMAC,
-      disciplinas: disciplinasCatalogoStat,
+      disciplinas: disciplinasPermitidas,
       escolaId: isVisaoRedeTodas ? 'todas' : escolaExibida.id,
       anoLectivo: anoFiltroCanonical,
       trimestreFiltro: triFiltroCanonical,
       regimePeriodos: regimePeriodosStat
     });
-    if (triFiltroCanonical !== 'anual' || !jurisTodos || jurisTodos.length === 0) return notasCombinadas;
-
-    const alunosByIdStat = new Map<string, Aluno>();
-    alunosFiltrados.forEach(a => alunosByIdStat.set(a.id, a));
-    const jurisValidos = jurisTodos.filter(
-      j =>
-        (j.pautaHomologada || j.estado === 'Validada') &&
-        (!anoFiltroCanonical || anoFiltroCanonical === 'todos' || !j.anoLectivo || j.anoLectivo === anoFiltroCanonical) &&
-        (isVisaoRedeTodas || !j.escolaId || j.escolaId === escolaExibida.id)
-    );
-    if (jurisValidos.length === 0) return notasCombinadas;
+    if (!jurisTodos || jurisTodos.length === 0) return notasCombinadas;
 
     const overrides = new Map<string, number>();
-    jurisValidos.forEach(j => {
+    jurisTodos.forEach(j => {
       if (!j.deliberacoes) return;
       Object.entries(j.deliberacoes).forEach(([alunoId, delib]) => {
-        const alObj = alunosByIdStat.get(alunoId);
-        if (!alObj) return;
-        const turmaObj = turmasById.get(alObj.turmaId);
-        const pertence =
-          (Array.isArray(j.turmasIds) && j.turmasIds.includes(alObj.turmaId)) ||
-          (turmaObj && normalizarNomeDisc(j.classe) === normalizarNomeDisc(turmaObj.classe));
-        if (!pertence) return;
         const lista = delib?.notasAlteradas;
         if (!Array.isArray(lista)) return;
         lista.forEach(alt => {
@@ -679,7 +658,7 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
       }
       return n;
     });
-  }, [alunosFiltrados, turmasFiltradas, notasFiltradas, avaliacoesStat, notasAvStat, regrasMAC, disciplinasCatalogoStat, jurisTodos, isVisaoRedeTodas, escolaExibida.id, anoFiltroCanonical, triFiltroCanonical, regimePeriodosStat]);
+  }, [alunosFiltrados, turmasFiltradas, notasFiltradas, avaliacoesStat, notasAvStat, regrasMAC, disciplinasPermitidas, jurisTodos, isVisaoRedeTodas, escolaExibida.id, anoFiltroCanonical, triFiltroCanonical, regimePeriodosStat]);
 
   // Indicadores Centrais (KPIs) — 100% Coerentes com as Pautas Gerais e Regra Zero
   const metricasGlobais = useMemo(() => {
@@ -754,16 +733,9 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
         regrasMAC.find(r => regraComp(r)) ||
         regrasMAC[0];
 
-      const discCatById = new Map<string, Disciplina>();
-      disciplinasCatalogoStat.forEach(d => { if (d?.id) discCatById.set(d.id, d); });
-      const canonDiscKeyLocal = (discId?: string, discNome?: string) => {
-        const dObj = discId ? discCatById.get(discId) : undefined;
-        return normalizarNomeDisc(discNome || dObj?.nome) || (discId || '').trim();
-      };
-
       const porDisc = new Map<string, NotaTrimestralConsolidada[]>();
       notasAluno.forEach(n => {
-        const k = canonDiscKeyLocal(n.disciplinaId, n.disciplinaNome);
+        const k = (n.disciplinaId || normalizarNomeDisc(n.disciplinaNome)).trim();
         if (!k) return;
         const arr = porDisc.get(k) || [];
         arr.push(n);
@@ -772,20 +744,22 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
       const discKeys = new Set<string>(Array.from(porDisc.keys()));
       if (escopoFechadoStat && turma) {
         obterDisciplinasDaClasseComCurso(disciplinasPermitidas, classeAl, [turma]).forEach(d => {
-          const k = canonDiscKeyLocal(d.id, d.nome);
-          if (k) discKeys.add(k);
+          if (d.id) discKeys.add(d.id);
         });
       }
+      notasTurma.forEach(n => {
+        const k = (n.disciplinaId || normalizarNomeDisc(n.disciplinaNome)).trim();
+        if (k) discKeys.add(k);
+      });
 
       if (discKeys.size === 0) return;
       let soma = 0;
-      let qtdComNota = 0;
       discKeys.forEach(k => {
         const recs = porDisc.get(k) || [];
         const compPeriodoMap = new Map<1 | 2 | 3, EstadoComponentesPeriodoTurma>();
         ([1, 2, 3] as Array<1 | 2 | 3>).forEach((p) => {
           const recsTurmaPeriodo = notasTurma.filter(nt => {
-            const ntK = canonDiscKeyLocal(nt.disciplinaId, nt.disciplinaNome);
+            const ntK = (nt.disciplinaId || normalizarNomeDisc(nt.disciplinaNome)).trim();
             const pn = extrairNumeroPeriodo(nt.trimestre) || 1;
             return ntK === k && (regimePeriodosStat === 'Semestral' && pn === 3 ? 2 : pn) === p;
           });
@@ -807,15 +781,11 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
         });
         const val = recs.length > 0
           ? calcularValorDisciplinaPeriodo(recs, triFiltroCanonical, classeAl, regra, nppAtivoEfetivo, regimePeriodosStat, periodosConfigStat, trimestresEsperados, exameEsperado, compPeriodoMap)
-          : null;
-        if (val !== null && !isNaN(val)) {
-          soma += triFiltroCanonical === 'anual' ? Math.round(val) : Math.round(val * 10) / 10;
-          qtdComNota += 1;
-        }
+          : (turmaTemNotas ? 0 : null);
+        soma += (val !== null && !isNaN(val)) ? val : 0;
       });
 
-      if (qtdComNota === 0) return;
-      const media = soma / qtdComNota;
+      const media = soma / discKeys.size;
       const norm20 = escala.escalaMaxima === 10 ? media * 2 : media;
       if (norm20 >= 17.5) excelente++;
       else if (norm20 >= 13.5) bom++;
@@ -844,7 +814,7 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
         insuficiente: { count: insuficiente, pct: basePct > 0 ? ((insuficiente / basePct) * 100).toFixed(1) : '0' }
       }
     };
-  }, [alunosFiltrados, turmas, turmasFiltradas, notasFiltradas, notasEfetivasStat, avaliacoesStat, notasAvStat, disciplinasPermitidas, disciplinasCatalogoStat, regrasMAC, jurisTodos, triFiltroCanonical, anoFiltroCanonical, nppAtivoEfetivo, regimePeriodosStat, periodosConfigStat, isVisaoRedeTodas, escolaExibida.id]);
+  }, [alunosFiltrados, turmas, turmasFiltradas, notasFiltradas, notasEfetivasStat, avaliacoesStat, notasAvStat, disciplinasPermitidas, regrasMAC, jurisTodos, triFiltroCanonical, anoFiltroCanonical, nppAtivoEfetivo, regimePeriodosStat, periodosConfigStat, isVisaoRedeTodas, escolaExibida.id]);
 
   // Rendimento Comparativo por Classe — Alinhado com Pautas Gerais e Médias de Disciplinas Necessárias
   const rendimentoPorClasse = useMemo(() => {
@@ -884,7 +854,6 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
         turmasDaClasse: turmasCls,
         alunosDaClasse: alunosCls,
         disciplinas: disciplinasPermitidas,
-        disciplinasCatalogo: disciplinasCatalogoStat,
         notasConsolidadas: notasFiltradas,
         avaliacoes: avaliacoesStat,
         notas: notasAvStat,
@@ -901,8 +870,10 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
       const taxaReprov = resCls.totalAvaliados > 0 ? (((resCls.recurso + resCls.reprovados) / resCls.totalAvaliados) * 100).toFixed(1) : '0.0';
       const taxaM = resCls.avaliadosM > 0 ? ((resCls.aprovadosM / resCls.avaliadosM) * 100).toFixed(1) : '0.0';
       const taxaF = resCls.avaliadosF > 0 ? ((resCls.aprovadosF / resCls.avaliadosF) * 100).toFixed(1) : '0.0';
-      const media = resMediaCls.mediaGeral !== null ? resMediaCls.mediaGeral.toFixed(1) : '—';
-      const mediaNum = resMediaCls.mediaGeral !== null ? resMediaCls.mediaGeral : 0;
+      const media = resMediaCls.mediaGeral !== null
+        ? resMediaCls.mediaGeral.toFixed(1)
+        : (resCls.totalAvaliados > 0 ? resCls.mediaNotas.toFixed(1) : '—');
+      const mediaNum = resMediaCls.mediaGeral !== null ? resMediaCls.mediaGeral : resCls.mediaNotas;
       const escalaCls = obterInformacaoEscala(classe, turmasCls[0]?.nivelEnsino);
       const mediaNormalizadaPct = resCls.totalAvaliados > 0
         ? parseFloat(Math.min(100, Math.max(0, (mediaNum / (escalaCls.escalaMaxima || 20)) * 100)).toFixed(1))
@@ -1026,7 +997,6 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
       alunos: alunosFiltrados,
       turmas: turmasFiltradas,
       disciplinas: disciplinasPermitidas,
-      disciplinasCatalogo: disciplinasCatalogoStat,
       notasConsolidadas: notasFiltradas,
       avaliacoes: avaliacoesStat,
       notas: notasAvStat,
@@ -1038,8 +1008,7 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
       regimePeriodos: regimePeriodosStat,
       periodosConfig: periodosConfigStat,
       escolaId: isVisaoRedeTodas ? 'todas' : escolaExibida.id,
-      agruparPorNome: true,
-      separarPorEscala: isVisaoRedeTodas || filtroClasse === 'TODAS'
+      agruparPorNome: isVisaoRedeTodas
     });
 
     return stats.map(s => ({
@@ -1063,7 +1032,7 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
       taxaF: s.taxaAprovacaoF,
       media: s.media !== null ? s.media.toFixed(1) : '—'
     }));
-  }, [isVisaoRedeTodas, filtroClasse, disciplinasPermitidas, disciplinasCatalogoStat, notasFiltradas, avaliacoesStat, notasAvStat, turmasFiltradas, alunosFiltrados, regrasMAC, jurisTodos, triFiltroCanonical, anoFiltroCanonical, nppAtivoEfetivo, regimePeriodosStat, periodosConfigStat, escolaExibida.id]);
+  }, [isVisaoRedeTodas, disciplinasPermitidas, notasFiltradas, avaliacoesStat, notasAvStat, turmasFiltradas, alunosFiltrados, regrasMAC, jurisTodos, triFiltroCanonical, anoFiltroCanonical, nppAtivoEfetivo, regimePeriodosStat, periodosConfigStat, escolaExibida.id]);
 
   // =========================================================================
   // MAPAS ESTATÍSTICOS DETALHADOS CONSOLIDADOS NA ESTATÍSTICA (MED ANGOLA — COERENTE COM PAUTAS GERAIS)
@@ -1192,7 +1161,6 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
       alunos: alunosFiltrados,
       turmas: turmasFiltradas,
       disciplinas: disciplinasPermitidas,
-      disciplinasCatalogo: disciplinasCatalogoStat,
       disciplinasAlvo: disciplinasFinais,
       notasConsolidadas: notasFiltradas,
       avaliacoes: avaliacoesStat,
@@ -1205,8 +1173,7 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
       regimePeriodos: regimePeriodosStat,
       periodosConfig: periodosConfigStat,
       escolaId: isVisaoRedeTodas ? 'todas' : escolaExibida.id,
-      agruparPorNome: true,
-      separarPorEscala: isVisaoRedeTodas || filtroClasse === 'TODAS',
+      agruparPorNome: isVisaoRedeTodas,
       incluirSemAvaliacoes: !isVisaoRedeTodas
     });
 
@@ -1244,7 +1211,7 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
         statusQualitativo
       };
     });
-  }, [isVisaoRedeTodas, disciplinasPermitidas, disciplinasCatalogoStat, filtroClasse, filtroCurso, filtroDisciplinaId, turmasFiltradas, alunosFiltrados, notasFiltradas, avaliacoesStat, notasAvStat, regrasMAC, jurisTodos, triFiltroCanonical, anoFiltroCanonical, nppAtivoEfetivo, regimePeriodosStat, periodosConfigStat, escolaExibida.id]);
+  }, [isVisaoRedeTodas, disciplinasPermitidas, filtroClasse, filtroCurso, filtroDisciplinaId, turmasFiltradas, alunosFiltrados, notasFiltradas, avaliacoesStat, notasAvStat, regrasMAC, jurisTodos, triFiltroCanonical, anoFiltroCanonical, nppAtivoEfetivo, regimePeriodosStat, periodosConfigStat, escolaExibida.id]);
 
   const presencasAlunosEscopo = useMemo(() => {
     return dbService.obterPresencasAlunos(
