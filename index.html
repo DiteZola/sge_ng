@@ -6,25 +6,6 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
-    <script data-sge-dev-root-redirect="true">
-      // Quando o GitHub Pages serve diretamente a raiz do repositório (HTML não compilado), redireciona para ./docs/
-      (function() {
-        try {
-          var host = (window.location.hostname || '').toLowerCase();
-          if (!host.endsWith('.github.io')) return;
-          var p = window.location.pathname || '/';
-          var s = window.location.search || '';
-          var h = window.location.hash || '';
-          if (/\/docs(?:\/|$)/i.test(p)) return;
-          if (/\/documentos\/?$/i.test(p)) {
-            try { sessionStorage.setItem('sge_entry_route', 'documentos'); } catch (e) {}
-            p = p.replace(/\/documentos\/?$/i, '/');
-          }
-          if (!p.endsWith('/')) p = p + '/';
-          window.location.replace(p + 'docs/' + s + h);
-        } catch (e) {}
-      })();
-    </script>
     <script>
       // Suporte imediato à raiz (/), raiz do GitHub (/repo/), /docs/ e /documentos sem quebrar carregamento relativo de assets
       (function() {
