@@ -1366,10 +1366,16 @@ export function sintetizarNotasComAvaliacoesContinuas(params: {
         const exameAtual = toNotaNumber(atual.notaExame);
         const recAtual = toNotaNumber(atual.notaRecurso);
         const espAtual = toNotaNumber(atual.notaExameEspecial);
-        const ehDirecao = atual.validadaPelaDirecao || atual.origemNota === 'Direcao';
+        const ehDirecao = Boolean(
+          atual.validadaPelaDirecao ||
+          atual.origemNota === 'Direcao' ||
+          atual.origemNota === 'Administrativa'
+        );
 
+        // Precedência idêntica à vista do professor: se existem avaliações contínuas (MAC ao vivo)
+        // e a nota não foi travada/sobreposta pela Direção/Administrativa, o MAC ao vivo prevalece
         const novoMac =
-          macVivo !== undefined && (macAtual === undefined || (macAtual === 0 && !ehDirecao && macVivo > 0))
+          macVivo !== undefined && (macAtual === undefined || !ehDirecao)
             ? macVivo
             : (macAtual ?? atual.mac);
         const novoNpp = nppAtual !== undefined ? nppAtual : nppVivo;
@@ -1527,6 +1533,8 @@ export function calcularAproveitamentoPautaGeralAlunos(params: {
     trimestresEsperados: Array<1 | 2 | 3>;
     exameEsperado: boolean;
     componentesPorDiscPeriodo: Map<string, EstadoComponentesPeriodoTurma>;
+    trimestresEsperadosPorDisc: Map<string, Array<1 | 2 | 3>>;
+    exameEsperadoPorDisc: Map<string, boolean>;
   }>();
 
   const obterContextoTurma = (turmaId: string, turmaAl: Turma | undefined, classeAl: string) => {
@@ -1651,6 +1659,30 @@ export function calcularAproveitamentoPautaGeralAlunos(params: {
     );
     const exameEsperado = trimestreFiltro === 'anual' && notasTurma.some(n => typeof n.notaExame === 'number' && !isNaN(n.notaExame));
 
+    const notasPorDiscTurma = new Map<string, NotaTrimestralConsolidada[]>();
+    notasTurma.forEach(n => {
+      const idD = (n.disciplinaId || '').trim();
+      const nn = normalizarNomeDisc(n.disciplinaNome);
+      const key = resolverChaveDiscTurma(idD, n.disciplinaNome) || idD || nn;
+      if (!key) return;
+      const arr = notasPorDiscTurma.get(key);
+      if (arr) arr.push(n);
+      else notasPorDiscTurma.set(key, [n]);
+    });
+
+    const trimestresEsperadosPorDisc = new Map<string, Array<1 | 2 | 3>>();
+    const exameEsperadoPorDisc = new Map<string, boolean>();
+    notasPorDiscTurma.forEach((recsDiscTurma, dKey) => {
+      trimestresEsperadosPorDisc.set(
+        dKey,
+        resolverTrimestresEsperadosScope(recsDiscTurma, periodosConfig, regimePeriodos, trimestreFiltro)
+      );
+      exameEsperadoPorDisc.set(
+        dKey,
+        trimestreFiltro === 'anual' && recsDiscTurma.some(n => toNotaNumber(n.notaExame) !== undefined)
+      );
+    });
+
     const ctx = {
       temNotasTurma,
       discKeys: Array.from(discKeysSet),
@@ -1660,7 +1692,9 @@ export function calcularAproveitamentoPautaGeralAlunos(params: {
       discNomesComp,
       trimestresEsperados,
       exameEsperado,
-      componentesPorDiscPeriodo
+      componentesPorDiscPeriodo,
+      trimestresEsperadosPorDisc,
+      exameEsperadoPorDisc
     };
     contextoTurmaCache.set(cacheKey, ctx);
     return ctx;
@@ -1754,6 +1788,8 @@ export function calcularAproveitamentoPautaGeralAlunos(params: {
         const comp = ctxTurma.componentesPorDiscPeriodo.get(`${discKey}::${p}`);
         if (comp) componentesPeriodo.set(p, comp);
       });
+      const trisExpDisc = ctxTurma.trimestresEsperadosPorDisc.get(discKey) ?? resolverTrimestresEsperadosScope(recs, periodosConfig, regimePeriodos, trimestreFiltro);
+      const exameExpDisc = ctxTurma.exameEsperadoPorDisc.get(discKey) ?? false;
       const val = calcularValorDisciplinaPeriodo(
         recs,
         trimestreFiltro,
@@ -1762,8 +1798,8 @@ export function calcularAproveitamentoPautaGeralAlunos(params: {
         nppAtivo,
         regimePeriodos,
         periodosConfig,
-        ctxTurma.trimestresEsperados,
-        ctxTurma.exameEsperado,
+        trisExpDisc,
+        exameExpDisc,
         componentesPeriodo
       );
       if (val !== null && !isNaN(val)) {
@@ -2018,7 +2054,7 @@ export function resolverTrimestresEsperadosScope(
   return res;
 }
 
-function calcularMediaTrimestralComEstadoComponentes(
+export function calcularMediaTrimestralComEstadoComponentes(
   rec: NotaTrimestralConsolidada,
   regra: RegraCalculoMAC | undefined,
   periodoNum: number,

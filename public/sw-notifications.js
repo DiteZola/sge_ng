@@ -742,13 +742,40 @@ if (IS_WORKBOX) {
           return cachedShell;
         }
 
-        const networkPromise = fetch(req)
+        const extractHtmlSig = (txt) => {
+          if (!txt) return '';
+          const v = (txt.match(/name=["']sge-build-version["']\s+content=["']([^"']+)["']/i) || [])[1] || '';
+          const s = (txt.match(/assets\/index-[^"'?\s]+\.js/i) || [])[0] || '';
+          const t = (txt.match(/name=["']sge-build-time["']\s+content=["']([^"']+)["']/i) || [])[1] || '';
+          return `${v}|${s}|${t}`;
+        };
+        const cachedCloneForDiff = cachedShell ? cachedShell.clone() : null;
+
+        const networkPromise = fetch(req, { cache: 'no-store' })
           .then(async (networkRes) => {
             if (networkRes && networkRes.ok && (networkRes.type === 'basic' || networkRes.type === 'default')) {
               try {
+                const freshCloneForDiff = networkRes.clone();
                 await navCache.put(req, networkRes.clone());
                 await navCache.put(indexHref, networkRes.clone());
                 await navCache.put(rootHref, networkRes.clone());
+                if (cachedCloneForDiff) {
+                  const [oldTxt, newTxt] = await Promise.all([
+                    cachedCloneForDiff.text().catch(() => ''),
+                    freshCloneForDiff.text().catch(() => '')
+                  ]);
+                  const oldSig = extractHtmlSig(oldTxt);
+                  const newSig = extractHtmlSig(newTxt);
+                  if (newSig && oldSig && newSig !== oldSig) {
+                    const newVer = (newTxt.match(/name=["']sge-build-version["']\s+content=["']([^"']+)["']/i) || [])[1] || '';
+                    const clientsList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+                    for (const c of clientsList) {
+                      try {
+                        c.postMessage({ type: 'SGE_NEW_VERSION_HTML_DETECTED', version: newVer });
+                      } catch {}
+                    }
+                  }
+                }
               } catch {}
               // Assegurar em segundo plano que todos os chunks desta versão estão guardados em cache persistente
               if (!sgeOfflinePrecachePromise) {

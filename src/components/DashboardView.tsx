@@ -1227,7 +1227,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         periodosConfig,
         escolaId: escola.id
       });
-      const mediaRealClasse = resMedia.mediaGeral !== null ? resMedia.mediaGeral.toFixed(1) : '—';
+      const mediaCalc = resumoClasse.totalAvaliados > 0
+        ? resumoClasse.mediaNotas
+        : (resMedia.mediaGeral !== null ? resMedia.mediaGeral : null);
+      const mediaRealClasse = mediaCalc !== null ? mediaCalc.toFixed(1) : '—';
 
       return {
         classe: cls,

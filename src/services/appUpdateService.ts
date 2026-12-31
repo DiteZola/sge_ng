@@ -370,19 +370,25 @@ class AppUpdateService {
             this.executarReloadSeguro(true);
           }
         });
+        // Escutar aviso do Service Worker quando um HTML mais recente chega em segundo plano
+        navigator.serviceWorker.addEventListener('message', (event) => {
+          if (event.data?.type === 'SGE_NEW_VERSION_HTML_DETECTED') {
+            this.verificarAtualizacaoAgora().catch(() => {});
+          }
+        });
       } catch {}
     }
 
-    // Verificação adiada (4s) + periódica leve (180s) + foco + reconexão (evita competir com o carregamento inicial)
+    // Verificação rápida (1.5s) + periódica leve (60s) + foco + reconexão
     setTimeout(() => {
       this.verificarAtualizacaoAgora().catch(() => {});
-    }, 4000);
+    }, 1500);
 
     setInterval(() => {
       if ((typeof navigator === 'undefined' || navigator.onLine) && (typeof document === 'undefined' || document.visibilityState === 'visible')) {
         this.verificarAtualizacaoAgora().catch(() => {});
       }
-    }, 180 * 1000);
+    }, 60 * 1000);
 
     window.addEventListener('online', () => {
       this.verificarAtualizacaoAgora().catch(() => {});
@@ -871,6 +877,33 @@ class AppUpdateService {
       // Atualizar in-place o Service Worker mantendo o shell offline funcional caso a ligação oscile após o reload
       if (!temSwEmEspera && this.swRegistration) {
         await this.swRegistration.update().catch(() => {});
+      }
+
+      // Substituir de forma segura o shell HTML em cache pela versão mais recente da rede
+      // (apenas se o download for bem-sucedido, preservando o modo offline em caso de falha)
+      if (typeof window !== 'undefined' && 'caches' in window) {
+        try {
+          const base = this.obterBaseUrlPrincipal();
+          const freshUrl = new URL(`./index.html?_sge_fresh=${Date.now()}`, base).href;
+          const freshResp = await fetch(freshUrl, {
+            method: 'GET',
+            cache: 'reload',
+            headers: {
+              'Cache-Control': 'no-cache, no-store, must-revalidate',
+              Pragma: 'no-cache'
+            }
+          });
+          if (freshResp.ok) {
+            const ct = (freshResp.headers.get('content-type') || '').toLowerCase();
+            if (!ct || ct.includes('text/html')) {
+              const navCache = await caches.open('sge-html-navigation-cache');
+              const indexHref = new URL('./index.html', base).href;
+              await navCache.put(indexHref, freshResp.clone());
+              await navCache.put(base, freshResp.clone());
+              await navCache.put(window.location.href.split('?')[0], freshResp.clone());
+            }
+          }
+        } catch {}
       }
 
       const reloadPayload = { type: 'SGE_RELOAD_AFTER_UPDATE', ts: Date.now() };

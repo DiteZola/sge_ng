@@ -401,7 +401,7 @@ export const Header: React.FC<HeaderProps> = ({
                 disabled={updateState.updatingNow}
                 onClick={() => appUpdateService.aplicarAtualizacaoESincronizar()}
                 className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:bg-emerald-700 text-white font-bold text-xs shadow-xs transition-colors cursor-pointer shrink-0 whitespace-nowrap"
-                title={`Nova versão disponível (${updateState.latestVersion || 'Atualização'}). Clique para aplicar agora.`}
+                title={`Nova versão disponível (${updateState.latestAppVersion ? `v${updateState.latestAppVersion}` : (updateState.latestVersion || 'Atualização')}). Clique para aplicar agora.`}
               >
                 {updateState.updatingNow ? (
                   <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
@@ -409,7 +409,11 @@ export const Header: React.FC<HeaderProps> = ({
                   <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" />
                 )}
                 <span className="hidden sm:inline whitespace-nowrap">
-                  {updateState.updatingNow ? 'A Atualizar...' : 'Nova versão'}
+                  {updateState.updatingNow
+                    ? 'A Atualizar...'
+                    : updateState.latestAppVersion
+                    ? `Atualizar v${updateState.latestAppVersion}`
+                    : 'Nova versão'}
                 </span>
               </button>
             )}
