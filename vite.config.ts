@@ -153,9 +153,10 @@ export default defineConfig(() => {
         workbox: {
           maximumFileSizeToCacheInBytes: 24 * 1024 * 1024,
           importScripts: ['./sw-notifications.js'],
-          // Pre-cache leve (apenas shell, ícones e CSS); módulos JS usam StaleWhileRevalidate para arranque instantâneo e atualizações rápidas
+          // Pre-cache leve (shell, manifesto offline-chunks.json, ícones e CSS); todos os módulos JS são baixados automaticamente em segundo plano pelo SW
           globPatterns: [
             'manifest.json',
+            'offline-chunks.json',
             'sw-notifications.js',
             'robots.txt',
             'sitemap.xml',
@@ -215,13 +216,13 @@ export default defineConfig(() => {
               },
             },
             {
-              urlPattern: /\/assets\/.*\.(js|css|woff2?)(\?.*)?$/i,
-              handler: 'StaleWhileRevalidate',
+              urlPattern: /\/assets\/.*\.(js|mjs|css|woff2?)(\?.*)?$/i,
+              handler: 'CacheFirst',
               options: {
                 cacheName: 'sge-modules-runtime-cache',
                 expiration: {
                   maxEntries: 500,
-                  maxAgeSeconds: 60 * 60 * 24 * 60,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
                 },
                 cacheableResponse: {
                   statuses: [0, 200],

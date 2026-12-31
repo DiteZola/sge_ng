@@ -149,7 +149,16 @@ if (typeof window !== 'undefined') {
   };
   const startWorkersAndUpdates = () => {
     import('./services/appUpdateService').then((m) => m.appUpdateService.inicializar()).catch(() => {});
-    import('./services/notificationService').then((m) => m.notificationService.inicializarServiceWorker()).catch(() => {});
+    import('./services/notificationService')
+      .then((m) => {
+        m.notificationService.inicializarServiceWorker();
+        if (typeof navigator === 'undefined' || navigator.onLine) {
+          setTimeout(() => {
+            m.notificationService.precacheAllOfflineModules(false);
+          }, 1500);
+        }
+      })
+      .catch(() => {});
   };
 
   if (typeof requestAnimationFrame === 'function') {

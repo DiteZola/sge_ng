@@ -219,6 +219,13 @@
                   }
                   clearAll.finally(function() {
                     try {
+                      if (!navigator.onLine) {
+                        var cleanUrl = new URL(window.location.href);
+                        cleanUrl.searchParams.delete('_sge_v');
+                        cleanUrl.searchParams.delete('_t');
+                        window.location.replace(cleanUrl.toString());
+                        return;
+                      }
                       var u = new URL(window.location.href);
                       u.searchParams.set('_sge_v', String(Date.now()));
                       window.location.replace(u.toString());
@@ -237,7 +244,7 @@
             if (hint) {
               var isResourceErr = String(reason).indexOf('resource:') === 0;
               hint.textContent = !navigator.onLine
-                ? 'Sem ligação à internet neste momento. Verifique a rede ou aguarde alguns segundos.'
+                ? 'Modo offline ativo: os seus dados locais e cache permanecem protegidos. Clique acima para reabrir sem apagar a cache.'
                 : isResourceErr
                   ? 'Falha ao carregar módulo (' + String(reason).slice(9, 70) + '). Clique acima para recarregar o sistema.'
                   : 'Foi detetada uma versão em cache desatualizada. Clique acima para recarregar o sistema.';

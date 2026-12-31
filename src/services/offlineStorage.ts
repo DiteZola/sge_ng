@@ -252,9 +252,24 @@ class OfflineStorageEngine {
 
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') {
+        this.criarSnapshotEmergencia('Auto-Save app minimizado/fechado');
         this.flushMirrorQueueSync();
       }
     });
+
+    // Em browsers móveis (Android Chrome / Firefox / Safari), storage.persist() costuma exigir gesto do utilizador
+    let persistSolicitadoPorGesto = false;
+    const solicitarPersistenciaAposInteracao = () => {
+      if (persistSolicitadoPorGesto) return;
+      persistSolicitadoPorGesto = true;
+      this.solicitarPersistenciaNativa().catch(() => {});
+      window.removeEventListener('pointerdown', solicitarPersistenciaAposInteracao);
+      window.removeEventListener('keydown', solicitarPersistenciaAposInteracao);
+      window.removeEventListener('touchstart', solicitarPersistenciaAposInteracao);
+    };
+    window.addEventListener('pointerdown', solicitarPersistenciaAposInteracao, { passive: true, once: true });
+    window.addEventListener('keydown', solicitarPersistenciaAposInteracao, { passive: true, once: true });
+    window.addEventListener('touchstart', solicitarPersistenciaAposInteracao, { passive: true, once: true });
 
     // Snapshots automáticos periódicos em segundo plano (a cada 5 minutos)
     setInterval(() => {

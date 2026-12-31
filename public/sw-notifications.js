@@ -675,7 +675,7 @@ if (!IS_WORKBOX) {
   });
 }
 
-// Garantir que o shell HTML principal também está na cache de navegação em modo Workbox (raiz, /docs/ e /documentos)
+// Garantir que o shell HTML principal esteja SEMPRE disponível offline em modo Workbox (raiz, /docs/, /documentos e qualquer query param)
 if (IS_WORKBOX) {
   self.addEventListener('install', (event) => {
     event.waitUntil(
@@ -694,6 +694,89 @@ if (IS_WORKBOX) {
           )
         )
         .catch(() => {})
+    );
+  });
+
+  self.addEventListener('activate', (event) => {
+    event.waitUntil(
+      Promise.allSettled([
+        self.clients.claim(),
+        checkAndDispatchDueReminders(),
+        // Preparar imediatamente TODOS os módulos em segundo plano assim que o SW ativa
+        runFullOfflinePrecache({ force: false })
+      ])
+    );
+  });
+
+  // Interceptador prioritário de navegação HTML para garantir abertura 100% persistente ao fechar e reabrir offline
+  self.addEventListener('fetch', (event) => {
+    const req = event.request;
+    if (!req || req.method !== 'GET') return;
+
+    let url;
+    try {
+      url = new URL(req.url);
+    } catch {
+      return;
+    }
+    if (url.origin !== self.location.origin) return;
+    if (isViteDevRequest(url)) return;
+
+    const isNavigation = req.mode === 'navigate' || req.destination === 'document';
+    if (!isNavigation) return;
+
+    event.respondWith(
+      (async () => {
+        const navCache = await caches.open('sge-html-navigation-cache');
+        const indexHref = scopeUrl('index.html');
+        const rootHref = scopeUrl('');
+        const cachedShell =
+          (await navCache.match(req, { ignoreSearch: true })) ||
+          (await navCache.match(indexHref, { ignoreSearch: true })) ||
+          (await navCache.match(rootHref, { ignoreSearch: true })) ||
+          (await caches.match(indexHref, { ignoreSearch: true })) ||
+          (await caches.match(rootHref, { ignoreSearch: true }));
+
+        // Se o dispositivo estiver offline, devolver o shell guardado IMEDIATAMENTE sem esperar timeout de rede
+        if (typeof self.navigator !== 'undefined' && self.navigator.onLine === false && cachedShell) {
+          return cachedShell;
+        }
+
+        const networkPromise = fetch(req)
+          .then(async (networkRes) => {
+            if (networkRes && networkRes.ok && (networkRes.type === 'basic' || networkRes.type === 'default')) {
+              try {
+                await navCache.put(req, networkRes.clone());
+                await navCache.put(indexHref, networkRes.clone());
+                await navCache.put(rootHref, networkRes.clone());
+              } catch {}
+              // Assegurar em segundo plano que todos os chunks desta versão estão guardados em cache persistente
+              if (!sgeOfflinePrecachePromise) {
+                setTimeout(() => {
+                  runFullOfflinePrecache({ force: false }).catch(() => {});
+                }, 1500);
+              }
+            }
+            return networkRes;
+          })
+          .catch(() => null);
+
+        if (cachedShell) {
+          const raceWinner = await Promise.race([
+            networkPromise,
+            new Promise((resolve) => setTimeout(() => resolve(null), 2200))
+          ]);
+          return raceWinner || cachedShell;
+        }
+
+        const netRes = await networkPromise;
+        if (netRes) return netRes;
+
+        return new Response(
+          '<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SGE-NG Offline</title><body style="font-family:system-ui,sans-serif;background:#0F2942;color:#fff;min-height:100vh;display:flex;align-items:center;justify-content:center;margin:0;padding:24px;text-align:center;"><div><h2>SGE-NG Modo Offline</h2><p style="color:#cbd5e1;font-size:14px;">Ligue-se à internet uma única vez para transferir os ficheiros iniciais. Depois o sistema abrirá sempre mesmo sem internet.</p><button onclick="location.reload()" style="margin-top:12px;padding:10px 20px;border:0;border-radius:10px;background:#2563eb;color:#fff;font-weight:700;cursor:pointer;">Tentar Novamente</button></div></body></html>',
+          { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+        );
+      })()
     );
   });
 }

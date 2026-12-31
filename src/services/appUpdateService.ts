@@ -359,10 +359,11 @@ class AppUpdateService {
           })
           .catch(() => {});
 
-        // Quando um novo SW assume controlo (Chrome/Edge/Firefox/Safari), recarregar de forma segura
+        // Quando um novo SW assume controlo (Chrome/Edge/Firefox/Safari), recarregar apenas se estiver online
         let refreshing = false;
         navigator.serviceWorker.addEventListener('controllerchange', () => {
           if (refreshing || this.handlingManualUpdate) return;
+          if (typeof navigator !== 'undefined' && !navigator.onLine) return;
           refreshing = true;
           if (this.state.updatingNow) {
             this.executarReloadSeguro(true);
@@ -694,12 +695,20 @@ class AppUpdateService {
 
   private async limparCachesStaleEPreCaches(incluirWorkboxPrecache: boolean): Promise<void> {
     if (typeof window === 'undefined' || !('caches' in window)) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
     try {
       const keys = await caches.keys();
       await Promise.all(
         keys
           .filter((k) => {
-            if (k.includes('google-fonts') || k.includes('gstatic-fonts')) return false;
+            if (
+              k.includes('google-fonts') ||
+              k.includes('gstatic-fonts') ||
+              k.includes('sge-html-navigation-cache') ||
+              k.includes('sge-offline-manifest-cache')
+            ) {
+              return false;
+            }
             if (!incluirWorkboxPrecache && k.includes('workbox-precache')) return false;
             return true;
           })
@@ -820,10 +829,9 @@ class AppUpdateService {
         });
       }
 
-      // Se a atualização veio via version.json/GitHub Pages sem um SW novo em espera, desregistar SW antigo para não servir shell desatualizada
-      if (!temSwEmEspera && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
-        const regs = await navigator.serviceWorker.getRegistrations().catch(() => []);
-        await Promise.all(regs.map((r) => r.unregister().catch(() => {})));
+      // Atualizar in-place o Service Worker mantendo o shell offline funcional caso a ligação oscile após o reload
+      if (!temSwEmEspera && this.swRegistration) {
+        await this.swRegistration.update().catch(() => {});
       }
 
       const reloadPayload = { type: 'SGE_RELOAD_AFTER_UPDATE', ts: Date.now() };
