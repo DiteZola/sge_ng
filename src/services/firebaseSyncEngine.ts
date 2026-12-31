@@ -110,15 +110,23 @@ const STORAGE_KEYS = {
   RELATORIOS_ENCERRAMENTO_ANO: 'sge_relatorios_encerramento_ano'
 };
 
-const MOCK_NAMES = ['manuel zola', 'dr. manuel zola', 'manuel almeida lula', 'garcia antónio vunge', 'esperança maria kwanza'];
-const isDemoFunc = (f: Funcionario) => 
-  !f || !f.id || 
-  f.id.startsWith('func-00') ||
-  f.id === 'func-subadmin-01' ||
-  f.id === 'test_admin' ||
-  f.id.startsWith('func-admin-179') ||
-  f.id === 'func-1790329119660' ||
-  MOCK_NAMES.includes((f.nomeCompleto || '').toLowerCase().trim());
+const isDemoFunc = (f: Funcionario) => {
+  if (!f || !f.id) return true;
+  const id = String(f.id).trim();
+  // Bloquear apenas IDs estritamente sintéticos de demonstração antiga — NUNCA bloquear contas reais (func-admin-*, dir-*, nomes reais)
+  return (
+    id === 'func-001' ||
+    id === 'func-002' ||
+    id === 'func-003' ||
+    id === 'func-004' ||
+    id === 'func-005' ||
+    id === 'func-006' ||
+    id === 'func-007' ||
+    id === 'func-008' ||
+    id === 'func-subadmin-01' ||
+    id === 'test_admin'
+  );
+};
 
 const isDemoEscola = (e: Escola) => !e || !e.id || e.id === 'esc-001' || e.id === 'esc-002' || e.id === 'esc-003';
 
@@ -1963,11 +1971,11 @@ class FirebaseSyncEngine {
             preserveFieldFn: (existing, esc) => this.mergeEscolaRemota(existing, esc),
             uploadLocalIfRemoteEmpty: true,
             extraColecoes: ["schools"],
-            timeoutMs: 2500
+            timeoutMs: 6500
           }),
           (async () => {
             if (!firestoreDb) return;
-            const snap = await withTimeout(getDoc(doc(firestoreDb, "configuracao_sistema", "anos_lectivos")), 2500);
+            const snap = await withTimeout(getDoc(doc(firestoreDb, "configuracao_sistema", "anos_lectivos")), 6000);
             if (snap !== FIRESTORE_TIMEOUT_TOKEN && snap.exists() && Array.isArray(snap.data().anos)) {
               const serAnos = JSON.stringify(snap.data().anos);
               if (getCachedRawMarker(STORAGE_KEYS.ANOS_LECTIVOS) !== serAnos) {
@@ -2765,8 +2773,14 @@ class FirebaseSyncEngine {
       termo === 'admingeral' ||
       termo === 'superadmin' ||
       termo === 'administrador';
-    const firestoreTimeoutMs = buscaLocal.candidatos.length > 0 ? 1100 : 2200;
+    const firestoreTimeoutMs = buscaLocal.candidatos.length > 0 ? 4000 : 6000;
     const remotos: Funcionario[] = [];
+    const mapDocFunc = (d: any): Funcionario | null => {
+      if (!d || (typeof d.exists === 'function' && !d.exists())) return null;
+      const data = typeof d.data === 'function' ? d.data() : d;
+      if (!data || typeof data !== 'object') return null;
+      return { ...(data as Funcionario), id: (data as any).id || d.id };
+    };
 
     try {
       const funcsRef = collection(firestoreDb, "funcionarios");
@@ -2775,58 +2789,85 @@ class FirebaseSyncEngine {
       if (isAdminKeyword) {
         const adminRes = await withTimeout(
           Promise.all([
-            getDocs(query(funcsRef, where("role", "==", "AdminGeral"))),
-            getDocs(query(usersRef, where("role", "==", "AdminGeral")))
+            getDocs(query(funcsRef, where("role", "==", "AdminGeral"))).catch(() => null),
+            getDocs(query(usersRef, where("role", "==", "AdminGeral"))).catch(() => null)
           ]),
           firestoreTimeoutMs
         );
         if (adminRes !== FIRESTORE_TIMEOUT_TOKEN) {
           const [snapAdmin, snapAdminUsers] = adminRes;
-          remotos.push(
-            ...snapAdmin.docs.map(d => d.data() as Funcionario),
-            ...snapAdminUsers.docs.map(d => d.data() as Funcionario)
-          );
+          if (snapAdmin && !snapAdmin.empty) {
+            snapAdmin.docs.forEach((d: any) => { const m = mapDocFunc(d); if (m) remotos.push(m); });
+          }
+          if (snapAdminUsers && !snapAdminUsers.empty) {
+            snapAdminUsers.docs.forEach((d: any) => { const m = mapDocFunc(d); if (m) remotos.push(m); });
+          }
         }
       } else {
         const biUpper = identificador.trim().toUpperCase();
         const biNorm = normalizarDocumentoBI(identificador);
+        const idTrim = identificador.trim();
         const parallelQueries: Array<Promise<any>> = [
-          getDocs(query(funcsRef, where("email", "==", termo), limit(10))),
-          getDocs(query(funcsRef, where("numeroBI", "==", biUpper), limit(10))),
-          getDoc(doc(firestoreDb, "funcionarios", identificador.trim())),
-          getDocs(query(usersRef, where("email", "==", termo), limit(10)))
+          getDocs(query(funcsRef, where("email", "==", termo), limit(10))).catch(() => null),
+          getDocs(query(funcsRef, where("numeroBI", "==", biUpper), limit(10))).catch(() => null),
+          getDoc(doc(firestoreDb, "funcionarios", idTrim)).catch(() => null),
+          getDocs(query(usersRef, where("email", "==", termo), limit(10))).catch(() => null),
+          getDoc(doc(firestoreDb, "users", idTrim)).catch(() => null)
         ];
         if (biNorm && biNorm !== biUpper) {
-          parallelQueries.push(getDocs(query(funcsRef, where("numeroBI", "==", biNorm), limit(10))));
-          parallelQueries.push(getDocs(query(usersRef, where("numeroBI", "==", biNorm), limit(10))));
+          parallelQueries.push(getDocs(query(funcsRef, where("numeroBI", "==", biNorm), limit(10))).catch(() => null));
+          parallelQueries.push(getDocs(query(usersRef, where("numeroBI", "==", biNorm), limit(10))).catch(() => null));
         }
 
         const parallelRes = await withTimeout(Promise.all(parallelQueries), firestoreTimeoutMs);
 
         if (parallelRes !== FIRESTORE_TIMEOUT_TOKEN) {
-          const [snapEmail, snapBI, docDirect, snapUsersEmail, snapBINorm, snapUsersBINorm] = parallelRes;
-          if (snapEmail && !snapEmail.empty) remotos.push(...snapEmail.docs.map((d: any) => d.data() as Funcionario));
-          if (snapBI && !snapBI.empty) remotos.push(...snapBI.docs.map((d: any) => d.data() as Funcionario));
-          if (docDirect && typeof docDirect.exists === 'function' && docDirect.exists()) remotos.push(docDirect.data() as Funcionario);
-          if (snapUsersEmail && !snapUsersEmail.empty) remotos.push(...snapUsersEmail.docs.map((d: any) => d.data() as Funcionario));
-          if (snapBINorm && !snapBINorm.empty) remotos.push(...snapBINorm.docs.map((d: any) => d.data() as Funcionario));
-          if (snapUsersBINorm && !snapUsersBINorm.empty) remotos.push(...snapUsersBINorm.docs.map((d: any) => d.data() as Funcionario));
+          const [snapEmail, snapBI, docDirect, snapUsersEmail, docUserDirect, snapBINorm, snapUsersBINorm] = parallelRes;
+          const coletarSnap = (s: any) => {
+            if (!s) return;
+            if (Array.isArray(s.docs) && !s.empty) {
+              s.docs.forEach((d: any) => { const m = mapDocFunc(d); if (m) remotos.push(m); });
+            } else if (typeof s.exists === 'function' && s.exists()) {
+              const m = mapDocFunc(s);
+              if (m) remotos.push(m);
+            }
+          };
+          coletarSnap(snapEmail);
+          coletarSnap(snapBI);
+          coletarSnap(docDirect);
+          coletarSnap(snapUsersEmail);
+          coletarSnap(docUserDirect);
+          coletarSnap(snapBINorm);
+          coletarSnap(snapUsersBINorm);
         }
 
-        // Se ainda não encontrou candidatos por consultas indexadas (ex: BI com espaços/hífens ou nome), varrer coleção
+        // Se ainda não encontrou candidatos por consultas indexadas (ex: BI com espaços/hífens, nome ou email em caixa diferente), varrer ambas as coleções
         const prelim = filtrarCandidatosLogin(
           identificador,
           [...remotos, ...(Array.isArray(locaisBase) ? locaisBase : [])],
           escolaPreferidaId
         );
         if (prelim.candidatos.length === 0) {
-          const snapAll = await withTimeout(getDocs(funcsRef), 1800);
-          if (snapAll !== FIRESTORE_TIMEOUT_TOKEN) {
-            remotos.push(...snapAll.docs.map(d => d.data() as Funcionario));
+          const fullRes = await withTimeout(
+            Promise.all([
+              getDocs(funcsRef).catch(() => null),
+              getDocs(usersRef).catch(() => null)
+            ]),
+            5500
+          );
+          if (fullRes !== FIRESTORE_TIMEOUT_TOKEN) {
+            const [snapAllFuncs, snapAllUsers] = fullRes;
+            if (snapAllFuncs && !snapAllFuncs.empty) {
+              snapAllFuncs.docs.forEach((d: any) => { const m = mapDocFunc(d); if (m) remotos.push(m); });
+            }
+            if (snapAllUsers && !snapAllUsers.empty) {
+              snapAllUsers.docs.forEach((d: any) => { const m = mapDocFunc(d); if (m) remotos.push(m); });
+            }
           }
         }
       }
     } catch (err) {
+      this.registrarErroPermissao(err);
       console.warn('[SGE Firebase Sync] Falha ao consultar perfis no Firestore, recorrendo ao dispositivo:', err);
     }
 
@@ -3034,18 +3075,18 @@ class FirebaseSyncEngine {
         try {
           const cfgSnaps = await withTimeout(
             Promise.all([
-              getDoc(doc(firestoreDb, "configuracao_sistema", "global")),
-              getDoc(doc(firestoreDb, "system_config", "global"))
+              getDoc(doc(firestoreDb, "configuracao_sistema", "global")).catch(() => null),
+              getDoc(doc(firestoreDb, "system_config", "global")).catch(() => null)
             ]),
-            3500
+            7000
           );
 
           if (cfgSnaps !== FIRESTORE_TIMEOUT_TOKEN) {
             const [docSnap, docSnapAlt] = cfgSnaps;
             let configFromFirebase: ConfiguracaoSistema | null = null;
-            if (docSnap.exists()) {
+            if (docSnap && docSnap.exists()) {
               configFromFirebase = docSnap.data() as ConfiguracaoSistema;
-            } else if (docSnapAlt.exists()) {
+            } else if (docSnapAlt && docSnapAlt.exists()) {
               configFromFirebase = docSnapAlt.data() as ConfiguracaoSistema;
             }
 
@@ -3456,7 +3497,7 @@ class FirebaseSyncEngine {
             preserveFieldFn: (existing, esc) => this.mergeEscolaRemota(existing, esc),
             uploadLocalIfRemoteEmpty: true,
             extraColecoes: ["schools"],
-            timeoutMs: 3000
+            timeoutMs: 8000
           }),
           (async () => {
             const [funcsRes, usersSnapRes] = await Promise.allSettled([
@@ -3480,9 +3521,9 @@ class FirebaseSyncEngine {
                 },
                 uploadLocalIfRemoteEmpty: true,
                 extraColecoes: ["users"],
-                timeoutMs: 3000
+                timeoutMs: 8000
               }),
-              firestoreDb ? withTimeout(getDocs(collection(firestoreDb, "users")), 3000) : Promise.resolve(FIRESTORE_TIMEOUT_TOKEN)
+              firestoreDb ? withTimeout(getDocs(collection(firestoreDb, "users")), 8000) : Promise.resolve(FIRESTORE_TIMEOUT_TOKEN)
             ]);
 
             let listaConsolidada = funcsRes.status === 'fulfilled' ? funcsRes.value : getCachedLocal<Funcionario[]>(STORAGE_KEYS.FUNCIONARIOS, []);
@@ -3574,7 +3615,7 @@ class FirebaseSyncEngine {
           (async () => {
             if (!firestoreDb) return;
             try {
-              const snap = await withTimeout(getDoc(doc(firestoreDb, "configuracao_sistema", "anos_lectivos")), 3000);
+              const snap = await withTimeout(getDoc(doc(firestoreDb, "configuracao_sistema", "anos_lectivos")), 6000);
               if (snap !== FIRESTORE_TIMEOUT_TOKEN && snap.exists() && Array.isArray(snap.data().anos)) {
                 const serAnos = JSON.stringify(snap.data().anos);
                 if (getCachedRawMarker(STORAGE_KEYS.ANOS_LECTIVOS) !== serAnos) {
@@ -5345,7 +5386,7 @@ class FirebaseSyncEngine {
   /**
    * Buscar Administrador Geral remoto no Firestore em paralelo com proteção contra internet lenta
    */
-  public async buscarAdminGeralRemoto(timeoutMs: number = 1800): Promise<{ admin: Funcionario | null; timeout: boolean; erro: boolean }> {
+  public async buscarAdminGeralRemoto(timeoutMs: number = 5000): Promise<{ admin: Funcionario | null; timeout: boolean; erro: boolean }> {
     if (!this.canUseFirestore() || !firestoreDb) {
       return { admin: null, timeout: false, erro: true };
     }
@@ -5358,13 +5399,14 @@ class FirebaseSyncEngine {
       const queryPromise = (async (): Promise<{ admin: Funcionario | null; timeout: false; erro: boolean }> => {
         try {
           const [snap1, snap2] = await Promise.all([
-            getDocs(query(collection(firestoreDb!, "funcionarios"), where("role", "==", "AdminGeral"), limit(1))),
-            getDocs(query(collection(firestoreDb!, "users"), where("role", "==", "AdminGeral"), limit(1)))
+            getDocs(query(collection(firestoreDb!, "funcionarios"), where("role", "==", "AdminGeral"), limit(1))).catch(() => null),
+            getDocs(query(collection(firestoreDb!, "users"), where("role", "==", "AdminGeral"), limit(1))).catch(() => null)
           ]);
 
-          const adminDoc = !snap1.empty ? snap1.docs[0] : (!snap2.empty ? snap2.docs[0] : null);
+          const adminDoc = (snap1 && !snap1.empty) ? snap1.docs[0] : ((snap2 && !snap2.empty) ? snap2.docs[0] : null);
           if (adminDoc) {
-            const adminData = adminDoc.data() as Funcionario;
+            const rawAdmin = adminDoc.data() as Funcionario;
+            const adminData: Funcionario = { ...rawAdmin, id: rawAdmin.id || adminDoc.id };
             this.atualizarUsuarioNoDispositivo(adminData);
             if (typeof window !== 'undefined') {
               localStorage.setItem('sge_admin_configured', 'true');

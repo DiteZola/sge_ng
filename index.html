@@ -6,6 +6,25 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
+    <script data-sge-dev-root-redirect="true">
+      // Apenas quando o GitHub Pages serve a raiz do repositório (HTML cru com /src/main.tsx), redireciona uma vez para ./docs/
+      (function() {
+        try {
+          var loc = window.location;
+          var host = (loc.hostname || '').toLowerCase();
+          if (!host.endsWith('.github.io')) return;
+          var path = loc.pathname || '/';
+          if (/\/docs(\/|$)/i.test(path)) return;
+          var normPath = path.replace(/\/index\.html$/i, '/');
+          if (!normPath.endsWith('/')) normPath += '/';
+          if (loc.search && loc.search.indexOf('_sge_nr=1') !== -1) return;
+          var params = new URLSearchParams(loc.search || '');
+          params.set('_sge_nr', '1');
+          var target = normPath + 'docs/?' + params.toString() + (loc.hash || '');
+          loc.replace(target);
+        } catch (e) {}
+      })();
+    </script>
     <script>
       // Suporte imediato à raiz (/), raiz do GitHub (/repo/), /docs/ e /documentos sem quebrar carregamento relativo de assets
       (function() {
@@ -193,7 +212,10 @@
                         }).catch(function(){})
                       );
                     }
-                    clearAll = Promise.all(tasks);
+                    clearAll = Promise.race([
+                      Promise.all(tasks),
+                      new Promise(function(resolve) { setTimeout(resolve, 2500); })
+                    ]);
                   }
                   clearAll.finally(function() {
                     try {
@@ -213,21 +235,35 @@
           if (reason) {
             var hint = document.getElementById('sge-emergency-hint');
             if (hint) {
-              hint.textContent = navigator.onLine
-                ? 'Foi detetada uma versão em cache desatualizada. Clique acima para recarregar o sistema.'
-                : 'Sem ligação à internet neste momento. Verifique a rede ou aguarde alguns segundos.';
+              var isResourceErr = String(reason).indexOf('resource:') === 0;
+              hint.textContent = !navigator.onLine
+                ? 'Sem ligação à internet neste momento. Verifique a rede ou aguarde alguns segundos.'
+                : isResourceErr
+                  ? 'Falha ao carregar módulo (' + String(reason).slice(9, 70) + '). Clique acima para recarregar o sistema.'
+                  : 'Foi detetada uma versão em cache desatualizada. Clique acima para recarregar o sistema.';
             }
           }
+        }
+
+        function describeErrorEvent(ev) {
+          if (!ev) return 'boot_error';
+          if (ev.message) return String(ev.message);
+          var t = ev.target;
+          if (t && (t.src || t.href)) return 'resource:' + String(t.src || t.href).split('/').pop();
+          if (ev.reason && ev.reason.message) return String(ev.reason.message);
+          return 'boot_error';
         }
 
         function onBootError(ev) {
           if (preMountTriggered) return;
           if (!document.getElementById('sge-loader')) return;
+          var isScriptOrLink = ev && ev.target && (ev.target.tagName === 'SCRIPT' || ev.target.tagName === 'LINK');
+          if (ev && ev.target && ev.target !== window && !isScriptOrLink) return;
           preMountTriggered = true;
-          showEmergencyPanel((ev && ev.message) || 'boot_error');
+          showEmergencyPanel(describeErrorEvent(ev));
         }
 
-        window.addEventListener('error', onBootError);
+        window.addEventListener('error', onBootError, true);
         window.addEventListener('unhandledrejection', onBootError);
         window.addEventListener('vite:preloadError', onBootError);
 
@@ -235,7 +271,7 @@
           if (document.getElementById('sge-loader')) {
             showEmergencyPanel('');
           }
-        }, 4000);
+        }, 5000);
       })();
     </script>
   </body>

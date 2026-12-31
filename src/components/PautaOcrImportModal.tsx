@@ -1004,7 +1004,7 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
     try {
       const anosAtuais = dbService.getAnosLectivos(escola.id);
       if (!anosAtuais.includes(anoFinal) && ehDirecaoPedagogica) {
-        dbService.salvarAnoLectivo(anoFinal, escola.id, true);
+        dbService.adicionarAnoLectivo(anoFinal);
       }
 
       let turmaObj = turmaIdConfirmada !== '__NOVA__' ? turmas.find((t) => t.id === turmaIdConfirmada) : undefined;
@@ -1155,7 +1155,9 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
             curso: cursoEfetivo || undefined,
             anoLectivo: anoFinal,
             anoMatricula: anoFinal,
-            propinaStatus: 'Regularizada'
+            propinaStatus: 'Regularizada',
+            historicoAnterior: [],
+            cadastradoEm: new Date().toISOString()
           };
           dbService.salvarAluno(novoAluno);
           mapaAlunosExistentes.set(novoId, novoAluno);

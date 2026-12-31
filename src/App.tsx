@@ -68,17 +68,20 @@ class OptionalWidgetBoundary extends React.Component<{ children: React.ReactNode
   }
 }
 
-// Registro centralizado de importadores para pré-carregamento silencioso em segundo plano (garante uso 100% offline em todos os módulos)
-const PRELOAD_MODULE_IMPORTERS: Array<() => Promise<any>> = [];
+// Pré-carregamento seletivo apenas dos módulos essenciais após autenticação (evita congestionar o arranque e o ecrã de login)
+const CORE_PRELOAD_IMPORTERS: Array<() => Promise<any>> = [
+  () => import('./components/DashboardView'),
+  () => import('./components/StudentsView'),
+  () => import('./components/EvaluationMacView'),
+  () => import('./components/PrintingDocumentsView'),
+  () => import('./components/AcademicManagementView')
+];
 
 function lazyResilient<T extends React.ComponentType<any>>(
   importer: () => Promise<{ default: T }>,
   moduleLabel: string,
-  preloadInIdle: boolean = true
+  _preloadInIdle: boolean = false
 ): React.LazyExoticComponent<T> {
-  if (preloadInIdle) {
-    PRELOAD_MODULE_IMPORTERS.push(importer);
-  }
   return lazy(async () => {
     try {
       return await importer();
@@ -216,17 +219,7 @@ const VacationMapView = lazyResilient(() => import('./components/VacationMapView
 const SalaryPayrollView = lazyResilient(() => import('./components/SalaryPayrollView').then(m => ({ default: m.SalaryPayrollView })), 'Folha Salarial', true);
 const SystemInitialSetupView = lazyResilient(() => import('./components/SystemInitialSetupView').then(m => ({ default: m.SystemInitialSetupView })), 'Setup Inicial do Sistema', true);
 const WorkCommissionsModule = lazyResilient(() => import('./components/WorkCommissionsModule').then(m => ({ default: m.WorkCommissionsModule })), 'Comissões e Supervisão', true);
-const DelegationsManagementView = lazyResilient(() => import('./components/DelegationsManagementView').then(m => ({ default: m.DelegationsManagementView })), 'Delegação de Poderes', true);
-
-// Pré-carregar também utilitários dinâmicos pesados (PDF, Excel e Leitor QR) após todos os módulos
-PRELOAD_MODULE_IMPORTERS.push(
-  () => import('./components/QrScannerModal'),
-  () => import('./utils/pdfGenerator'),
-  () => import('./utils/pautaExcelExporter'),
-  () => import('xlsx'),
-  () => import('jspdf'),
-  () => import('html2canvas')
-);
+const DelegationsManagementView = lazyResilient(() => import('./components/DelegationsManagementView').then(m => ({ default: m.DelegationsManagementView })), 'Delegação de Poderes', false);
 
 export default function App() {
   const { isDark } = useTheme();
@@ -597,7 +590,7 @@ export default function App() {
       }
 
       try {
-        const res = await dbService.verificarAdminGeralOnline(1500);
+        const res = await dbService.verificarAdminGeralOnline(4500);
         if (ativo) {
           setTemAdminGeral(res.existe);
           setMostrarSetupInicial(res.deveMostrarSetupInicial);
@@ -619,13 +612,13 @@ export default function App() {
 
     verificarAdmin();
 
-    // Salvaguarda máxima de 1.5s para arranque imediato mesmo com rede lenta
+    // Salvaguarda máxima de 2.2s para nunca prender o utilizador num ecrã de carregamento
     const timer = setTimeout(() => {
       if (ativo) {
         setVerificandoAdminOnline(false);
         setMostrarSetupInicial(false);
       }
-    }, 1500);
+    }, 2200);
 
     // Hidratação imediata do IndexedDB no arranque (tanto online quanto offline) para disponibilidade instantânea
     offlineStorage.hidratarArmazenamentoDoIndexedDB().then((restaurado) => {
@@ -821,9 +814,9 @@ export default function App() {
     };
 
     const precarregarModulosOffline = () => {
-      if (!ativo || preloadEmCurso || conexaoMuitoLenta() || filaOcupada()) return;
+      if (!ativo || !isAuthenticated || preloadEmCurso || conexaoMuitoLenta() || filaOcupada()) return;
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-      if (nextIdx >= PRELOAD_MODULE_IMPORTERS.length) {
+      if (nextIdx >= CORE_PRELOAD_IMPORTERS.length) {
         notificationService.warmOfflineCache();
         return;
       }
@@ -831,33 +824,33 @@ export default function App() {
       preloadEmCurso = true;
 
       const runBatch = () => {
-        if (!ativo || (typeof navigator !== 'undefined' && !navigator.onLine) || conexaoMuitoLenta() || filaOcupada()) {
+        if (!ativo || !isAuthenticated || (typeof navigator !== 'undefined' && !navigator.onLine) || conexaoMuitoLenta() || filaOcupada()) {
           preloadEmCurso = false;
           return;
         }
-        if (nextIdx >= PRELOAD_MODULE_IMPORTERS.length) {
+        if (nextIdx >= CORE_PRELOAD_IMPORTERS.length) {
           preloadEmCurso = false;
           notificationService.warmOfflineCache();
           return;
         }
         const batchSize = 1;
-        const intervalGap = conexao3g() ? 900 : 600;
-        const slice = PRELOAD_MODULE_IMPORTERS.slice(nextIdx, nextIdx + batchSize);
+        const intervalGap = conexao3g() ? 1800 : 1200;
+        const slice = CORE_PRELOAD_IMPORTERS.slice(nextIdx, nextIdx + batchSize);
         nextIdx += slice.length;
         Promise.allSettled(slice.map((fn) => (fn ? fn().catch(() => null) : Promise.resolve(null)))).finally(() => {
           if (!ativo) return;
           if (typeof (window as any).requestIdleCallback === 'function') {
-            (window as any).requestIdleCallback(() => setTimeout(runBatch, intervalGap), { timeout: 3000 });
+            (window as any).requestIdleCallback(() => setTimeout(runBatch, intervalGap), { timeout: 4000 });
           } else {
-            setTimeout(runBatch, intervalGap + 100);
+            setTimeout(runBatch, intervalGap + 200);
           }
         });
       };
 
       if (typeof (window as any).requestIdleCallback === 'function') {
-        (window as any).requestIdleCallback(() => runBatch(), { timeout: 3000 });
+        (window as any).requestIdleCallback(() => runBatch(), { timeout: 4000 });
       } else {
-        setTimeout(runBatch, 1200);
+        setTimeout(runBatch, 1500);
       }
     };
 
@@ -868,7 +861,7 @@ export default function App() {
       }
     };
 
-    const delayMs = isAuthenticated ? 3500 : 5000;
+    const delayMs = 8000;
     const startTimer = setTimeout(precarregarModulosOffline, delayMs);
     window.addEventListener('online', precarregarModulosOffline);
     window.addEventListener('sge_rede_status_changed', precarregarModulosOffline);

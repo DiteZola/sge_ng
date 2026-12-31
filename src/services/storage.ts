@@ -1294,15 +1294,11 @@ function executarPurgaLegadoAssincrona(): void {
       try {
         const parsedFuncs: Funcionario[] = JSON.parse(rawStoredFuncs);
         if (Array.isArray(parsedFuncs) && parsedFuncs.length > 0) {
-          const MOCK_NAMES = ['manuel zola', 'dr. manuel zola', 'manuel almeida lula', 'garcia antónio vunge', 'esperança maria kwanza'];
-          const funcsReais = parsedFuncs.filter(f =>
-            !f.id.startsWith('func-00') &&
-            f.id !== 'func-subadmin-01' &&
-            f.id !== 'test_admin' &&
-            !f.id.startsWith('func-admin-179') &&
-            f.id !== 'func-1790329119660' &&
-            !MOCK_NAMES.includes((f.nomeCompleto || '').toLowerCase().trim())
-          );
+          const DEMO_IDS = new Set([
+            'func-001', 'func-002', 'func-003', 'func-004', 'func-005', 'func-006', 'func-007', 'func-008',
+            'func-subadmin-01', 'test_admin'
+          ]);
+          const funcsReais = parsedFuncs.filter(f => f && f.id && !DEMO_IDS.has(f.id));
           if (funcsReais.length !== parsedFuncs.length) {
             setLocal(STORAGE_KEYS.FUNCIONARIOS, funcsReais);
           }
@@ -3378,7 +3374,8 @@ export const dbService = {
     );
     if (target) {
       target.estado = estado;
-      const fecharTodos = estado === 'Fechado' || estado === 'Encerrado' || estado === 'Arquivado';
+      const estadoStr = String(estado);
+      const fecharTodos = estado === 'Fechado' || estadoStr === 'Encerrado' || estadoStr === 'Arquivado';
       if (fecharTodos) {
         if (Array.isArray(target.periodos)) {
           target.periodos = target.periodos.map(p => ({ ...p, estado: 'Fechado' as const, bloquearLancamentoSeFechado: true }));
@@ -4807,7 +4804,7 @@ export const dbService = {
   temAdminGeral: (): boolean => {
     if (typeof window === 'undefined') return false;
     const funcs = dbService.getFuncionariosBruto();
-    const adminAtivo = funcs.find(f => f.role === 'AdminGeral' && f.ativo);
+    const adminAtivo = funcs.find(f => f.role === 'AdminGeral' && f.ativo !== false);
     return Boolean(adminAtivo);
   },
 
@@ -4815,10 +4812,10 @@ export const dbService = {
     if (typeof window === 'undefined') return null;
     if (isSessaoAutenticadaNaoAdminGeral()) return null;
     const funcs = dbService.getFuncionariosBruto();
-    return funcs.find(f => f.role === 'AdminGeral' && f.ativo) || null;
+    return funcs.find(f => f.role === 'AdminGeral' && f.ativo !== false) || null;
   },
 
-  verificarAdminGeralOnline: async (timeoutMs: number = 2500): Promise<{
+  verificarAdminGeralOnline: async (timeoutMs: number = 5000): Promise<{
     existe: boolean;
     admin?: Funcionario;
     online: boolean;
@@ -4830,7 +4827,7 @@ export const dbService = {
     const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
     let temLocal = dbService.temAdminGeral();
     const funcs = dbService.getFuncionariosBruto();
-    let admin = funcs.find(f => f.role === 'AdminGeral' && f.ativo);
+    let admin = funcs.find(f => f.role === 'AdminGeral' && f.ativo !== false);
 
     // REGRA 1: Se estiver OFFLINE
     // "se a internet estiver offline não mostra esta página [de configuração inicial]"

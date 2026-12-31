@@ -7416,7 +7416,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
           </button>
         </div>
       )}
-      {showPautaOcrModal && (
+      {showPautaOcrModal && currentUser && (
         <PautaOcrImportModal
           isOpen={showPautaOcrModal}
           onClose={() => setShowPautaOcrModal(false)}

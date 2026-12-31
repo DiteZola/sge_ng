@@ -37,6 +37,10 @@ jobs:
 
       - name: Preparar Publicação Dupla (Página Principal + /docs + /documentos)
         run: |
+          test -f ./index.html || (echo "ERRO: index.html em falta na raiz!" && exit 1)
+          test -f ./dist/index.html || (echo "ERRO: dist/index.html não foi gerado!" && exit 1)
+          test -f ./docs/index.html || (echo "ERRO: docs/index.html não foi gerado!" && exit 1)
+          test -f ./404.html || (echo "ERRO: 404.html em falta na raiz!" && exit 1)
           rm -rf ./_gh_pages_publish
           mkdir -p ./_gh_pages_publish/docs ./_gh_pages_publish/documentos ./_gh_pages_publish/docs/documentos
           cp -r ./dist/. ./_gh_pages_publish/

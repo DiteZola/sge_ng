@@ -136,20 +136,20 @@
         }
       }
     </script>
-      <meta name="sge-build-version" content="sge-20261225192831" />
-    <meta name="sge-build-time" content="2026-12-25T19:28:31.423Z" />
-    <script type="module" crossorigin src="./assets/index-CisdBRfw.js"></script>
+      <meta name="sge-build-version" content="sge-20261231081504" />
+    <meta name="sge-app-version" content="1.9.5" />
+    <meta name="sge-build-time" content="2026-12-31T08:15:04.991Z" />
+    <script type="module" crossorigin src="./assets/index-2Ug2gABF.js"></script>
     <link rel="modulepreload" crossorigin href="./assets/rolldown-runtime-hePW80VL.js">
-    <link rel="modulepreload" crossorigin href="./assets/vendor-icons-BcFv8tSZ.js">
-    <link rel="modulepreload" crossorigin href="./assets/vendor-react-DYYcX3EC.js">
-    <link rel="modulepreload" crossorigin href="./assets/offlineStorage-BTi-SzJF.js">
-    <link rel="modulepreload" crossorigin href="./assets/vendor-firebase-D9nhbNIX.js">
-    <link rel="modulepreload" crossorigin href="./assets/macEngine-fka7TQ6M.js">
-    <link rel="modulepreload" crossorigin href="./assets/vendor-pdf-Bo0TjaM6.js">
-    <link rel="modulepreload" crossorigin href="./assets/storage-DD54AW_5.js">
-    <link rel="modulepreload" crossorigin href="./assets/periodicBackupService-Co1c-L5E.js">
+    <link rel="modulepreload" crossorigin href="./assets/vendor-icons-DIaN-Dg_.js">
+    <link rel="modulepreload" crossorigin href="./assets/vendor-react-BAHKuVPE.js">
+    <link rel="modulepreload" crossorigin href="./assets/offlineStorage-DLWhYoL_.js">
+    <link rel="modulepreload" crossorigin href="./assets/vendor-firebase-DtZA_6cf.js">
+    <link rel="modulepreload" crossorigin href="./assets/vendor-preload-uBIymjUX.js">
+    <link rel="modulepreload" crossorigin href="./assets/storage-BPXeM2Nx.js">
+    <link rel="modulepreload" crossorigin href="./assets/periodicBackupService-D12As7UV.js">
     <link rel="modulepreload" crossorigin href="./assets/academicHierarchyService-D0GFjE8b.js">
-    <link rel="stylesheet" crossorigin href="./assets/index-BchN2615.css">
+    <link rel="stylesheet" crossorigin href="./assets/index-B07qtdAi.css">
   </head>
   <body class="bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 antialiased selection:bg-blue-100 dark:selection:bg-blue-900/60 selection:text-blue-900 dark:selection:text-blue-100 overflow-x-hidden">
     <div id="root">
@@ -206,7 +206,10 @@
                         }).catch(function(){})
                       );
                     }
-                    clearAll = Promise.all(tasks);
+                    clearAll = Promise.race([
+                      Promise.all(tasks),
+                      new Promise(function(resolve) { setTimeout(resolve, 2500); })
+                    ]);
                   }
                   clearAll.finally(function() {
                     try {
@@ -226,21 +229,35 @@
           if (reason) {
             var hint = document.getElementById('sge-emergency-hint');
             if (hint) {
-              hint.textContent = navigator.onLine
-                ? 'Foi detetada uma versão em cache desatualizada. Clique acima para recarregar o sistema.'
-                : 'Sem ligação à internet neste momento. Verifique a rede ou aguarde alguns segundos.';
+              var isResourceErr = String(reason).indexOf('resource:') === 0;
+              hint.textContent = !navigator.onLine
+                ? 'Sem ligação à internet neste momento. Verifique a rede ou aguarde alguns segundos.'
+                : isResourceErr
+                  ? 'Falha ao carregar módulo (' + String(reason).slice(9, 70) + '). Clique acima para recarregar o sistema.'
+                  : 'Foi detetada uma versão em cache desatualizada. Clique acima para recarregar o sistema.';
             }
           }
+        }
+
+        function describeErrorEvent(ev) {
+          if (!ev) return 'boot_error';
+          if (ev.message) return String(ev.message);
+          var t = ev.target;
+          if (t && (t.src || t.href)) return 'resource:' + String(t.src || t.href).split('/').pop();
+          if (ev.reason && ev.reason.message) return String(ev.reason.message);
+          return 'boot_error';
         }
 
         function onBootError(ev) {
           if (preMountTriggered) return;
           if (!document.getElementById('sge-loader')) return;
+          var isScriptOrLink = ev && ev.target && (ev.target.tagName === 'SCRIPT' || ev.target.tagName === 'LINK');
+          if (ev && ev.target && ev.target !== window && !isScriptOrLink) return;
           preMountTriggered = true;
-          showEmergencyPanel((ev && ev.message) || 'boot_error');
+          showEmergencyPanel(describeErrorEvent(ev));
         }
 
-        window.addEventListener('error', onBootError);
+        window.addEventListener('error', onBootError, true);
         window.addEventListener('unhandledrejection', onBootError);
         window.addEventListener('vite:preloadError', onBootError);
 
@@ -248,7 +265,7 @@
           if (document.getElementById('sge-loader')) {
             showEmergencyPanel('');
           }
-        }, 4000);
+        }, 5000);
       })();
     </script>
   </body>

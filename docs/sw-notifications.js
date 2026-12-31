@@ -439,6 +439,11 @@ async function checkAndDispatchDueReminders() {
       const remaining = [];
       for (const q of queuedRec.items) {
         if (!q || !q.title) continue;
+        // Nunca exibir notificação direcionada a outro utilizador ativo no dispositivo
+        if (q.destinatarioUserId && state?.userId && q.destinatarioUserId !== state.userId) {
+          remaining.push(q);
+          continue;
+        }
         if (q.dedupeKey && entries[q.dedupeKey]) continue;
         if (q.dedupeKey) {
           entries[q.dedupeKey] = nowMs;
@@ -737,25 +742,38 @@ self.addEventListener('message', (event) => {
 
   if (payload.type === 'SGE_SHOW_NOTIFICATION' && payload.notification) {
     const n = payload.notification;
-    const defaultIcon = scopeUrl('pwa-192x192.png');
-    const title = n.title || 'SGE-NG • Alerta';
-    const options = {
-      body: n.body || '',
-      icon: n.icon || defaultIcon,
-      badge: n.badge || defaultIcon,
-      tag: n.tag || `sge-local-${Date.now()}`,
-      renotify: true,
-      requireInteraction: Boolean(n.requireInteraction || n.urgente),
-      vibrate: n.urgente ? [220, 100, 220, 100, 220] : [140, 70, 140],
-      silent: Boolean(n.silent),
-      data: n.data || { url: scopeUrl(''), tab: 'dashboard' },
-      actions: Array.isArray(n.actions) ? n.actions : [
-        { action: 'abrir', title: 'Ver Detalhes' },
-        { action: 'dispensar', title: 'Fechar' }
-      ]
-    };
-
-    event.waitUntil(self.registration.showNotification(title, options));
+    event.waitUntil(
+      (async () => {
+        // Garantir isolamento por utilizador mesmo ao nível do Service Worker
+        const destUserId = n.data && n.data.destinatarioUserId;
+        if (destUserId) {
+          try {
+            const state = await readReminderRecord('schedule_state');
+            if (state && state.userId && state.userId !== destUserId) {
+              return;
+            }
+          } catch {}
+        }
+        const defaultIcon = scopeUrl('pwa-192x192.png');
+        const title = n.title || 'SGE-NG • Alerta';
+        const options = {
+          body: n.body || '',
+          icon: n.icon || defaultIcon,
+          badge: n.badge || defaultIcon,
+          tag: n.tag || `sge-local-${Date.now()}`,
+          renotify: true,
+          requireInteraction: Boolean(n.requireInteraction || n.urgente),
+          vibrate: n.urgente ? [220, 100, 220, 100, 220] : [140, 70, 140],
+          silent: Boolean(n.silent),
+          data: n.data || { url: scopeUrl(''), tab: 'dashboard' },
+          actions: Array.isArray(n.actions) ? n.actions : [
+            { action: 'abrir', title: 'Ver Detalhes' },
+            { action: 'dispensar', title: 'Fechar' }
+          ]
+        };
+        await self.registration.showNotification(title, options);
+      })()
+    );
   }
 
   if (payload.type === 'SGE_SYNC_REMINDER_STATE' && payload.state) {

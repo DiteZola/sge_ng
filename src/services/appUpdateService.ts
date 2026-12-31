@@ -237,10 +237,11 @@ class AppUpdateService {
       if (path.startsWith('/documentos')) {
         bases.add(`${origin}/documentos/`);
       }
-      bases.add(`${origin}/`);
+      const lista = Array.from(bases);
+      return lista.slice(0, 2);
     } catch {}
 
-    return Array.from(bases);
+    return Array.from(bases).slice(0, 2);
   }
 
   private obterBaseUrlPrincipal(): string {
@@ -370,16 +371,16 @@ class AppUpdateService {
       } catch {}
     }
 
-    // Verificação imediata + periódica (30s) + foco + reconexão
+    // Verificação adiada (4s) + periódica leve (180s) + foco + reconexão (evita competir com o carregamento inicial)
     setTimeout(() => {
       this.verificarAtualizacaoAgora().catch(() => {});
-    }, 150);
+    }, 4000);
 
     setInterval(() => {
       if ((typeof navigator === 'undefined' || navigator.onLine) && (typeof document === 'undefined' || document.visibilityState === 'visible')) {
         this.verificarAtualizacaoAgora().catch(() => {});
       }
-    }, 30 * 1000);
+    }, 180 * 1000);
 
     window.addEventListener('online', () => {
       this.verificarAtualizacaoAgora().catch(() => {});
