@@ -107,7 +107,7 @@ export const InitialSetupModal: React.FC<InitialSetupModalProps> = ({
               </span>
               <h2 className="text-xl font-black">Cadastro do Administrador Geral</h2>
               <p className="text-xs text-blue-200">
-                Ativação do Sistema SGE-NG e Enclave de Criptografia AES-256
+                Ativação do Sistema SKOLA360 e Enclave de Criptografia AES-256
               </p>
             </div>
           </div>

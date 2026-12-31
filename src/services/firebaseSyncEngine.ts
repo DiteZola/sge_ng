@@ -3232,7 +3232,7 @@ class FirebaseSyncEngine {
       const payload: Record<string, any> = sanitizarParaFirestore({
         ...cfgPersistida,
         id: 'global',
-        nomeSistema: String(cfgPersistida.nomeSistema || 'SGE-NG').slice(0, 150),
+        nomeSistema: String(cfgPersistida.nomeSistema || 'SKOLA360').slice(0, 150),
         subtituloSistema: String(cfgPersistida.subtituloSistema || '').slice(0, 250),
         ministerioNome: String(cfgPersistida.ministerioNome || '').slice(0, 250),
         pais: String(cfgPersistida.pais || 'República de Angola').slice(0, 100),

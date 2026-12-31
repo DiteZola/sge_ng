@@ -1694,7 +1694,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const backup = {
       escola,
       dataExportacao: new Date().toISOString(),
-      versaoSistema: 'SGE-NG Angola 2026',
+      versaoSistema: 'SKOLA360 2026',
       totalAlunos: alunos.length,
       totalTurmas: turmas.length,
       totalFuncionarios: todosFuncionarios.length,
@@ -2030,7 +2030,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     </span>
                   </div>
                   <h1 className="text-xl sm:text-2xl font-black tracking-tight mt-1 text-white">
-                    {configSistema.nomeSistema || 'SGE-NG'} — Centro de Comando & Controlo Geral
+                    {configSistema.nomeSistema || 'SKOLA360'} — Centro de Comando & Controlo Geral
                   </h1>
                   <p className="text-xs sm:text-sm text-blue-200 mt-0.5 max-w-3xl">
                     Supervisão executiva da rede nacional de instituições de ensino, nomeação de Diretores Gerais, auditoria operacional e homologação de pautas.

@@ -1144,7 +1144,7 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
       if (!content) return;
       const validacao = await dbService.validarBackupJSONAsync(content, isAdminGeral ? undefined : escola.id);
       if (!validacao.valido) {
-        notificarErro(validacao.erro || 'O ficheiro selecionado não possui um formato JSON válido do SGE-NG.');
+        notificarErro(validacao.erro || 'O ficheiro selecionado não possui um formato JSON válido do SKOLA360.');
         return;
       }
       setBackupPendente({
@@ -1762,7 +1762,7 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
                     <input
                       type="text"
                       disabled={!isAdminGeral}
-                      value={configSistema.nomeSistema || 'SGE-NG'}
+                      value={configSistema.nomeSistema || 'SKOLA360'}
                       onChange={(e) => setConfigSistema({ ...configSistema, nomeSistema: e.target.value })}
                       className="w-full p-2.5 border border-gray-300 rounded-lg bg-white disabled:bg-gray-100 font-medium"
                     />
@@ -4301,7 +4301,7 @@ export const SystemAuditBackupView: React.FC<SystemAuditBackupViewProps> = ({
                 </h3>
               </div>
               <p className="text-xs text-gray-500 max-w-2xl leading-relaxed">
-                Administração centralizada de credenciais de login, suspensão preventiva de contas, redefinição de palavras-passe e auditoria de papéis oficiais no SGE-NG.
+                Administração centralizada de credenciais de login, suspensão preventiva de contas, redefinição de palavras-passe e auditoria de papéis oficiais no SKOLA360.
               </p>
             </div>
 

@@ -148,7 +148,7 @@ export const SystemInitialSetupView: React.FC<SystemInitialSetupViewProps> = ({
       securityEngine.registarEvento({
         categoria: 'SISTEMA',
         severidade: 'SUCESSO',
-        titulo: 'Sistema SGE-NG Inicializado com Sucesso',
+        titulo: 'Sistema SKOLA360 Inicializado com Sucesso',
         detalhes: `Administrador Geral ${adminCriado.nomeCompleto} ativado sem dependência de escola. Master-Lock antifraude e chave AES-256 operacionais.`
       });
 
@@ -177,7 +177,7 @@ export const SystemInitialSetupView: React.FC<SystemInitialSetupViewProps> = ({
                 República de Angola • Ministério da Educação
               </span>
               <h1 className="text-xl sm:text-2xl font-black tracking-tight leading-tight">
-                SGE-NG • Ativação Inicial do Sistema
+                SKOLA360 • Ativação Inicial do Sistema
               </h1>
               <span className="text-xs text-white/90 font-medium">
                 Registo do Administrador Geral Ministerial & Blindagem Criptográfica AES-256

@@ -349,7 +349,7 @@ export default function App() {
   const [escola, setEscola] = useState<Escola>(() => dbService.getEscolaAtiva());
   const [anosLectivos, setAnosLectivos] = useState<string[]>(() => dbService.getAnosLectivos(dbService.getEscolaAtiva()?.id));
 
-  // Estado Geral do SGE-NG: no arranque no Dashboard carrega apenas o essencial para a primeira pintura e difere as coleções pesadas em 1 frame
+  // Estado Geral do SKOLA360: no arranque no Dashboard carrega apenas o essencial para a primeira pintura e difere as coleções pesadas em 1 frame
   const carregarTodosNoInit = isAuthenticated && !deferirSecundariosNoArranque;
   const [turmas, setTurmas] = useState<Turma[]>(() => isAuthenticated ? dbService.obterTurmas() : []);
   const [disciplinas, setDisciplinas] = useState<Disciplina[]>(() => isAuthenticated ? dbService.obterDisciplinas() : []);
@@ -2387,7 +2387,7 @@ export default function App() {
               REPÚBLICA DE ANGOLA · MINISTÉRIO DA EDUCAÇÃO
             </p>
             <h2 className="text-sm font-bold text-white">
-              SGE-NG — Sistema de Gestão Escolar
+              SKOLA360 — Sistema de Gestão Escolar
             </h2>
           </div>
           <p className="text-xs text-slate-400">

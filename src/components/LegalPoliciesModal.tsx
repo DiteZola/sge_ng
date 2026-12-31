@@ -54,7 +54,7 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({ initialT
 
   if (!isOpen) return null;
 
-  const nomeSistema = configSistema.nomeSistema || 'SGE-NG';
+  const nomeSistema = configSistema.nomeSistema || 'SKOLA360';
   const emailDPO = configSistema.emailDPO || 'privacidade@sge-ng.ao';
   const telefoneSuporte = configSistema.telefoneSuporte || '+244 923 000 000';
   const versao = configSistema.politicaVersao || '1.0 (2026)';

@@ -25,7 +25,6 @@ import { PWAInstallButton } from './PWAInstallButton';
 import { PeriodNotificationBell } from './PeriodNotificationBell';
 import { dbService } from '../services/storage';
 import { appUpdateService, AppUpdateState } from '../services/appUpdateService';
-import { InsigniaAngola } from '../constants/insignia';
 import { useTheme } from '../services/themeService';
 import { usuarioPodeVerMensagem, ehMensagemLidaPorUsuario } from '../utils/messageVisibility';
 
@@ -209,20 +208,20 @@ export const Header: React.FC<HeaderProps> = ({
             <div className="flex items-center gap-2.5 min-w-0">
               <div
                 style={uiDesignMode === 'moderno_hub' ? { borderColor: `${hubCorDestaque}55` } : undefined}
-                className="h-9 w-9 sm:h-10 sm:w-10 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center shadow-2xs shrink-0 p-1 overflow-hidden"
-                title="Logótipo Oficial do Sistema"
+                className="h-9 w-9 sm:h-10 sm:w-10 rounded-xl bg-white border border-slate-200 dark:border-slate-700 flex items-center justify-center shadow-2xs shrink-0 p-0.5 overflow-hidden"
+                title="SKOLA360 - Sistema de Gestão Escolar"
               >
-                <InsigniaAngola
-                  size={34}
-                  customUrl={configSistema.insigniaNacionalUrl}
-                  className="object-contain"
+                <img
+                  src="./pwa-192x192.png"
+                  alt="SKOLA360"
+                  className="h-full w-full object-contain rounded-lg"
                 />
               </div>
 
               <div className="min-w-0">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="font-extrabold text-slate-950 dark:text-white text-sm sm:text-base tracking-tight whitespace-nowrap">
-                    {configSistema.nomeSistema || 'SGE-NG'}
+                    {configSistema.nomeSistema || 'SKOLA360'}
                   </span>
                   {isAdminGeral && (
                     <span className="hidden md:inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 whitespace-nowrap">

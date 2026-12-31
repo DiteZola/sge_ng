@@ -2214,7 +2214,7 @@ export const MinhasFinancasView: React.FC<MinhasFinancasViewProps> = ({ currentU
         <div id="minhas-financas-pdf-a4" className="bg-white text-slate-900 p-8 font-sans space-y-6">
           <div className="border-b-2 border-slate-900 pb-4 flex items-start justify-between">
             <div>
-              <p className="text-[10px] uppercase tracking-wider font-bold text-slate-500">Gestão Financeira Pessoal · SGE-NG</p>
+              <p className="text-[10px] uppercase tracking-wider font-bold text-slate-500">Gestão Financeira Pessoal · SKOLA360</p>
               <h1 className="text-lg font-bold text-slate-900 mt-1">Extrato & Resumo Financeiro — {mesExtensoSelecionado}</h1>
               <p className="text-xs text-slate-600">Titular: {currentUser.nomeCompleto} · Emitido em {formatarDataAngolana(hoje.toISOString().split('T')[0])}</p>
             </div>

@@ -521,7 +521,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               MINISTÉRIO DA EDUCAÇÃO
             </p>
             <h1 className="text-base sm:text-lg font-black text-white tracking-tight pt-1">
-              {configSistema.nomeSistema || 'SGE-NG'} — Sistema de Gestão Escolar
+              {configSistema.nomeSistema || 'SKOLA360'} — Sistema de Gestão Escolar
             </h1>
           </div>
         </div>
@@ -535,13 +535,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
         >
           
           <div className="text-center space-y-1">
-            {/* Logótipo Oficial Sem Palavras (Apenas o Símbolo) */}
+            {/* Logótipo Oficial SKOLA360 */}
             <div className="flex items-center justify-center mb-3">
-              <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 inline-flex items-center justify-center shadow-xs">
-                <InsigniaAngola 
-                  size={52} 
-                  customUrl={configSistema.insigniaNacionalUrl} 
-                  className="object-contain"
+              <div className="p-1.5 rounded-2xl bg-white border border-slate-200 dark:border-slate-700 inline-flex items-center justify-center shadow-xs h-16 w-16 overflow-hidden">
+                <img
+                  src="./pwa-192x192.png"
+                  alt="SKOLA360"
+                  className="h-full w-full object-contain rounded-xl"
                 />
               </div>
             </div>

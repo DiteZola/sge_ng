@@ -56,7 +56,7 @@ export const ArchitectureDocsView: React.FC = () => {
             <span className="px-2.5 py-0.5 text-xs font-bold bg-blue-100 text-blue-800 rounded-full border border-blue-300">
               Secção 4 da Especificação Técnica
             </span>
-            <span className="text-xs text-gray-500 font-medium">Arquitetura de Engenharia SGE-NG</span>
+            <span className="text-xs text-gray-500 font-medium">Arquitetura de Engenharia SKOLA360</span>
           </div>
           <h2 className="text-xl font-black text-gray-950 mt-1">
             Arquitetura, Modelagem ER, APIs & Engenharia Mobile Angola
@@ -123,7 +123,7 @@ export const ArchitectureDocsView: React.FC = () => {
         <div className="flex items-center space-x-2">
           <Network className="h-5 w-5 text-green-700" />
           <h3 className="text-base font-bold text-gray-900">
-            2. Especificação Formal das APIs RESTful do SGE-NG
+            2. Especificação Formal das APIs RESTful do SKOLA360
           </h3>
         </div>
 

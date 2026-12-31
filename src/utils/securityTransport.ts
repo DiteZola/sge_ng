@@ -1,5 +1,5 @@
 /**
- * SGE-NG - Transporte Seguro HTTPS & Diagnóstico de Velocidade de Carregamento
+ * SKOLA360 - Transporte Seguro HTTPS & Diagnóstico de Velocidade de Carregamento
  */
 
 export interface TransportSecurityInfo {

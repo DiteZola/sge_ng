@@ -37,7 +37,7 @@ export const AppUpdateBanner: React.FC = () => {
               Nova Atualização Disponível
             </h4>
             <p className="text-xs text-slate-200 leading-snug">
-              Uma nova versão do SGE-NG está pronta para ser aplicada quando lhe for conveniente. Pode continuar a trabalhar normalmente sem interrupções.
+              Uma nova versão do SKOLA360 está pronta para ser aplicada quando lhe for conveniente. Pode continuar a trabalhar normalmente sem interrupções.
             </p>
             {updateState.offlineNotice && (
               <div className="flex items-start space-x-1.5 text-[11px] text-amber-300 bg-amber-950/60 border border-amber-700/60 rounded-lg px-2.5 py-1.5 mt-1">

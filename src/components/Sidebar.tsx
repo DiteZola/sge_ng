@@ -667,7 +667,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div className="flex items-center justify-between gap-2 px-1">
               <div className="min-w-0">
                 <p className="text-[11px] font-black text-white uppercase tracking-wider truncate">
-                  {menuContext.escolaAtiva?.nomeOficial || 'SGE-NG HUB'}
+                  {menuContext.escolaAtiva?.nomeOficial || 'SKOLA360 HUB'}
                 </p>
                 <p className="text-[10px] text-slate-400 font-semibold truncate">
                   Sistema Integrado · {menuContext.escolaAtiva?.anoLectivoActivo || 'Ativo'}
@@ -1059,7 +1059,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className={`flex items-center justify-between text-[11px] font-semibold ${
             isModernoHub ? 'text-slate-200' : 'text-slate-700 dark:text-slate-300'
           }`}>
-            <span>SGE-NG Angola</span>
+            <span>SKOLA360</span>
             <span className={`font-bold px-1.5 py-0.2 rounded-sm text-[10px] ${
               isModernoHub
                 ? 'text-emerald-300 bg-emerald-950/70 border border-emerald-500/30'

@@ -28,7 +28,7 @@ export const PWAInstallButton: React.FC = () => {
           type="button"
           onClick={handleInstallClick}
           className="inline-flex items-center space-x-1.5 px-2 sm:px-2.5 py-1.5 text-xs font-bold text-white bg-blue-700 hover:bg-blue-800 rounded-lg shadow-xs transition-all border border-blue-500 cursor-pointer shrink-0"
-          title="Instalar o SGE-NG no dispositivo para acesso offline permanente sem navegador"
+          title="Instalar o SKOLA360 no dispositivo para acesso offline permanente sem navegador"
         >
           <Download className="h-3.5 w-3.5 shrink-0" />
           <span className="hidden xl:inline whitespace-nowrap">Instalar App</span>
@@ -103,7 +103,7 @@ export const PWAInstallButton: React.FC = () => {
       {installSuccess && (
         <div className="fixed bottom-4 right-4 z-50 flex items-center space-x-2 px-3 py-2 bg-green-700 text-white text-xs font-bold rounded-xl shadow-lg animate-in slide-in-from-bottom">
           <CheckCircle className="h-4 w-4" />
-          <span>SGE-NG instalado com sucesso no dispositivo!</span>
+          <span>SKOLA360 instalado com sucesso no dispositivo!</span>
         </div>
       )}
     </>

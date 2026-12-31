@@ -51,7 +51,7 @@ export const PWAInstallNotification: React.FC = () => {
             <div>
               <div className="flex items-center space-x-2 justify-center sm:justify-start">
                 <span className="font-extrabold text-xs sm:text-sm text-white tracking-wide">
-                  Instalar SGE Angola no seu Dispositivo
+                  Instalar SKOLA360 no seu Dispositivo
                 </span>
                 <span className="bg-emerald-500 text-white text-[9px] font-black px-1.5 py-0.2 rounded-full uppercase tracking-wider">
                   App PWA
@@ -103,7 +103,7 @@ export const PWAInstallNotification: React.FC = () => {
             </div>
 
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              Pode instalar o <strong>SGE-NG Angola</strong> no seu telemóvel, tablet ou computador para usá-lo como uma aplicação nativa rápida:
+              Pode instalar o <strong>SKOLA360</strong> no seu telemóvel, tablet ou computador para usá-lo como uma aplicação nativa rápida:
             </p>
 
             <div className="space-y-3 bg-slate-50 dark:bg-slate-800/80 p-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">

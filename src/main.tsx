@@ -82,7 +82,7 @@ class AppErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState>
             <div className="w-12 h-12 rounded-xl bg-amber-500/20 text-amber-400 mx-auto flex items-center justify-center font-black text-xl">
               !
             </div>
-            <h1 className="text-lg font-bold">Recuperação de Inicialização do SGE-NG</h1>
+            <h1 className="text-lg font-bold">Recuperação de Inicialização do SKOLA360</h1>
             <p className="text-xs text-slate-300 leading-relaxed">
               O sistema encontrou uma oscilação na renderização inicial. Os seus dados no dispositivo estão protegidos.
             </p>

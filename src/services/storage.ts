@@ -908,7 +908,7 @@ async function normalizarEPersistirFotoAlunoAsync(
 
 export const DEFAULT_CONFIGURACAO_SISTEMA: ConfiguracaoSistema = {
   insigniaNacionalUrl: '', // vazio carrega InsigniaAngola oficial
-  nomeSistema: 'SGE-NG',
+  nomeSistema: 'SKOLA360',
   subtituloSistema: 'Sistema de Gestão Escolar de Angola',
   ministerioNome: 'Ministério da Educação (MED)',
   pais: 'República de Angola',
@@ -10412,7 +10412,12 @@ export const dbService = {
   // ==========================================
   getConfiguracaoSistema: (): ConfiguracaoSistema => {
     const raw = getLocal<ConfiguracaoSistema>(STORAGE_KEYS.CONFIGURACAO_SISTEMA, DEFAULT_CONFIGURACAO_SISTEMA);
-    return hidratarMidiaConfigSistema(raw);
+    const hydrated = hidratarMidiaConfigSistema(raw);
+    const nomeAtual = String(hydrated?.nomeSistema || '').trim();
+    if (!nomeAtual || nomeAtual.toUpperCase() === 'SGE-NG' || nomeAtual.toUpperCase() === 'SGE ANGOLA') {
+      return { ...hydrated, nomeSistema: 'SKOLA360' };
+    }
+    return hydrated;
   },
   salvarConfiguracaoSistema: (config: ConfiguracaoSistema): void => {
     const agora = new Date().toISOString();
@@ -10971,7 +10976,7 @@ export const dbService = {
       // 2. Definir Configuração do Sistema em Modo de Execução Oficial
       const config: ConfiguracaoSistema = {
         insigniaNacionalUrl: configSistema?.insigniaNacionalUrl || '',
-        nomeSistema: configSistema?.nomeSistema || 'SGE-NG',
+        nomeSistema: configSistema?.nomeSistema || 'SKOLA360',
         subtituloSistema: 'Sistema de Gestão Escolar de Angola',
         ministerioNome: configSistema?.ministerioNome || 'Ministério da Educação (MED)',
         pais: 'República de Angola',

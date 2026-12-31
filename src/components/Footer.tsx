@@ -45,7 +45,7 @@ export const Footer: React.FC<FooterProps> = ({
         {/* Lado Esquerdo: Copyright e Sistema */}
         <div className="flex flex-wrap items-center justify-center sm:justify-start gap-1.5 text-center sm:text-left">
           <span className={`font-semibold ${isHub || isDark ? 'text-slate-100' : 'text-slate-900 dark:text-slate-100'}`}>
-            &copy; {anoAtual} Sistema de Gestão Escolar (SGE-NG)
+            &copy; {anoAtual} Sistema de Gestão Escolar (SKOLA360)
           </span>
           <span className="hidden sm:inline text-slate-400 dark:text-slate-600">&bull;</span>
           <span className={`font-medium ${isHub || isDark ? 'text-slate-400' : 'text-slate-500 dark:text-slate-400'}`}>

@@ -1,4 +1,4 @@
-// Service Worker Notifications & Offline App-Shell Handler for SGE-NG
+// Service Worker Notifications & Offline App-Shell Handler for SKOLA360
 // Handles Push events, Offline/Closed-Browser Scheduled Alerts (PeriodicSync, Sync, TimestampTrigger),
 // Shared IndexedDB Reminder State, Notification Click deep-linking, and Offline App-Shell Caching.
 
@@ -362,7 +362,7 @@ function computeDueLessonReminders(state, now) {
         targetMin,
         dedupeKey: `${dataHoje}_GERAL_${slot.id}_AVISO5_${formatMinutos(targetMin)}`,
         title: `⏰ Faltam 5 min — ${slot.numeroTempo}º Tempo (${slot.rotuloTurno})`,
-        body: `Mudança de tempo letivo às ${slot.inicioStr}. ${state.escolaNome || 'SGE-NG'}.`,
+        body: `Mudança de tempo letivo às ${slot.inicioStr}. ${state.escolaNome || 'SKOLA360'}.`,
         tag: `sge-geral-pre-${slot.id}-${dataHoje}`,
         icon,
         categoria: 'MUDANCA_TEMPO',
@@ -465,7 +465,7 @@ async function checkAndDispatchDueReminders() {
             categoria: q.categoria || 'COMUNICACAO'
           },
           actions: [
-            { action: 'abrir', title: 'Abrir no SGE-NG' },
+            { action: 'abrir', title: 'Abrir no SKOLA360' },
             { action: 'dispensar', title: 'Dispensar' }
           ]
         });
@@ -616,7 +616,7 @@ if (!IS_WORKBOX) {
           } catch {
             if (cachedShell) return cachedShell;
             return new Response(
-              '<!doctype html><html lang="pt"><meta charset="utf-8"><title>SGE-NG Offline</title><body style="font-family:sans-serif;padding:24px;text-align:center;"><h2>SGE-NG Modo Offline</h2><p>Recarregue a página para restaurar a sessão local.</p></body></html>',
+              '<!doctype html><html lang="pt"><meta charset="utf-8"><title>SKOLA360 Offline</title><body style="font-family:sans-serif;padding:24px;text-align:center;"><h2>SKOLA360 Modo Offline</h2><p>Recarregue a página para restaurar a sessão local.</p></body></html>',
               { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
             );
           }
@@ -773,7 +773,7 @@ if (IS_WORKBOX) {
         if (netRes) return netRes;
 
         return new Response(
-          '<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SGE-NG Offline</title><body style="font-family:system-ui,sans-serif;background:#0F2942;color:#fff;min-height:100vh;display:flex;align-items:center;justify-content:center;margin:0;padding:24px;text-align:center;"><div><h2>SGE-NG Modo Offline</h2><p style="color:#cbd5e1;font-size:14px;">Ligue-se à internet uma única vez para transferir os ficheiros iniciais. Depois o sistema abrirá sempre mesmo sem internet.</p><button onclick="location.reload()" style="margin-top:12px;padding:10px 20px;border:0;border-radius:10px;background:#2563eb;color:#fff;font-weight:700;cursor:pointer;">Tentar Novamente</button></div></body></html>',
+          '<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SKOLA360 Offline</title><body style="font-family:system-ui,sans-serif;background:#0F2942;color:#fff;min-height:100vh;display:flex;align-items:center;justify-content:center;margin:0;padding:24px;text-align:center;"><div><h2>SKOLA360 Modo Offline</h2><p style="color:#cbd5e1;font-size:14px;">Ligue-se à internet uma única vez para transferir os ficheiros iniciais. Depois o sistema abrirá sempre mesmo sem internet.</p><button onclick="location.reload()" style="margin-top:12px;padding:10px 20px;border:0;border-radius:10px;background:#2563eb;color:#fff;font-weight:700;cursor:pointer;">Tentar Novamente</button></div></body></html>',
           { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
         );
       })()
@@ -985,15 +985,15 @@ self.addEventListener('push', (event) => {
       data = event.data.json();
     } catch {
       try {
-        data = { title: 'SGE-NG • Notificação Escolar', body: event.data.text() };
+        data = { title: 'SKOLA360 • Notificação Escolar', body: event.data.text() };
       } catch {
-        data = { title: 'SGE-NG • Notificação Escolar', body: 'Nova atualização no sistema.' };
+        data = { title: 'SKOLA360 • Notificação Escolar', body: 'Nova atualização no sistema.' };
       }
     }
   }
 
   const defaultIcon = scopeUrl('pwa-192x192.png');
-  const title = data.title || 'SGE-NG • Alerta Escolar';
+  const title = data.title || 'SKOLA360 • Alerta Escolar';
   const options = {
     body: data.body || '',
     icon: data.icon || defaultIcon,
@@ -1012,7 +1012,7 @@ self.addEventListener('push', (event) => {
       timestamp: Date.now()
     },
     actions: Array.isArray(data.actions) ? data.actions : [
-      { action: 'abrir', title: 'Abrir no SGE-NG' },
+      { action: 'abrir', title: 'Abrir no SKOLA360' },
       { action: 'dispensar', title: 'Dispensar' }
     ]
   };
@@ -1044,7 +1044,7 @@ self.addEventListener('message', (event) => {
           } catch {}
         }
         const defaultIcon = scopeUrl('pwa-192x192.png');
-        const title = n.title || 'SGE-NG • Alerta';
+        const title = n.title || 'SKOLA360 • Alerta';
         const options = {
           body: n.body || '',
           icon: n.icon || defaultIcon,

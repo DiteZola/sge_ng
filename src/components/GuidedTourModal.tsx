@@ -84,12 +84,12 @@ export const GuidedTourModal: React.FC<GuidedTourModalProps> = ({
   const steps: TourStep[] = [
     {
       id: 'boas_vindas',
-      badge: 'Bem-vindo ao SGE-NG',
+      badge: 'Bem-vindo ao SKOLA360',
       badgeColor: 'bg-blue-100 text-blue-900 border-blue-200',
       icon: <Sparkles className="w-8 h-8 text-amber-500" />,
       titulo: `Olá, ${currentUser.nomeCompleto.split(' ')[0]}! Conheça a sua Plataforma`,
       subtitulo: `Sistema Integrado de Gestão Escolar e Pedagógica adaptado às normas curriculares do Ministério da Educação de Angola (MED).`,
-      descricao: `O SGE-NG foi concebido para simplificar e garantir rigor na gestão de instituições escolares em Angola. Como ${currentUser.cargo || currentUser.role}, você tem acesso a ferramentas pedagógicas exclusivas e seguras.`,
+      descricao: `O SKOLA360 foi concebido para simplificar e garantir rigor na gestão de instituições escolares em Angola. Como ${currentUser.cargo || currentUser.role}, você tem acesso a ferramentas pedagógicas exclusivas e seguras.`,
       destaques: [
         {
           icon: <ShieldCheck className="w-5 h-5 text-emerald-600" />,
@@ -335,7 +335,7 @@ export const GuidedTourModal: React.FC<GuidedTourModalProps> = ({
                   </span>
                 </div>
                 <h3 className="text-xs sm:text-sm font-bold text-slate-200 mt-0.5 truncate max-w-xs sm:max-w-md">
-                  Guia Oficial do SGE-NG Angola
+                  Guia Oficial do SKOLA360
                 </h3>
               </div>
             </div>

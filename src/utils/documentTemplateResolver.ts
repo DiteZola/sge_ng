@@ -381,13 +381,13 @@ export function formatarNomeEstudanteNatural(nome?: string): string {
 export function limparMencoesSoftwareTexto(texto?: string): string {
   if (!texto) return '';
   return texto
-    .replace(/Sistema de Gest[aã]o Escolar\s*\(?SGE-NG(?:\s*Angola)?\)?/gi, '')
-    .replace(/Emitido eletr[oô]nicamente(?:\s+pelo\s+SGE-NG(?:\s*Angola)?)?/gi, 'Emitido oficialmente')
-    .replace(/Emitido electr[oó]nicamente(?:\s+pelo\s+SGE-NG(?:\s*Angola)?)?/gi, 'Emitido oficialmente')
+    .replace(/Sistema de Gest[aã]o Escolar\s*\(?(?:SGE-NG|SKOLA360)(?:\s*Angola)?\)?/gi, '')
+    .replace(/Emitido eletr[oô]nicamente(?:\s+pelo\s+(?:SGE-NG|SKOLA360)(?:\s*Angola)?)?/gi, 'Emitido oficialmente')
+    .replace(/Emitido electr[oó]nicamente(?:\s+pelo\s+(?:SGE-NG|SKOLA360)(?:\s*Angola)?)?/gi, 'Emitido oficialmente')
     .replace(/Documento\s+gerado\s+automaticamente[^.\n]*\.?/gi, '')
     .replace(/Gerado\s+automaticamente[^.\n]*\.?/gi, '')
-    .replace(/Autenticidade\s+SGE-NG/gi, 'Autenticidade Escolar')
-    .replace(/\bSGE-NG(?:\s*Angola)?\b/gi, '')
+    .replace(/Autenticidade\s+(?:SGE-NG|SKOLA360)/gi, 'Autenticidade Escolar')
+    .replace(/\b(?:SGE-NG|SKOLA360)(?:\s*Angola)?\b/gi, '')
     .replace(/\bSGE\b/gi, '')
     .replace(/\bFirebase\b/gi, '')
     .replace(/\bFirestore\b/gi, '')

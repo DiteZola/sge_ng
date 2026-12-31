@@ -703,7 +703,7 @@ export const RealtimeSecurityModal: React.FC<RealtimeSecurityModalProps> = ({
         <div className="bg-slate-950 px-6 py-3 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
           <div className="flex items-center space-x-2">
             <span className="w-2 h-2 rounded-full bg-emerald-400" />
-            <span>Enclave Criptográfico Seguro SGE-NG Angola</span>
+            <span>Enclave Criptográfico Seguro SKOLA360</span>
           </div>
           <button
             onClick={onClose}
