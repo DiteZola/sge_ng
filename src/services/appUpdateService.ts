@@ -7,6 +7,7 @@ export type UpdateValidationStatus = 'idle' | 'validated' | 'retry_needed';
 export interface AppUpdateState {
   currentVersion: string;
   latestVersion: string | null;
+  latestAppVersion?: string | null;
   updateAvailable: boolean;
   offlineReady: boolean;
   updatingNow: boolean;
@@ -427,15 +428,22 @@ class AppUpdateService {
     });
   }
 
-  private marcarAtualizacaoDisponivel(version: string, source: 'sw' | 'version_json') {
+  private marcarAtualizacaoDisponivel(version: string, source: 'sw' | 'version_json', appVersion?: string) {
     const cleanVersion = (version || '').trim() || 'Nova versão disponível';
+    const cleanAppVersion = (appVersion || '').trim() || null;
     // Nunca sobrescrever uma versão real detetada via version.json com o texto genérico de SW
     const isGenericNew = cleanVersion.startsWith('Nova versão');
     const currentLatest = this.state.latestVersion || '';
     const isCurrentReal = Boolean(currentLatest && !currentLatest.startsWith('Nova versão'));
     const nextVersion = isGenericNew && isCurrentReal ? currentLatest : cleanVersion;
+    const nextAppVersion = cleanAppVersion || this.state.latestAppVersion || null;
 
-    if (this.state.updateAvailable && this.state.latestVersion === nextVersion && this.state.checkSource === source) {
+    if (
+      this.state.updateAvailable &&
+      this.state.latestVersion === nextVersion &&
+      this.state.checkSource === source &&
+      (!nextAppVersion || this.state.latestAppVersion === nextAppVersion)
+    ) {
       return;
     }
 
@@ -452,11 +460,12 @@ class AppUpdateService {
     this.setState({
       updateAvailable: true,
       latestVersion: nextVersion,
+      latestAppVersion: nextAppVersion,
       checkSource: isCurrentReal && isGenericNew ? (this.state.checkSource || source) : source,
       offlineNotice: null
     });
 
-    const payload = { type: 'SGE_UPDATE_FOUND', version: nextVersion, source, ts: Date.now() };
+    const payload = { type: 'SGE_UPDATE_FOUND', version: nextVersion, appVersion: nextAppVersion, source, ts: Date.now() };
     try {
       this.broadcastChannel?.postMessage(payload);
     } catch {}
@@ -464,7 +473,35 @@ class AppUpdateService {
       localStorage.setItem(STORAGE_BROADCAST_KEY, JSON.stringify(payload));
     } catch {}
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('sge_nova_versao_disponivel', { detail: { version: nextVersion, source } }));
+      window.dispatchEvent(new CustomEvent('sge_nova_versao_disponivel', { detail: { version: nextVersion, appVersion: nextAppVersion, source } }));
+
+      // Disparar notificação do sistema/SW (uma vez por versão) quando o utilizador concedeu permissão
+      try {
+        const notifKey = `sge_update_notified_${nextVersion}`;
+        if (!sessionStorage.getItem(notifKey) && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          sessionStorage.setItem(notifKey, '1');
+          const rotulo = nextAppVersion ? `v${nextAppVersion}` : nextVersion;
+          const title = `SKOLA360 • Nova Versão Disponível (${rotulo})`;
+          const body = 'Uma nova atualização do sistema foi publicada no servidor. Toque em "Atualizar Agora" quando for conveniente.';
+          const icon = new URL('./pwa-192x192.png', this.obterBaseUrlPrincipal()).href;
+          if (this.swRegistration?.active) {
+            this.swRegistration.active.postMessage({
+              type: 'SGE_SHOW_NOTIFICATION',
+              notification: {
+                title,
+                body,
+                icon,
+                badge: icon,
+                tag: `skola360-update-${nextVersion}`,
+                requireInteraction: false,
+                data: { url: this.obterBaseUrlPrincipal(), tab: 'dashboard', categoria: 'SISTEMA' }
+              }
+            });
+          } else {
+            new Notification(title, { body, icon, tag: `skola360-update-${nextVersion}` });
+          }
+        }
+      } catch {}
     }
   }
 
@@ -568,14 +605,16 @@ class AppUpdateService {
           if (!rawText || rawText.trim().startsWith('<')) return null;
           const data = JSON.parse(rawText);
           const version = typeof data?.version === 'string' ? data.version.trim() : '';
+          const appVersion = typeof data?.appVersion === 'string' ? data.appVersion.trim() : '';
           const buildTime = typeof data?.buildTime === 'string' ? data.buildTime.trim() : '';
           if (!version && !buildTime) return null;
-          return { version, buildTime };
+          return { version, appVersion, buildTime };
         })
       );
       for (const r of resultados) {
         if (r.status === 'fulfilled' && r.value) {
           const remoteVersion = r.value.version;
+          const remoteAppVersion = r.value.appVersion;
           const remoteBuildMs = r.value.buildTime ? Date.parse(r.value.buildTime) || 0 : 0;
           const versaoMaisAntigaEmCache = Boolean(
             remoteBuildMs > 0 && localBuildTimeMs > 0 && remoteBuildMs < localBuildTimeMs - 1000
@@ -588,7 +627,7 @@ class AppUpdateService {
           const buildMaisRecente = Boolean(remoteBuildMs && localBuildTimeMs && localVersion !== 'dev-local' && remoteBuildMs > localBuildTimeMs + 1000);
           if (mudouVersao || buildMaisRecente) {
             hasUpdate = true;
-            this.marcarAtualizacaoDisponivel(remoteVersion || 'Nova versão disponível', 'version_json');
+            this.marcarAtualizacaoDisponivel(remoteVersion || 'Nova versão disponível', 'version_json', remoteAppVersion);
           }
           break;
         }
