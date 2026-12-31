@@ -1,23 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <rect width="512" height="512" rx="108" fill="#FFFFFF"/>
-  <!-- Outer dark navy swoosh arc (left/top/bottom) -->
-  <path
-    d="M 340 94
-       A 188 188 0 1 0 340 418
-       A 168 168 0 1 1 340 94 Z"
-    fill="#0C265B"
-  />
-  <!-- Inner bright cyan swoosh arc (right/top/bottom) -->
-  <path
-    d="M 184 118
-       A 160 160 0 1 1 184 394
-       A 141 141 0 1 0 184 118 Z"
-    fill="#00B8D4"
-  />
-  <!-- Lime-green graduation cap top diamond -->
-  <polygon points="256,160 356,222 256,284 156,222" fill="#63F200"/>
-  <!-- Lower cap band chevron -->
-  <path d="M 192,258 L 256,298 L 320,258 L 320,308 L 256,348 L 192,308 Z" fill="#63F200"/>
-  <!-- Right tassel -->
-  <rect x="334" y="220" width="22" height="86" rx="3" fill="#63F200"/>
+  <!-- Outer dark navy swoosh arc -->
+  <path d="M 332 102 A 176 176 0 1 0 332 410 A 158 158 0 1 1 332 102 Z" fill="#0B2A6B"/>
+  <!-- Inner bright cyan swoosh arc -->
+  <path d="M 186 122 A 150 150 0 1 1 186 390 A 134 134 0 1 0 186 122 Z" fill="#00B8E6"/>
+  <!-- Cap upper diamond (lime green) -->
+  <polygon points="256,162 324,204 222,268 158,224" fill="#6BF000"/>
+  <!-- Cap left lower facet (lime green) -->
+  <polygon points="192,258 228,282 192,306" fill="#6BF000"/>
+  <!-- Cap right tassel (lime green) -->
+  <path d="M 318,224 L 350,224 L 350,308 L 332,308 L 332,244 L 314,254 Z" fill="#6BF000"/>
+  <!-- Cap lower right base (dark navy) -->
+  <polygon points="232,324 318,268 318,308 256,348" fill="#0B2A6B"/>
+  <!-- Dynamic upward cyan swoosh & arrow -->
+  <path d="M 118,318 C 122,380 218,348 366,144 C 242,308 142,350 118,318 Z" fill="#00B8E6"/>
+  <polygon points="396,104 352,134 374,142" fill="#00B8E6"/>
+  <polygon points="396,104 374,142 384,166" fill="#0B2A6B"/>
 </svg>
