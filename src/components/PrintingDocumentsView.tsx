@@ -72,14 +72,10 @@ import {
   obterInformacaoEscala,
   calcularMACEstudante,
   calcularNotaTrimestralDinamica,
-  calcularMediaTrimestralComEstadoComponentes,
   calcularMediaFinal3Trimestre,
   classificarTipoAvaliacao,
   extrairNptCanonico,
-  isPeriodoGenuinamenteFechado,
   mesclarRegistrosPeriodo,
-  normalizarNomeDisc,
-  obterEscalaMaximaPorNivel,
   toNotaNumber,
   obterObservacaoDisciplina,
   obterObservacaoPautaGeral,
@@ -271,18 +267,11 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
     const clNorm = normalizarClasse(classeAlvo || '');
     const triNum = trimestreAlvo ? normalizarTrimestreNumero(trimestreAlvo) : '';
     const triStr = triNum ? `${triNum}º Trimestre` : '';
-    const escMax = obterEscalaMaximaPorNivel(nivelEnsino as any, classeAlvo);
-    const compat = (r: RegraCalculoMAC) =>
-      obterEscalaMaximaPorNivel(r.nivelEnsino, r.classe) === escMax;
     return (
-      regrasMAC.find(r => r.escolaId === escola.id && normalizarClasse(r.classe) === clNorm && (!triStr || r.trimestre === triStr) && compat(r)) ||
-      regrasMAC.find(r => r.escolaId === escola.id && normalizarClasse(r.classe) === clNorm && compat(r)) ||
-      regrasMAC.find(r => r.escolaId === escola.id && nivelEnsino && r.nivelEnsino === nivelEnsino && compat(r)) ||
-      regrasMAC.find(r => normalizarClasse(r.classe) === clNorm && (!triStr || r.trimestre === triStr) && compat(r)) ||
-      regrasMAC.find(r => normalizarClasse(r.classe) === clNorm && compat(r)) ||
-      regrasMAC.find(r => r.escolaId === escola.id && compat(r)) ||
-      regrasMAC.find(r => compat(r)) ||
-      undefined
+      regrasMAC.find(r => normalizarClasse(r.classe) === clNorm && (!triStr || r.trimestre === triStr)) ||
+      regrasMAC.find(r => normalizarClasse(r.classe) === clNorm) ||
+      (nivelEnsino ? regrasMAC.find(r => r.nivelEnsino === nivelEnsino) : undefined) ||
+      regrasMAC[0]
     );
   };
 
@@ -1360,10 +1349,10 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
       const classeNotaNorm = normalizarClasse(tNota?.classe || (n as any).classeId || (n as any).classe || '');
       if (classeAlvo && classeNotaNorm) {
         if (classeNotaNorm !== alvoNorm) return false;
-        return !isClasseAtualDoAluno || !anoAluno || !n.anoLectivo || n.anoLectivo === anoAluno;
+        return !isClasseAtualDoAluno || !anoAluno || n.anoLectivo === anoAluno;
       }
       if (!isClasseAtualDoAluno) return false;
-      return !anoAluno || !n.anoLectivo || n.anoLectivo === anoAluno;
+      return !anoAluno || n.anoLectivo === anoAluno;
     });
 
     const homologadasAl = dbService.obterNotasHomologadasAluno(aluno.id);
@@ -1373,10 +1362,10 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
       const classeNotaNorm = normalizarClasse(tNota?.classe || n.classeId || n.classe || '');
       if (classeAlvo && classeNotaNorm) {
         if (classeNotaNorm !== alvoNorm) return false;
-        return !isClasseAtualDoAluno || !anoAluno || !n.anoLectivo || n.anoLectivo === anoAluno;
+        return !isClasseAtualDoAluno || !anoAluno || n.anoLectivo === anoAluno;
       }
       if (!isClasseAtualDoAluno) return false;
-      return !anoAluno || !n.anoLectivo || n.anoLectivo === anoAluno;
+      return !anoAluno || n.anoLectivo === anoAluno;
     });
 
     const extrairNptSeguro = (rec: any): number | null => {
@@ -1405,13 +1394,13 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
         if (normalizarTrimestreNumero(av.trimestre) !== triTarget) return false;
         const tAv = turmas.find(t => t.id === av.turmaId);
         if (isClasseAtualDoAluno && turmaContextoId && av.turmaId) {
-          return av.turmaId === turmaContextoId && (!anoAluno || !av.anoLectivo || av.anoLectivo === anoAluno);
+          return av.turmaId === turmaContextoId && (!anoAluno || av.anoLectivo === anoAluno);
         }
         if (classeAlvo) {
-          if (tAv?.classe) return normalizarClasse(tAv.classe) === alvoNorm && (!isClasseAtualDoAluno || !anoAluno || !av.anoLectivo || av.anoLectivo === anoAluno);
+          if (tAv?.classe) return normalizarClasse(tAv.classe) === alvoNorm && (!isClasseAtualDoAluno || !anoAluno || av.anoLectivo === anoAluno);
           return false;
         }
-        if (anoAluno && av.anoLectivo && av.anoLectivo !== anoAluno) return false;
+        if (anoAluno && av.anoLectivo !== anoAluno) return false;
         return true;
       });
 
@@ -1462,30 +1451,6 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
       return { mac: null, totalAvaliacoes: 0 };
     };
 
-    const periodosCfgAl = dbService.getPeriodosLetivos(escola.id, anoAluno);
-    const regimeAtivoAl = dbService.getRegimePeriodosAtivo(escola.id, anoAluno);
-    const notasTurmaDisc = notasConsolidadas.filter(n => {
-      if (anoAluno && n.anoLectivo && n.anoLectivo !== anoAluno) return false;
-      if (!notaCorrespondeDisciplina(n, disc)) return false;
-      if (turmaAl?.id && n.turmaId) return n.turmaId === turmaAl.id;
-      const tn = turmas.find(t => t.id === n.turmaId);
-      return normalizarClasse(tn?.classe || (n as any).classeId || '') === (alvoNorm || classeAtualAlNorm);
-    });
-    const notasTurmaTodas = notasConsolidadas.filter(n => {
-      if (anoAluno && n.anoLectivo && n.anoLectivo !== anoAluno) return false;
-      if (turmaAl?.id && n.turmaId) return n.turmaId === turmaAl.id;
-      const tn = turmas.find(t => t.id === n.turmaId);
-      return normalizarClasse(tn?.classe || (n as any).classeId || '') === (alvoNorm || classeAtualAlNorm);
-    });
-    const pautaHomologadaAl = Boolean(
-      juris.some(
-        j =>
-          (j.pautaHomologada || j.estado === 'Validada') &&
-          ((turmaAl?.id && j.turmasIds?.includes(turmaAl.id)) ||
-            normalizarClasse(j.classe) === (alvoNorm || classeAtualAlNorm))
-      )
-    );
-
     const resolverTrimestreAoVivo = (triNum: 1 | 2 | 3) => {
       const triStr = String(triNum) as '1' | '2' | '3';
       const noTriList = notasOficiaisDisc.filter((n: any) => normalizarTrimestreNumero(n.trimestre) === triStr);
@@ -1497,16 +1462,11 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
 
       const macNoTri = toNotaNumber(noTri?.mac);
       const macFonte = toNotaNumber(fonte?.mac);
-      const validadaDir = Boolean(
-        fonte?.validadaPelaDirecao ||
-        fonte?.origemNota === 'Direcao' ||
-        fonte?.origemNota === 'Administrativa'
-      );
-      // Mesma precedência do professor e do macEngine: MAC ao vivo vence quando não travado pela Direção
+      const validadaDir = Boolean(fonte?.validadaPelaDirecao || fonte?.origemNota === 'Direcao');
       const macNum =
         validadaDir && macNoTri !== undefined
           ? macNoTri
-          : liveMac.totalAvaliacoes > 0 && !validadaDir
+          : liveMac.totalAvaliacoes > 0 && (macNoTri === undefined || macNoTri === 0)
           ? liveMac.mac
           : macNoTri !== undefined
           ? macNoTri
@@ -1528,41 +1488,15 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
       let mtNum: number | null = null;
       if (hasInputs && !validadaDir) {
         const regraTri = obterRegraParaClasse(alvoNorm || classeAtualAlNorm, triNum, turmaAl?.nivelEnsino);
-        const recsTurmaDiscTri = notasTurmaDisc.filter(r => normalizarTrimestreNumero(r.trimestre) === triStr);
-        const hasNppTurma = provaProfessorAtiva && recsTurmaDiscTri.some(r => toNotaNumber(r.npp) !== undefined);
-        const hasNptTurma = recsTurmaDiscTri.some(r => extrairNptSeguro(r) !== null);
-        const hasMacTurma =
-          liveMac.totalAvaliacoes > 0 ||
-          recsTurmaDiscTri.some(r => {
-            const m = toNotaNumber(r.mac);
-            return m !== undefined && (m > 0 || (!hasNppTurma && !hasNptTurma));
-          });
-        const triFech = isPeriodoGenuinamenteFechado(triNum, periodosCfgAl, notasTurmaTodas, regimeAtivoAl);
-        const compEstado = {
-          mac: hasMacTurma,
-          npp: hasNppTurma,
-          npt: hasNptTurma,
-          fecharTotal: triFech || pautaHomologadaAl || (hasMacTurma && (!provaProfessorAtiva || hasNppTurma) && hasNptTurma)
-        };
-        const recSintetizado: NotaTrimestralConsolidada = {
-          ...(fonte || ({} as NotaTrimestralConsolidada)),
-          mac: macNum !== null ? macNum : undefined,
-          npp: nppNum !== null ? nppNum : undefined,
-          npt: nptNum !== null ? nptNum : undefined,
-          provaTrimestral: nptNum !== null ? nptNum : undefined
-        } as NotaTrimestralConsolidada;
-        mtNum = calcularMediaTrimestralComEstadoComponentes(
-          recSintetizado,
+        mtNum = calcularNotaTrimestralDinamica(
+          macNum ?? undefined,
+          nppNum ?? undefined,
+          nptNum ?? undefined,
           regraTri,
           triNum,
           alvoNorm || classeAtualAlNorm,
-          provaProfessorAtiva,
-          compEstado
-        );
-      } else if (noTri && toNotaNumber((noTri as any).mediaTrimestral) !== undefined) {
-        mtNum = toNotaNumber((noTri as any).mediaTrimestral) ?? null;
-      } else if (fonte && toNotaNumber((fonte as any).mediaTrimestral) !== undefined) {
-        mtNum = toNotaNumber((fonte as any).mediaTrimestral) ?? null;
+          provaProfessorAtiva
+        ).mediaTrimestral;
       } else if (noTri && toNotaNumber(noTri.notaFinal) !== undefined) {
         mtNum = toNotaNumber(noTri.notaFinal) ?? null;
       } else if (hasInputs) {
@@ -1653,14 +1587,21 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
         toNotaNumber((noFinal as any)?.notaExameEspecial) ??
         todosRegistrosDisc.map(m => toNotaNumber((m as any)?.notaExameEspecial)).find(v => v !== undefined);
 
-      // Escopo por (turma, disciplina) — evita que outra disciplina já no 2º/3º trimestre ou com exame zere esta disciplina
+      const periodosCfgAl = dbService.getPeriodosLetivos(escola.id, anoAluno);
+      const regimeAtivoAl = dbService.getRegimePeriodosAtivo(escola.id, anoAluno);
+      const notasEscopoTurmaOuClasse = notasConsolidadas.filter(n => {
+        if (anoAluno && n.anoLectivo && n.anoLectivo !== anoAluno) return false;
+        if (turmaAl?.id && n.turmaId === turmaAl.id) return true;
+        const tn = turmas.find(t => t.id === n.turmaId);
+        return normalizarClasse(tn?.classe || (n as any).classeId || '') === (alvoNorm || classeAtualAlNorm);
+      });
       const trimestresEsperadosScope = resolverTrimestresEsperadosScope(
-        notasTurmaDisc.length > 0 ? notasTurmaDisc : todasDoAlunoDisc,
+        notasEscopoTurmaOuClasse.length > 0 ? notasEscopoTurmaOuClasse : todasDoAlunoDisc,
         periodosCfgAl,
         regimeAtivoAl,
         'anual'
       );
-      const exameEsperadoScope = ehFinalCalc && notasTurmaDisc.some(n => toNotaNumber(n.notaExame) !== undefined);
+      const exameEsperadoScope = ehFinalCalc && notasEscopoTurmaOuClasse.some(n => toNotaNumber(n.notaExame) !== undefined);
 
       let valorFinal: number | null = null;
       if (mtsValidos.length > 0) {
@@ -4566,14 +4507,6 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                     ) : (
                       alunosDaTurma.map((aluno, idx) => {
                         const realDisc = discAtual ? resolverNotaRealParaAluno(aluno, discAtual, turmaSelecionada.classe, triParaDisc) : null;
-                        const delibDisc = juriTurmaSelecionada?.deliberacoes?.[aluno.id];
-                        const discNormAtual = normalizarNomeDisc(discAtual?.nome);
-                        const notaAltDisc = ehAnualDisc && discAtual
-                          ? delibDisc?.notasAlteradas?.find(na =>
-                              na.disciplinaId === discAtual.id ||
-                              (discNormAtual && normalizarNomeDisc(na.disciplinaNome) === discNormAtual)
-                            )
-                          : undefined;
                         const mac = fmtNotaPauta(realDisc?.mac);
                         const npp = fmtNotaPauta(realDisc?.npp);
                         const npt = fmtNotaPauta(realDisc?.npt);
@@ -4581,11 +4514,8 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                         const mt2 = fmtNotaPauta(realDisc?.mt2);
                         const mt3 = fmtNotaPauta(realDisc?.mt3);
                         const exame = ehClasseFinalTurma ? fmtNotaPauta(realDisc?.notaExame) : undefined;
-                        const rawValorDisc = notaAltDisc && typeof notaAltDisc.novaNota === 'number'
-                          ? notaAltDisc.novaNota
-                          : realDisc?.valorFinal;
-                        const notaPrincipalNum = rawValorDisc !== undefined && rawValorDisc !== null && !isNaN(Number(rawValorDisc))
-                          ? (ehAnualDisc ? Math.round(Number(rawValorDisc)) : Math.round(Number(rawValorDisc) * 10) / 10)
+                        const notaPrincipalNum = realDisc?.valorFinal !== undefined && realDisc?.valorFinal !== null && !isNaN(Number(realDisc.valorFinal))
+                          ? (ehAnualDisc ? Math.round(Number(realDisc.valorFinal)) : Math.round(Number(realDisc.valorFinal) * 10) / 10)
                           : null;
                         const obsDisc = obterObservacaoDisciplina(notaPrincipalNum, turmaSelecionada.classe, aluno.estado, regraVigenteDocumento);
 
@@ -4658,53 +4588,6 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                       })
                     )}
                   </tbody>
-                  {alunosDaTurma.length > 0 && discAtual && (() => {
-                    const notasValidasDisc = alunosDaTurma
-                      .filter(al => al.estado !== 'Desistente' && al.estado !== 'Transferido')
-                      .map(al => {
-                        const rD = resolverNotaRealParaAluno(al, discAtual, turmaSelecionada.classe, triParaDisc);
-                        const dAl = juriTurmaSelecionada?.deliberacoes?.[al.id];
-                        const dn = normalizarNomeDisc(discAtual.nome);
-                        const nAlt = ehAnualDisc
-                          ? dAl?.notasAlteradas?.find(na => na.disciplinaId === discAtual.id || (dn && normalizarNomeDisc(na.disciplinaNome) === dn))
-                          : undefined;
-                        const raw = nAlt && typeof nAlt.novaNota === 'number' ? nAlt.novaNota : rD.valorFinal;
-                        if (raw === null || raw === undefined || isNaN(Number(raw))) return null;
-                        return ehAnualDisc ? Math.round(Number(raw)) : Math.round(Number(raw) * 10) / 10;
-                      })
-                      .filter((v): v is number => v !== null);
-                    const mediaDiscTurma = notasValidasDisc.length > 0
-                      ? (Math.round((notasValidasDisc.reduce((a, b) => a + b, 0) / notasValidasDisc.length) * 10) / 10)
-                      : null;
-                    const posDisc = notasValidasDisc.filter(v => v >= escalaAprovacao).length;
-                    const negDisc = notasValidasDisc.length - posDisc;
-                    return (
-                      <tfoot className="bg-gray-100 border-t-2 border-black font-bold text-[10px]">
-                        <tr>
-                          <td
-                            colSpan={(camposDoc.mostrarNumeroProcessoMatricula ? 3 : 2) + 1 + (provaProfessorAtiva ? 1 : 0) + 1 + (ehAnualDisc ? 3 + (ehClasseFinalTurma ? 1 : 0) : 0)}
-                            className="p-1.5 border-r border-black text-right uppercase tracking-wide"
-                          >
-                            Média Real da Turma ({discAtual.nome}):
-                          </td>
-                          <td className="p-1.5 border-r border-black font-mono text-xs bg-gray-200">
-                            {mediaDiscTurma !== null ? mediaDiscTurma.toFixed(1) : '—'}
-                          </td>
-                          {!ehAnualDisc && ehTerceiroTriDisc && ehClasseFinalTurma && (
-                            <td className="p-1.5 border-r border-black">—</td>
-                          )}
-                          {camposDoc.mostrarComportamento && (
-                            <td className="p-1.5 border-r border-black">—</td>
-                          )}
-                          {camposDoc.mostrarSituacaoFinal && (
-                            <td className="p-1.5 text-[9px] font-mono">
-                              Pos: {posDisc} • Neg: {negDisc}
-                            </td>
-                          )}
-                        </tr>
-                      </tfoot>
-                    );
-                  })()}
                 </table>
               </div>
             );
@@ -4781,25 +4664,8 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                         const escalaInfoPauta = obterInformacaoEscala(turmaSelecionada.classe, turmaSelecionada.nivelEnsino);
                         const escalaAprovacao = regraVigenteDocumento?.notaMinimaAprovacao ?? escalaInfoPauta.notaAprovacao;
 
-                        const periodosCfgTurma = dbService.getPeriodosLetivos(escola.id, turmaSelecionada.anoLectivo || selectedAnoLectivo);
-                        const regimeTurma = dbService.getRegimePeriodosAtivo(escola.id, turmaSelecionada.anoLectivo || selectedAnoLectivo);
-                        const notasTurmaEscopoGeral = notasConsolidadas.filter(
-                          n => n.turmaId === turmaSelecionada.id && (!selectedAnoLectivo || !n.anoLectivo || n.anoLectivo === selectedAnoLectivo)
-                        );
-                        const periodoFechadoGeral =
-                          pautaSubTipo === 'trimestral'
-                            ? isPeriodoGenuinamenteFechado(Number(pautaTrimestre) as 1 | 2 | 3, periodosCfgTurma, notasTurmaEscopoGeral, regimeTurma)
-                            : isPeriodoGenuinamenteFechado((regimeTurma === 'Semestral' ? 2 : 3) as 1 | 2 | 3, periodosCfgTurma, notasTurmaEscopoGeral, regimeTurma);
-                        const exigirTodasDisciplinasGeral = periodoFechadoGeral || Boolean(juriTurmaSelecionada);
-
                         const notasLinha = disciplinasDaClasseDocumento.map(d => {
-                          const dNorm = normalizarNomeDisc(d.nome);
-                          const notaAlterada = pautaSubTipo === 'geral_final'
-                            ? deliberacao?.notasAlteradas?.find(na =>
-                                na.disciplinaId === d.id ||
-                                (dNorm && normalizarNomeDisc(na.disciplinaNome) === dNorm)
-                              )
-                            : undefined;
+                          const notaAlterada = deliberacao?.notasAlteradas?.find(na => na.disciplinaId === d.id);
                           const triAlvo = pautaSubTipo === 'trimestral' ? pautaTrimestre : undefined;
                           const realDetalhe = resolverNotaRealParaAluno(aluno, d, turmaSelecionada.classe, triAlvo);
                           const notaValor = notaAlterada && typeof notaAlterada.novaNota === 'number'
@@ -4813,8 +4679,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
 
                         const alunoAtivoLinha = aluno.estado !== 'Desistente' && aluno.estado !== 'Transferido';
                         const alunoTemAlgumaNotaLinha = notasLinha.some(item => item.nFmt !== null && !isNaN(item.nFmt));
-                        // Coerente com o macEngine: só atribui 0 a disciplinas sem nota quando o período está genuinamente fechado ou homologado pelo Júri
-                        const valoresParaCalculoLinha = alunoAtivoLinha && alunoTemAlgumaNotaLinha && exigirTodasDisciplinasGeral
+                        const valoresParaCalculoLinha = alunoAtivoLinha && alunoTemAlgumaNotaLinha
                           ? notasLinha.map(item => (item.nFmt !== null && !isNaN(item.nFmt) ? item.nFmt : 0))
                           : notasLinha.map(item => item.nFmt).filter((v): v is number => v !== null && !isNaN(v));
                         const somaNotas = valoresParaCalculoLinha.reduce((acc, v) => acc + v, 0);
@@ -4830,9 +4695,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                                 })()
                             : '-';
                         const obsGeral = obterObservacaoPautaGeral(
-                          alunoAtivoLinha && alunoTemAlgumaNotaLinha && exigirTodasDisciplinasGeral
-                            ? valoresParaCalculoLinha
-                            : notasLinha.map(n => n.nFmt),
+                          alunoAtivoLinha && alunoTemAlgumaNotaLinha ? valoresParaCalculoLinha : notasLinha.map(n => n.nFmt),
                           turmaSelecionada.classe,
                           aluno.estado,
                           regraVigenteDocumento
@@ -4946,60 +4809,6 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                       })
                     )}
                   </tbody>
-                  {alunosDaTurma.length > 0 && disciplinasDaClasseDocumento.length > 0 && (() => {
-                    const triAlvoFoot = pautaSubTipo === 'trimestral' ? pautaTrimestre : undefined;
-                    const ativosFoot = alunosDaTurma.filter(a => a.estado !== 'Desistente' && a.estado !== 'Transferido');
-                    const mediasPorDiscFoot = disciplinasDaClasseDocumento.map(d => {
-                      const dNorm = normalizarNomeDisc(d.nome);
-                      const vals = ativosFoot
-                        .map(al => {
-                          const delibAl = juriTurmaSelecionada?.deliberacoes?.[al.id];
-                          const nAlt = pautaSubTipo === 'geral_final'
-                            ? delibAl?.notasAlteradas?.find(na => na.disciplinaId === d.id || (dNorm && normalizarNomeDisc(na.disciplinaNome) === dNorm))
-                            : undefined;
-                          const realD = resolverNotaRealParaAluno(al, d, turmaSelecionada.classe, triAlvoFoot);
-                          const raw = nAlt && typeof nAlt.novaNota === 'number' ? nAlt.novaNota : realD.valorFinal;
-                          if (raw === null || raw === undefined || isNaN(Number(raw))) return null;
-                          return pautaSubTipo === 'geral_final' ? Math.round(Number(raw)) : Math.round(Number(raw) * 10) / 10;
-                        })
-                        .filter((v): v is number => v !== null);
-                      return vals.length > 0 ? Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 10) / 10 : null;
-                    });
-                    const discsValidasFoot = mediasPorDiscFoot.filter((v): v is number => v !== null);
-                    const mediaTurmaGeralFoot = discsValidasFoot.length > 0
-                      ? Math.round((discsValidasFoot.reduce((a, b) => a + b, 0) / discsValidasFoot.length) * 10) / 10
-                      : null;
-                    return (
-                      <tfoot className="bg-gray-100 border-t-2 border-black font-bold text-[10px]">
-                        <tr>
-                          <td colSpan={camposDoc.mostrarNumeroProcessoMatricula ? 3 : 2} className="p-1 border-r border-black text-right uppercase">
-                            Média / Disciplina:
-                          </td>
-                          {disciplinasDaClasseDocumento.map((d, dIdx) => (
-                            <td
-                              key={`foot-${d.id}`}
-                              colSpan={modoAnalitico ? subColsPerDisc.length : 1}
-                              className="p-1 border-r border-black font-mono text-center bg-gray-100"
-                            >
-                              {mediasPorDiscFoot[dIdx] !== null ? mediasPorDiscFoot[dIdx]!.toFixed(1) : '—'}
-                            </td>
-                          ))}
-                          <td className="p-1 border-r border-black">—</td>
-                          {camposDoc.mostrarMediaGeral && (
-                            <td className="p-1 border-r border-black font-mono bg-gray-200">
-                              {mediaTurmaGeralFoot !== null ? mediaTurmaGeralFoot.toFixed(1) : '—'}
-                            </td>
-                          )}
-                          {camposDoc.mostrarComportamento && (
-                            <td className="p-1 border-r border-black">—</td>
-                          )}
-                          {camposDoc.mostrarSituacaoFinal && (
-                            <td className="p-1 text-[9px]">Coerente</td>
-                          )}
-                        </tr>
-                      </tfoot>
-                    );
-                  })()}
                 </table>
               </div>
             );
@@ -5012,57 +4821,23 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
               ? (disciplinasDaClasseDocumento.find(d => d.id === pautaDisciplinaId) || disciplinasDaClasseDocumento[0])
               : undefined;
 
-            const periodosCfgResumo = dbService.getPeriodosLetivos(escola.id, turmaSelecionada.anoLectivo || selectedAnoLectivo);
-            const regimeResumo = dbService.getRegimePeriodosAtivo(escola.id, turmaSelecionada.anoLectivo || selectedAnoLectivo);
-            const notasTurmaResumo = notasConsolidadas.filter(
-              n => n.turmaId === turmaSelecionada.id && (!selectedAnoLectivo || !n.anoLectivo || n.anoLectivo === selectedAnoLectivo)
-            );
-            const exigirTodasResumo =
-              (pautaSubTipo === 'trimestral'
-                ? isPeriodoGenuinamenteFechado(Number(pautaTrimestre) as 1 | 2 | 3, periodosCfgResumo, notasTurmaResumo, regimeResumo)
-                : isPeriodoGenuinamenteFechado((regimeResumo === 'Semestral' ? 2 : 3) as 1 | 2 | 3, periodosCfgResumo, notasTurmaResumo, regimeResumo)) ||
-              Boolean(juriTurmaSelecionada);
-
             const resultadosResumo = alunosDaTurma.map(al => {
-              const delibAlResumo = juriTurmaSelecionada?.deliberacoes?.[al.id];
               if (pautaSubTipo === 'disciplina' && discAlvoResumo) {
                 const triParaDiscResumo = pautaDisciplinaPeriodo === 'anual' ? undefined : pautaDisciplinaPeriodo;
                 const real = resolverNotaRealParaAluno(al, discAlvoResumo, turmaSelecionada.classe, triParaDiscResumo);
-                const dnRes = normalizarNomeDisc(discAlvoResumo.nome);
-                const nAlt = !triParaDiscResumo
-                  ? delibAlResumo?.notasAlteradas?.find(na => na.disciplinaId === discAlvoResumo.id || (dnRes && normalizarNomeDisc(na.disciplinaNome) === dnRes))
-                  : undefined;
-                const rawVal = nAlt && typeof nAlt.novaNota === 'number' ? nAlt.novaNota : real.valorFinal;
-                const valArred = rawVal !== null && rawVal !== undefined && !isNaN(Number(rawVal))
-                  ? (!triParaDiscResumo ? Math.round(Number(rawVal)) : Math.round(Number(rawVal) * 10) / 10)
-                  : null;
-                const obs = obterObservacaoDisciplina(valArred, turmaSelecionada.classe, al.estado, regraVigenteDocumento);
+                const obs = obterObservacaoDisciplina(real.valorFinal, turmaSelecionada.classe, al.estado, regraVigenteDocumento);
                 return { al, categoria: obs.categoria };
               }
               const triAlvo = pautaSubTipo === 'trimestral' ? pautaTrimestre : undefined;
-              const mediasBrutas = disciplinasDaClasseDocumento.map(d => {
-                const dNorm = normalizarNomeDisc(d.nome);
-                const nAlt = pautaSubTipo === 'geral_final'
-                  ? delibAlResumo?.notasAlteradas?.find(na => na.disciplinaId === d.id || (dNorm && normalizarNomeDisc(na.disciplinaNome) === dNorm))
-                  : undefined;
-                const raw = nAlt && typeof nAlt.novaNota === 'number'
-                  ? nAlt.novaNota
-                  : resolverNotaRealParaAluno(al, d, turmaSelecionada.classe, triAlvo).valorFinal;
-                if (raw === null || raw === undefined || isNaN(Number(raw))) return null;
-                return pautaSubTipo === 'geral_final' ? Math.round(Number(raw)) : Math.round(Number(raw) * 10) / 10;
-              });
+              const mediasBrutas = disciplinasDaClasseDocumento.map(
+                d => resolverNotaRealParaAluno(al, d, turmaSelecionada.classe, triAlvo).valorFinal
+              );
               const alTemNota = mediasBrutas.some(v => v !== null && !isNaN(Number(v)));
-              const mediasParaObs = alTemNota && exigirTodasResumo && al.estado !== 'Desistente' && al.estado !== 'Transferido'
+              const mediasParaObs = alTemNota && al.estado !== 'Desistente' && al.estado !== 'Transferido'
                 ? mediasBrutas.map(v => (v !== null && !isNaN(Number(v)) ? Number(v) : 0))
                 : mediasBrutas;
               const obs = obterObservacaoPautaGeral(mediasParaObs, turmaSelecionada.classe, al.estado, regraVigenteDocumento);
-              let cat = obs.categoria;
-              if (pautaSubTipo === 'geral_final' && delibAlResumo) {
-                if (delibAlResumo.decisao === 'Aprovar') cat = 'Aprovado';
-                else if (delibAlResumo.decisao === 'Recurso') cat = 'Recurso';
-                else if (delibAlResumo.decisao === 'Nao_Aprovar') cat = 'Reprovado';
-              }
-              return { al, categoria: cat };
+              return { al, categoria: obs.categoria };
             });
 
             const avaliadosList = resultadosResumo.filter(

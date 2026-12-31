@@ -901,11 +901,8 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
       const taxaReprov = resCls.totalAvaliados > 0 ? (((resCls.recurso + resCls.reprovados) / resCls.totalAvaliados) * 100).toFixed(1) : '0.0';
       const taxaM = resCls.avaliadosM > 0 ? ((resCls.aprovadosM / resCls.avaliadosM) * 100).toFixed(1) : '0.0';
       const taxaF = resCls.avaliadosF > 0 ? ((resCls.aprovadosF / resCls.avaliadosF) * 100).toFixed(1) : '0.0';
-      const mediaCalc = resCls.totalAvaliados > 0
-        ? resCls.mediaNotas
-        : (resMediaCls.mediaGeral !== null ? resMediaCls.mediaGeral : null);
-      const media = mediaCalc !== null ? mediaCalc.toFixed(1) : '—';
-      const mediaNum = mediaCalc !== null ? mediaCalc : 0;
+      const media = resMediaCls.mediaGeral !== null ? resMediaCls.mediaGeral.toFixed(1) : '—';
+      const mediaNum = resMediaCls.mediaGeral !== null ? resMediaCls.mediaGeral : 0;
       const escalaCls = obterInformacaoEscala(classe, turmasCls[0]?.nivelEnsino);
       const mediaNormalizadaPct = resCls.totalAvaliados > 0
         ? parseFloat(Math.min(100, Math.max(0, (mediaNum / (escalaCls.escalaMaxima || 20)) * 100)).toFixed(1))

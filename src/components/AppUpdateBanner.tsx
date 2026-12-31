@@ -25,26 +25,17 @@ export const AppUpdateBanner: React.FC = () => {
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start space-x-3">
-          <div className="w-10 h-10 rounded-xl bg-white border border-blue-400/50 flex items-center justify-center shrink-0 mt-0.5 p-0.5 overflow-hidden relative">
-            <img src="./pwa-192x192.png" alt="SKOLA360" className="w-full h-full object-contain rounded-lg" />
-            {updateState.updatingNow && (
-              <span className="absolute inset-0 bg-slate-900/70 flex items-center justify-center">
-                <RefreshCw className="w-4 h-4 text-blue-300 animate-spin" />
-              </span>
+          <div className="w-9 h-9 rounded-xl bg-blue-600/25 border border-blue-400/50 flex items-center justify-center text-blue-300 shrink-0 mt-0.5">
+            {updateState.updatingNow ? (
+              <RefreshCw className="w-4 h-4 animate-spin" />
+            ) : (
+              <Sparkles className="w-4 h-4" />
             )}
           </div>
           <div className="space-y-1">
-            <div className="flex items-center flex-wrap gap-1.5">
-              <h4 className="text-xs font-black tracking-wide uppercase text-blue-300 flex items-center gap-1">
-                <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                <span>Nova Versão Disponível</span>
-              </h4>
-              {updateState.latestAppVersion && (
-                <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-mono font-bold tabular-nums">
-                  v{updateState.latestAppVersion}
-                </span>
-              )}
-            </div>
+            <h4 className="text-xs font-black tracking-wide uppercase text-blue-300">
+              Nova Atualização Disponível
+            </h4>
             <p className="text-xs text-slate-200 leading-snug">
               Uma nova versão do SKOLA360 está pronta para ser aplicada quando lhe for conveniente. Pode continuar a trabalhar normalmente sem interrupções.
             </p>

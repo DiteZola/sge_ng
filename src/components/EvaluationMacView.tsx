@@ -72,13 +72,10 @@ import { formatarDataHoraAngolana, hojeAngolano } from '../utils/dateFormat';
 import { 
   calcularMACEstudante, 
   calcularNotaTrimestralDinamica,
-  calcularMediaTrimestralComEstadoComponentes,
   calcularMediaFinal3Trimestre,
-  calcularEstatisticasDisciplinaPauta,
   classificarTipoAvaliacao,
   converterComportamentoParaConceito,
   extrairNptCanonico,
-  isPeriodoGenuinamenteFechado,
   obterEscalaMaximaPorNivel,
   obterInformacaoEscala,
   formatarTextoPorGenero,
@@ -2410,46 +2407,23 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                       const ptNum = ptVal !== '' ? parseFloat(ptVal.replace(/,/g, '.')) : undefined;
                       const temPt = ptNum !== undefined && !isNaN(ptNum);
 
-                      // Média Trimestral (MT) rigorosa e 100% idêntica às Pautas da Direção e Estatísticas
+                      // Média Trimestral (MT) rigorosa segundo a fórmula configurada
                       const macNum = resMAC.totalAvaliacoesUtilizadas > 0
                         ? resMAC.macCalculada
-                        : (typeof notaConsol?.mac === 'number' ? notaConsol.mac : undefined);
-                      const periodosCfgProf = dbService.getPeriodosLetivos(escola.id, escola.anoLectivoActivo);
-                      const regimeProf = dbService.getRegimePeriodosAtivo(escola.id, escola.anoLectivoActivo);
-                      const triNumProf = Number(selectedTrimestre) as 1 | 2 | 3;
-                      const notasTurmaDiscProf = notasConsolidadas.filter(
-                        c => correspondeDiscEval(c) && alunosDaTurma.some(al => al.id === c.alunoId) && normTriEval(c.trimestre) === normTriEval(selectedTrimestre)
+                        : (typeof notaConsol?.mac === 'number' ? notaConsol.mac : 0);
+                      const calcTrimLinha = calcularNotaTrimestralDinamica(
+                        macNum,
+                        temNpp ? nppNum : undefined,
+                        temPt ? ptNum : undefined,
+                        regraVigente,
+                        Number(selectedTrimestre),
+                        turmaAtiva.classe,
+                        provaProfessorAtiva
                       );
-                      const hasNppProf = provaProfessorAtiva && (temNpp || notasTurmaDiscProf.some(c => toNotaNumber(c.npp) !== undefined));
-                      const hasNptProf = temPt || notasTurmaDiscProf.some(c => extrairNptConsolidada(c) !== undefined);
-                      const hasMacProf = resMAC.totalAvaliacoesUtilizadas > 0 || notasTurmaDiscProf.some(c => {
-                        const m = toNotaNumber(c.mac);
-                        return m !== undefined && (m > 0 || (!hasNppProf && !hasNptProf));
-                      });
-                      const triFechProf = isPeriodoGenuinamenteFechado(triNumProf, periodosCfgProf, notasTurmaDiscProf, regimeProf);
-                      const compEstadoProf = {
-                        mac: hasMacProf,
-                        npp: hasNppProf,
-                        npt: hasNptProf,
-                        fecharTotal: triFechProf || (hasMacProf && (!provaProfessorAtiva || hasNppProf) && hasNptProf)
-                      };
                       const temAlgumInput = resMAC.totalAvaliacoesUtilizadas > 0 || temNpp || temPt || typeof notaConsol?.mac === 'number';
                       const mediaTrimestralCalculada = temAlgumInput
-                        ? (calcularMediaTrimestralComEstadoComponentes(
-                            {
-                              ...(notaConsol || ({} as NotaTrimestralConsolidada)),
-                              mac: macNum,
-                              npp: temNpp ? nppNum : undefined,
-                              npt: temPt ? ptNum : undefined,
-                              provaTrimestral: temPt ? ptNum : undefined
-                            } as NotaTrimestralConsolidada,
-                            regraVigente,
-                            triNumProf,
-                            turmaAtiva.classe,
-                            provaProfessorAtiva,
-                            compEstadoProf
-                          ) ?? 0)
-                        : (notaConsol?.mediaTrimestral ?? (macNum ?? 0));
+                        ? calcTrimLinha.mediaTrimestral
+                        : (notaConsol?.mediaTrimestral ?? macNum);
                       const aprovadoTrimestre = mediaTrimestralCalculada >= escalaInfo.notaAprovacao;
 
                       // Exame de Júri (NEE) — Apenas para classes finais!
@@ -3742,47 +3716,22 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
 
                       const macVal = resMAC.totalAvaliacoesUtilizadas > 0
                         ? resMAC.macCalculada
-                        : (typeof notaCons?.mac === 'number' ? notaCons.mac : undefined);
+                        : (typeof notaCons?.mac === 'number' ? notaCons.mac : 0);
                       const nppVal = notaCons?.npp;
                       const ptVal = extrairNptConsolidada(notaCons);
                       const exameVal = ehClasseFinal ? (notaCons?.notaExame ?? n3Cons?.notaExame) : undefined;
 
-                      const periodosCfgPauta = dbService.getPeriodosLetivos(escola.id, escola.anoLectivoActivo);
-                      const regimePauta = dbService.getRegimePeriodosAtivo(escola.id, escola.anoLectivoActivo);
-                      const triNumPauta = Number(selectedTrimestre) as 1 | 2 | 3;
-                      const notasTurmaDiscPauta = notasConsolidadas.filter(
-                        c => correspondeDiscEval(c) && alunosDaTurma.some(al => al.id === c.alunoId) && normTriEval(c.trimestre) === triAtivoStr
+                      const calcTrim = calcularNotaTrimestralDinamica(
+                        macVal,
+                        nppVal,
+                        ptVal,
+                        regraVigente,
+                        Number(selectedTrimestre),
+                        turmaAtiva.classe,
+                        provaProfessorAtiva
                       );
-                      const hasNppPauta = provaProfessorAtiva && notasTurmaDiscPauta.some(c => toNotaNumber(c.npp) !== undefined);
-                      const hasNptPauta = notasTurmaDiscPauta.some(c => extrairNptConsolidada(c) !== undefined);
-                      const hasMacPauta = resMAC.totalAvaliacoesUtilizadas > 0 || notasTurmaDiscPauta.some(c => {
-                        const m = toNotaNumber(c.mac);
-                        return m !== undefined && (m > 0 || (!hasNppPauta && !hasNptPauta));
-                      });
-                      const triFechPauta = isPeriodoGenuinamenteFechado(triNumPauta, periodosCfgPauta, notasTurmaDiscPauta, regimePauta);
-                      const compEstadoPauta = {
-                        mac: hasMacPauta,
-                        npp: hasNppPauta,
-                        npt: hasNptPauta,
-                        fecharTotal: triFechPauta || (hasMacPauta && (!provaProfessorAtiva || hasNppPauta) && hasNptPauta)
-                      };
                       const temInputsLive = resMAC.totalAvaliacoesUtilizadas > 0 || typeof nppVal === 'number' || typeof ptVal === 'number' || typeof notaCons?.mac === 'number';
-                      const mediaTrim = temInputsLive
-                        ? (calcularMediaTrimestralComEstadoComponentes(
-                            {
-                              ...(notaCons || ({} as NotaTrimestralConsolidada)),
-                              mac: macVal,
-                              npp: nppVal,
-                              npt: ptVal,
-                              provaTrimestral: ptVal
-                            } as NotaTrimestralConsolidada,
-                            regraVigente,
-                            triNumPauta,
-                            turmaAtiva.classe,
-                            provaProfessorAtiva,
-                            compEstadoPauta
-                          ) ?? 0)
-                        : (notaCons?.mediaTrimestral ?? (macVal ?? 0));
+                      const mediaTrim = temInputsLive ? calcTrim.mediaTrimestral : (notaCons?.mediaTrimestral ?? calcTrim.mediaTrimestral);
 
                       // Média Final usando MT1, MT2, MT3 reais da disciplina (períodos/exame ausentes = 0)
                       const calcMtPauta = (nAl: typeof n1Cons, triNum: number) => {
@@ -3893,64 +3842,93 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
               </table>
             </div>
 
-            {/* Resumo Estatístico Oficial de Aproveitamento (100% Coerente com Pautas da Direção e Estatísticas) */}
+            {/* Resumo Estatístico Oficial de Aproveitamento */}
             {(() => {
               const totalMat = alunosDaTurma.length;
               const mascMat = alunosDaTurma.filter(a => a.genero === 'M').length;
               const femMat = alunosDaTurma.filter(a => a.genero === 'F').length;
-              const triFiltroProf = (Number(selectedTrimestre) === 3 ? 'anual' : normTriEval(selectedTrimestre)) as '1' | '2' | '3' | 'anual';
-              const periodosCfgProfSum = dbService.getPeriodosLetivos(escola.id, escola.anoLectivoActivo);
-              const regimeProfSum = dbService.getRegimePeriodosAtivo(escola.id, escola.anoLectivoActivo);
-              const statsCanonProf = disciplinaAtiva
-                ? calcularEstatisticasDisciplinaPauta({
-                    alunos: alunosDaTurma,
-                    turmas: [turmaAtiva],
-                    disciplinas: [disciplinaAtiva],
-                    disciplinasCatalogo: [disciplinaAtiva],
-                    disciplinasAlvo: [disciplinaAtiva],
-                    notasConsolidadas,
-                    avaliacoes,
-                    notas,
-                    regrasMAC: regraVigente ? [regraVigente] : [],
-                    trimestreFiltro: triFiltroProf,
-                    anoLectivo: escola.anoLectivoActivo,
-                    nppAtivo: provaProfessorAtiva,
-                    regimePeriodos: regimeProfSum,
-                    periodosConfig: periodosCfgProfSum,
-                    escolaId: escola.id,
-                    agruparPorNome: true
-                  })[0]
-                : undefined;
-
-              const totalAvalProf = statsCanonProf?.avaliados ?? 0;
-              const aprovProf = statsCanonProf?.positivas ?? 0;
-              const negProf = statsCanonProf?.negativas ?? 0;
-              const percAprov = totalAvalProf > 0 ? Math.round((aprovProf / totalAvalProf) * 100) : 0;
-              const percReprov = totalAvalProf > 0 ? Math.round((negProf / totalAvalProf) * 100) : 0;
-              const mediaTurmaDisc = statsCanonProf?.media !== null && statsCanonProf?.media !== undefined
-                ? statsCanonProf.media.toFixed(1)
-                : '—';
+              const aprovados = alunosDaTurma.filter(aluno => {
+                const resMAC = calcularMACEstudante(aluno.id, avaliacoesMacDaTurma, notas, regraVigente, turmaAtiva.nivelEnsino, turmaAtiva.classe);
+                const n1 = notasConsolidadas.find(c => c.alunoId === aluno.id && correspondeDiscEval(c) && normTriEval(c.trimestre) === '1');
+                const n2 = notasConsolidadas.find(c => c.alunoId === aluno.id && correspondeDiscEval(c) && normTriEval(c.trimestre) === '2');
+                const n3 = notasConsolidadas.find(c => c.alunoId === aluno.id && correspondeDiscEval(c) && normTriEval(c.trimestre) === '3');
+                const triStrR = normTriEval(selectedTrimestre);
+                const nAt = triStrR === '1' ? n1 : triStrR === '2' ? n2 : n3;
+                const macResumo = resMAC.totalAvaliacoesUtilizadas > 0 ? resMAC.macCalculada : (nAt?.mac ?? 0);
+                const ptResumo = extrairNptConsolidada(nAt);
+                const calcT = calcularNotaTrimestralDinamica(macResumo, nAt?.npp, ptResumo, regraVigente, Number(selectedTrimestre), turmaAtiva.classe, provaProfessorAtiva);
+                const mTrim = (resMAC.totalAvaliacoesUtilizadas > 0 || typeof nAt?.npp === 'number' || typeof ptResumo === 'number' || typeof nAt?.mac === 'number')
+                  ? calcT.mediaTrimestral
+                  : (nAt?.mediaTrimestral ?? calcT.mediaTrimestral);
+                const triEsperadosRes: Array<1 | 2 | 3> =
+                  Number(selectedTrimestre) === 3 ? [1, 2, 3] :
+                  Number(selectedTrimestre) === 2 ? [1, 2] : [1];
+                const turmaTemExameRes = ehClasseFinal && Number(selectedTrimestre) === 3 && notasConsolidadas.some(c =>
+                  correspondeDiscEval(c) &&
+                  alunosDaTurma.some(al => al.id === c.alunoId) &&
+                  typeof c.notaExame === 'number'
+                );
+                const turmaTemNotasDiscRes = resMAC.totalAvaliacoesUtilizadas > 0 || notasConsolidadas.some(c =>
+                  correspondeDiscEval(c) &&
+                  alunosDaTurma.some(al => al.id === c.alunoId) &&
+                  normTriEval(c.trimestre) === triStrR
+                );
+                const calcMtResumo = (nAl: typeof n1, triNum: number) => {
+                  if (!nAl) return undefined;
+                  const ptAl = extrairNptConsolidada(nAl);
+                  if (typeof nAl.mac === 'number' || typeof ptAl === 'number' || (provaProfessorAtiva && typeof nAl.npp === 'number')) {
+                    return calcularNotaTrimestralDinamica(
+                      typeof nAl.mac === 'number' ? nAl.mac : 0,
+                      provaProfessorAtiva ? nAl.npp : undefined,
+                      ptAl,
+                      regraVigente,
+                      triNum,
+                      turmaAtiva.classe,
+                      provaProfessorAtiva
+                    ).mediaTrimestral;
+                  }
+                  return nAl.mediaTrimestral;
+                };
+                const calcMfRes = calcularMediaFinal3Trimestre(
+                  triStrR === '1' ? mTrim : calcMtResumo(n1, 1),
+                  triStrR === '2' ? mTrim : calcMtResumo(n2, 2),
+                  triStrR === '3' ? mTrim : calcMtResumo(n3, 3),
+                  ehClasseFinal ? (nAt?.notaExame ?? n3?.notaExame) : undefined,
+                  regraVigente,
+                  turmaAtiva.classe,
+                  undefined,
+                  { trimestresEsperados: triEsperadosRes, exameEsperado: turmaTemExameRes }
+                );
+                const mfC = calcMfRes;
+                const vFinal = Number(selectedTrimestre) === 3 ? mfC.mediaFinal : mTrim;
+                const temNotasResumo = turmaTemNotasDiscRes || resMAC.totalAvaliacoesUtilizadas > 0 || nAt !== undefined || n1 !== undefined || n2 !== undefined;
+                const obs = obterObservacaoDisciplina(
+                  temNotasResumo ? vFinal : undefined,
+                  turmaAtiva.classe,
+                  aluno.estado,
+                  regraVigente
+                );
+                return obs.categoria === 'Aprovado';
+              });
+              const percAprov = totalMat > 0 ? Math.round((aprovados.length / totalMat) * 100) : 0;
+              const percReprov = 100 - percAprov;
 
               return (
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 p-3 bg-gray-50 border border-gray-300 rounded text-xs text-center">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-3 bg-gray-50 border border-gray-300 rounded text-xs text-center">
                   <div>
                     <span className="text-gray-600 block text-[10px] uppercase font-bold">Total Matriculados</span>
                     <strong className="text-sm font-mono text-gray-900">{totalMat} <span className="text-[10px] font-normal text-gray-600">(M:{mascMat} F:{femMat})</span></strong>
                   </div>
                   <div>
-                    <span className="text-indigo-700 block text-[10px] uppercase font-bold">Média Real ({triFiltroProf === 'anual' ? 'Anual' : `${triFiltroProf}º T`})</span>
-                    <strong className="text-sm font-mono text-indigo-900">{mediaTurmaDisc}</strong>
-                  </div>
-                  <div>
                     <span className="text-emerald-700 block text-[10px] uppercase font-bold">Aprovados ({percAprov}%)</span>
-                    <strong className="text-sm font-mono text-emerald-800">{aprovProf} / {totalAvalProf}</strong>
+                    <strong className="text-sm font-mono text-emerald-800">{aprovados.length}</strong>
                   </div>
                   <div>
                     <span className="text-red-700 block text-[10px] uppercase font-bold">Não Transitados ({percReprov}%)</span>
-                    <strong className="text-sm font-mono text-red-800">{negProf}</strong>
+                    <strong className="text-sm font-mono text-red-800">{totalMat - aprovados.length}</strong>
                   </div>
                   <div>
-                    <span className="text-blue-700 block text-[10px] uppercase font-bold">Ano Lectivo</span>
+                    <span className="text-blue-700 block text-[10px] uppercase font-bold">Ano Lectivo / Regime</span>
                     <strong className="text-sm font-mono text-blue-900">{escola.anoLectivoActivo}</strong>
                   </div>
                 </div>

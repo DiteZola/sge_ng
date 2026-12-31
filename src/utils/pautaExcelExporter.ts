@@ -123,13 +123,8 @@ function resolverValorPautaGeralExcel(
       turma?.nivelEnsino,
       classe || turma?.classe
     );
-    const ehDirecao = Boolean(
-      nc?.validadaPelaDirecao ||
-      nc?.origemNota === 'Direcao' ||
-      nc?.origemNota === 'Administrativa'
-    );
     const macNc = toNotaNumber(nc?.mac);
-    const macNum = macAoVivo !== undefined && (macNc === undefined || !ehDirecao) ? macAoVivo : (macNc ?? macAoVivo);
+    const macNum = macAoVivo !== undefined && (macNc === undefined || (macNc === 0 && !nc?.validadaPelaDirecao)) ? macAoVivo : (macNc ?? macAoVivo);
     const nppNum = provaProfessorAtiva ? toNotaNumber(nc?.npp) : undefined;
     const nptNum = extrairNptExcel(nc);
 
@@ -1166,43 +1161,14 @@ export function buildPautaTrimestralComFormulasWorksheet(params: PautaTrimestral
       typeof nppVal === 'number' ||
       typeof ptVal === 'number';
     const mediaTrim = temInputsLive ? calcTrim.mediaTrimestral : (notaCons?.mediaTrimestral ?? calcTrim.mediaTrimestral);
-    const calcMtOutroExcel = (triNum: 1 | 2 | 3) => {
-      const recsT = notasConsolidadas.filter(
-        (c) => c.alunoId === aluno.id && notaCorrespondeDiscExcel(c, disciplina) && normTrimestreExcel(c.trimestre) === String(triNum)
-      );
-      const nAl = recsT.length > 0 ? mesclarRegistrosPeriodo(recsT) : null;
-      if (!nAl) return null;
-      const ptAl = extrairNptExcel(nAl);
-      if (typeof nAl.mac === 'number' || typeof ptAl === 'number' || (provaProfessorAtiva && typeof nAl.npp === 'number')) {
-        return calcularNotaTrimestralDinamica(
-          typeof nAl.mac === 'number' ? nAl.mac : 0,
-          provaProfessorAtiva ? nAl.npp : undefined,
-          ptAl,
-          regraVigente,
-          triNum,
-          turma.classe,
-          provaProfessorAtiva
-        ).mediaTrimestral;
-      }
-      return toNotaNumber(nAl.mediaTrimestral) ?? null;
-    };
-    const mt1RealExcel = Number(trimestre) === 1 ? mediaTrim : calcMtOutroExcel(1);
-    const mt2RealExcel = Number(trimestre) === 2 ? mediaTrim : calcMtOutroExcel(2);
-    const mt3RealExcel = Number(trimestre) === 3 ? mediaTrim : calcMtOutroExcel(3);
     const calcMF = ehTrim3
       ? calcularMediaFinal3Trimestre(
-          mt1RealExcel,
-          mt2RealExcel,
-          mt3RealExcel,
-          ehFinal ? exameVal : undefined,
+          mediaTrim,
+          mediaTrim,
+          mediaTrim,
+          ehFinal ? (exameVal ?? (regraVigente?.tipoCalculo3Trimestre === 'PONDERADO_EXAME' ? mediaTrim : undefined)) : undefined,
           regraVigente,
-          turma.classe,
-          toNotaNumber(notaCons?.notaRecurso),
-          {
-            trimestresEsperados: [1, 2, 3],
-            exameEsperado: ehFinal && typeof exameVal === 'number',
-            notaExameEspecial: toNotaNumber(notaCons?.notaExameEspecial)
-          }
+          turma.classe
         )
       : { mediaFinal: mediaTrim };
 

@@ -7,7 +7,6 @@ export type UpdateValidationStatus = 'idle' | 'validated' | 'retry_needed';
 export interface AppUpdateState {
   currentVersion: string;
   latestVersion: string | null;
-  latestAppVersion?: string | null;
   updateAvailable: boolean;
   offlineReady: boolean;
   updatingNow: boolean;
@@ -370,25 +369,19 @@ class AppUpdateService {
             this.executarReloadSeguro(true);
           }
         });
-        // Escutar aviso do Service Worker quando um HTML mais recente chega em segundo plano
-        navigator.serviceWorker.addEventListener('message', (event) => {
-          if (event.data?.type === 'SGE_NEW_VERSION_HTML_DETECTED') {
-            this.verificarAtualizacaoAgora().catch(() => {});
-          }
-        });
       } catch {}
     }
 
-    // Verificação rápida (1.5s) + periódica leve (60s) + foco + reconexão
+    // Verificação adiada (4s) + periódica leve (180s) + foco + reconexão (evita competir com o carregamento inicial)
     setTimeout(() => {
       this.verificarAtualizacaoAgora().catch(() => {});
-    }, 1500);
+    }, 4000);
 
     setInterval(() => {
       if ((typeof navigator === 'undefined' || navigator.onLine) && (typeof document === 'undefined' || document.visibilityState === 'visible')) {
         this.verificarAtualizacaoAgora().catch(() => {});
       }
-    }, 60 * 1000);
+    }, 180 * 1000);
 
     window.addEventListener('online', () => {
       this.verificarAtualizacaoAgora().catch(() => {});
@@ -434,22 +427,15 @@ class AppUpdateService {
     });
   }
 
-  private marcarAtualizacaoDisponivel(version: string, source: 'sw' | 'version_json', appVersion?: string) {
+  private marcarAtualizacaoDisponivel(version: string, source: 'sw' | 'version_json') {
     const cleanVersion = (version || '').trim() || 'Nova versão disponível';
-    const cleanAppVersion = (appVersion || '').trim() || null;
     // Nunca sobrescrever uma versão real detetada via version.json com o texto genérico de SW
     const isGenericNew = cleanVersion.startsWith('Nova versão');
     const currentLatest = this.state.latestVersion || '';
     const isCurrentReal = Boolean(currentLatest && !currentLatest.startsWith('Nova versão'));
     const nextVersion = isGenericNew && isCurrentReal ? currentLatest : cleanVersion;
-    const nextAppVersion = cleanAppVersion || this.state.latestAppVersion || null;
 
-    if (
-      this.state.updateAvailable &&
-      this.state.latestVersion === nextVersion &&
-      this.state.checkSource === source &&
-      (!nextAppVersion || this.state.latestAppVersion === nextAppVersion)
-    ) {
+    if (this.state.updateAvailable && this.state.latestVersion === nextVersion && this.state.checkSource === source) {
       return;
     }
 
@@ -466,12 +452,11 @@ class AppUpdateService {
     this.setState({
       updateAvailable: true,
       latestVersion: nextVersion,
-      latestAppVersion: nextAppVersion,
       checkSource: isCurrentReal && isGenericNew ? (this.state.checkSource || source) : source,
       offlineNotice: null
     });
 
-    const payload = { type: 'SGE_UPDATE_FOUND', version: nextVersion, appVersion: nextAppVersion, source, ts: Date.now() };
+    const payload = { type: 'SGE_UPDATE_FOUND', version: nextVersion, source, ts: Date.now() };
     try {
       this.broadcastChannel?.postMessage(payload);
     } catch {}
@@ -479,35 +464,7 @@ class AppUpdateService {
       localStorage.setItem(STORAGE_BROADCAST_KEY, JSON.stringify(payload));
     } catch {}
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('sge_nova_versao_disponivel', { detail: { version: nextVersion, appVersion: nextAppVersion, source } }));
-
-      // Disparar notificação do sistema/SW (uma vez por versão) quando o utilizador concedeu permissão
-      try {
-        const notifKey = `sge_update_notified_${nextVersion}`;
-        if (!sessionStorage.getItem(notifKey) && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-          sessionStorage.setItem(notifKey, '1');
-          const rotulo = nextAppVersion ? `v${nextAppVersion}` : nextVersion;
-          const title = `SKOLA360 • Nova Versão Disponível (${rotulo})`;
-          const body = 'Uma nova atualização do sistema foi publicada no servidor. Toque em "Atualizar Agora" quando for conveniente.';
-          const icon = new URL('./pwa-192x192.png', this.obterBaseUrlPrincipal()).href;
-          if (this.swRegistration?.active) {
-            this.swRegistration.active.postMessage({
-              type: 'SGE_SHOW_NOTIFICATION',
-              notification: {
-                title,
-                body,
-                icon,
-                badge: icon,
-                tag: `skola360-update-${nextVersion}`,
-                requireInteraction: false,
-                data: { url: this.obterBaseUrlPrincipal(), tab: 'dashboard', categoria: 'SISTEMA' }
-              }
-            });
-          } else {
-            new Notification(title, { body, icon, tag: `skola360-update-${nextVersion}` });
-          }
-        }
-      } catch {}
+      window.dispatchEvent(new CustomEvent('sge_nova_versao_disponivel', { detail: { version: nextVersion, source } }));
     }
   }
 
@@ -611,16 +568,14 @@ class AppUpdateService {
           if (!rawText || rawText.trim().startsWith('<')) return null;
           const data = JSON.parse(rawText);
           const version = typeof data?.version === 'string' ? data.version.trim() : '';
-          const appVersion = typeof data?.appVersion === 'string' ? data.appVersion.trim() : '';
           const buildTime = typeof data?.buildTime === 'string' ? data.buildTime.trim() : '';
           if (!version && !buildTime) return null;
-          return { version, appVersion, buildTime };
+          return { version, buildTime };
         })
       );
       for (const r of resultados) {
         if (r.status === 'fulfilled' && r.value) {
           const remoteVersion = r.value.version;
-          const remoteAppVersion = r.value.appVersion;
           const remoteBuildMs = r.value.buildTime ? Date.parse(r.value.buildTime) || 0 : 0;
           const versaoMaisAntigaEmCache = Boolean(
             remoteBuildMs > 0 && localBuildTimeMs > 0 && remoteBuildMs < localBuildTimeMs - 1000
@@ -633,7 +588,7 @@ class AppUpdateService {
           const buildMaisRecente = Boolean(remoteBuildMs && localBuildTimeMs && localVersion !== 'dev-local' && remoteBuildMs > localBuildTimeMs + 1000);
           if (mudouVersao || buildMaisRecente) {
             hasUpdate = true;
-            this.marcarAtualizacaoDisponivel(remoteVersion || 'Nova versão disponível', 'version_json', remoteAppVersion);
+            this.marcarAtualizacaoDisponivel(remoteVersion || 'Nova versão disponível', 'version_json');
           }
           break;
         }
@@ -877,33 +832,6 @@ class AppUpdateService {
       // Atualizar in-place o Service Worker mantendo o shell offline funcional caso a ligação oscile após o reload
       if (!temSwEmEspera && this.swRegistration) {
         await this.swRegistration.update().catch(() => {});
-      }
-
-      // Substituir de forma segura o shell HTML em cache pela versão mais recente da rede
-      // (apenas se o download for bem-sucedido, preservando o modo offline em caso de falha)
-      if (typeof window !== 'undefined' && 'caches' in window) {
-        try {
-          const base = this.obterBaseUrlPrincipal();
-          const freshUrl = new URL(`./index.html?_sge_fresh=${Date.now()}`, base).href;
-          const freshResp = await fetch(freshUrl, {
-            method: 'GET',
-            cache: 'reload',
-            headers: {
-              'Cache-Control': 'no-cache, no-store, must-revalidate',
-              Pragma: 'no-cache'
-            }
-          });
-          if (freshResp.ok) {
-            const ct = (freshResp.headers.get('content-type') || '').toLowerCase();
-            if (!ct || ct.includes('text/html')) {
-              const navCache = await caches.open('sge-html-navigation-cache');
-              const indexHref = new URL('./index.html', base).href;
-              await navCache.put(indexHref, freshResp.clone());
-              await navCache.put(base, freshResp.clone());
-              await navCache.put(window.location.href.split('?')[0], freshResp.clone());
-            }
-          }
-        } catch {}
       }
 
       const reloadPayload = { type: 'SGE_RELOAD_AFTER_UPDATE', ts: Date.now() };

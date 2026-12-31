@@ -610,13 +610,8 @@ function computePautaTable(
         const recsT = notasAl.filter(n => normTri(n.trimestre) === tStr);
         const nc = recsT.length > 0 ? mesclarRegistrosPeriodo(recsT) : null;
         const mv = disc ? macAoVivo(aluno.id, disc, tStr, turma, avaliacoes, notasAvaliacoes, item.regraVigente) : undefined;
-        const ehDir = Boolean(
-          nc?.validadaPelaDirecao ||
-          nc?.origemNota === 'Direcao' ||
-          nc?.origemNota === 'Administrativa'
-        );
         const macNc = toNotaNumber(nc?.mac);
-        const mac = mv !== undefined && (macNc === undefined || !ehDir) ? mv : (macNc ?? mv);
+        const mac = mv !== undefined && (macNc === undefined || (macNc === 0 && !nc?.validadaPelaDirecao)) ? mv : (macNc ?? mv);
         const npp = provaProfessorAtiva ? toNotaNumber(nc?.npp) : undefined;
         const npt = extrairNpt(nc);
         const mt = (mac !== undefined || npp !== undefined || npt !== undefined)
@@ -789,13 +784,8 @@ function computePautaTable(
       const matching = notasConsolidadas.filter(nc => nc.alunoId === aluno.id && matchDisc(nc, d));
       const obterMt = (tStr: '1' | '2' | '3', nc?: NotaTrimestralConsolidada | null): number | undefined => {
         const mv = macAoVivo(aluno.id, d, tStr, tAluno, avaliacoes, notasAvaliacoes, item.regraVigente);
-        const ehDir = Boolean(
-          nc?.validadaPelaDirecao ||
-          nc?.origemNota === 'Direcao' ||
-          nc?.origemNota === 'Administrativa'
-        );
         const macNc = toNotaNumber(nc?.mac);
-        const macNum = mv !== undefined && (macNc === undefined || !ehDir) ? mv : (macNc ?? mv);
+        const macNum = mv !== undefined && (macNc === undefined || (macNc === 0 && !nc?.validadaPelaDirecao)) ? mv : (macNc ?? mv);
         const nppNum = provaProfessorAtiva ? toNotaNumber(nc?.npp) : undefined;
         const nptNum = extrairNpt(nc);
         if (macNum !== undefined || nppNum !== undefined || nptNum !== undefined) {
