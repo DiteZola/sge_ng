@@ -108,13 +108,16 @@ function lazyResilient<T extends React.ComponentType<any>>(
               >
                 Voltar ao Painel Principal
               </button>
-              {(typeof navigator === 'undefined' || navigator.onLine) && (
+              {typeof navigator !== 'undefined' && navigator.onLine && (
                 <button
                   type="button"
-                  onClick={() => window.location.reload()}
+                  onClick={() => {
+                    notificationService.precacheAllOfflineModules(false);
+                    window.location.reload();
+                  }}
                   className="px-4 py-2 bg-amber-700 text-white text-xs font-bold rounded-lg hover:bg-amber-800 transition-colors cursor-pointer"
                 >
-                  Recarregar (Online)
+                  Transferir e Abrir (Online)
                 </button>
               )}
             </div>
@@ -780,10 +783,12 @@ export default function App() {
     };
   }, [recarregarDados, setActiveTab]);
 
-  // Pré-carregamento silencioso e leve dos módulos após estabilização do arranque (sem travar abertura nem troca de módulos)
+  // Pré-carregamento silencioso e automático de TODOS os módulos e bibliotecas após estabilização do arranque
+  // (core em memória + manifesto completo offline-chunks.json no Service Worker para funcionamento 100% offline sem travar o login)
   useEffect(() => {
     let ativo = true;
     let preloadEmCurso = false;
+    let fullPrecacheSolicitado = false;
     let nextIdx = 0;
 
     const conexaoMuitoLenta = () => {
@@ -807,40 +812,60 @@ export default function App() {
 
     const filaOcupada = () => {
       try {
-        return offlineStorage.obterTotalPendentes() > 0 || firebaseSyncEngine.getStatus().emSincronizacao;
+        if (firebaseSyncEngine.getStatus().emSincronizacao) return true;
+        const pendentes = offlineStorage.obterPendencias();
+        if (pendentes.length === 0) return false;
+        // Ignorar eventuais registos antigos bloqueados por permission-denied para nunca travar o cache offline dos módulos
+        return pendentes.some((p) => !String(p.ultimoErro || '').toLowerCase().includes('permission-denied'));
       } catch {
         return false;
       }
     };
 
+    const dispararPrecacheCompletoSw = () => {
+      if (!ativo || !isAuthenticated || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
+      notificationService.warmOfflineCache();
+      if (!fullPrecacheSolicitado) {
+        fullPrecacheSolicitado = true;
+        notificationService.precacheAllOfflineModules(false);
+      }
+    };
+
     const precarregarModulosOffline = () => {
-      if (!ativo || !isAuthenticated || preloadEmCurso || conexaoMuitoLenta() || filaOcupada()) return;
+      if (!ativo || !isAuthenticated || preloadEmCurso || filaOcupada()) return;
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+      // Garantir que mesmo em ligações lentas o manifesto completo de módulos seja colocado em fila suave no SW
+      if (conexaoMuitoLenta()) {
+        dispararPrecacheCompletoSw();
+        return;
+      }
+
       if (nextIdx >= CORE_PRELOAD_IMPORTERS.length) {
-        notificationService.warmOfflineCache();
+        dispararPrecacheCompletoSw();
         return;
       }
 
       preloadEmCurso = true;
 
       const runBatch = () => {
-        if (!ativo || !isAuthenticated || (typeof navigator !== 'undefined' && !navigator.onLine) || conexaoMuitoLenta() || filaOcupada()) {
+        if (!ativo || !isAuthenticated || (typeof navigator !== 'undefined' && !navigator.onLine) || filaOcupada()) {
           preloadEmCurso = false;
           return;
         }
         if (nextIdx >= CORE_PRELOAD_IMPORTERS.length) {
           preloadEmCurso = false;
-          notificationService.warmOfflineCache();
+          dispararPrecacheCompletoSw();
           return;
         }
         const batchSize = 1;
-        const intervalGap = conexao3g() ? 1800 : 1200;
+        const intervalGap = conexao3g() ? 1600 : 900;
         const slice = CORE_PRELOAD_IMPORTERS.slice(nextIdx, nextIdx + batchSize);
         nextIdx += slice.length;
         Promise.allSettled(slice.map((fn) => (fn ? fn().catch(() => null) : Promise.resolve(null)))).finally(() => {
           if (!ativo) return;
           if (typeof (window as any).requestIdleCallback === 'function') {
-            (window as any).requestIdleCallback(() => setTimeout(runBatch, intervalGap), { timeout: 4000 });
+            (window as any).requestIdleCallback(() => setTimeout(runBatch, intervalGap), { timeout: 3500 });
           } else {
             setTimeout(runBatch, intervalGap + 200);
           }
@@ -848,29 +873,43 @@ export default function App() {
       };
 
       if (typeof (window as any).requestIdleCallback === 'function') {
-        (window as any).requestIdleCallback(() => runBatch(), { timeout: 4000 });
+        (window as any).requestIdleCallback(() => runBatch(), { timeout: 3500 });
       } else {
-        setTimeout(runBatch, 1500);
+        setTimeout(runBatch, 1200);
       }
     };
 
     const handleQueueChanged = (ev: Event) => {
       const total = (ev as CustomEvent<{ total?: number }>).detail?.total;
-      if (total === 0) {
+      if (!total || total === 0) {
         precarregarModulosOffline();
       }
     };
 
-    const delayMs = 8000;
+    const handleOnlineReconnect = () => {
+      fullPrecacheSolicitado = false;
+      precarregarModulosOffline();
+    };
+
+    let prevEmSync = firebaseSyncEngine.getStatus().emSincronizacao;
+    const unsubSync = firebaseSyncEngine.subscreverStatus((st) => {
+      if (prevEmSync && !st.emSincronizacao && st.isOnline) {
+        precarregarModulosOffline();
+      }
+      prevEmSync = st.emSincronizacao;
+    });
+
+    const delayMs = 6000;
     const startTimer = setTimeout(precarregarModulosOffline, delayMs);
-    window.addEventListener('online', precarregarModulosOffline);
-    window.addEventListener('sge_rede_status_changed', precarregarModulosOffline);
+    window.addEventListener('online', handleOnlineReconnect);
+    window.addEventListener('sge_rede_status_changed', handleOnlineReconnect);
     window.addEventListener('sge_pending_sync_changed', handleQueueChanged);
     return () => {
       ativo = false;
       clearTimeout(startTimer);
-      window.removeEventListener('online', precarregarModulosOffline);
-      window.removeEventListener('sge_rede_status_changed', precarregarModulosOffline);
+      unsubSync();
+      window.removeEventListener('online', handleOnlineReconnect);
+      window.removeEventListener('sge_rede_status_changed', handleOnlineReconnect);
       window.removeEventListener('sge_pending_sync_changed', handleQueueChanged);
     };
   }, [isAuthenticated]);

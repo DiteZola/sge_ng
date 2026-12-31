@@ -368,6 +368,7 @@ async function startServer() {
       `- Usa null quando uma célula de nota estiver vazia, riscada ou ilegível. NUNCA inventes notas nem nomes.`,
       `- Em confiancaLinha e confiancaGeral indica "alta", "media" ou "baixa".`,
       `- Em observacoesLeitura descreve brevemente se houve sombra, ângulo inclinado, rasuras, caligrafia difícil ou colunas cortadas.`,
+      `- Se a folha estiver orientada na horizontal (paisagem) ou ligeiramente inclinada/rodada, interpreta correctamente a grelha completa mantendo o alinhamento exacto entre o nome do aluno e as respectivas colunas de notas.`,
       anoSugerido ? `Nota de contexto: o ano letivo selecionado atualmente é "${anoSugerido}", mas dá prioridade ao ano escrito no documento.` : ''
     ].filter(Boolean).join('\n');
 

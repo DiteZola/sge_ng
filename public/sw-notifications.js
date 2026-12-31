@@ -675,6 +675,212 @@ if (!IS_WORKBOX) {
   });
 }
 
+// Garantir que o shell HTML principal também está na cache de navegação em modo Workbox (raiz, /docs/ e /documentos)
+if (IS_WORKBOX) {
+  self.addEventListener('install', (event) => {
+    event.waitUntil(
+      caches
+        .open('sge-html-navigation-cache')
+        .then((cache) =>
+          Promise.allSettled(
+            ['', 'index.html'].map((rel) => {
+              const target = scopeUrl(rel);
+              return fetch(new Request(target, { cache: 'reload' }))
+                .then((res) => {
+                  if (res && res.ok) return cache.put(target, res);
+                })
+                .catch(() => {});
+            })
+          )
+        )
+        .catch(() => {})
+    );
+  });
+}
+
+// ==========================================
+// PRÉ-CACHE COMPLETO DE TODOS OS MÓDULOS OFFLINE (offline-chunks.json)
+// ==========================================
+let sgeOfflinePrecachePromise = null;
+let sgeLastOfflineStatus = { cached: 0, total: 0, ready: false, caching: false, version: '' };
+
+async function broadcastOfflineCacheStatus(status) {
+  sgeLastOfflineStatus = { ...status };
+  try {
+    const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const c of clients) {
+      try {
+        c.postMessage({ type: 'SGE_OFFLINE_CACHE_PROGRESS', ...sgeLastOfflineStatus });
+      } catch {}
+    }
+  } catch {}
+}
+
+async function runFullOfflinePrecache(options = {}) {
+  if (sgeOfflinePrecachePromise) return sgeOfflinePrecachePromise;
+
+  sgeOfflinePrecachePromise = (async () => {
+    const runtimeCacheName = IS_WORKBOX ? 'sge-modules-runtime-cache' : SGE_RUNTIME_CACHE;
+    const navCacheName = IS_WORKBOX ? 'sge-html-navigation-cache' : SGE_APP_SHELL_CACHE;
+    const runtimeCache = await caches.open(runtimeCacheName);
+    const navCache = await caches.open(navCacheName);
+    const manifestCache = await caches.open('sge-offline-manifest-cache');
+
+    // 1. Garantir shell HTML em cache para navegação offline
+    const shellUrls = ['', 'index.html', 'manifest.json', 'icon.svg', 'pwa-192x192.png', 'pwa-512x512.png']
+      .map((rel) => scopeUrl(rel));
+    if (Array.isArray(options.extraShellUrls)) {
+      for (const u of options.extraShellUrls) {
+        if (typeof u === 'string' && u.startsWith(self.location.origin) && !shellUrls.includes(u)) {
+          shellUrls.push(u);
+        }
+      }
+    }
+    for (const u of shellUrls) {
+      try {
+        const existing = await navCache.match(u);
+        if (!existing || options.force) {
+          const res = await fetch(u, { cache: 'no-cache' });
+          if (res && res.ok) {
+            await navCache.put(u, res.clone());
+            if (u.endsWith('/index.html')) {
+              await navCache.put(scopeUrl(''), res.clone());
+            }
+          }
+        }
+      } catch {}
+    }
+
+    // 2. Ler manifesto completo de chunks (offline-chunks.json)
+    const manifestUrl = scopeUrl('offline-chunks.json');
+    let manifest = null;
+    try {
+      const res = await fetch(manifestUrl, { cache: 'no-cache' });
+      if (res && res.ok) {
+        manifest = await res.clone().json();
+        await manifestCache.put(manifestUrl, res);
+      }
+    } catch {}
+    if (!manifest) {
+      try {
+        const cachedManifest = await manifestCache.match(manifestUrl);
+        if (cachedManifest) manifest = await cachedManifest.json();
+      } catch {}
+    }
+
+    const rawChunks = Array.isArray(manifest?.chunks) ? manifest.chunks : [];
+    const version = String(manifest?.version || manifest?.appVersion || '');
+    const chunkUrls = Array.from(
+      new Set(
+        rawChunks
+          .filter((c) => typeof c === 'string' && c.trim().length > 0)
+          .map((c) => scopeUrl(c.replace(/^\/+/, '')))
+      )
+    );
+
+    const total = chunkUrls.length;
+    if (total === 0) {
+      const status = { cached: 0, total: 0, ready: false, caching: false, version };
+      await broadcastOfflineCacheStatus(status);
+      return status;
+    }
+
+    // 3. Verificar quais módulos já estão na cache e descarregar apenas os em falta em lotes suaves de 4
+    const missing = [];
+    let cached = 0;
+    for (const u of chunkUrls) {
+      const hit = (await runtimeCache.match(u)) || (await caches.match(u));
+      if (hit) {
+        cached += 1;
+      } else {
+        missing.push(u);
+      }
+    }
+
+    if (missing.length === 0) {
+      const doneStatus = { cached: total, total, ready: true, caching: false, version };
+      await broadcastOfflineCacheStatus(doneStatus);
+      return doneStatus;
+    }
+
+    await broadcastOfflineCacheStatus({ cached, total, ready: false, caching: true, version });
+
+    const BATCH_SIZE = 4;
+    for (let i = 0; i < missing.length; i += BATCH_SIZE) {
+      const slice = missing.slice(i, i + BATCH_SIZE);
+      await Promise.allSettled(
+        slice.map(async (u) => {
+          try {
+            const res = await fetch(u, { credentials: 'same-origin' });
+            if (res && res.ok) {
+              await runtimeCache.put(u, res);
+              cached += 1;
+            }
+          } catch {}
+        })
+      );
+      await broadcastOfflineCacheStatus({
+        cached,
+        total,
+        ready: cached >= total,
+        caching: i + BATCH_SIZE < missing.length,
+        version
+      });
+      if (i + BATCH_SIZE < missing.length) {
+        await new Promise((r) => setTimeout(r, 120));
+      }
+    }
+
+    const finalStatus = { cached, total, ready: cached >= total, caching: false, version };
+    await broadcastOfflineCacheStatus(finalStatus);
+    return finalStatus;
+  })()
+    .catch(async () => {
+      const fallback = { ...sgeLastOfflineStatus, caching: false };
+      await broadcastOfflineCacheStatus(fallback);
+      return fallback;
+    })
+    .finally(() => {
+      sgeOfflinePrecachePromise = null;
+    });
+
+  return sgeOfflinePrecachePromise;
+}
+
+async function inspectOfflineCacheStatus() {
+  try {
+    const runtimeCacheName = IS_WORKBOX ? 'sge-modules-runtime-cache' : SGE_RUNTIME_CACHE;
+    const runtimeCache = await caches.open(runtimeCacheName);
+    const manifestCache = await caches.open('sge-offline-manifest-cache');
+    const cachedManifest = await manifestCache.match(scopeUrl('offline-chunks.json'));
+    if (!cachedManifest) {
+      return sgeLastOfflineStatus;
+    }
+    const manifest = await cachedManifest.json();
+    const rawChunks = Array.isArray(manifest?.chunks) ? manifest.chunks : [];
+    const chunkUrls = Array.from(
+      new Set(rawChunks.filter((c) => typeof c === 'string' && c.trim()).map((c) => scopeUrl(c.replace(/^\/+/, ''))))
+    );
+    let cached = 0;
+    for (const u of chunkUrls) {
+      const hit = (await runtimeCache.match(u)) || (await caches.match(u));
+      if (hit) cached += 1;
+    }
+    const total = chunkUrls.length;
+    const status = {
+      cached,
+      total,
+      ready: total > 0 && cached >= total,
+      caching: Boolean(sgeOfflinePrecachePromise),
+      version: String(manifest?.version || manifest?.appVersion || '')
+    };
+    sgeLastOfflineStatus = status;
+    return status;
+  } catch {
+    return sgeLastOfflineStatus;
+  }
+}
+
 // Verificação periódica em segundo plano (Periodic Background Sync API)
 self.addEventListener('periodicsync', (event) => {
   if (event.tag === 'sge-check-reminders') {
@@ -816,6 +1022,27 @@ self.addEventListener('message', (event) => {
           })
         );
       })()
+    );
+  }
+
+  if (payload.type === 'SGE_PRECACHE_ALL_CHUNKS') {
+    event.waitUntil(
+      runFullOfflinePrecache({
+        force: Boolean(payload.force),
+        extraShellUrls: Array.isArray(payload.extraShellUrls) ? payload.extraShellUrls : []
+      })
+    );
+  }
+
+  if (payload.type === 'SGE_GET_OFFLINE_CACHE_STATUS') {
+    event.waitUntil(
+      inspectOfflineCacheStatus().then((status) => {
+        if (event.source && typeof event.source.postMessage === 'function') {
+          event.source.postMessage({ type: 'SGE_OFFLINE_CACHE_PROGRESS', ...status });
+        } else {
+          return broadcastOfflineCacheStatus(status);
+        }
+      })
     );
   }
 

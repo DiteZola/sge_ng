@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   Loader2,
   RotateCw,
+  RotateCcw,
   RefreshCw,
   Plus,
   Trash2,
@@ -18,7 +19,13 @@ import {
   ChevronUp,
   Layers,
   Lock,
-  Files
+  Files,
+  Maximize2,
+  Minimize2,
+  RectangleHorizontal,
+  RectangleVertical,
+  UserPlus,
+  Link2
 } from 'lucide-react';
 import {
   Aluno,
@@ -44,8 +51,11 @@ import {
   normalizarClasse
 } from '../services/academicHierarchyService';
 import {
+  MatchStatusAlunoOcr,
   ModoInsercaoOcr,
   OcrRespostaFolha,
+  compararAlunoComEscola,
+  criarAlunoPreCadastroPadraoOcr,
   mesclarDadosAlunoOcr,
   mesclarFolhasOcr,
   mesclarNotaConsolidadaOcr,
@@ -99,6 +109,13 @@ interface OcrAlunoRow {
   confiancaLinha: 'alta' | 'media' | 'baixa';
   folhasOrigem: number[];
   matchedAlunoId?: string;
+  matchStatus?: MatchStatusAlunoOcr;
+  matchScore?: number;
+  matchCriterio?: 'bi' | 'processo' | 'nome' | 'manual';
+  sugestaoAlunoId?: string;
+  sugestaoAlunoNome?: string;
+  sugestaoTurmaId?: string;
+  associacaoManual?: boolean;
   notasPorDisciplina: Record<string, OcrNotaDisciplinaCell>;
 }
 
@@ -197,6 +214,7 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
 }) => {
   const podeDigitalizar = dbService.isRoleDigitalizarPauta(currentUser.role);
   const ehDirecaoPedagogica = dbService.isRoleDirecaoPedagogica(currentUser.role);
+  const podeConfirmarPreCadastro = dbService.isRoleConfirmarPreCadastro(currentUser.role);
   const podeCriarEstrutura = podeDigitalizar && currentUser.role !== 'Professor';
 
   const [etapa, setEtapa] = useState<'captura' | 'revisao'>('captura');
@@ -205,6 +223,11 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
   const [tipoPautaOpt, setTipoPautaOpt] = useState<'auto' | 'disciplina' | 'geral'>('auto');
   const [tipoEscritaOpt, setTipoEscritaOpt] = useState<'auto' | 'manuscrita' | 'impressa'>('auto');
 
+  // Orientação horizontal (padrão para pautas A4/A3) e captura em ecrã inteiro
+  const [orientacaoCaptura, setOrientacaoCaptura] = useState<'horizontal' | 'vertical'>('horizontal');
+  const [rotacaoAoVivo, setRotacaoAoVivo] = useState<0 | 90 | 270>(0);
+  const [cameraTelaCheia, setCameraTelaCheia] = useState(false);
+  const [cameraEhVertical, setCameraEhVertical] = useState(false);
   const [cameraAtiva, setCameraAtiva] = useState(false);
   const [cameraErro, setCameraErro] = useState<string | null>(null);
 
@@ -236,6 +259,7 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
   const [escalaConfirmada, setEscalaConfirmada] = useState<10 | 20>(20);
   const [modoInsercao, setModoInsercao] = useState<ModoInsercaoOcr>('preencher_faltas');
   const [criarNovosAlunos, setCriarNovosAlunos] = useState<boolean>(true);
+  const [confirmarPreCadastrosNaImportacao, setConfirmarPreCadastrosNaImportacao] = useState<boolean>(false);
   const [criarEstruturaEmFalta, setCriarEstruturaEmFalta] = useState<boolean>(podeCriarEstrutura);
 
   const [colunasDisciplinas, setColunasDisciplinas] = useState<OcrDisciplinaColuna[]>([]);
@@ -256,6 +280,32 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Lista completa de TODOS os alunos da escola (mesmo se a vista pai tiver filtrado por turma)
+  const todosAlunosEscola = useMemo(() => {
+    const map = new Map<string, Aluno>();
+    const doDb = dbService.getAlunos(escola.id);
+    for (const a of doDb) {
+      if (a && a.id) map.set(a.id, a);
+    }
+    for (const a of alunos) {
+      if (a && a.id && (!a.escolaId || a.escolaId === escola.id) && !map.has(a.id)) {
+        map.set(a.id, a);
+      }
+    }
+    return Array.from(map.values());
+  }, [escola.id, alunos, isOpen]);
+
+  const mapaTurmasNome = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const t of turmas) {
+      map.set(t.id, `${t.nome}${t.classe ? ` (${t.classe})` : ''}`);
+    }
+    for (const t of dbService.getTurmas(escola.id)) {
+      if (!map.has(t.id)) map.set(t.id, `${t.nome}${t.classe ? ` (${t.classe})` : ''}`);
+    }
+    return map;
+  }, [escola.id, turmas]);
 
   const folhaAtiva = useMemo(
     () => (folhaAtivaId ? folhas.find((f) => f.id === folhaAtivaId) : undefined),
@@ -314,6 +364,13 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
 
   const gravacaoBloqueadaPorPeriodo = bloqueioPeriodoAtual.bloqueado && !ehDirecaoPedagogica;
 
+  const liberarOrientacaoEcra = () => {
+    try {
+      const ori = (screen as any)?.orientation;
+      if (ori && typeof ori.unlock === 'function') ori.unlock();
+    } catch {}
+  };
+
   const pararCamera = () => {
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => {
@@ -324,7 +381,40 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
       streamRef.current = null;
     }
     setCameraAtiva(false);
+    setCameraEhVertical(false);
   };
+
+  const abrirCameraTelaCheia = async () => {
+    setCameraTelaCheia(true);
+    setModoCaptura('camera');
+    setMostrarCameraAtiva(true);
+    setFolhaAtivaId(null);
+    if (orientacaoCaptura === 'horizontal') {
+      try {
+        const ori = (screen as any)?.orientation;
+        if (ori && typeof ori.lock === 'function') {
+          await ori.lock('landscape').catch(() => {});
+        }
+      } catch {}
+    }
+    if (!streamRef.current) {
+      await iniciarCamera();
+    }
+  };
+
+  const fecharCameraTelaCheia = () => {
+    setCameraTelaCheia(false);
+    liberarOrientacaoEcra();
+  };
+
+  useEffect(() => {
+    if (cameraAtiva && videoRef.current && streamRef.current) {
+      if (videoRef.current.srcObject !== streamRef.current) {
+        videoRef.current.srcObject = streamRef.current;
+        videoRef.current.play().catch(() => {});
+      }
+    }
+  }, [cameraTelaCheia, cameraAtiva]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -352,27 +442,54 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
-  const iniciarCamera = async () => {
+  const iniciarCamera = async (orientacaoOverride?: 'horizontal' | 'vertical') => {
+    const oriAlvo = orientacaoOverride || orientacaoCaptura;
     pararCamera();
     setCameraErro(null);
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       setCameraErro('Este navegador não disponibiliza acesso direto à câmara. Utilize "Carregar Fotografias".');
       setModoCaptura('ficheiro');
       setMostrarCameraAtiva(false);
+      setCameraTelaCheia(false);
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { ideal: 'environment' },
-          width: { ideal: 2560 },
-          height: { ideal: 1440 }
-        }
-      });
+      const constraintsPreferidas: MediaStreamConstraints = {
+        video:
+          oriAlvo === 'horizontal'
+            ? {
+                facingMode: { ideal: 'environment' },
+                width: { ideal: 2560, min: 1024 },
+                height: { ideal: 1440, min: 576 },
+                aspectRatio: { ideal: 1.414 }
+              }
+            : {
+                facingMode: { ideal: 'environment' },
+                width: { ideal: 1440 },
+                height: { ideal: 2560 }
+              }
+      };
+
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia(constraintsPreferidas);
+      } catch {
+        // Fallback compatível com todos os telemóveis/navegadores
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 }
+          }
+        });
+      }
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
+        if (videoRef.current.videoWidth > 0 && videoRef.current.videoHeight > 0) {
+          setCameraEhVertical(videoRef.current.videoHeight > videoRef.current.videoWidth);
+        }
       }
       setCameraAtiva(true);
       setMostrarCameraAtiva(true);
@@ -381,10 +498,11 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
       setCameraErro('Não foi possível abrir a câmara (verifique as permissões). Pode carregar fotografias da galeria ou do computador.');
       setModoCaptura('ficheiro');
       setMostrarCameraAtiva(false);
+      setCameraTelaCheia(false);
     }
   };
 
-  const capturarFoto = () => {
+  const capturarFoto = (continuarEmTelaCheia = false) => {
     const video = videoRef.current;
     if (!video || video.readyState < 2) return;
     const canvas = document.createElement('canvas');
@@ -393,19 +511,25 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const { dataUrl, mimeType, base64 } = redimensionarParaOcr(canvas, 2400, 0);
+    // Aplica a rotação selecionada pelo utilizador para guardar a pauta horizontal já direita
+    const { dataUrl, mimeType, base64 } = redimensionarParaOcr(canvas, 2400, rotacaoAoVivo);
     const novaFolha: OcrFolhaCapturada = {
       id: `folha-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       dataUrl,
       mimeType,
       base64,
-      rotacao: 0,
+      rotacao: rotacaoAoVivo,
       status: 'pendente'
     };
     setFolhas((prev) => [...prev, novaFolha]);
+    setErroOcr(null);
+    if (continuarEmTelaCheia && cameraTelaCheia) {
+      // Mantém a câmara aberta em ecrã inteiro para capturar a próxima folha sem interrupções
+      return;
+    }
     setFolhaAtivaId(novaFolha.id);
     setMostrarCameraAtiva(false);
-    setErroOcr(null);
+    fecharCameraTelaCheia();
     pararCamera();
   };
 
@@ -470,13 +594,13 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
     e.target.value = '';
   };
 
-  const handleRodarFolha = (id: string) => {
+  const handleRodarFolha = (id: string, deltaGraus: 90 | 270 = 90) => {
     const alvo = folhas.find((f) => f.id === id);
     if (!alvo) return;
     const img = new Image();
     img.onload = () => {
       try {
-        const { dataUrl, mimeType, base64 } = redimensionarParaOcr(img, 2400, 90);
+        const { dataUrl, mimeType, base64 } = redimensionarParaOcr(img, 2400, deltaGraus);
         setFolhas((prev) =>
           prev.map((f) =>
             f.id === id
@@ -485,7 +609,7 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
                   dataUrl,
                   mimeType,
                   base64,
-                  rotacao: (f.rotacao + 90) % 360,
+                  rotacao: (f.rotacao + deltaGraus) % 360,
                   status: 'pendente',
                   erro: undefined,
                   resultado: undefined,
@@ -541,39 +665,59 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
   };
 
   const reemparelharAlunos = (rows: OcrAlunoRow[], targetTurmaId: string) => {
-    const candidatos = alunos.filter((a) => !a.escolaId || a.escolaId === escola.id);
-    const daTurma =
-      targetTurmaId && targetTurmaId !== '__NOVA__'
-        ? candidatos.filter((a) => a.turmaId === targetTurmaId)
-        : candidatos;
-    const pool = daTurma.length > 0 ? daTurma : candidatos;
-
     return rows.map((row) => {
-      const biRow = normalizarNomeComparacao(row.numeroBI);
-      const procRow = normalizarNomeComparacao(row.numeroProcesso);
-
-      if (biRow) {
-        const matchBi = pool.find((al) => normalizarNomeComparacao(al.numeroBI) === biRow);
-        if (matchBi) return { ...row, matchedAlunoId: matchBi.id };
-      }
-      if (procRow) {
-        const matchProc = pool.find((al) => normalizarNomeComparacao(al.numeroProcesso || '') === procRow);
-        if (matchProc) return { ...row, matchedAlunoId: matchProc.id };
-      }
-      let melhorId: string | undefined;
-      let melhorScore = 0;
-      for (const al of pool) {
-        const sc = similaridadeNomes(row.nomeCompleto, al.nomeCompleto);
-        if (sc > melhorScore) {
-          melhorScore = sc;
-          melhorId = al.id;
-        }
-      }
+      if (row.associacaoManual) return row;
+      const res = compararAlunoComEscola(
+        {
+          nomeCompleto: row.nomeCompleto,
+          numeroBI: row.numeroBI,
+          numeroProcesso: row.numeroProcesso
+        },
+        todosAlunosEscola,
+        targetTurmaId
+      );
       return {
         ...row,
-        matchedAlunoId: melhorScore >= 0.72 ? melhorId : undefined
+        matchedAlunoId: res.matchedAlunoId,
+        matchStatus: res.matchStatus,
+        matchScore: res.matchScore,
+        matchCriterio: res.matchCriterio,
+        sugestaoAlunoId: res.sugestaoAlunoId,
+        sugestaoAlunoNome: res.sugestaoAlunoNome,
+        sugestaoTurmaId: res.sugestaoTurmaId
       };
     });
+  };
+
+  const handleAssociarAlunoManual = (tempId: string, alunoIdDestino: string) => {
+    setLinhas((prev) =>
+      prev.map((row) => {
+        if (row.tempId !== tempId) return row;
+        if (!alunoIdDestino) {
+          return {
+            ...row,
+            matchedAlunoId: undefined,
+            matchStatus: 'novo',
+            matchScore: 0,
+            matchCriterio: 'manual',
+            associacaoManual: true
+          };
+        }
+        const alvo = todosAlunosEscola.find((a) => a.id === alunoIdDestino);
+        const mesmaTurma = Boolean(alvo && turmaIdConfirmada !== '__NOVA__' && alvo.turmaId === turmaIdConfirmada);
+        return {
+          ...row,
+          matchedAlunoId: alunoIdDestino,
+          matchStatus: mesmaTurma ? 'mesma_turma' : 'outra_turma',
+          matchScore: 1,
+          matchCriterio: 'manual',
+          sugestaoAlunoId: alvo?.id,
+          sugestaoAlunoNome: alvo?.nomeCompleto,
+          sugestaoTurmaId: alvo?.turmaId,
+          associacaoManual: true
+        };
+      })
+    );
   };
 
   const aplicarResultadoUnificado = (folhasLidas: OcrRespostaFolha[]) => {
@@ -848,6 +992,7 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
         if (row.tempId !== tempId) return row;
         const atualizado = { ...row, [campo]: valor };
         if (campo === 'nomeCompleto' || campo === 'numeroBI' || campo === 'numeroProcesso') {
+          atualizado.associacaoManual = false;
           return reemparelharAlunos([atualizado], turmaIdConfirmada)[0];
         }
         return atualizado;
@@ -1119,8 +1264,11 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
         mapaAlunosExistentes.set(a.id, a);
       }
 
+      const confirmarPreCadastroAgora = podeConfirmarPreCadastro && confirmarPreCadastrosNaImportacao;
+
       const notasParaSalvar: NotaTrimestralConsolidada[] = [];
       let alunosCriados = 0;
+      let preCadastrosPendentesCriados = 0;
       let alunosAtualizados = 0;
       let notasGravadas = 0;
       let notasPreservadas = 0;
@@ -1129,40 +1277,54 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
         const row = selecionadas[i];
         let alunoId = row.matchedAlunoId;
 
+        // Segurança extra contra duplicados: recompara na hora de gravar contra todos os alunos da escola
+        if (!alunoId && !row.associacaoManual) {
+          const recheck = compararAlunoComEscola(
+            {
+              nomeCompleto: row.nomeCompleto,
+              numeroBI: row.numeroBI,
+              numeroProcesso: row.numeroProcesso
+            },
+            Array.from(mapaAlunosExistentes.values()),
+            turmaObj.id
+          );
+          if (recheck.matchedAlunoId) {
+            alunoId = recheck.matchedAlunoId;
+          }
+        }
+
         if (!alunoId) {
           if (!criarNovosAlunos) continue;
           const novoId = `al-ocr-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 5)}`;
-          const novoAluno: Aluno = {
+          const novoAluno = criarAlunoPreCadastroPadraoOcr({
             id: novoId,
-            codigoMatricula: `OCR-${anoFinal.replace(/[^0-9]/g, '').slice(0, 4)}-${String(alunosExistentes.length + alunosCriados + 1).padStart(4, '0')}`,
-            numeroProcesso: row.numeroProcesso.trim() || undefined,
+            sequencia: alunosExistentes.length + alunosCriados + 1,
+            nomeCompleto: row.nomeCompleto,
+            genero: row.genero,
             numeroOrdem: row.numero || i + 1,
-            nomeCompleto: row.nomeCompleto.trim(),
-            genero: row.genero === 'F' ? 'F' : 'M',
-            dataNascimento: '',
-            naturalidade: escola.municipio || '',
-            provinciaOrigem: escola.provincia || '',
-            numeroBI: row.numeroBI.trim(),
-            telefone: '',
-            fotoUrl: '',
-            encarregadoNome: '',
-            encarregadoParentesco: '',
-            encarregadoTelefone: '',
-            estado: 'Ativo',
-            turmaId: turmaObj.id,
-            classeId: classeFinal,
+            numeroProcesso: row.numeroProcesso,
+            numeroBI: row.numeroBI,
             escolaId: escola.id,
-            curso: cursoEfetivo || undefined,
-            anoLectivo: anoFinal,
-            anoMatricula: anoFinal,
-            propinaStatus: 'Regularizada',
-            historicoAnterior: [],
-            cadastradoEm: new Date().toISOString()
-          };
+            escolaMunicipio: escola.municipio,
+            escolaProvincia: escola.provincia,
+            turmaId: turmaObj.id,
+            classeFinal,
+            cursoEfetivo: cursoEfetivo || undefined,
+            turno: turnoConfirmado || turmaObj.turno,
+            sala: salaConfirmada.trim() || turmaObj.sala,
+            anoFinal,
+            criadoPorId: currentUser.id,
+            criadoPorNome: currentUser.nomeCompleto,
+            criadoPorCargo: currentUser.cargo || currentUser.role,
+            confirmarImediatamente: confirmarPreCadastroAgora
+          });
           dbService.salvarAluno(novoAluno);
           mapaAlunosExistentes.set(novoId, novoAluno);
           alunoId = novoId;
           alunosCriados++;
+          if (novoAluno.preCadastroPendente) {
+            preCadastrosPendentesCriados++;
+          }
         } else {
           const alPrev = mapaAlunosExistentes.get(alunoId);
           if (alPrev) {
@@ -1254,13 +1416,22 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
         `${numFolhas} folha(s)`,
         `${notasGravadas} nota(s) ${modoInsercao === 'preencher_faltas' ? 'preenchida(s) onde faltavam' : 'atualizada(s)'}`
       ];
-      if (notasPreservadas > 0) detalhes.push(`${notasPreservadas} mantida(s) intacta(s)`);
-      if (alunosCriados > 0) detalhes.push(`${alunosCriados} novo(s) aluno(s)`);
+      if (notasGravadas > 0 && notasPreservadas > 0) {
+        detalhes.push(`${notasPreservadas} mantida(s) intacta(s)`);
+      } else if (notasPreservadas > 0) {
+        detalhes.push(`${notasPreservadas} mantida(s) intacta(s)`);
+      }
+      if (preCadastrosPendentesCriados > 0) {
+        detalhes.push(`${preCadastrosPendentesCriados} pré-cadastro(s) criado(s) a aguardar confirmação (Direção/Subdireção/Secretaria)`);
+      } else if (alunosCriados > 0) {
+        detalhes.push(`${alunosCriados} novo(s) aluno(s) confirmado(s)`);
+      }
       if (alunosAtualizados > 0) detalhes.push(`${alunosAtualizados} cadastro(s) completado(s)`);
       if (turmaCriada) detalhes.push(`turma "${turmaObj.nome}" criada`);
       if (disciplinasCriadas > 0) detalhes.push(`${disciplinasCriadas} disciplina(s) criada(s)`);
 
       onImportacaoConcluida?.(`Pauta digitalizada com sucesso: ${detalhes.join(' · ')} (Ano ${anoFinal}).`);
+      fecharCameraTelaCheia();
       pararCamera();
       onClose();
     } catch (err) {
@@ -1274,6 +1445,9 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
 
   const totalSelecionados = linhas.filter((l) => l.selecionado && l.nomeCompleto.trim()).length;
   const totalNovos = linhas.filter((l) => l.selecionado && l.nomeCompleto.trim() && !l.matchedAlunoId).length;
+  const totalNaTurma = linhas.filter((l) => l.selecionado && l.matchStatus === 'mesma_turma').length;
+  const totalOutraTurma = linhas.filter((l) => l.selecionado && l.matchStatus === 'outra_turma').length;
+  const totalProvaveis = linhas.filter((l) => l.selecionado && !l.matchedAlunoId && l.matchStatus === 'provavel').length;
   const colunasAtivas = colunasDisciplinas.filter((c) => c.disciplinaIdDestino !== '__IGNORAR__');
 
   return (
@@ -1412,15 +1586,144 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
                 </div>
               )}
 
-              {/* Área principal: câmara ao vivo, pré-visualização da folha ativa, ou dropzone multi-ficheiro */}
-              {modoCaptura === 'camera' && mostrarCameraAtiva ? (
-                <div className="relative rounded-2xl overflow-hidden bg-slate-950 border-2 border-slate-800 aspect-[16/10] max-h-[48vh] mx-auto flex items-center justify-center">
-                  <video ref={videoRef} playsInline muted className="w-full h-full object-contain" />
-                  <div className="pointer-events-none absolute inset-6 border-2 border-dashed border-sky-300/70 rounded-xl flex items-end justify-center pb-2">
-                    <span className="px-3 py-1 rounded-full bg-slate-950/75 text-sky-200 text-[11px] font-bold">
-                      Folha {folhas.length + 1} · Enquadre toda a folha {formatoFolha === 'auto' ? 'A4 ou A3' : formatoFolha} bem iluminada
-                    </span>
+              {/* Barra dedicada de Orientação da Folha (Horizontal/Vertical) e Câmara */}
+              {modoCaptura === 'camera' && (
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-indigo-50/80 border border-indigo-200 rounded-xl px-3 py-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-black text-indigo-950">Orientação da Pauta:</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOrientacaoCaptura('horizontal');
+                        if (cameraAtiva) iniciarCamera('horizontal');
+                      }}
+                      className={`px-2.5 py-1.5 rounded-lg font-bold inline-flex items-center gap-1.5 border cursor-pointer ${
+                        orientacaoCaptura === 'horizontal'
+                          ? 'bg-indigo-700 text-white border-indigo-700'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                      }`}
+                    >
+                      <RectangleHorizontal className="w-4 h-4" />
+                      <span>Horizontal (Paisagem)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOrientacaoCaptura('vertical');
+                        if (cameraAtiva) iniciarCamera('vertical');
+                      }}
+                      className={`px-2.5 py-1.5 rounded-lg font-bold inline-flex items-center gap-1.5 border cursor-pointer ${
+                        orientacaoCaptura === 'vertical'
+                          ? 'bg-indigo-700 text-white border-indigo-700'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                      }`}
+                    >
+                      <RectangleVertical className="w-4 h-4" />
+                      <span>Vertical (Retrato)</span>
+                    </button>
                   </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRotacaoAoVivo((prev) => (prev === 0 ? 90 : prev === 90 ? 270 : 0))
+                      }
+                      className={`px-2.5 py-1.5 rounded-lg font-bold inline-flex items-center gap-1.5 border cursor-pointer ${
+                        rotacaoAoVivo !== 0
+                          ? 'bg-amber-500 text-white border-amber-600'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                      }`}
+                      title="Se segurar o telemóvel na vertical para fotografar uma pauta horizontal, rode aqui para guardar a foto já direita"
+                    >
+                      <RotateCw className="w-3.5 h-3.5" />
+                      <span>
+                        {rotacaoAoVivo === 0
+                          ? 'Rodar captura (0°)'
+                          : `Auto-rodar foto (${rotacaoAoVivo === 90 ? '+90°' : '-90°'})`}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={abrirCameraTelaCheia}
+                      className="px-3 py-1.5 rounded-lg font-black bg-slate-900 hover:bg-slate-800 text-white inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Maximize2 className="w-3.5 h-3.5" />
+                      <span>Ecrã Inteiro</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Área principal: câmara ao vivo, pré-visualização da folha ativa, ou dropzone multi-ficheiro */}
+              {modoCaptura === 'camera' && mostrarCameraAtiva && !cameraTelaCheia ? (
+                <div className="space-y-2">
+                  {orientacaoCaptura === 'horizontal' && cameraEhVertical && (
+                    <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-[11px] font-semibold flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        A câmara está na vertical enquanto a pauta é <strong>horizontal</strong>. Vire o telemóvel de lado (ou toque em <strong>Ecrã Inteiro</strong> / <strong>Auto-rodar foto</strong>).
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setRotacaoAoVivo(rotacaoAoVivo === 90 ? 270 : 90)}
+                          className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold cursor-pointer inline-flex items-center gap-1"
+                        >
+                          <RotateCw className="w-3 h-3" />
+                          <span>Rodar p/ Horizontal</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={abrirCameraTelaCheia}
+                          className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold cursor-pointer inline-flex items-center gap-1"
+                        >
+                          <Maximize2 className="w-3 h-3" />
+                          <span>Abrir Paisagem</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  <div
+                    className={`relative rounded-2xl overflow-hidden bg-slate-950 border-2 border-slate-800 mx-auto flex items-center justify-center ${
+                      orientacaoCaptura === 'horizontal'
+                        ? 'w-full aspect-[1.414/1] max-h-[56vh]'
+                        : 'aspect-[3/4] max-h-[56vh] max-w-md'
+                    }`}
+                  >
+                    <video
+                      ref={videoRef}
+                      playsInline
+                      muted
+                      className="w-full h-full object-contain transition-transform duration-200"
+                      style={
+                        rotacaoAoVivo !== 0
+                          ? { transform: `rotate(${rotacaoAoVivo}deg) scale(0.72)` }
+                          : undefined
+                      }
+                    />
+                    <div
+                      className={`pointer-events-none absolute border-2 border-dashed border-sky-300/80 rounded-xl flex items-end justify-center pb-2 ${
+                        orientacaoCaptura === 'horizontal' ? 'inset-3 sm:inset-5' : 'inset-4 sm:inset-6'
+                      }`}
+                    >
+                      <span className="px-3 py-1 rounded-full bg-slate-950/80 text-sky-200 text-[11px] font-bold text-center">
+                        Folha {folhas.length + 1} · {orientacaoCaptura === 'horizontal' ? 'Modo Horizontal (Paisagem)' : 'Modo Vertical'} · Enquadre toda a folha {formatoFolha === 'auto' ? 'A4/A3' : formatoFolha}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={abrirCameraTelaCheia}
+                      className="absolute top-3 right-3 px-2.5 py-1.5 rounded-lg bg-slate-950/75 hover:bg-slate-900 text-white text-[11px] font-bold inline-flex items-center gap-1 border border-white/20 cursor-pointer"
+                      title="Expandir câmara em ecrã inteiro para enquadrar melhor a folha horizontal"
+                    >
+                      <Maximize2 className="w-3.5 h-3.5" />
+                      <span>Expandir</span>
+                    </button>
+                  </div>
+                </div>
+              ) : modoCaptura === 'camera' && mostrarCameraAtiva && cameraTelaCheia ? (
+                <div className="p-6 rounded-2xl bg-slate-100 border border-slate-300 text-center text-xs font-bold text-slate-700">
+                  Câmara aberta em modo ecrã inteiro. Capture as folhas e toque em &quot;Concluir&quot; quando terminar.
                 </div>
               ) : folhaAtiva ? (
                 <div className="rounded-2xl border border-slate-300 bg-slate-900 p-2 relative">
@@ -1431,17 +1734,26 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
                   <img
                     src={folhaAtiva.dataUrl}
                     alt="Pré-visualização da folha capturada"
-                    className="max-h-[46vh] mx-auto rounded-xl object-contain"
+                    className="max-h-[48vh] mx-auto rounded-xl object-contain"
                   />
                   <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
                     <button
                       type="button"
                       disabled={processando}
-                      onClick={() => handleRodarFolha(folhaAtiva.id)}
+                      onClick={() => handleRodarFolha(folhaAtiva.id, 270)}
+                      className="px-3 py-1.5 bg-white/15 hover:bg-white/25 disabled:opacity-50 text-white rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Rodar Esq. 90°</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={processando}
+                      onClick={() => handleRodarFolha(folhaAtiva.id, 90)}
                       className="px-3 py-1.5 bg-white/15 hover:bg-white/25 disabled:opacity-50 text-white rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <RotateCw className="w-3.5 h-3.5" />
-                      <span>Rodar 90° ({folhaAtiva.rotacao}°)</span>
+                      <span>Rodar Dir. 90° ({folhaAtiva.rotacao}°)</span>
                     </button>
                     <button
                       type="button"
@@ -1464,7 +1776,7 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
                     Clique para escolher uma ou várias fotografias da pauta (A4 ou A3)
                   </p>
                   <p className="text-xs text-slate-600">
-                    Pode selecionar várias folhas de uma vez (ex: Frente/Verso, Folha 1, 2, 3...) e confirmar tudo no final.
+                    Pode selecionar várias folhas na horizontal ou vertical (ex: Frente/Verso, Folha 1, 2, 3...) e rodar cada uma antes da leitura.
                   </p>
                 </div>
               )}
@@ -1480,11 +1792,11 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
 
               {/* Botões de ação da captura / continuidade */}
               <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
-                {modoCaptura === 'camera' && mostrarCameraAtiva && (
+                {modoCaptura === 'camera' && mostrarCameraAtiva && !cameraTelaCheia && (
                   <button
                     type="button"
                     disabled={!cameraAtiva || !podeDigitalizar || processando}
-                    onClick={capturarFoto}
+                    onClick={() => capturarFoto(false)}
                     className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-black inline-flex items-center gap-2 shadow-md cursor-pointer"
                   >
                     <Camera className="w-4 h-4" />
@@ -1969,6 +2281,40 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
                 </span>
               </div>
 
+              {/* Resumo da comparação de nomes com toda a escola */}
+              <div className="bg-white border border-slate-200 rounded-xl p-3 space-y-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-black text-slate-900">
+                    Comparação automática com os {todosAlunosEscola.length} aluno(s) registados na escola:
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+                    <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                      {totalNaTurma} na turma
+                    </span>
+                    {totalOutraTurma > 0 && (
+                      <span className="px-2 py-0.5 rounded bg-sky-100 text-sky-800">
+                        {totalOutraTurma} noutra turma
+                      </span>
+                    )}
+                    {totalProvaveis > 0 && (
+                      <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800">
+                        {totalProvaveis} semelhante(s) p/ rever
+                      </span>
+                    )}
+                    <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900">
+                      {totalNovos} novo(s) → pré-cadastro padrão
+                    </span>
+                  </div>
+                </div>
+                {totalNovos > 0 && (
+                  <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                    {podeConfirmarPreCadastro
+                      ? `Os ${totalNovos} estudante(s) não encontrados serão criados como Pré-Cadastro Padrão (código PRE-) para confirmação na lista de Estudantes pelo Diretor, Subdiretor Pedagógico ou Secretaria — ou marque a opção abaixo para confirmar já.`
+                      : `Os ${totalNovos} estudante(s) não encontrados serão criados como Pré-Cadastro Padrão (código PRE-) e ficarão a aguardar confirmação oficial do Diretor, Subdiretor Pedagógico ou Secretaria.`}
+                  </p>
+                )}
+              </div>
+
               {/* Opções de criação automática */}
               <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
                 <div className="flex flex-wrap items-center gap-4">
@@ -1979,8 +2325,19 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
                       onChange={(e) => setCriarNovosAlunos(e.target.checked)}
                       className="rounded text-blue-600"
                     />
-                    <span>Criar estudantes não encontrados ({totalNovos})</span>
+                    <span>Criar pré-cadastro padrão p/ não encontrados ({totalNovos})</span>
                   </label>
+                  {podeConfirmarPreCadastro && criarNovosAlunos && totalNovos > 0 && (
+                    <label className="inline-flex items-center gap-2 font-semibold text-emerald-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={confirmarPreCadastrosNaImportacao}
+                        onChange={(e) => setConfirmarPreCadastrosNaImportacao(e.target.checked)}
+                        className="rounded text-emerald-600"
+                      />
+                      <span>Confirmar pré-cadastros imediatamente</span>
+                    </label>
+                  )}
                   {podeCriarEstrutura && (
                     <label className="inline-flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
                       <input
@@ -2088,15 +2445,47 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
                               />
                             </td>
                           ))}
-                          <td className="p-1.5">
+                          <td className="p-1.5 min-w-[165px]">
                             {row.matchedAlunoId ? (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
-                                <CheckCircle2 className="w-3 h-3" /> Existente
-                              </span>
+                              <div className="space-y-1">
+                                <span
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold ${
+                                    row.matchStatus === 'outra_turma'
+                                      ? 'bg-sky-100 text-sky-900'
+                                      : 'bg-emerald-100 text-emerald-800'
+                                  }`}
+                                >
+                                  <CheckCircle2 className="w-3 h-3 shrink-0" />
+                                  {row.matchStatus === 'outra_turma'
+                                    ? `Outra turma (${mapaTurmasNome.get(row.sugestaoTurmaId || '') || 'Escola'})`
+                                    : 'Existente na turma'}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleAssociarAlunoManual(row.tempId, '')}
+                                  className="block text-[10px] font-bold text-slate-500 hover:text-amber-800 hover:underline cursor-pointer"
+                                >
+                                  Tratar como novo
+                                </button>
+                              </div>
                             ) : (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">
-                                Novo
-                              </span>
+                              <div className="space-y-1">
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-bold">
+                                  <UserPlus className="w-3 h-3 shrink-0" />
+                                  {row.matchStatus === 'provavel' ? 'Rever / Pré-Cadastro' : 'Pré-Cadastro'}
+                                </span>
+                                {row.sugestaoAlunoId && row.sugestaoAlunoNome && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleAssociarAlunoManual(row.tempId, row.sugestaoAlunoId!)}
+                                    className="block text-left text-[10px] font-bold text-indigo-700 hover:underline cursor-pointer leading-tight"
+                                    title={`Associar a ${row.sugestaoAlunoNome}`}
+                                  >
+                                    <Link2 className="w-2.5 h-2.5 inline mr-0.5" />
+                                    É {row.sugestaoAlunoNome}?
+                                  </button>
+                                )}
+                              </div>
                             )}
                           </td>
                           <td className="p-1.5 text-center">
@@ -2162,9 +2551,39 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
                                 />
                                 <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
                                   {row.matchedAlunoId ? (
-                                    <span className="text-[10px] font-bold text-emerald-700">Existente</span>
+                                    <>
+                                      <span
+                                        className={`text-[10px] font-bold ${
+                                          row.matchStatus === 'outra_turma' ? 'text-sky-800' : 'text-emerald-700'
+                                        }`}
+                                      >
+                                        {row.matchStatus === 'outra_turma'
+                                          ? `Existente (${mapaTurmasNome.get(row.sugestaoTurmaId || '') || 'outra turma'})`
+                                          : 'Existente na turma'}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleAssociarAlunoManual(row.tempId, '')}
+                                        className="text-[10px] text-slate-500 hover:text-amber-800 underline cursor-pointer"
+                                      >
+                                        Novo
+                                      </button>
+                                    </>
                                   ) : (
-                                    <span className="text-[10px] font-bold text-amber-700">Novo aluno</span>
+                                    <>
+                                      <span className="text-[10px] font-bold text-amber-800">
+                                        {row.matchStatus === 'provavel' ? 'Semelhante / Pré-Cadastro' : 'Pré-Cadastro padrão'}
+                                      </span>
+                                      {row.sugestaoAlunoId && row.sugestaoAlunoNome && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleAssociarAlunoManual(row.tempId, row.sugestaoAlunoId!)}
+                                          className="text-[10px] font-bold text-indigo-700 hover:underline cursor-pointer"
+                                        >
+                                          Associar a {row.sugestaoAlunoNome}
+                                        </button>
+                                      )}
+                                    </>
                                   )}
                                   {totalFolhasConsolidadas > 1 && row.folhasOrigem.length > 0 && (
                                     <span className="text-[10px] font-bold text-indigo-700">
@@ -2328,6 +2747,128 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Câmara em Ecrã Inteiro (Paisagem / Horizontal otimizada para folhas A4 e A3) */}
+      {cameraTelaCheia && (
+        <div className="fixed inset-0 z-[70] bg-black flex flex-col">
+          {/* Topo */}
+          <div className="px-4 py-2.5 bg-black/80 text-white flex flex-wrap items-center justify-between gap-2 shrink-0">
+            <div className="text-xs font-black flex items-center gap-2">
+              <Camera className="w-4 h-4 text-sky-400" />
+              <span>
+                Folha {folhas.length + 1} · {orientacaoCaptura === 'horizontal' ? 'Horizontal (Paisagem)' : 'Vertical'}
+              </span>
+              {folhas.length > 0 && (
+                <span className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px]">
+                  {folhas.length} capturada(s)
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const nova = orientacaoCaptura === 'horizontal' ? 'vertical' : 'horizontal';
+                  setOrientacaoCaptura(nova);
+                  iniciarCamera(nova);
+                }}
+                className="px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+              >
+                {orientacaoCaptura === 'horizontal' ? (
+                  <>
+                    <RectangleVertical className="w-3.5 h-3.5" />
+                    <span>Vertical</span>
+                  </>
+                ) : (
+                  <>
+                    <RectangleHorizontal className="w-3.5 h-3.5" />
+                    <span>Horizontal</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setRotacaoAoVivo((prev) => (prev === 0 ? 90 : prev === 90 ? 270 : 0))
+                }
+                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                  rotacaoAoVivo !== 0 ? 'bg-amber-500 text-white' : 'bg-white/15 hover:bg-white/25 text-white'
+                }`}
+              >
+                <RotateCw className="w-3.5 h-3.5" />
+                <span>{rotacaoAoVivo}°</span>
+              </button>
+              <button
+                type="button"
+                onClick={fecharCameraTelaCheia}
+                className="px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Minimize2 className="w-3.5 h-3.5" />
+                <span>Sair</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Área de vídeo ocupando todo o espaço */}
+          <div className="relative flex-1 overflow-hidden flex items-center justify-center bg-black">
+            <video
+              ref={videoRef}
+              playsInline
+              muted
+              className="w-full h-full object-contain transition-transform duration-200"
+              style={
+                rotacaoAoVivo !== 0
+                  ? { transform: `rotate(${rotacaoAoVivo}deg) scale(0.75)` }
+                  : undefined
+              }
+            />
+            <div className="pointer-events-none absolute inset-4 sm:inset-8 flex items-center justify-center">
+              <div
+                className={`border-2 border-dashed border-sky-300/85 rounded-xl flex items-end justify-center pb-2 ${
+                  orientacaoCaptura === 'horizontal'
+                    ? 'w-full max-w-5xl aspect-[1.414/1] max-h-full'
+                    : 'h-full max-h-[82vh] aspect-[1/1.414] max-w-full'
+                }`}
+              >
+                <span className="px-3 py-1 rounded-full bg-black/75 text-sky-200 text-[11px] font-bold text-center">
+                  {orientacaoCaptura === 'horizontal' && cameraEhVertical && rotacaoAoVivo === 0
+                    ? 'Vire o telemóvel na horizontal ou toque no botão de rotação acima'
+                    : `Alinhe os 4 cantos da folha ${formatoFolha === 'auto' ? 'A4/A3' : formatoFolha}`}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Rodapé com disparo contínuo */}
+          <div className="px-4 py-3 bg-black/90 flex items-center justify-center gap-4 shrink-0">
+            <button
+              type="button"
+              disabled={!cameraAtiva || !podeDigitalizar || processando}
+              onClick={() => capturarFoto(true)}
+              className="px-7 py-3 rounded-full bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-black inline-flex items-center gap-2 shadow-lg cursor-pointer"
+            >
+              <Camera className="w-5 h-5" />
+              <span>Capturar Folha {folhas.length + 1}</span>
+            </button>
+            {folhas.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const ultima = folhas[folhas.length - 1];
+                  if (ultima) setFolhaAtivaId(ultima.id);
+                  setMostrarCameraAtiva(false);
+                  fecharCameraTelaCheia();
+                  pararCamera();
+                }}
+                className="px-5 py-3 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Concluir ({folhas.length})</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

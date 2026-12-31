@@ -34,15 +34,258 @@ export function similaridadeNomes(a: string, b: string): number {
   const nb = normalizarNomeComparacao(b);
   if (!na || !nb) return 0;
   if (na === nb) return 1;
-  if (na.includes(nb) || nb.includes(na)) return 0.9;
-  const pa = new Set(na.split(' ').filter((w) => w.length > 1));
-  const pb = new Set(nb.split(' ').filter((w) => w.length > 1));
+  if (Math.min(na.length, nb.length) >= 8 && (na.includes(nb) || nb.includes(na))) {
+    const ratio = Math.min(na.length, nb.length) / Math.max(na.length, nb.length);
+    if (ratio >= 0.55) return 0.9;
+  }
+  const stopWords = new Set(['de', 'da', 'do', 'das', 'dos', 'e']);
+  const tokensA = na.split(' ').filter((w) => w.length > 1 && !stopWords.has(w));
+  const tokensB = nb.split(' ').filter((w) => w.length > 1 && !stopWords.has(w));
+  const pa = new Set(tokensA);
+  const pb = new Set(tokensB);
   if (pa.size === 0 || pb.size === 0) return 0;
   let comuns = 0;
   pa.forEach((w) => {
     if (pb.has(w)) comuns++;
   });
-  return comuns / Math.max(pa.size, pb.size);
+  // Se os conjuntos forem iguais independentemente da ordem (ex: "Apelido, Nome")
+  if (comuns === pa.size && comuns === pb.size) return 0.97;
+  // Média ponderada (Dice) protege contra diferenças de nomes do meio
+  const dice = (2 * comuns) / (pa.size + pb.size);
+  const jaccard = comuns / Math.max(pa.size, pb.size);
+  const base = Math.max(jaccard, dice * 0.92);
+  // Evitar falso positivo se apenas 1 palavra em comum em nomes compostos
+  if (comuns === 1 && Math.max(pa.size, pb.size) >= 2) {
+    return Math.min(base, 0.45);
+  }
+  return Math.round(base * 1000) / 1000;
+}
+
+export type MatchStatusAlunoOcr = 'mesma_turma' | 'outra_turma' | 'provavel' | 'novo';
+
+export interface ResultadoComparacaoAlunoOcr {
+  matchedAlunoId?: string;
+  matchStatus: MatchStatusAlunoOcr;
+  matchScore: number;
+  matchCriterio?: 'bi' | 'processo' | 'nome' | 'manual';
+  sugestaoAlunoId?: string;
+  sugestaoAlunoNome?: string;
+  sugestaoTurmaId?: string;
+  sugestaoScore?: number;
+}
+
+/**
+ * Compara um estudante lido na pauta contra TODOS os estudantes existentes na mesma escola.
+ * - Prioriza correspondência exacta por BI/Documento ou Nº de Processo.
+ * - Compara nomes de forma insensível a acentos, ordem e maiúsculas em toda a escola.
+ * - Diferencia aluno já existente na turma, existente noutra turma da escola,
+ *   possível semelhança (para revisão em 1 clique) e novo aluno (pré-cadastro padrão).
+ */
+export function compararAlunoComEscola(
+  candidato: { nomeCompleto: string; numeroBI?: string; numeroProcesso?: string },
+  alunosEscola: Aluno[],
+  targetTurmaId?: string
+): ResultadoComparacaoAlunoOcr {
+  const pool = Array.isArray(alunosEscola) ? alunosEscola : [];
+  if (pool.length === 0) {
+    return { matchStatus: 'novo', matchScore: 0 };
+  }
+
+  const ehTurmaAlvo = (al: Aluno) => Boolean(targetTurmaId && targetTurmaId !== '__NOVA__' && al.turmaId === targetTurmaId);
+  const biRow = normalizarNomeComparacao(candidato.numeroBI || '');
+  const procRow = normalizarNomeComparacao(candidato.numeroProcesso || '');
+
+  // 1. Correspondência exacta por BI / Documento (em toda a escola, priorizando a turma destino)
+  if (biRow && biRow.length >= 5) {
+    const matchesBi = pool.filter((al) => {
+      const biAl = normalizarNomeComparacao(al.numeroBI || al.numeroDocumento || '');
+      return biAl && biAl === biRow;
+    });
+    const bestBi = matchesBi.find(ehTurmaAlvo) || matchesBi[0];
+    if (bestBi) {
+      return {
+        matchedAlunoId: bestBi.id,
+        matchStatus: ehTurmaAlvo(bestBi) ? 'mesma_turma' : 'outra_turma',
+        matchScore: 1,
+        matchCriterio: 'bi',
+        sugestaoAlunoId: bestBi.id,
+        sugestaoAlunoNome: bestBi.nomeCompleto,
+        sugestaoTurmaId: bestBi.turmaId,
+        sugestaoScore: 1
+      };
+    }
+  }
+
+  // 2. Correspondência exacta por Nº de Processo
+  if (procRow && procRow.length >= 3) {
+    const matchesProc = pool.filter(
+      (al) => normalizarNomeComparacao(al.numeroProcesso || '') === procRow
+    );
+    const bestProc = matchesProc.find(ehTurmaAlvo) || matchesProc[0];
+    if (bestProc) {
+      return {
+        matchedAlunoId: bestProc.id,
+        matchStatus: ehTurmaAlvo(bestProc) ? 'mesma_turma' : 'outra_turma',
+        matchScore: 1,
+        matchCriterio: 'processo',
+        sugestaoAlunoId: bestProc.id,
+        sugestaoAlunoNome: bestProc.nomeCompleto,
+        sugestaoTurmaId: bestProc.turmaId,
+        sugestaoScore: 1
+      };
+    }
+  }
+
+  // 3. Comparação por nome em toda a escola (com ligeira prioridade em empate para a turma destino)
+  const nomeCand = String(candidato.nomeCompleto || '').trim();
+  if (!nomeCand) {
+    return { matchStatus: 'novo', matchScore: 0 };
+  }
+
+  let melhorAluno: Aluno | undefined;
+  let melhorScore = 0;
+  let melhorMesmaTurma = false;
+
+  for (const al of pool) {
+    const sc = similaridadeNomes(nomeCand, al.nomeCompleto);
+    const mesmaTurma = ehTurmaAlvo(al);
+    if (
+      sc > melhorScore ||
+      (sc === melhorScore && sc > 0 && mesmaTurma && !melhorMesmaTurma)
+    ) {
+      melhorScore = sc;
+      melhorAluno = al;
+      melhorMesmaTurma = mesmaTurma;
+    }
+  }
+
+  if (!melhorAluno || melhorScore < 0.55) {
+    return { matchStatus: 'novo', matchScore: melhorScore };
+  }
+
+  if (melhorMesmaTurma && melhorScore >= 0.72) {
+    return {
+      matchedAlunoId: melhorAluno.id,
+      matchStatus: 'mesma_turma',
+      matchScore: melhorScore,
+      matchCriterio: 'nome',
+      sugestaoAlunoId: melhorAluno.id,
+      sugestaoAlunoNome: melhorAluno.nomeCompleto,
+      sugestaoTurmaId: melhorAluno.turmaId,
+      sugestaoScore: melhorScore
+    };
+  }
+
+  if (!melhorMesmaTurma && melhorScore >= 0.78) {
+    return {
+      matchedAlunoId: melhorAluno.id,
+      matchStatus: 'outra_turma',
+      matchScore: melhorScore,
+      matchCriterio: 'nome',
+      sugestaoAlunoId: melhorAluno.id,
+      sugestaoAlunoNome: melhorAluno.nomeCompleto,
+      sugestaoTurmaId: melhorAluno.turmaId,
+      sugestaoScore: melhorScore
+    };
+  }
+
+  // Zona cinzenta: possível semelhança para confirmação manual rápida
+  if (melhorScore >= (melhorMesmaTurma ? 0.55 : 0.62)) {
+    return {
+      matchedAlunoId: undefined,
+      matchStatus: 'provavel',
+      matchScore: melhorScore,
+      matchCriterio: 'nome',
+      sugestaoAlunoId: melhorAluno.id,
+      sugestaoAlunoNome: melhorAluno.nomeCompleto,
+      sugestaoTurmaId: melhorAluno.turmaId,
+      sugestaoScore: melhorScore
+    };
+  }
+
+  return { matchStatus: 'novo', matchScore: melhorScore };
+}
+
+/**
+ * Gera um registo de Pré-Cadastro Padrão para um estudante não encontrado na escola
+ * durante a confirmação da pauta digitalizada.
+ */
+export function criarAlunoPreCadastroPadraoOcr(params: {
+  id: string;
+  sequencia: number;
+  nomeCompleto: string;
+  genero?: 'M' | 'F' | '';
+  numeroOrdem: number;
+  numeroProcesso?: string;
+  numeroBI?: string;
+  escolaId: string;
+  escolaMunicipio?: string;
+  escolaProvincia?: string;
+  turmaId: string;
+  classeFinal: string;
+  cursoEfetivo?: string;
+  turno?: string;
+  sala?: string;
+  anoFinal: string;
+  criadoPorId: string;
+  criadoPorNome: string;
+  criadoPorCargo: string;
+  confirmarImediatamente: boolean;
+}): Aluno {
+  const agoraIso = new Date().toISOString();
+  const anoDigitos = params.anoFinal.replace(/[^0-9]/g, '').slice(0, 4) || String(new Date().getFullYear());
+  const prefixo = params.confirmarImediatamente ? 'OCR' : 'PRE';
+  const docNum = (params.numeroBI || '').trim();
+
+  return {
+    id: params.id,
+    codigoMatricula: `${prefixo}-${anoDigitos}-${String(params.sequencia).padStart(4, '0')}`,
+    numeroProcesso: (params.numeroProcesso || '').trim() || undefined,
+    numeroOrdem: params.numeroOrdem,
+    nomeCompleto: params.nomeCompleto.trim(),
+    genero: params.genero === 'F' ? 'F' : 'M',
+    dataNascimento: '',
+    naturalidade: params.escolaMunicipio || '',
+    provinciaOrigem: params.escolaProvincia || '',
+    nacionalidade: 'Angolana',
+    numeroBI: docNum,
+    numeroDocumento: docNum || undefined,
+    tipoDocumento: 'BI',
+    telefone: '',
+    fotoUrl: '',
+    encarregadoNome: '',
+    nomeEncarregado: '',
+    encarregadoParentesco: '',
+    encarregadoTelefone: '',
+    telefoneEncarregado: '',
+    estado: 'Ativo',
+    turmaId: params.turmaId,
+    classeId: params.classeFinal,
+    escolaId: params.escolaId,
+    curso: params.cursoEfetivo || undefined,
+    turno: params.turno || undefined,
+    sala: params.sala || undefined,
+    anoLectivo: params.anoFinal,
+    anoMatricula: params.anoFinal,
+    propinaStatus: 'Pendente',
+    historicoAnterior: [],
+    cadastradoEm: agoraIso,
+    atualizadoEm: agoraIso,
+    preCadastroPendente: !params.confirmarImediatamente,
+    preCadastroOrigem: 'OCR_PAUTA',
+    preCadastroCriadoPorId: params.criadoPorId,
+    preCadastroCriadoPorNome: params.criadoPorNome,
+    preCadastroCriadoPorCargo: params.criadoPorCargo,
+    preCadastroCriadoEm: agoraIso,
+    ...(params.confirmarImediatamente
+      ? {
+          preCadastroConfirmadoPorId: params.criadoPorId,
+          preCadastroConfirmadoPorNome: params.criadoPorNome,
+          preCadastroConfirmadoPorCargo: params.criadoPorCargo,
+          preCadastroConfirmadoEm: agoraIso
+        }
+      : {})
+  };
 }
 
 export function parseNotaInput(val: string, escalaMax: number): number | undefined {

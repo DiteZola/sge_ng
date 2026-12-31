@@ -304,6 +304,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   ].includes(effectiveUser?.role || '') || temDelegacaoMatriculas;
 
   const podeHomologarSubPed = ['AdminGeral', 'DiretorGeral', 'SubdiretorPedagogico'].includes(effectiveUser?.role || '');
+  const podeConfirmarPreCadastro = dbService.isRoleConfirmarPreCadastro(effectiveUser?.role);
   const isCoordenadorPerfilGeral = effectiveUser?.role === 'CoordenadorPedagogico' || effectiveUser?.role === 'CoordenadorTurno';
 
   const podeAprovarComoCoordenador = (al?: Aluno | null): boolean => {
@@ -1196,8 +1197,10 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
       if (cursoDoAluno.toLowerCase().trim() !== selectedCursoFilter.toLowerCase().trim()) return false;
     }
 
-    // 5. Filtro de Estado
-    if (selectedEstadoFilter !== 'TODOS') {
+    // 5. Filtro de Estado (inclui Pré-Cadastros OCR Pendentes)
+    if (selectedEstadoFilter === 'PRE_CADASTRO_PENDENTE') {
+      if (!a.preCadastroPendente) return false;
+    } else if (selectedEstadoFilter !== 'TODOS') {
       if (a.estado !== selectedEstadoFilter) return false;
     }
 
@@ -1228,6 +1231,11 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
 
   const alunosDocsAlertaCount = useMemo(
     () => filtrarDocumentosEmAlertaAlunos(alunos).length,
+    [alunos]
+  );
+
+  const alunosPreCadastroPendentes = useMemo(
+    () => alunos.filter(a => a.preCadastroPendente === true),
     [alunos]
   );
 
@@ -1669,7 +1677,32 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
         editingAluno?.matriculadoPorCargo ||
         'Direcção / Secretaria',
       dataUltimaMatriculaConfirmacao: new Date().toISOString(),
-      tipoUltimoAtoMatricula: editingAluno ? editingAluno.tipoUltimoAtoMatricula || 'Matricula' : 'Matricula'
+      tipoUltimoAtoMatricula: editingAluno ? editingAluno.tipoUltimoAtoMatricula || 'Matricula' : 'Matricula',
+      preCadastroOrigem: editingAluno?.preCadastroOrigem,
+      preCadastroCriadoPorId: editingAluno?.preCadastroCriadoPorId,
+      preCadastroCriadoPorNome: editingAluno?.preCadastroCriadoPorNome,
+      preCadastroCriadoPorCargo: editingAluno?.preCadastroCriadoPorCargo,
+      preCadastroCriadoEm: editingAluno?.preCadastroCriadoEm,
+      preCadastroPendente:
+        editingAluno?.preCadastroPendente && podeConfirmarPreCadastro
+          ? false
+          : editingAluno?.preCadastroPendente,
+      preCadastroConfirmadoPorId:
+        editingAluno?.preCadastroPendente && podeConfirmarPreCadastro
+          ? (effectiveUser?.id || '')
+          : editingAluno?.preCadastroConfirmadoPorId,
+      preCadastroConfirmadoPorNome:
+        editingAluno?.preCadastroPendente && podeConfirmarPreCadastro
+          ? (effectiveUser?.nomeCompleto || '')
+          : editingAluno?.preCadastroConfirmadoPorNome,
+      preCadastroConfirmadoPorCargo:
+        editingAluno?.preCadastroPendente && podeConfirmarPreCadastro
+          ? (effectiveUser?.cargo || effectiveUser?.role || '')
+          : editingAluno?.preCadastroConfirmadoPorCargo,
+      preCadastroConfirmadoEm:
+        editingAluno?.preCadastroPendente && podeConfirmarPreCadastro
+          ? new Date().toISOString()
+          : editingAluno?.preCadastroConfirmadoEm
     };
 
     onSalvarAluno(novoAluno);
@@ -2234,6 +2267,66 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
       ...aluno,
       estado: novoEstado
     });
+  };
+
+  const handleConfirmarPreCadastroAluno = (aluno: Aluno) => {
+    if (!podeConfirmarPreCadastro || !aluno.preCadastroPendente) return;
+    const agoraIso = new Date().toISOString();
+    const codigoAtual = String(aluno.codigoMatricula || '');
+    const novoCodigo = codigoAtual.startsWith('PRE-') ? codigoAtual.replace(/^PRE-/, 'MAT-') : codigoAtual;
+    const confirmado: Aluno = {
+      ...aluno,
+      codigoMatricula: novoCodigo,
+      estado: aluno.estado || 'Ativo',
+      preCadastroPendente: false,
+      preCadastroConfirmadoPorId: effectiveUser?.id || '',
+      preCadastroConfirmadoPorNome: effectiveUser?.nomeCompleto || '',
+      preCadastroConfirmadoPorCargo: effectiveUser?.cargo || effectiveUser?.role || '',
+      preCadastroConfirmadoEm: agoraIso,
+      atualizadoEm: agoraIso
+    };
+    onSalvarAluno(confirmado);
+    dbService.registarLog(
+      'Confirmação de Pré-Cadastro OCR',
+      `${effectiveUser?.nomeCompleto || 'Responsável'} (${effectiveUser?.role || ''}) confirmou o pré-cadastro padrão do estudante ${confirmado.nomeCompleto} (${novoCodigo}).`,
+      escola.id
+    );
+    setFeedbackAlunoGeral(`Pré-cadastro de ${confirmado.nomeCompleto} confirmado oficialmente.`);
+    setTimeout(() => setFeedbackAlunoGeral(null), 5000);
+    if (alunoDetalhesModal?.id === aluno.id) {
+      setAlunoDetalhesModal(confirmado);
+    }
+  };
+
+  const handleConfirmarTodosPreCadastros = () => {
+    if (!podeConfirmarPreCadastro || alunosPreCadastroPendentes.length === 0) return;
+    const agoraIso = new Date().toISOString();
+    const qtd = alunosPreCadastroPendentes.length;
+    alunosPreCadastroPendentes.forEach((aluno) => {
+      const codigoAtual = String(aluno.codigoMatricula || '');
+      const novoCodigo = codigoAtual.startsWith('PRE-') ? codigoAtual.replace(/^PRE-/, 'MAT-') : codigoAtual;
+      onSalvarAluno({
+        ...aluno,
+        codigoMatricula: novoCodigo,
+        estado: aluno.estado || 'Ativo',
+        preCadastroPendente: false,
+        preCadastroConfirmadoPorId: effectiveUser?.id || '',
+        preCadastroConfirmadoPorNome: effectiveUser?.nomeCompleto || '',
+        preCadastroConfirmadoPorCargo: effectiveUser?.cargo || effectiveUser?.role || '',
+        preCadastroConfirmadoEm: agoraIso,
+        atualizadoEm: agoraIso
+      });
+    });
+    dbService.registarLog(
+      'Confirmação em Lote de Pré-Cadastros OCR',
+      `${effectiveUser?.nomeCompleto || 'Responsável'} (${effectiveUser?.role || ''}) confirmou ${qtd} pré-cadastro(s) padrão originados de pauta digitalizada.`,
+      escola.id
+    );
+    setFeedbackAlunoGeral(`${qtd} pré-cadastro(s) confirmado(s) oficialmente.`);
+    setTimeout(() => setFeedbackAlunoGeral(null), 5000);
+    if (selectedEstadoFilter === 'PRE_CADASTRO_PENDENTE') {
+      setSelectedEstadoFilter('TODOS');
+    }
   };
 
   // Sincronização automática do estado local de notas em lote com a classe ativa
@@ -5016,6 +5109,9 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
             >
               <option value="TODOS">Todos os Estados de Matrícula</option>
               <option value="Ativo">Apenas Ativos</option>
+              <option value="PRE_CADASTRO_PENDENTE">
+                Pré-Cadastros Pendentes (OCR) ({alunosPreCadastroPendentes.length})
+              </option>
               <option value="Desistente">Apenas Desistentes</option>
               <option value="Transferido">Apenas Transferidos</option>
             </select>
@@ -5037,6 +5133,52 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Aviso / Fila de Confirmação de Pré-Cadastros Padrão (OCR) */}
+      {alunosPreCadastroPendentes.length > 0 && (
+        <div className="mb-4 p-3.5 rounded-xl bg-amber-50 border-2 border-amber-300 flex flex-wrap items-center justify-between gap-3 no-print">
+          <div className="flex items-start gap-2.5 text-xs text-amber-950">
+            <UserPlus className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-black">
+                {alunosPreCadastroPendentes.length} Pré-Cadastro(s) Padrão (OCR) a aguardar confirmação
+              </p>
+              <p className="text-[11px] text-amber-900">
+                {podeConfirmarPreCadastro
+                  ? 'Estes alunos foram adicionados automaticamente na digitalização de pautas. Reveja os nomes/dados ou confirme-os oficialmente.'
+                  : 'Estes alunos foram criados na digitalização de pautas e aguardam confirmação do Diretor, Subdiretor Pedagógico ou Secretaria.'}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                setSelectedEstadoFilter((prev) =>
+                  prev === 'PRE_CADASTRO_PENDENTE' ? 'TODOS' : 'PRE_CADASTRO_PENDENTE'
+                )
+              }
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${
+                selectedEstadoFilter === 'PRE_CADASTRO_PENDENTE'
+                  ? 'bg-amber-700 text-white border-amber-800'
+                  : 'bg-white text-amber-900 border-amber-400 hover:bg-amber-100'
+              }`}
+            >
+              {selectedEstadoFilter === 'PRE_CADASTRO_PENDENTE' ? 'Mostrar Todos' : `Rever Pendentes (${alunosPreCadastroPendentes.length})`}
+            </button>
+            {podeConfirmarPreCadastro && (
+              <button
+                type="button"
+                onClick={handleConfirmarTodosPreCadastros}
+                className="px-3 py-1.5 rounded-lg text-xs font-black bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Confirmar Todos</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Students Directory Grid */}
       {modoListaAlunos === 'miniaturas' ? (
@@ -5086,6 +5228,14 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                     className={`absolute top-1 right-1 w-2.5 h-2.5 rounded-full ring-2 ring-white ${dotColor}`}
                     title={aluno.estado}
                   />
+                  {aluno.preCadastroPendente && (
+                    <span
+                      className="absolute top-1 left-1 px-1 py-0.5 rounded bg-amber-500 text-white text-[8px] font-black shadow-xs"
+                      title="Pré-cadastro OCR aguardando confirmação da Direção, Subdiretor Pedagógico ou Secretaria"
+                    >
+                      PRÉ
+                    </span>
+                  )}
                   {(avDoc.estado === 'caducado' || avDoc.estado === 'a_caducar') && (
                     <span
                       className={`absolute bottom-1 left-1 px-1.5 py-0.5 rounded text-[9px] font-black shadow-xs ${
@@ -5119,7 +5269,11 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
             <div 
               key={aluno.id}
               className={`bg-white rounded-xl border-2 p-4 space-y-3 shadow-2xs transition-shadow ${
-                aluno.estado === 'Ativo' ? 'border-gray-200 hover:border-blue-400' : 'border-amber-300 bg-amber-50/20'
+                aluno.preCadastroPendente
+                  ? 'border-amber-400 bg-amber-50/35 hover:border-amber-500'
+                  : aluno.estado === 'Ativo'
+                    ? 'border-gray-200 hover:border-blue-400'
+                    : 'border-amber-300 bg-amber-50/20'
               }`}
             >
               <div className="flex items-start justify-between">
@@ -5176,6 +5330,11 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                       <option value="Desistente">Desistente</option>
                       <option value="Transferido">Transferido</option>
                     </select>
+                  )}
+                  {aluno.preCadastroPendente && (
+                    <span className="text-[9px] font-black px-2 py-0.5 rounded-full bg-amber-500 text-white">
+                      Pré-Cadastro OCR
+                    </span>
                   )}
                 </div>
               </div>
@@ -5250,6 +5409,17 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
               )}
 
               <div className="flex flex-wrap justify-end gap-1.5 pt-2 border-t border-gray-100">
+                {aluno.preCadastroPendente && podeConfirmarPreCadastro && (
+                  <button
+                    type="button"
+                    onClick={() => handleConfirmarPreCadastroAluno(aluno)}
+                    className="px-2.5 py-1 text-xs font-black text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg inline-flex items-center space-x-1 cursor-pointer shadow-xs"
+                    title="Confirmar oficialmente este pré-cadastro criado via OCR"
+                  >
+                    <CheckCircle2 className="h-3 w-3" />
+                    <span>Confirmar Cadastro</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setPerfilAluno360(aluno)}
@@ -5486,6 +5656,24 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                       <span>{elegivelAl.elegivel ? 'Desbloqueado' : 'Bloqueado'}</span>
                     </div>
                     <p className="mt-0.5 text-[10px]">{elegivelAl.mensagem}</p>
+                  </div>
+                )}
+
+                {al.preCadastroPendente && (
+                  <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold">
+                      Pré-Cadastro Padrão (OCR) · Aguarda confirmação da Direção, Subdiretor Pedagógico ou Secretaria.
+                    </span>
+                    {podeConfirmarPreCadastro && (
+                      <button
+                        type="button"
+                        onClick={() => handleConfirmarPreCadastroAluno(al)}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Confirmar Agora</span>
+                      </button>
+                    )}
                   </div>
                 )}
 

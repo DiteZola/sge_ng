@@ -1517,6 +1517,21 @@ const isRoleDigitalizarPauta = (role?: string | null): boolean => {
   return Boolean(role && ROLES_DIGITALIZAR_PAUTA.has(String(role)));
 };
 
+const ROLES_CONFIRMAR_PRE_CADASTRO = new Set<string>([
+  'AdminGeral',
+  'DiretorGeral',
+  'SubdiretorPedagogico',
+  'SubdirectorPedagogico',
+  'Secretaria',
+  'ChefeSecretaria',
+  'Secretario',
+  'SecretarioEscolar'
+]);
+
+const isRoleConfirmarPreCadastro = (role?: string | null): boolean => {
+  return Boolean(role && ROLES_CONFIRMAR_PRE_CADASTRO.has(String(role)));
+};
+
 const notificarTentativaPeriodoBloqueado = (info: { motivo: string; anoLectivo: string; trimestre?: string; nivel: 'ano' | 'trimestre' | null }) => {
   if (typeof window !== 'undefined') {
     try {
@@ -14112,6 +14127,7 @@ export const dbService = {
   // ============================================================================
   isRoleDirecaoPedagogica: (role?: string | null): boolean => isRoleDirecaoPedagogica(role),
   isRoleDigitalizarPauta: (role?: string | null): boolean => isRoleDigitalizarPauta(role),
+  isRoleConfirmarPreCadastro: (role?: string | null): boolean => isRoleConfirmarPreCadastro(role),
 
   verificarBloqueioPeriodo: (
     escolaId: string,

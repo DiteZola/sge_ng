@@ -1810,20 +1810,27 @@ class FirebaseSyncEngine {
         await reativarRedeFirestore(false);
       }
       const temRedeReal = await this.verificarConectividadeReal(true);
-      const temPendencias = offlineStorage.obterTotalPendentes() > 0;
+      const pendentesAntes = offlineStorage.obterPendencias();
+      const temPendencias = pendentesAntes.length > 0;
       if (!temRedeReal) {
         // Caso o ping HTTP tenha falhado por proxy/DNS em rede móvel lenta, tentar mesmo assim drenar a fila diretamente no Firestore
+        let firestoreRespondeu = false;
         if (temPendencias && !this.processingQueuePromise && firestoreDb) {
-          this.processarPendenciasOffline().catch(() => {});
+          await this.processarPendenciasOffline().catch(() => {});
+          if (offlineStorage.obterTotalPendentes() < pendentesAntes.length) {
+            firestoreRespondeu = true;
+          }
         }
-        // Tentar novamente com intervalos progressivos até estabilizar a internet
-        const retryDelays = [1500, 2500, 4000, 6000];
-        if (tentativaExtra < retryDelays.length) {
-          setTimeout(() => {
-            if (this.isOnline()) tratarRetornoDeRede(tentativaExtra + 1);
-          }, retryDelays[tentativaExtra]);
+        if (!firestoreRespondeu) {
+          // Tentar novamente com intervalos progressivos até estabilizar a internet
+          const retryDelays = [1500, 2500, 4000, 6000];
+          if (tentativaExtra < retryDelays.length) {
+            setTimeout(() => {
+              if (this.isOnline()) tratarRetornoDeRede(tentativaExtra + 1);
+            }, retryDelays[tentativaExtra]);
+          }
+          return;
         }
-        return;
       }
 
       this.wasOfflineBefore = false;
@@ -1837,8 +1844,11 @@ class FirebaseSyncEngine {
         if (offlineStorage.obterTotalPendentes() > 0) {
           await this.processarPendenciasOffline();
         }
-        if (offlineStorage.obterTotalPendentes() > 0) {
-          // Não disputar ligações HTTP/Long Polling com downloads em massa enquanto a fila ainda tem itens
+        const restantesNaoPermissao = offlineStorage.obterPendencias().filter(
+          (p) => !String(p.ultimoErro || '').toLowerCase().includes('permission-denied')
+        );
+        if (restantesNaoPermissao.length > 0) {
+          // Não disputar ligações HTTP/Long Polling com downloads em massa enquanto a fila ainda tem itens graváveis
           return;
         }
         if (isAuth) {
@@ -2367,7 +2377,13 @@ class FirebaseSyncEngine {
             const mapKey = docToKeyFn ? docToKeyFn(d.id, rawData) : d.id;
             remoteKeys.add(mapKey);
             const pend = pendingMap.get(d.id) || pendingMap.get(mapKey);
-            if (pend && pend.acao !== 'ELIMINAR') return;
+            if (pend) {
+              if (pend.acao === 'ELIMINAR' && mapKey in localMap) {
+                delete localMap[mapKey];
+                changed = true;
+              }
+              return;
+            }
 
             const unwrapped = unwrapFn ? unwrapFn(rawData) : rawData;
             const localVal = localMap[mapKey];
@@ -2735,8 +2751,11 @@ class FirebaseSyncEngine {
     gruposSecundarios.forEach((registrarGrupo, idx) => {
       const tentarRegistrarGrupo = (tentativa: number) => {
         if (!this.escutasAtivas || !this.canUseFirestore() || !firestoreDb) return;
-        // Se ainda houver itens na fila offline, aguardar alguns segundos para não disputar Long Polling com o envio
-        if (offlineStorage.obterTotalPendentes() > 0 && tentativa < 8) {
+        // Se ainda houver itens graváveis na fila offline, aguardar alguns segundos para não disputar Long Polling com o envio
+        const pendentesReais = offlineStorage.obterPendencias().filter(
+          (p) => !String(p.ultimoErro || '').toLowerCase().includes('permission-denied')
+        );
+        if (pendentesReais.length > 0 && tentativa < 8) {
           const tRetry = setTimeout(() => tentarRegistrarGrupo(tentativa + 1), 2000);
           this.secondaryListenerTimers.push(tRetry);
           return;
@@ -3396,7 +3415,12 @@ class FirebaseSyncEngine {
       const mapKey = docToKeyFn ? docToKeyFn(d.id, rawData) : d.id;
       remoteKeys.add(mapKey);
       const pend = pendingMap.get(d.id) || pendingMap.get(mapKey);
-      if (pend && pend.acao !== 'ELIMINAR') return; // preserva alteração local pendente
+      if (pend) {
+        if (pend.acao === 'ELIMINAR') {
+          delete localMap[mapKey];
+        }
+        return; // preserva alteração ou eliminação local pendente
+      }
       const unwrapped = unwrapFn ? unwrapFn(rawData) : rawData;
       const localVal = localMap[mapKey];
       const tLocal = localVal && typeof localVal === 'object' && localVal.atualizadoEm ? Date.parse(String(localVal.atualizadoEm)) : NaN;

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { firebaseSyncEngine, SyncStatus } from '../services/firebaseSyncEngine';
 import { dbService } from '../services/storage';
+import { notificationService } from '../services/notificationService';
 
 interface SyncProgressBarAndNotificationProps {
   onSyncComplete?: () => void;
@@ -67,6 +68,7 @@ export const SyncProgressBarAndNotification: React.FC<SyncProgressBarAndNotifica
   const [finOfflineLista, setFinOfflineLista] = useState(() => dbService.getFinanceiroOfflinePendente());
   const [alertaFinBannerVisivel, setAlertaFinBannerVisivel] = useState(false);
   const [modalDetalhesAberto, setModalDetalhesAberto] = useState(false);
+  const [offlineCache, setOfflineCache] = useState(() => notificationService.obterEstadoCacheOffline());
   const notifTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Estado de posicionamento móvel (arrastável para qualquer ponto ou canto da janela)
@@ -284,8 +286,14 @@ export const SyncProgressBarAndNotification: React.FC<SyncProgressBarAndNotifica
     window.addEventListener('online', atualizarStatusSnapshot);
     window.addEventListener('offline', atualizarStatusSnapshot);
 
+    const unsubOfflineCache = notificationService.subscreverProgressoCacheOffline((estado) => {
+      setOfflineCache(estado);
+    });
+    notificationService.solicitarEstadoCacheOffline();
+
     return () => {
       unsub();
+      unsubOfflineCache();
       if (notifTimerRef.current) {
         clearTimeout(notifTimerRef.current);
         notifTimerRef.current = null;
@@ -332,6 +340,7 @@ export const SyncProgressBarAndNotification: React.FC<SyncProgressBarAndNotifica
   const handleForcarSincronizacao = async () => {
     try {
       await firebaseSyncEngine.sincronizarTudoImediato();
+      notificationService.precacheAllOfflineModules(false);
     } catch (err) {
       console.warn('Erro ao disparar sincronização manual:', err);
     }
@@ -674,6 +683,40 @@ export const SyncProgressBarAndNotification: React.FC<SyncProgressBarAndNotifica
               <div className="flex items-center justify-between p-2.5 bg-gray-50 dark:bg-slate-800 rounded-xl">
                 <span className="text-gray-600 dark:text-slate-300">Utilizadores no Dispositivo:</span>
                 <strong className="font-mono text-blue-600 dark:text-blue-400 tabular-nums">{status.totalUsuariosSincronizados} registados</strong>
+              </div>
+
+              <div className="flex items-center justify-between p-2.5 bg-gray-50 dark:bg-slate-800 rounded-xl gap-2">
+                <span className="text-gray-600 dark:text-slate-300">Módulos Prontos Offline:</span>
+                <div className="flex items-center gap-2">
+                  <strong
+                    className={`font-mono tabular-nums ${
+                      offlineCache.ready
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : offlineCache.caching
+                        ? 'text-blue-600 dark:text-blue-400'
+                        : 'text-amber-600 dark:text-amber-400'
+                    }`}
+                  >
+                    {offlineCache.total > 0
+                      ? offlineCache.ready
+                        ? `Todos prontos (${offlineCache.cached}/${offlineCache.total})`
+                        : offlineCache.caching
+                        ? `A preparar (${offlineCache.cached}/${offlineCache.total})`
+                        : `Parcial (${offlineCache.cached}/${offlineCache.total})`
+                      : status.isOnline
+                      ? 'A verificar...'
+                      : 'Cache local ativa'}
+                  </strong>
+                  {status.isOnline && !offlineCache.ready && !offlineCache.caching && (
+                    <button
+                      type="button"
+                      onClick={() => notificationService.precacheAllOfflineModules(false)}
+                      className="px-2 py-0.5 text-[10px] font-bold rounded-md bg-blue-600 hover:bg-blue-700 text-white cursor-pointer"
+                    >
+                      Preparar
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* Controlo rápido para fixar o aviso em qualquer canto da janela */}

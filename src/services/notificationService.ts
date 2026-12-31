@@ -868,6 +868,89 @@ class NotificationService {
     } catch {}
   }
 
+  private offlineCacheStatus: {
+    cached: number;
+    total: number;
+    ready: boolean;
+    caching: boolean;
+    version?: string;
+  } = { cached: 0, total: 0, ready: false, caching: false };
+  private offlineCacheListeners = new Set<(status: { cached: number; total: number; ready: boolean; caching: boolean; version?: string }) => void>();
+  private offlineCacheMsgBound = false;
+
+  private ensureOfflineCacheMessageListener(): void {
+    if (this.offlineCacheMsgBound || typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+    this.offlineCacheMsgBound = true;
+    navigator.serviceWorker.addEventListener('message', (ev: MessageEvent) => {
+      const data = ev.data;
+      if (data && data.type === 'SGE_OFFLINE_CACHE_PROGRESS') {
+        this.offlineCacheStatus = {
+          cached: Number(data.cached || 0),
+          total: Number(data.total || 0),
+          ready: Boolean(data.ready),
+          caching: Boolean(data.caching),
+          version: typeof data.version === 'string' ? data.version : undefined
+        };
+        this.offlineCacheListeners.forEach((cb) => {
+          try {
+            cb(this.offlineCacheStatus);
+          } catch {}
+        });
+        window.dispatchEvent(new CustomEvent('sge_offline_cache_progress', { detail: this.offlineCacheStatus }));
+      }
+    });
+  }
+
+  public obterEstadoCacheOffline() {
+    return this.offlineCacheStatus;
+  }
+
+  public subscreverProgressoCacheOffline(
+    cb: (status: { cached: number; total: number; ready: boolean; caching: boolean; version?: string }) => void
+  ): () => void {
+    this.ensureOfflineCacheMessageListener();
+    this.offlineCacheListeners.add(cb);
+    cb(this.offlineCacheStatus);
+    return () => {
+      this.offlineCacheListeners.delete(cb);
+    };
+  }
+
+  public solicitarEstadoCacheOffline(): void {
+    if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+    this.ensureOfflineCacheMessageListener();
+    const payload = { type: 'SGE_GET_OFFLINE_CACHE_STATUS' };
+    try {
+      if (navigator.serviceWorker.controller) {
+        navigator.serviceWorker.controller.postMessage(payload);
+      } else if (this.swRegistration?.active) {
+        this.swRegistration.active.postMessage(payload);
+      } else {
+        navigator.serviceWorker.ready.then((reg) => reg?.active?.postMessage(payload)).catch(() => {});
+      }
+    } catch {}
+  }
+
+  public precacheAllOfflineModules(force: boolean = false): void {
+    if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    this.ensureOfflineCacheMessageListener();
+    const extraShellUrls: string[] = [];
+    try {
+      extraShellUrls.push(window.location.href.split('#')[0]);
+    } catch {}
+    const payload = { type: 'SGE_PRECACHE_ALL_CHUNKS', force, extraShellUrls };
+    try {
+      if (navigator.serviceWorker.controller) {
+        navigator.serviceWorker.controller.postMessage(payload);
+      } else if (this.swRegistration?.active) {
+        this.swRegistration.active.postMessage(payload);
+      } else {
+        navigator.serviceWorker.ready.then((reg) => reg?.active?.postMessage(payload)).catch(() => {});
+      }
+    } catch {}
+  }
+
   public obterEstadoPermissao(): NotificationPermission | 'unsupported' {
     if (typeof Notification === 'undefined') return 'unsupported';
     return Notification.permission;

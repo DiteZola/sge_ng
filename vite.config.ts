@@ -59,6 +59,13 @@ function sgeBuildVersionPlugin(version: string, buildTime: string, appVersion: s
       return;
     }
 
+    if (urlPath === '/offline-chunks.json' || urlPath.endsWith('/offline-chunks.json')) {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.end(JSON.stringify({ version, appVersion, buildTime, chunks: [] }, null, 2));
+      return;
+    }
+
     // Permitir acesso transparente via /docs, /docs/, /documentos e /docs/documentos (com ou sem barra final)
     if (
       urlPath === '/docs' ||
@@ -87,11 +94,32 @@ function sgeBuildVersionPlugin(version: string, buildTime: string, appVersion: s
     configurePreviewServer(server) {
       server.middlewares.use((req, res, next) => handleSubpathRewrite(req, res, next, true));
     },
-    generateBundle() {
+    generateBundle(_options, bundle) {
       this.emitFile({
         type: 'asset',
         fileName: 'version.json',
         source: payload
+      });
+
+      // Lista completa de todos os chunks JS/CSS/fontes gerados no build para garantir 100% de funcionamento offline
+      const chunks = Object.keys(bundle)
+        .filter((fileName) => /\.(js|mjs|css|woff2?)$/i.test(fileName) && !/^(sw|workbox-).*\.js$/i.test(path.basename(fileName)))
+        .sort();
+      const manifestPayload = JSON.stringify(
+        {
+          version,
+          appVersion,
+          buildTime,
+          total: chunks.length,
+          chunks
+        },
+        null,
+        2
+      );
+      this.emitFile({
+        type: 'asset',
+        fileName: 'offline-chunks.json',
+        source: manifestPayload
       });
     },
     transformIndexHtml: {
@@ -176,13 +204,24 @@ export default defineConfig(() => {
               },
             },
             {
+              urlPattern: /\/offline-chunks\.json(\?.*)?$/i,
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'sge-offline-manifest-cache',
+                networkTimeoutSeconds: 4,
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
               urlPattern: /\/assets\/.*\.(js|css|woff2?)(\?.*)?$/i,
               handler: 'StaleWhileRevalidate',
               options: {
                 cacheName: 'sge-modules-runtime-cache',
                 expiration: {
-                  maxEntries: 250,
-                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                  maxEntries: 500,
+                  maxAgeSeconds: 60 * 60 * 24 * 60,
                 },
                 cacheableResponse: {
                   statuses: [0, 200],

@@ -408,6 +408,16 @@ export interface Aluno {
   matriculadoPorCargo?: string;
   dataUltimaMatriculaConfirmacao?: string;
   tipoUltimoAtoMatricula?: 'Matricula' | 'Confirmacao';
+  preCadastroPendente?: boolean;
+  preCadastroOrigem?: 'OCR_PAUTA' | 'IMPORTACAO' | 'MANUAL';
+  preCadastroCriadoPorId?: string;
+  preCadastroCriadoPorNome?: string;
+  preCadastroCriadoPorCargo?: string;
+  preCadastroCriadoEm?: string;
+  preCadastroConfirmadoPorId?: string;
+  preCadastroConfirmadoPorNome?: string;
+  preCadastroConfirmadoPorCargo?: string;
+  preCadastroConfirmadoEm?: string;
   atualizadoEm?: string;
 }
 
