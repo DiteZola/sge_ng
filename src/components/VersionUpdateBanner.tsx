@@ -83,7 +83,14 @@ export const VersionUpdateBanner: React.FC = () => {
     }, 5 * 60 * 1000);
   };
 
-  const temNovaVersao = Boolean(swState.updateAvailable);
+  const temNovaVersao =
+    swState.updateAvailable ||
+    Boolean(
+      swState.latestVersion &&
+        VERSAO_ATUAL_BUILD &&
+        VERSAO_ATUAL_BUILD !== 'dev-local' &&
+        swState.latestVersion !== VERSAO_ATUAL_BUILD
+    );
 
   if (!temNovaVersao) {
     if (swState.updateValidationStatus === 'validated' && swState.updateValidationMessage) {
