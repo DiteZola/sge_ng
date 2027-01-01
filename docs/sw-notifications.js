@@ -1,4 +1,4 @@
-// Service Worker Notifications & Offline App-Shell Handler for SGE-NG
+// Service Worker Notifications & Offline App-Shell Handler for SKOLA360
 // Handles Push events, Offline/Closed-Browser Scheduled Alerts (PeriodicSync, Sync, TimestampTrigger),
 // Shared IndexedDB Reminder State, Notification Click deep-linking, and Offline App-Shell Caching.
 
@@ -362,7 +362,7 @@ function computeDueLessonReminders(state, now) {
         targetMin,
         dedupeKey: `${dataHoje}_GERAL_${slot.id}_AVISO5_${formatMinutos(targetMin)}`,
         title: `⏰ Faltam 5 min — ${slot.numeroTempo}º Tempo (${slot.rotuloTurno})`,
-        body: `Mudança de tempo letivo às ${slot.inicioStr}. ${state.escolaNome || 'SGE-NG'}.`,
+        body: `Mudança de tempo letivo às ${slot.inicioStr}. ${state.escolaNome || 'SKOLA360'}.`,
         tag: `sge-geral-pre-${slot.id}-${dataHoje}`,
         icon,
         categoria: 'MUDANCA_TEMPO',
@@ -465,7 +465,7 @@ async function checkAndDispatchDueReminders() {
             categoria: q.categoria || 'COMUNICACAO'
           },
           actions: [
-            { action: 'abrir', title: 'Abrir no SGE-NG' },
+            { action: 'abrir', title: 'Abrir no SKOLA360' },
             { action: 'dispensar', title: 'Dispensar' }
           ]
         });
@@ -616,7 +616,7 @@ if (!IS_WORKBOX) {
           } catch {
             if (cachedShell) return cachedShell;
             return new Response(
-              '<!doctype html><html lang="pt"><meta charset="utf-8"><title>SGE-NG Offline</title><body style="font-family:sans-serif;padding:24px;text-align:center;"><h2>SGE-NG Modo Offline</h2><p>Recarregue a página para restaurar a sessão local.</p></body></html>',
+              '<!doctype html><html lang="pt"><meta charset="utf-8"><title>SKOLA360 Offline</title><body style="font-family:sans-serif;padding:24px;text-align:center;"><h2>SKOLA360 Modo Offline</h2><p>Recarregue a página para restaurar a sessão local.</p></body></html>',
               { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
             );
           }
@@ -675,6 +675,295 @@ if (!IS_WORKBOX) {
   });
 }
 
+// Garantir que o shell HTML principal esteja SEMPRE disponível offline em modo Workbox (raiz, /docs/, /documentos e qualquer query param)
+if (IS_WORKBOX) {
+  self.addEventListener('install', (event) => {
+    event.waitUntil(
+      caches
+        .open('sge-html-navigation-cache')
+        .then((cache) =>
+          Promise.allSettled(
+            ['', 'index.html'].map((rel) => {
+              const target = scopeUrl(rel);
+              return fetch(new Request(target, { cache: 'reload' }))
+                .then((res) => {
+                  if (res && res.ok) return cache.put(target, res);
+                })
+                .catch(() => {});
+            })
+          )
+        )
+        .catch(() => {})
+    );
+  });
+
+  self.addEventListener('activate', (event) => {
+    event.waitUntil(
+      Promise.allSettled([
+        self.clients.claim(),
+        checkAndDispatchDueReminders(),
+        // Preparar imediatamente TODOS os módulos em segundo plano assim que o SW ativa
+        runFullOfflinePrecache({ force: false })
+      ])
+    );
+  });
+
+  // Interceptador prioritário de navegação HTML para garantir abertura 100% persistente ao fechar e reabrir offline
+  self.addEventListener('fetch', (event) => {
+    const req = event.request;
+    if (!req || req.method !== 'GET') return;
+
+    let url;
+    try {
+      url = new URL(req.url);
+    } catch {
+      return;
+    }
+    if (url.origin !== self.location.origin) return;
+    if (isViteDevRequest(url)) return;
+
+    const isNavigation = req.mode === 'navigate' || req.destination === 'document';
+    if (!isNavigation) return;
+
+    event.respondWith(
+      (async () => {
+        const navCache = await caches.open('sge-html-navigation-cache');
+        const indexHref = scopeUrl('index.html');
+        const rootHref = scopeUrl('');
+        const cachedShell =
+          (await navCache.match(req, { ignoreSearch: true })) ||
+          (await navCache.match(indexHref, { ignoreSearch: true })) ||
+          (await navCache.match(rootHref, { ignoreSearch: true })) ||
+          (await caches.match(indexHref, { ignoreSearch: true })) ||
+          (await caches.match(rootHref, { ignoreSearch: true }));
+
+        // Se o dispositivo estiver offline, devolver o shell guardado IMEDIATAMENTE sem esperar timeout de rede
+        if (typeof self.navigator !== 'undefined' && self.navigator.onLine === false && cachedShell) {
+          return cachedShell;
+        }
+
+        const networkPromise = fetch(req)
+          .then(async (networkRes) => {
+            if (networkRes && networkRes.ok && (networkRes.type === 'basic' || networkRes.type === 'default')) {
+              try {
+                await navCache.put(req, networkRes.clone());
+                await navCache.put(indexHref, networkRes.clone());
+                await navCache.put(rootHref, networkRes.clone());
+              } catch {}
+              // Assegurar em segundo plano que todos os chunks desta versão estão guardados em cache persistente
+              if (!sgeOfflinePrecachePromise) {
+                setTimeout(() => {
+                  runFullOfflinePrecache({ force: false }).catch(() => {});
+                }, 1500);
+              }
+            }
+            return networkRes;
+          })
+          .catch(() => null);
+
+        if (cachedShell) {
+          const raceWinner = await Promise.race([
+            networkPromise,
+            new Promise((resolve) => setTimeout(() => resolve(null), 2200))
+          ]);
+          return raceWinner || cachedShell;
+        }
+
+        const netRes = await networkPromise;
+        if (netRes) return netRes;
+
+        return new Response(
+          '<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SKOLA360 Offline</title><body style="font-family:system-ui,sans-serif;background:#0F2942;color:#fff;min-height:100vh;display:flex;align-items:center;justify-content:center;margin:0;padding:24px;text-align:center;"><div><h2>SKOLA360 Modo Offline</h2><p style="color:#cbd5e1;font-size:14px;">Ligue-se à internet uma única vez para transferir os ficheiros iniciais. Depois o sistema abrirá sempre mesmo sem internet.</p><button onclick="location.reload()" style="margin-top:12px;padding:10px 20px;border:0;border-radius:10px;background:#2563eb;color:#fff;font-weight:700;cursor:pointer;">Tentar Novamente</button></div></body></html>',
+          { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+        );
+      })()
+    );
+  });
+}
+
+// ==========================================
+// PRÉ-CACHE COMPLETO DE TODOS OS MÓDULOS OFFLINE (offline-chunks.json)
+// ==========================================
+let sgeOfflinePrecachePromise = null;
+let sgeLastOfflineStatus = { cached: 0, total: 0, ready: false, caching: false, version: '' };
+
+async function broadcastOfflineCacheStatus(status) {
+  sgeLastOfflineStatus = { ...status };
+  try {
+    const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const c of clients) {
+      try {
+        c.postMessage({ type: 'SGE_OFFLINE_CACHE_PROGRESS', ...sgeLastOfflineStatus });
+      } catch {}
+    }
+  } catch {}
+}
+
+async function runFullOfflinePrecache(options = {}) {
+  if (sgeOfflinePrecachePromise) return sgeOfflinePrecachePromise;
+
+  sgeOfflinePrecachePromise = (async () => {
+    const runtimeCacheName = IS_WORKBOX ? 'sge-modules-runtime-cache' : SGE_RUNTIME_CACHE;
+    const navCacheName = IS_WORKBOX ? 'sge-html-navigation-cache' : SGE_APP_SHELL_CACHE;
+    const runtimeCache = await caches.open(runtimeCacheName);
+    const navCache = await caches.open(navCacheName);
+    const manifestCache = await caches.open('sge-offline-manifest-cache');
+
+    // 1. Garantir shell HTML em cache para navegação offline
+    const shellUrls = ['', 'index.html', 'manifest.json', 'icon.svg', 'pwa-192x192.png', 'pwa-512x512.png']
+      .map((rel) => scopeUrl(rel));
+    if (Array.isArray(options.extraShellUrls)) {
+      for (const u of options.extraShellUrls) {
+        if (typeof u === 'string' && u.startsWith(self.location.origin) && !shellUrls.includes(u)) {
+          shellUrls.push(u);
+        }
+      }
+    }
+    for (const u of shellUrls) {
+      try {
+        const existing = await navCache.match(u);
+        if (!existing || options.force) {
+          const res = await fetch(u, { cache: 'no-cache' });
+          if (res && res.ok) {
+            await navCache.put(u, res.clone());
+            if (u.endsWith('/index.html')) {
+              await navCache.put(scopeUrl(''), res.clone());
+            }
+          }
+        }
+      } catch {}
+    }
+
+    // 2. Ler manifesto completo de chunks (offline-chunks.json)
+    const manifestUrl = scopeUrl('offline-chunks.json');
+    let manifest = null;
+    try {
+      const res = await fetch(manifestUrl, { cache: 'no-cache' });
+      if (res && res.ok) {
+        manifest = await res.clone().json();
+        await manifestCache.put(manifestUrl, res);
+      }
+    } catch {}
+    if (!manifest) {
+      try {
+        const cachedManifest = await manifestCache.match(manifestUrl);
+        if (cachedManifest) manifest = await cachedManifest.json();
+      } catch {}
+    }
+
+    const rawChunks = Array.isArray(manifest?.chunks) ? manifest.chunks : [];
+    const version = String(manifest?.version || manifest?.appVersion || '');
+    const chunkUrls = Array.from(
+      new Set(
+        rawChunks
+          .filter((c) => typeof c === 'string' && c.trim().length > 0)
+          .map((c) => scopeUrl(c.replace(/^\/+/, '')))
+      )
+    );
+
+    const total = chunkUrls.length;
+    if (total === 0) {
+      const status = { cached: 0, total: 0, ready: false, caching: false, version };
+      await broadcastOfflineCacheStatus(status);
+      return status;
+    }
+
+    // 3. Verificar quais módulos já estão na cache e descarregar apenas os em falta em lotes suaves de 4
+    const missing = [];
+    let cached = 0;
+    for (const u of chunkUrls) {
+      const hit = (await runtimeCache.match(u)) || (await caches.match(u));
+      if (hit) {
+        cached += 1;
+      } else {
+        missing.push(u);
+      }
+    }
+
+    if (missing.length === 0) {
+      const doneStatus = { cached: total, total, ready: true, caching: false, version };
+      await broadcastOfflineCacheStatus(doneStatus);
+      return doneStatus;
+    }
+
+    await broadcastOfflineCacheStatus({ cached, total, ready: false, caching: true, version });
+
+    const BATCH_SIZE = 4;
+    for (let i = 0; i < missing.length; i += BATCH_SIZE) {
+      const slice = missing.slice(i, i + BATCH_SIZE);
+      await Promise.allSettled(
+        slice.map(async (u) => {
+          try {
+            const res = await fetch(u, { credentials: 'same-origin' });
+            if (res && res.ok) {
+              await runtimeCache.put(u, res);
+              cached += 1;
+            }
+          } catch {}
+        })
+      );
+      await broadcastOfflineCacheStatus({
+        cached,
+        total,
+        ready: cached >= total,
+        caching: i + BATCH_SIZE < missing.length,
+        version
+      });
+      if (i + BATCH_SIZE < missing.length) {
+        await new Promise((r) => setTimeout(r, 120));
+      }
+    }
+
+    const finalStatus = { cached, total, ready: cached >= total, caching: false, version };
+    await broadcastOfflineCacheStatus(finalStatus);
+    return finalStatus;
+  })()
+    .catch(async () => {
+      const fallback = { ...sgeLastOfflineStatus, caching: false };
+      await broadcastOfflineCacheStatus(fallback);
+      return fallback;
+    })
+    .finally(() => {
+      sgeOfflinePrecachePromise = null;
+    });
+
+  return sgeOfflinePrecachePromise;
+}
+
+async function inspectOfflineCacheStatus() {
+  try {
+    const runtimeCacheName = IS_WORKBOX ? 'sge-modules-runtime-cache' : SGE_RUNTIME_CACHE;
+    const runtimeCache = await caches.open(runtimeCacheName);
+    const manifestCache = await caches.open('sge-offline-manifest-cache');
+    const cachedManifest = await manifestCache.match(scopeUrl('offline-chunks.json'));
+    if (!cachedManifest) {
+      return sgeLastOfflineStatus;
+    }
+    const manifest = await cachedManifest.json();
+    const rawChunks = Array.isArray(manifest?.chunks) ? manifest.chunks : [];
+    const chunkUrls = Array.from(
+      new Set(rawChunks.filter((c) => typeof c === 'string' && c.trim()).map((c) => scopeUrl(c.replace(/^\/+/, ''))))
+    );
+    let cached = 0;
+    for (const u of chunkUrls) {
+      const hit = (await runtimeCache.match(u)) || (await caches.match(u));
+      if (hit) cached += 1;
+    }
+    const total = chunkUrls.length;
+    const status = {
+      cached,
+      total,
+      ready: total > 0 && cached >= total,
+      caching: Boolean(sgeOfflinePrecachePromise),
+      version: String(manifest?.version || manifest?.appVersion || '')
+    };
+    sgeLastOfflineStatus = status;
+    return status;
+  } catch {
+    return sgeLastOfflineStatus;
+  }
+}
+
 // Verificação periódica em segundo plano (Periodic Background Sync API)
 self.addEventListener('periodicsync', (event) => {
   if (event.tag === 'sge-check-reminders') {
@@ -696,15 +985,15 @@ self.addEventListener('push', (event) => {
       data = event.data.json();
     } catch {
       try {
-        data = { title: 'SGE-NG • Notificação Escolar', body: event.data.text() };
+        data = { title: 'SKOLA360 • Notificação Escolar', body: event.data.text() };
       } catch {
-        data = { title: 'SGE-NG • Notificação Escolar', body: 'Nova atualização no sistema.' };
+        data = { title: 'SKOLA360 • Notificação Escolar', body: 'Nova atualização no sistema.' };
       }
     }
   }
 
   const defaultIcon = scopeUrl('pwa-192x192.png');
-  const title = data.title || 'SGE-NG • Alerta Escolar';
+  const title = data.title || 'SKOLA360 • Alerta Escolar';
   const options = {
     body: data.body || '',
     icon: data.icon || defaultIcon,
@@ -723,7 +1012,7 @@ self.addEventListener('push', (event) => {
       timestamp: Date.now()
     },
     actions: Array.isArray(data.actions) ? data.actions : [
-      { action: 'abrir', title: 'Abrir no SGE-NG' },
+      { action: 'abrir', title: 'Abrir no SKOLA360' },
       { action: 'dispensar', title: 'Dispensar' }
     ]
   };
@@ -755,7 +1044,7 @@ self.addEventListener('message', (event) => {
           } catch {}
         }
         const defaultIcon = scopeUrl('pwa-192x192.png');
-        const title = n.title || 'SGE-NG • Alerta';
+        const title = n.title || 'SKOLA360 • Alerta';
         const options = {
           body: n.body || '',
           icon: n.icon || defaultIcon,
@@ -816,6 +1105,27 @@ self.addEventListener('message', (event) => {
           })
         );
       })()
+    );
+  }
+
+  if (payload.type === 'SGE_PRECACHE_ALL_CHUNKS') {
+    event.waitUntil(
+      runFullOfflinePrecache({
+        force: Boolean(payload.force),
+        extraShellUrls: Array.isArray(payload.extraShellUrls) ? payload.extraShellUrls : []
+      })
+    );
+  }
+
+  if (payload.type === 'SGE_GET_OFFLINE_CACHE_STATUS') {
+    event.waitUntil(
+      inspectOfflineCacheStatus().then((status) => {
+        if (event.source && typeof event.source.postMessage === 'function') {
+          event.source.postMessage({ type: 'SGE_OFFLINE_CACHE_PROGRESS', ...status });
+        } else {
+          return broadcastOfflineCacheStatus(status);
+        }
+      })
     );
   }
 

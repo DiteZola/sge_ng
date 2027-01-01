@@ -39,6 +39,23 @@ function getCurrentBuildTime(): string {
   }
 }
 
+function compararSemver(a: string, b: string): number {
+  const parse = (v: string) =>
+    String(v || '')
+      .replace(/^[^0-9]*/, '')
+      .split('.')
+      .slice(0, 3)
+      .map((n) => parseInt(n, 10) || 0);
+  const pa = parse(a);
+  const pb = parse(b);
+  for (let i = 0; i < 3; i += 1) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) {
+      return (pa[i] || 0) > (pb[i] || 0) ? 1 : -1;
+    }
+  }
+  return 0;
+}
+
 function normalizarBaseUrl(rawHref: string): string | null {
   try {
     const u = new URL(rawHref);
@@ -238,10 +255,10 @@ class AppUpdateService {
         bases.add(`${origin}/documentos/`);
       }
       const lista = Array.from(bases);
-      return lista.slice(0, 2);
+      return lista.slice(0, 4);
     } catch {}
 
-    return Array.from(bases).slice(0, 2);
+    return Array.from(bases).slice(0, 4);
   }
 
   private obterBaseUrlPrincipal(): string {
@@ -359,6 +376,19 @@ class AppUpdateService {
           })
           .catch(() => {});
 
+        // Detetar nova versão assim que o Service Worker encontrar um index.html atualizado
+        navigator.serviceWorker.addEventListener('message', (ev: MessageEvent) => {
+          const data = ev.data as { type?: string; version?: string } | null;
+          if (data?.type === 'SGE_NEW_VERSION_HTML_DETECTED') {
+            const incoming = String(data.version || '').trim();
+            if (incoming && incoming !== this.state.currentVersion) {
+              this.marcarAtualizacaoDisponivel(incoming, 'version_json');
+            } else {
+              this.verificarAtualizacaoAgora().catch(() => {});
+            }
+          }
+        });
+
         // Quando um novo SW assume controlo (Chrome/Edge/Firefox/Safari), recarregar apenas se estiver online
         let refreshing = false;
         navigator.serviceWorker.addEventListener('controllerchange', () => {
@@ -372,16 +402,16 @@ class AppUpdateService {
       } catch {}
     }
 
-    // Verificação adiada (4s) + periódica leve (180s) + foco + reconexão (evita competir com o carregamento inicial)
+    // Verificação rápida (1.5s) + periódica (45s) + foco + reconexão
     setTimeout(() => {
       this.verificarAtualizacaoAgora().catch(() => {});
-    }, 4000);
+    }, 1500);
 
     setInterval(() => {
       if ((typeof navigator === 'undefined' || navigator.onLine) && (typeof document === 'undefined' || document.visibilityState === 'visible')) {
         this.verificarAtualizacaoAgora().catch(() => {});
       }
-    }, 180 * 1000);
+    }, 45 * 1000);
 
     window.addEventListener('online', () => {
       this.verificarAtualizacaoAgora().catch(() => {});
@@ -568,14 +598,16 @@ class AppUpdateService {
           if (!rawText || rawText.trim().startsWith('<')) return null;
           const data = JSON.parse(rawText);
           const version = typeof data?.version === 'string' ? data.version.trim() : '';
+          const appVersion = typeof data?.appVersion === 'string' ? data.appVersion.trim() : '';
           const buildTime = typeof data?.buildTime === 'string' ? data.buildTime.trim() : '';
-          if (!version && !buildTime) return null;
-          return { version, buildTime };
+          if (!version && !appVersion && !buildTime) return null;
+          return { version, appVersion, buildTime };
         })
       );
       for (const r of resultados) {
         if (r.status === 'fulfilled' && r.value) {
-          const remoteVersion = r.value.version;
+          const remoteVersion = r.value.version || r.value.appVersion;
+          const remoteAppVersion = r.value.appVersion;
           const remoteBuildMs = r.value.buildTime ? Date.parse(r.value.buildTime) || 0 : 0;
           const versaoMaisAntigaEmCache = Boolean(
             remoteBuildMs > 0 && localBuildTimeMs > 0 && remoteBuildMs < localBuildTimeMs - 1000
@@ -584,9 +616,15 @@ class AppUpdateService {
             continue;
           }
           versionConfirmadaViaJson = true;
+          const mudouSemver = Boolean(
+            remoteAppVersion &&
+            localVersion &&
+            localVersion !== 'dev-local' &&
+            compararSemver(remoteAppVersion, localVersion) > 0
+          );
           const mudouVersao = Boolean(remoteVersion && localVersion && localVersion !== 'dev-local' && remoteVersion !== localVersion);
           const buildMaisRecente = Boolean(remoteBuildMs && localBuildTimeMs && localVersion !== 'dev-local' && remoteBuildMs > localBuildTimeMs + 1000);
-          if (mudouVersao || buildMaisRecente) {
+          if (mudouSemver || mudouVersao || buildMaisRecente) {
             hasUpdate = true;
             this.marcarAtualizacaoDisponivel(remoteVersion || 'Nova versão disponível', 'version_json');
           }
@@ -833,6 +871,21 @@ class AppUpdateService {
       if (!temSwEmEspera && this.swRegistration) {
         await this.swRegistration.update().catch(() => {});
       }
+
+      // Gravar o novo index.html diretamente na cache de navegação para garantir abertura imediata mesmo offline após o reload
+      try {
+        if (typeof caches !== 'undefined') {
+          const base = this.obterBaseUrlPrincipal();
+          const freshUrl = new URL(`index.html?_sge_fresh=${Date.now()}`, base).href;
+          const freshResp = await fetch(freshUrl, { cache: 'no-store' });
+          const ct = (freshResp.headers.get('content-type') || '').toLowerCase();
+          if (freshResp.ok && freshResp.status === 200 && ct.includes('text/html')) {
+            const navCache = await caches.open('sge-html-navigation-cache');
+            await navCache.put(new URL('index.html', base).href, freshResp.clone());
+            await navCache.put(base, freshResp.clone());
+          }
+        }
+      } catch {}
 
       const reloadPayload = { type: 'SGE_RELOAD_AFTER_UPDATE', ts: Date.now() };
       try {

@@ -1,7 +1,7 @@
 {
   "id": "./",
-  "name": "SGE-NG · Sistema de Gestão Escolar de Angola",
-  "short_name": "SGE Angola",
+  "name": "SKOLA360 · Sistema de Gestão Escolar de Angola",
+  "short_name": "SKOLA360",
   "description": "Sistema Integrado de Gestão Escolar e Académica de Angola adaptado às normas do MED com suporte offline integral.",
   "start_url": "./",
   "scope": "./",
