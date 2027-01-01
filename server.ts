@@ -78,12 +78,12 @@ const OCR_PAUTA_SCHEMA = {
           genero: { type: 'string', description: 'M, F, ou vazio se não indicado.' },
           numeroProcesso: { type: 'string', description: 'Número de processo/matrícula se visível.' },
           numeroBI: { type: 'string', description: 'Número do BI/documento se visível.' },
-          mac: { type: ['number', 'null'] },
-          npp: { type: ['number', 'null'] },
-          npt: { type: ['number', 'null'] },
-          mt: { type: ['number', 'null'] },
-          exame: { type: ['number', 'null'] },
-          mf: { type: ['number', 'null'] },
+          mac: { type: 'number', description: 'Nota MAC se visível. Omitir se vazia ou ilegível.' },
+          npp: { type: 'number', description: 'Nota NPP (Prova do Professor) se visível. Omitir se vazia ou ilegível.' },
+          npt: { type: 'number', description: 'Nota NPT (Prova Trimestral) se visível. Omitir se vazia ou ilegível.' },
+          mt: { type: 'number', description: 'Média Trimestral (MT) se visível. Omitir se vazia ou ilegível.' },
+          exame: { type: 'number', description: 'Nota de Exame/NE se visível. Omitir se vazia ou ilegível.' },
+          mf: { type: 'number', description: 'Média Final (MF/CFD) se visível. Omitir se vazia ou ilegível.' },
           observacao: { type: 'string' },
           confiancaLinha: { type: 'string', enum: ['alta', 'media', 'baixa'] },
           notasPorDisciplina: {
@@ -93,12 +93,12 @@ const OCR_PAUTA_SCHEMA = {
               type: 'object',
               properties: {
                 disciplina: { type: 'string' },
-                mac: { type: ['number', 'null'] },
-                npp: { type: ['number', 'null'] },
-                npt: { type: ['number', 'null'] },
-                mt: { type: ['number', 'null'] },
-                exame: { type: ['number', 'null'] },
-                mf: { type: ['number', 'null'] },
+                mac: { type: 'number', description: 'Nota MAC se visível. Omitir se vazia.' },
+                npp: { type: 'number', description: 'Nota NPP se visível. Omitir se vazia.' },
+                npt: { type: 'number', description: 'Nota NPT se visível. Omitir se vazia.' },
+                mt: { type: 'number', description: 'Média Trimestral (MT) se visível. Omitir se vazia.' },
+                exame: { type: 'number', description: 'Nota de Exame/NE se visível. Omitir se vazia.' },
+                mf: { type: 'number', description: 'Média Final (MF/CFD) se visível. Omitir se vazia.' },
                 observacao: { type: 'string' }
               },
               required: ['disciplina']
@@ -255,21 +255,77 @@ export function sanitizarResultadoOcr(raw: Record<string, unknown>, anoSugerido:
 
 function extrairTextoResposta(interaction: unknown): string {
   const inter = interaction as {
-    outputs?: Array<{ type?: string; text?: string }>;
     output_text?: string;
+    steps?: Array<{
+      type?: string;
+      content?: Array<{ type?: string; text?: string }>;
+      text?: string;
+    }>;
+    outputs?: Array<{ type?: string; text?: string }>;
   };
+
   if (typeof inter?.output_text === 'string' && inter.output_text.trim()) {
     return inter.output_text.trim();
   }
+
+  // Gemini Interactions API: passos tipados (model_output)
+  if (Array.isArray(inter?.steps)) {
+    for (let i = inter.steps.length - 1; i >= 0; i--) {
+      const step = inter.steps[i];
+      if (!step) continue;
+      if (step.type === 'model_output') {
+        if (Array.isArray(step.content)) {
+          const joined = step.content
+            .filter((b) => b && (b.type === 'text' || typeof b.text === 'string') && typeof b.text === 'string')
+            .map((b) => String(b.text))
+            .join('\n')
+            .trim();
+          if (joined) return joined;
+        }
+        if (typeof step.text === 'string' && step.text.trim()) {
+          return step.text.trim();
+        }
+      }
+    }
+  }
+
+  // Fallback para respostas com array outputs
   if (Array.isArray(inter?.outputs)) {
     for (let i = inter.outputs.length - 1; i >= 0; i--) {
       const out = inter.outputs[i];
-      if (out?.type === 'text' && typeof out.text === 'string' && out.text.trim()) {
+      if ((out?.type === 'text' || typeof out?.text === 'string') && typeof out.text === 'string' && out.text.trim()) {
         return out.text.trim();
       }
     }
   }
+
   return '';
+}
+
+function extrairJsonObjeto(texto: string): Record<string, unknown> | null {
+  const limpo = texto
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  try {
+    const parsed = JSON.parse(limpo);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    const inicio = limpo.indexOf('{');
+    const fim = limpo.lastIndexOf('}');
+    if (inicio >= 0 && fim > inicio) {
+      try {
+        const parsed = JSON.parse(limpo.slice(inicio, fim + 1));
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return parsed as Record<string, unknown>;
+        }
+      } catch {}
+    }
+  }
+  return null;
 }
 
 async function startServer() {
@@ -365,7 +421,7 @@ async function startServer() {
       `- Para pauta de 1 disciplina: preenche "disciplina" e, por aluno, mac, npp (Prova do Professor), npt (Prova Trimestral / PT / CPP), mt (Média Trimestral), exame (NE/Exame se existir) e mf (Média Final / CFD).`,
       `- Para pauta geral (conjunto de disciplinas, trimestral ou anual): lista TODAS as disciplinas/siglas de colunas em "disciplinasDetectadas" (expande siglas óbvias de Angola quando claro, ex: LP -> Língua Portuguesa, MAT -> Matemática, FIS -> Física, QUI -> Química, BIO -> Biologia, HIS -> História, GEO -> Geografia, ING -> Inglês, EDF -> Educação Física, EMC -> Educação Moral e Cívica, FIL -> Filosofia, INF -> Informática, ou mantém o texto da coluna). Em cada aluno, preenche "notasPorDisciplina" com cada disciplina e as notas visíveis (se houver apenas uma nota final/trimestral por coluna de disciplina, coloca em mt quando trimestral ou mf quando anual).`,
       `- Por aluno, extrai também: numero (Nº de ordem), nomeCompleto (preservando acentos), genero (M ou F), numeroProcesso (se visível), numeroBI (se visível) e observacao (Aprovado, Reprovado, Transita, Não Transita, Desistente, etc.).`,
-      `- Usa null quando uma célula de nota estiver vazia, riscada ou ilegível. NUNCA inventes notas nem nomes.`,
+      `- Omite o campo (ou não o preenchas) quando uma célula de nota estiver vazia, riscada ou ilegível. NUNCA inventes notas nem nomes.`,
       `- Em confiancaLinha e confiancaGeral indica "alta", "media" ou "baixa".`,
       `- Em observacoesLeitura descreve brevemente se houve sombra, ângulo inclinado, rasuras, caligrafia difícil ou colunas cortadas.`,
       `- Se a folha estiver orientada na horizontal (paisagem) ou ligeiramente inclinada/rodada, interpreta correctamente a grelha completa mantendo o alinhamento exacto entre o nome do aluno e as respectivas colunas de notas.`,
@@ -378,70 +434,114 @@ async function startServer() {
         httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
       });
 
-      const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
-        store: false,
-        input: [
-          {
-            type: 'image',
-            mime_type: mimeType,
-            data: base64Clean.replace(/\s+/g, '')
-          },
-          {
-            type: 'text',
-            text: promptText
-          }
-        ],
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: OCR_PAUTA_SCHEMA
-        }
-      });
+      const base64Data = base64Clean.replace(/\s+/g, '');
 
-      const textoJson = extrairTextoResposta(interaction);
-      if (!textoJson) {
-        res.status(502).json({
-          erro: 'O serviço de leitura não devolveu dados estruturados. Tente tirar uma fotografia mais nítida e bem iluminada.'
-        });
-        return;
+      const executarLeituraOcr = async (usarSchemaEstrito: boolean) => {
+        const requestPayload: Record<string, unknown> = {
+          model: 'gemini-helium',
+          store: false,
+          generation_config: {
+            thinking_level: 'low'
+          },
+          input: [
+            {
+              type: 'image',
+              mime_type: mimeType,
+              data: base64Data
+            },
+            {
+              type: 'text',
+              text: usarSchemaEstrito
+                ? promptText
+                : `${promptText}\n\nDEVOLVE APENAS UM OBJETO JSON VÁLIDO (sem markdown nem texto extra) com as chaves: tipoPauta ("disciplina"|"geral"), tipoEscrita ("manuscrita"|"impressa"|"mista"), anoLectivo, classe, turma, curso, turno, sala, disciplina, disciplinasDetectadas (array de strings), trimestre ("1"|"2"|"3"|"anual"), escalaMaxima (10|20), confiancaGeral ("alta"|"media"|"baixa"), observacoesLeitura, alunos (array de {numero, nomeCompleto, genero, numeroProcesso, numeroBI, mac, npp, npt, mt, exame, mf, observacao, confiancaLinha, notasPorDisciplina: [{disciplina, mac, npp, npt, mt, exame, mf, observacao}]}).`
+            }
+          ],
+          response_format: usarSchemaEstrito
+            ? {
+                type: 'text',
+                mime_type: 'application/json',
+                schema: OCR_PAUTA_SCHEMA
+              }
+            : {
+                type: 'text',
+                mime_type: 'application/json'
+              }
+        };
+        return await ai.interactions.create(requestPayload as Parameters<typeof ai.interactions.create>[0]);
+      };
+
+      let interaction: unknown;
+      let parsed: Record<string, unknown> | null = null;
+      let lastErr: unknown = null;
+
+      // Tentativa 1: schema estruturado estrito. Tentativa 2 (fallback se vazio/erro transiente/schema): JSON livre validado.
+      for (const tentativaEstrita of [true, false]) {
+        try {
+          interaction = await executarLeituraOcr(tentativaEstrita);
+          const textoJson = extrairTextoResposta(interaction);
+          if (textoJson) {
+            parsed = extrairJsonObjeto(textoJson);
+            if (parsed) break;
+          }
+          const status = (interaction as { status?: string })?.status;
+          console.warn(
+            `[SGE OCR] Resposta sem JSON válido (estrito=${tentativaEstrita}, status=${status || 'n/a'}, len=${textoJson.length}).`
+          );
+        } catch (errTentativa) {
+          lastErr = errTentativa;
+          const errMsg = errTentativa instanceof Error ? errTentativa.message : String(errTentativa);
+          console.warn(`[SGE OCR] Tentativa (estrito=${tentativaEstrita}) falhou:`, errMsg);
+          const low = errMsg.toLowerCase();
+          if (low.includes('401') || low.includes('403') || low.includes('api key') || low.includes('429') || low.includes('quota')) {
+            throw errTentativa;
+          }
+        }
       }
 
-      let parsed: Record<string, unknown>;
-      try {
-        parsed = JSON.parse(textoJson) as Record<string, unknown>;
-      } catch {
-        const inicio = textoJson.indexOf('{');
-        const fim = textoJson.lastIndexOf('}');
-        if (inicio >= 0 && fim > inicio) {
-          parsed = JSON.parse(textoJson.slice(inicio, fim + 1)) as Record<string, unknown>;
-        } else {
-          res.status(502).json({
-            erro: 'Não foi possível interpretar o resultado da leitura automática. Tente fotografar a folha de frente e com boa luz.'
-          });
-          return;
-        }
+      if (!parsed) {
+        if (lastErr) throw lastErr;
+        const status = (interaction as { status?: string })?.status;
+        res.status(502).json({
+          erro: status && status !== 'completed'
+            ? `A leitura foi interrompida (${status}). Tente fotografar a pauta com melhor iluminação e sem reflexos.`
+            : 'O serviço de leitura não conseguiu extrair dados legíveis desta imagem. Aproxime a câmara da tabela e garanta boa nitidez.'
+        });
+        return;
       }
 
       const resultado = sanitizarResultadoOcr(parsed, anoSugerido, tipoPautaSolicitado);
       res.setHeader('Cache-Control', 'no-store');
       res.json({ ok: true, resultado });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
+      const msg = err instanceof Error ? err.message : String(err || '');
+      const statusProp = Number((err as { status?: number; statusCode?: number })?.status || (err as { statusCode?: number })?.statusCode || 0);
       const lower = msg.toLowerCase();
-      if (lower.includes('429') || lower.includes('quota') || lower.includes('rate')) {
+      console.error('[SGE OCR] Erro ao processar imagem de pauta:', statusProp || 'n/a', msg);
+
+      if (statusProp === 429 || lower.includes('429') || lower.includes('quota') || lower.includes('rate')) {
         res.status(429).json({
           erro: 'Limite temporário de leituras atingido. Aguarde um minuto e tente novamente.'
         });
         return;
       }
-      if (lower.includes('401') || lower.includes('403') || lower.includes('api key')) {
+      if (statusProp === 401 || statusProp === 403 || lower.includes('401') || lower.includes('403') || lower.includes('api key')) {
         res.status(502).json({
           erro: 'Não foi possível autenticar no serviço de leitura óptica. Verifique a configuração do servidor.'
         });
         return;
       }
-      console.error('[SGE OCR] Erro ao processar imagem de pauta:', msg);
+      if (statusProp === 400 || lower.includes('invalid_argument') || lower.includes('invalid argument')) {
+        res.status(400).json({
+          erro: 'A imagem enviada não pôde ser processada pelo leitor. Tente capturar novamente em boa qualidade (JPEG/PNG).'
+        });
+        return;
+      }
+      if (statusProp >= 500 || lower.includes('timeout') || lower.includes('unavailable') || lower.includes('overloaded')) {
+        res.status(503).json({
+          erro: 'O serviço de leitura óptica está temporariamente ocupado. Aguarde alguns segundos e tente novamente.'
+        });
+        return;
+      }
       res.status(500).json({
         erro: 'Falha ao ler a fotografia da pauta. Verifique a nitidez da imagem e tente novamente.'
       });
@@ -449,6 +549,21 @@ async function startServer() {
   });
 
   if (!IS_PROD) {
+    app.use((req, res, next) => {
+      const p = req.path || '/';
+      if (
+        p === '/' ||
+        p.endsWith('.html') ||
+        p === '/sw-notifications.js' ||
+        p.startsWith('/src/') ||
+        p.startsWith('/docs') ||
+        p.startsWith('/documentos')
+      ) {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+        res.setHeader('Pragma', 'no-cache');
+      }
+      next();
+    });
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -457,16 +572,93 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
+    const setNoStore = (res: Response) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+    };
+
+    // Reescrever subcaminhos /docs e /documentos exatamente como em dev/preview
     app.use((req, res, next) => {
-      if (req.path === '/version.json' || req.path.endsWith('/version.json')) {
-        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      if (req.path.startsWith('/api/')) {
+        next();
+        return;
+      }
+      const urlPath = req.path || '/';
+      const qIdx = req.originalUrl.indexOf('?');
+      const querySuffix = qIdx >= 0 ? req.originalUrl.slice(qIdx) : '';
+
+      if (
+        urlPath === '/' ||
+        urlPath.endsWith('.html') ||
+        urlPath === '/version.json' ||
+        urlPath.endsWith('/version.json') ||
+        urlPath === '/offline-chunks.json' ||
+        urlPath.endsWith('/offline-chunks.json') ||
+        urlPath === '/sw.js' ||
+        urlPath.endsWith('/sw.js') ||
+        urlPath === '/sw-notifications.js' ||
+        urlPath.endsWith('/sw-notifications.js') ||
+        urlPath === '/manifest.json' ||
+        urlPath.endsWith('/manifest.json')
+      ) {
+        setNoStore(res);
+      }
+
+      if (
+        urlPath === '/docs' ||
+        urlPath === '/docs/' ||
+        urlPath === '/documentos' ||
+        urlPath === '/documentos/' ||
+        urlPath === '/docs/documentos' ||
+        urlPath === '/docs/documentos/'
+      ) {
+        setNoStore(res);
+        req.url = '/index.html' + querySuffix;
+      } else if (urlPath.startsWith('/docs/documentos/')) {
+        req.url = urlPath.slice('/docs/documentos'.length) + querySuffix;
+      } else if (urlPath.startsWith('/docs/')) {
+        req.url = urlPath.slice('/docs'.length) + querySuffix;
+      } else if (urlPath.startsWith('/documentos/')) {
+        req.url = urlPath.slice('/documentos'.length) + querySuffix;
       }
       next();
     });
-    app.use(express.static(distDir));
-    app.get(/^(?!\/api(?:\/|$)).*/, (_req, res) => {
+
+    app.use(
+      express.static(distDir, {
+        index: false,
+        setHeaders: (res, filePath) => {
+          const base = path.basename(filePath);
+          if (
+            filePath.endsWith('.html') ||
+            base === 'sw.js' ||
+            base === 'sw-notifications.js' ||
+            base === 'version.json' ||
+            base === 'offline-chunks.json' ||
+            base === 'manifest.json'
+          ) {
+            setNoStore(res);
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          }
+        }
+      })
+    );
+
+    // Nunca devolver index.html para assets JS/CSS/imagens em falta (evita ecrã preso por MIME text/html)
+    app.get(/^(?!\/api(?:\/|$)).*/, (req, res) => {
+      const reqPath = req.path || '/';
+      if (
+        reqPath.startsWith('/assets/') ||
+        /\.(?:js|mjs|css|map|json|png|jpe?g|gif|svg|ico|webp|woff2?|ttf|eot)$/i.test(reqPath)
+      ) {
+        res.status(404).end('Not Found');
+        return;
+      }
       const indexFile = path.join(distDir, 'index.html');
       if (fs.existsSync(indexFile)) {
+        setNoStore(res);
         res.sendFile(indexFile);
       } else {
         res.status(404).send('Build not found. Run npm run build.');

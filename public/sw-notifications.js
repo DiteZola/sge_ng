@@ -3,8 +3,8 @@
 // Shared IndexedDB Reminder State, Notification Click deep-linking, and Offline App-Shell Caching.
 
 const IS_WORKBOX = typeof self.__WB_MANIFEST !== 'undefined';
-const SGE_APP_SHELL_CACHE = 'sge-ng-app-shell-v5';
-const SGE_RUNTIME_CACHE = 'sge-ng-runtime-v5';
+const SGE_APP_SHELL_CACHE = 'sge-ng-app-shell-v6';
+const SGE_RUNTIME_CACHE = 'sge-ng-runtime-v6';
 
 const REMINDER_DB_NAME = 'SGE_NG_SW_REMINDERS_DB';
 const REMINDER_DB_VERSION = 1;
@@ -39,6 +39,7 @@ function isViteDevRequest(url) {
     p.startsWith('/src/') ||
     p.startsWith('/@') ||
     p.startsWith('/node_modules/') ||
+    p.includes('.vite/') ||
     p.includes('.hot-update.') ||
     p.startsWith('/api/') ||
     p.endsWith('/version.json') ||
@@ -742,18 +743,49 @@ if (IS_WORKBOX) {
           return cachedShell;
         }
 
-        const networkPromise = fetch(req)
+        const extractHtmlSig = (txt) => {
+          if (!txt) return { version: '', script: '' };
+          const vm = txt.match(/<meta\b[^>]*name=["']sge-build-version["'][^>]*content=["']([^"']+)["']/i);
+          const sm = txt.match(/assets\/index-[^"'?\s]+\.js/i);
+          return { version: vm && vm[1] ? vm[1].trim() : '', script: sm && sm[0] ? sm[0] : '' };
+        };
+
+        const cachedSig = cachedShell
+          ? extractHtmlSig(await cachedShell.clone().text().catch(() => ''))
+          : { version: '', script: '' };
+
+        const networkPromise = fetch(req, { cache: 'no-store' })
           .then(async (networkRes) => {
             if (networkRes && networkRes.ok && (networkRes.type === 'basic' || networkRes.type === 'default')) {
+              let netSig = { version: '', script: '' };
+              try {
+                const htmlText = await networkRes.clone().text();
+                netSig = extractHtmlSig(htmlText);
+              } catch {}
               try {
                 await navCache.put(req, networkRes.clone());
                 await navCache.put(indexHref, networkRes.clone());
                 await navCache.put(rootHref, networkRes.clone());
               } catch {}
+              const mudouVersao =
+                (cachedSig.version && netSig.version && cachedSig.version !== netSig.version) ||
+                (cachedSig.script && netSig.script && cachedSig.script !== netSig.script);
+              if (mudouVersao) {
+                try {
+                  const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+                  for (const c of clients) {
+                    c.postMessage({
+                      type: 'SGE_NEW_VERSION_HTML_DETECTED',
+                      version: netSig.version || '',
+                      script: netSig.script || ''
+                    });
+                  }
+                } catch {}
+              }
               // Assegurar em segundo plano que todos os chunks desta versão estão guardados em cache persistente
               if (!sgeOfflinePrecachePromise) {
                 setTimeout(() => {
-                  runFullOfflinePrecache({ force: false }).catch(() => {});
+                  runFullOfflinePrecache({ force: mudouVersao }).catch(() => {});
                 }, 1500);
               }
             }

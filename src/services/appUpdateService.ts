@@ -360,6 +360,19 @@ class AppUpdateService {
           })
           .catch(() => {});
 
+        // Ouvir avisos imediatos do Service Worker quando um index.html mais recente é detetado
+        navigator.serviceWorker.addEventListener('message', (event: MessageEvent) => {
+          const data = event?.data;
+          if (!data || typeof data !== 'object') return;
+          if (data.type === 'SGE_NEW_VERSION_HTML_DETECTED') {
+            const incomingVer = typeof data.version === 'string' ? data.version.trim() : '';
+            if (incomingVer && incomingVer !== this.state.currentVersion) {
+              this.marcarAtualizacaoDisponivel(incomingVer, 'version_json');
+            }
+            this.verificarAtualizacaoAgora().catch(() => {});
+          }
+        });
+
         // Quando um novo SW assume controlo (Chrome/Edge/Firefox/Safari), recarregar apenas se estiver online
         let refreshing = false;
         navigator.serviceWorker.addEventListener('controllerchange', () => {
@@ -373,16 +386,16 @@ class AppUpdateService {
       } catch {}
     }
 
-    // Verificação adiada (4s) + periódica leve (180s) + foco + reconexão (evita competir com o carregamento inicial)
+    // Verificação rápida (1.5s) + periódica (60s) + foco + reconexão para notificar novas versões sem demora
     setTimeout(() => {
       this.verificarAtualizacaoAgora().catch(() => {});
-    }, 4000);
+    }, 1500);
 
     setInterval(() => {
       if ((typeof navigator === 'undefined' || navigator.onLine) && (typeof document === 'undefined' || document.visibilityState === 'visible')) {
         this.verificarAtualizacaoAgora().catch(() => {});
       }
-    }, 180 * 1000);
+    }, 60 * 1000);
 
     window.addEventListener('online', () => {
       this.verificarAtualizacaoAgora().catch(() => {});
@@ -623,9 +636,14 @@ class AppUpdateService {
             continue;
           }
           versionConfirmadaViaJson = true;
+          const localAppMeta =
+            typeof document !== 'undefined'
+              ? document.querySelector('meta[name="sge-app-version"]')?.getAttribute('content')?.trim() || ''
+              : '';
           const mudouVersao = Boolean(remoteVersion && localVersion && localVersion !== 'dev-local' && remoteVersion !== localVersion);
+          const mudouAppVersion = Boolean(remoteAppVersion && localAppMeta && remoteAppVersion !== localAppMeta);
           const buildMaisRecente = Boolean(remoteBuildMs && localBuildTimeMs && localVersion !== 'dev-local' && remoteBuildMs > localBuildTimeMs + 1000);
-          if (mudouVersao || buildMaisRecente) {
+          if (mudouVersao || mudouAppVersion || buildMaisRecente) {
             hasUpdate = true;
             this.marcarAtualizacaoDisponivel(remoteVersion || 'Nova versão disponível', 'version_json', remoteAppVersion);
           }
@@ -871,6 +889,21 @@ class AppUpdateService {
       // Atualizar in-place o Service Worker mantendo o shell offline funcional caso a ligação oscile após o reload
       if (!temSwEmEspera && this.swRegistration) {
         await this.swRegistration.update().catch(() => {});
+      }
+
+      // Gravar o index.html fresco em cache antes do reload para garantir arranque offline imediato na nova versão
+      if (typeof window !== 'undefined' && 'caches' in window) {
+        try {
+          const base = this.obterBaseUrlPrincipal();
+          const freshResp = await fetch(new URL(`index.html?_sge_v=${Date.now()}`, base).href, {
+            cache: 'no-store'
+          });
+          if (freshResp.ok) {
+            const navCache = await caches.open('sge-html-navigation-cache');
+            await navCache.put(new URL('index.html', base).href, freshResp.clone());
+            await navCache.put(base, freshResp.clone());
+          }
+        } catch {}
       }
 
       const reloadPayload = { type: 'SGE_RELOAD_AFTER_UPDATE', ts: Date.now() };
