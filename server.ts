@@ -49,6 +49,13 @@ const OCR_PAUTA_SCHEMA = {
       enum: ['manuscrita', 'impressa', 'mista'],
       description: 'Indica se a folha foi preenchida à mão, impressa/computadorizada ou mista.'
     },
+    escolaCabecalho: { type: 'string', description: 'Nome oficial da escola ou cabeçalho institucional lido acima da tabela, se existir.' },
+    tituloPauta: { type: 'string', description: 'Título do documento acima da tabela (ex: Pauta Geral, Mini-Pauta Trimestral, Pauta Final).' },
+    colunasDetectadas: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Títulos exatos da linha de cabeçalho onde começam os dados da tabela (ex: Nº, Nome Completo, Sexo, MAC, NPP, NPT, MT).'
+    },
     anoLectivo: { type: 'string', description: 'Ano letivo encontrado no cabeçalho (ex: 2025/2026 ou 2025).' },
     classe: { type: 'string', description: 'Classe identificada (ex: 6ª Classe, 10ª Classe, 12ª).' },
     turma: { type: 'string', description: 'Turma identificada (ex: A, B, 10ª A, 12ª CFB-1).' },
@@ -139,12 +146,13 @@ export function sanitizarResultadoOcr(raw: Record<string, unknown>, anoSugerido:
   }
 
   const rawAlunos = Array.isArray(raw.alunos) ? raw.alunos : [];
+  const padraoLinhaResumo = /^(?:total|subtotal|m[eé]dia(?:\s+geral|\s+da\s+turma)?|aproveitamento|aprovados?|reprovados?|desistentes?|transferidos?|observa[cç][õo]es?|resumo|estat[ií]stica|assinatura|o\s+professor|a\s+professora|o\s+director|o\s+diretor|subdirector|subdiretor|chefe\s+de\s+secretaria|n[ºo°]\s*$|nome\s+completo$)/i;
   const alunos = rawAlunos
     .slice(0, MAX_ALUNOS)
     .map((item, idx) => {
       const r = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
       const nomeCompleto = limparTexto(r.nomeCompleto, 140);
-      if (!nomeCompleto) return null;
+      if (!nomeCompleto || padraoLinhaResumo.test(nomeCompleto.trim())) return null;
       const gRaw = limparTexto(r.genero, 12).toUpperCase();
       const genero = gRaw.startsWith('F') ? 'F' : gRaw.startsWith('M') ? 'M' : '';
       const conf = r.confiancaLinha === 'alta' || r.confiancaLinha === 'baixa' ? r.confiancaLinha : 'media';
@@ -230,9 +238,23 @@ export function sanitizarResultadoOcr(raw: Record<string, unknown>, anoSugerido:
 
   const disciplinaPrincipal = limparTexto(raw.disciplina, 80) || (disciplinasDetectadas.length === 1 ? disciplinasDetectadas[0] : '');
 
+  const colunasDetectadas = Array.isArray(raw.colunasDetectadas)
+    ? Array.from(
+        new Set(
+          raw.colunasDetectadas
+            .slice(0, 40)
+            .map((c) => limparTexto(c, 50))
+            .filter(Boolean)
+        )
+      )
+    : [];
+
   return {
     tipoPauta,
     tipoEscrita,
+    escolaCabecalho: limparTexto(raw.escolaCabecalho, 140),
+    tituloPauta: limparTexto(raw.tituloPauta, 120),
+    colunasDetectadas,
     anoLectivo: limparTexto(raw.anoLectivo, 24) || anoSugerido,
     classe: limparTexto(raw.classe, 40),
     turma: limparTexto(raw.turma, 40),
@@ -416,8 +438,10 @@ async function startServer() {
       `Analisa esta fotografia de uma folha formato ${formatoFolha}${escolaNome ? ` da instituição "${escolaNome}"` : ''}.`,
       instrucaoTipo,
       instrucaoEscrita,
-      `Extrai com máxima precisão TODOS os dados visíveis:`,
-      `- Cabeçalho: anoLectivo, classe, turma, curso (ou área de formação, sobretudo para 10ª, 11ª, 12ª e 13ª Classe / IIº Ciclo), turno (Manhã/Tarde/Noite), sala, trimestre (1, 2, 3 ou anual/final) e escalaMaxima (10 para Ensino Primário 1ª-6ª, 20 para Iº/IIº Ciclo 7ª-13ª).`,
+      `Segue obrigatoriamente esta ordem de leitura:`,
+      `1. CABEÇALHO INSTITUCIONAL (se existir acima da tabela): lê e adapta escolaCabecalho, tituloPauta, anoLectivo, classe, turma, curso (ou área de formação, sobretudo 10ª-13ª / IIº Ciclo), turno (Manhã/Tarde/Noite), sala, disciplina (se pauta de 1 disciplina), trimestre (1, 2, 3 ou anual/final) e escalaMaxima (10 para Primário 1ª-6ª, 20 para Secundário 7ª-13ª). Se NÃO houver cabeçalho na folha, deixa esses campos vazios sem inventar.`,
+      `2. INÍCIO DOS TÍTULOS DOS DADOS: localiza com exatidão a linha de cabeçalho da tabela onde começam os títulos das colunas (ex: Nº, Nome Completo, Sexo/Gén, Proc, BI, MAC, NPP, NPT, MT, NE/Exame, MF/CFD, ou siglas/nomes de disciplinas como LP, MAT, FIS, QUI, BIO, HIS, GEO, ING...). Regista os títulos dessa linha em "colunasDetectadas".`,
+      `3. LINHAS DE ALUNOS (exclusivamente ABAIXO dessa linha de títulos): ignora brasões, logótipos, carimbos, linhas em branco e linhas de resumo/rodapé ("Total", "Média", "Aproveitamento", "Aprovados", "Reprovados", "Assinatura", "O Professor", "O Director"). Nunca incluas títulos de colunas nem totais no array "alunos".`,
       `- Para pauta de 1 disciplina: preenche "disciplina" e, por aluno, mac, npp (Prova do Professor), npt (Prova Trimestral / PT / CPP), mt (Média Trimestral), exame (NE/Exame se existir) e mf (Média Final / CFD).`,
       `- Para pauta geral (conjunto de disciplinas, trimestral ou anual): lista TODAS as disciplinas/siglas de colunas em "disciplinasDetectadas" (expande siglas óbvias de Angola quando claro, ex: LP -> Língua Portuguesa, MAT -> Matemática, FIS -> Física, QUI -> Química, BIO -> Biologia, HIS -> História, GEO -> Geografia, ING -> Inglês, EDF -> Educação Física, EMC -> Educação Moral e Cívica, FIL -> Filosofia, INF -> Informática, ou mantém o texto da coluna). Em cada aluno, preenche "notasPorDisciplina" com cada disciplina e as notas visíveis (se houver apenas uma nota final/trimestral por coluna de disciplina, coloca em mt quando trimestral ou mf quando anual).`,
       `- Por aluno, extrai também: numero (Nº de ordem), nomeCompleto (preservando acentos), genero (M ou F), numeroProcesso (se visível), numeroBI (se visível) e observacao (Aprovado, Reprovado, Transita, Não Transita, Desistente, etc.).`,
@@ -453,7 +477,7 @@ async function startServer() {
               type: 'text',
               text: usarSchemaEstrito
                 ? promptText
-                : `${promptText}\n\nDEVOLVE APENAS UM OBJETO JSON VÁLIDO (sem markdown nem texto extra) com as chaves: tipoPauta ("disciplina"|"geral"), tipoEscrita ("manuscrita"|"impressa"|"mista"), anoLectivo, classe, turma, curso, turno, sala, disciplina, disciplinasDetectadas (array de strings), trimestre ("1"|"2"|"3"|"anual"), escalaMaxima (10|20), confiancaGeral ("alta"|"media"|"baixa"), observacoesLeitura, alunos (array de {numero, nomeCompleto, genero, numeroProcesso, numeroBI, mac, npp, npt, mt, exame, mf, observacao, confiancaLinha, notasPorDisciplina: [{disciplina, mac, npp, npt, mt, exame, mf, observacao}]}).`
+                : `${promptText}\n\nDEVOLVE APENAS UM OBJETO JSON VÁLIDO (sem markdown nem texto extra) com as chaves: tipoPauta ("disciplina"|"geral"), tipoEscrita ("manuscrita"|"impressa"|"mista"), escolaCabecalho, tituloPauta, colunasDetectadas (array de strings com os títulos da linha de cabeçalho da tabela), anoLectivo, classe, turma, curso, turno, sala, disciplina, disciplinasDetectadas (array de strings), trimestre ("1"|"2"|"3"|"anual"), escalaMaxima (10|20), confiancaGeral ("alta"|"media"|"baixa"), observacoesLeitura, alunos (array de {numero, nomeCompleto, genero, numeroProcesso, numeroBI, mac, npp, npt, mt, exame, mf, observacao, confiancaLinha, notasPorDisciplina: [{disciplina, mac, npp, npt, mt, exame, mf, observacao}]}).`
             }
           ],
           response_format: usarSchemaEstrito

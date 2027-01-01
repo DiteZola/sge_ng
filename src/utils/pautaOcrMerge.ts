@@ -553,6 +553,9 @@ export interface OcrAlunoRaw {
 export interface OcrRespostaFolha {
   tipoPauta?: 'disciplina' | 'geral';
   tipoEscrita?: 'manuscrita' | 'impressa' | 'mista';
+  escolaCabecalho?: string;
+  tituloPauta?: string;
+  colunasDetectadas?: string[];
   anoLectivo?: string;
   classe?: string;
   turma?: string;
@@ -577,6 +580,9 @@ export interface OcrResultadoUnificado {
   totalFolhas: number;
   tipoPauta: 'disciplina' | 'geral';
   tipoEscrita: 'manuscrita' | 'impressa' | 'mista';
+  escolaCabecalho: string;
+  tituloPauta: string;
+  colunasDetectadas: string[];
   anoLectivo: string;
   classe: string;
   turma: string;
@@ -618,6 +624,9 @@ export function mesclarFolhasOcr(folhas: OcrRespostaFolha[]): OcrResultadoUnific
       totalFolhas: 0,
       tipoPauta: 'disciplina',
       tipoEscrita: 'impressa',
+      escolaCabecalho: '',
+      tituloPauta: '',
+      colunasDetectadas: [],
       anoLectivo: '',
       classe: '',
       turma: '',
@@ -634,6 +643,9 @@ export function mesclarFolhasOcr(folhas: OcrRespostaFolha[]): OcrResultadoUnific
     };
   }
 
+  let escolaCabecalho = '';
+  let tituloPauta = '';
+  const colunasSet = new Map<string, string>();
   let anoLectivo = '';
   let classe = '';
   let turma = '';
@@ -692,6 +704,15 @@ export function mesclarFolhasOcr(folhas: OcrRespostaFolha[]): OcrResultadoUnific
 
   validas.forEach((folha, idx) => {
     const numFolha = idx + 1;
+    if (!escolaCabecalho && folha.escolaCabecalho) escolaCabecalho = String(folha.escolaCabecalho).trim();
+    if (!tituloPauta && folha.tituloPauta) tituloPauta = String(folha.tituloPauta).trim();
+    if (Array.isArray(folha.colunasDetectadas)) {
+      for (const c of folha.colunasDetectadas) {
+        const limpo = String(c || '').trim();
+        const k = normalizarNomeComparacao(limpo);
+        if (limpo && k && !colunasSet.has(k)) colunasSet.set(k, limpo);
+      }
+    }
     if (!anoLectivo && folha.anoLectivo) anoLectivo = String(folha.anoLectivo).trim();
     if (!classe && folha.classe) classe = String(folha.classe).trim();
     if (!turma && folha.turma) turma = String(folha.turma).trim();
@@ -814,6 +835,9 @@ export function mesclarFolhasOcr(folhas: OcrRespostaFolha[]): OcrResultadoUnific
     totalFolhas: validas.length,
     tipoPauta,
     tipoEscrita,
+    escolaCabecalho,
+    tituloPauta,
+    colunasDetectadas: Array.from(colunasSet.values()),
     anoLectivo,
     classe,
     turma,

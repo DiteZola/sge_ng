@@ -119,7 +119,17 @@ export const VersionUpdateBanner: React.FC = () => {
     return null;
   }
 
-  const versaoNovaLabel = swState.latestVersion || 'Nova versão';
+  const versaoNovaLabel = swState.latestAppVersion
+    ? `v${swState.latestAppVersion}`
+    : swState.latestVersion || 'Nova versão';
+  const versaoAtualLabel = (() => {
+    try {
+      const m = document.querySelector('meta[name="sge-app-version"]')?.getAttribute('content')?.trim();
+      return m ? `v${m}` : VERSAO_ATUAL_BUILD;
+    } catch {
+      return VERSAO_ATUAL_BUILD;
+    }
+  })();
 
   if (modoCompactoMaisTarde) {
     return (
@@ -133,7 +143,7 @@ export const VersionUpdateBanner: React.FC = () => {
           <div className="text-[11px] leading-tight">
             <span className="font-bold text-amber-300 block">Nova atualização aguardando aceitação</span>
             <span className="text-slate-300 font-mono text-[10px]">
-              {VERSAO_ATUAL_BUILD} → {versaoNovaLabel}
+              {versaoAtualLabel} → {versaoNovaLabel}
             </span>
           </div>
         </div>
@@ -186,7 +196,7 @@ export const VersionUpdateBanner: React.FC = () => {
             Está disponível uma nova versão do sistema. Deseja aceitar a atualização agora para aplicar as melhorias e manter a sincronização total?
           </p>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] font-mono text-slate-300 bg-slate-800/80 border border-slate-700/80 rounded-lg px-2.5 py-1.5">
-            <span>Atual: <strong className="text-slate-100">{VERSAO_ATUAL_BUILD}</strong></span>
+            <span>Atual: <strong className="text-slate-100">{versaoAtualLabel}</strong></span>
             <span className="text-slate-500">•</span>
             <span>Nova: <strong className="text-emerald-300">{versaoNovaLabel}</strong></span>
           </div>

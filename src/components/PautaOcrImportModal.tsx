@@ -277,6 +277,9 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
   const [gravando, setGravando] = useState(false);
 
   const [metaDetetado, setMetaDetetado] = useState<{
+    escolaCabecalho?: string;
+    tituloPauta?: string;
+    colunasDetectadas?: string[];
     anoLectivo?: string;
     classe?: string;
     turma?: string;
@@ -772,6 +775,9 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
     setTipoPautaFinal(r.tipoPauta);
     setTipoEscritaFinal(r.tipoEscrita);
     setMetaDetetado({
+      escolaCabecalho: r.escolaCabecalho,
+      tituloPauta: r.tituloPauta,
+      colunasDetectadas: r.colunasDetectadas,
       anoLectivo: r.anoLectivo,
       classe: r.classe,
       turma: r.turma,
@@ -2095,6 +2101,37 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
                   <span>
                     {bloqueioPeriodoAtual.motivo} Selecione um trimestre aberto ou peça à Direção/Subdiretor Pedagógico para reabrir o período.
                   </span>
+                </div>
+              )}
+
+              {/* Resumo de cabeçalho institucional e linha de títulos detetados para adaptação antes da confirmação */}
+              {(metaDetetado.escolaCabecalho || metaDetetado.tituloPauta || (metaDetetado.colunasDetectadas && metaDetetado.colunasDetectadas.length > 0)) && (
+                <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 text-sky-950 text-xs space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span className="font-black text-sky-900">Cabeçalho adaptado da folha:</span>
+                    {metaDetetado.tituloPauta && (
+                      <span className="font-semibold text-sky-800">{metaDetetado.tituloPauta}</span>
+                    )}
+                    {metaDetetado.escolaCabecalho && (
+                      <span className="text-sky-700">· {metaDetetado.escolaCabecalho}</span>
+                    )}
+                  </div>
+                  {metaDetetado.colunasDetectadas && metaDetetado.colunasDetectadas.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      <span className="text-[11px] font-bold text-sky-800">Títulos das colunas lidos:</span>
+                      {metaDetetado.colunasDetectadas.map((col, idx) => (
+                        <span
+                          key={`${col}-${idx}`}
+                          className="px-2 py-0.5 rounded-md bg-white border border-sky-300 text-[10px] font-bold text-sky-900"
+                        >
+                          {col}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <p className="text-[11px] text-sky-800/90">
+                    Os dados abaixo foram adequados a partir do cabeçalho e iniciam na linha dos títulos das colunas. Confirme ou ajuste antes de gravar.
+                  </p>
                 </div>
               )}
 

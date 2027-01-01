@@ -661,47 +661,16 @@ if (!IS_WORKBOX) {
   self.addEventListener('activate', (event) => {
     event.waitUntil(
       Promise.allSettled([
+        self.clients.claim(),
         caches
           .keys()
           .then((keys) =>
             Promise.all(
               keys
-                .filter((k) => k.startsWith('sge-ng-app-shell-'))
+                .filter((k) => k.startsWith('sge-ng-app-shell-') || k.startsWith('sge-ng-runtime-'))
                 .map((k) => caches.delete(k).catch(() => {}))
             )
           ),
-        checkAndDispatchDueReminders()
-      ])
-    );
-  });
-}
-
-// Garantir que o shell HTML principal esteja SEMPRE disponível offline em modo Workbox (raiz, /docs/, /documentos e qualquer query param)
-if (IS_WORKBOX) {
-  self.addEventListener('install', (event) => {
-    event.waitUntil(
-      caches
-        .open('sge-html-navigation-cache')
-        .then((cache) =>
-          Promise.allSettled(
-            ['', 'index.html'].map((rel) => {
-              const target = scopeUrl(rel);
-              return fetch(new Request(target, { cache: 'reload' }))
-                .then((res) => {
-                  if (res && res.ok) return cache.put(target, res);
-                })
-                .catch(() => {});
-            })
-          )
-        )
-        .catch(() => {})
-    );
-  });
-
-  self.addEventListener('activate', (event) => {
-    event.waitUntil(
-      Promise.allSettled([
-        self.clients.claim(),
         checkAndDispatchDueReminders(),
         // Preparar imediatamente TODOS os módulos em segundo plano assim que o SW ativa
         runFullOfflinePrecache({ force: false })
@@ -841,9 +810,20 @@ async function runFullOfflinePrecache(options = {}) {
     const navCache = await caches.open(navCacheName);
     const manifestCache = await caches.open('sge-offline-manifest-cache');
 
-    // 1. Garantir shell HTML em cache para navegação offline
-    const shellUrls = ['', 'index.html', 'manifest.json', 'icon.svg', 'pwa-192x192.png', 'pwa-512x512.png']
-      .map((rel) => scopeUrl(rel));
+    // 1. Garantir shell HTML, manifesto e ícones essenciais em cache para navegação offline persistente
+    const shellUrls = [
+      '',
+      'index.html',
+      '404.html',
+      'manifest.json',
+      'icon.svg',
+      'favicon.ico',
+      'favicon-32x32.png',
+      'apple-touch-icon.png',
+      'pwa-192x192.png',
+      'pwa-512x512.png',
+      'pwa-maskable-512x512.png'
+    ].map((rel) => scopeUrl(rel));
     if (Array.isArray(options.extraShellUrls)) {
       for (const u of options.extraShellUrls) {
         if (typeof u === 'string' && u.startsWith(self.location.origin) && !shellUrls.includes(u)) {
@@ -853,9 +833,9 @@ async function runFullOfflinePrecache(options = {}) {
     }
     for (const u of shellUrls) {
       try {
-        const existing = await navCache.match(u);
+        const existing = await navCache.match(u, { ignoreSearch: true });
         if (!existing || options.force) {
-          const res = await fetch(u, { cache: 'no-cache' });
+          const res = await fetch(u, { cache: options.force ? 'no-store' : 'no-cache' });
           if (res && res.ok) {
             await navCache.put(u, res.clone());
             if (u.endsWith('/index.html')) {
@@ -878,7 +858,7 @@ async function runFullOfflinePrecache(options = {}) {
     } catch {}
     if (!manifest) {
       try {
-        const cachedManifest = await manifestCache.match(manifestUrl);
+        const cachedManifest = await manifestCache.match(manifestUrl, { ignoreSearch: true });
         if (cachedManifest) manifest = await cachedManifest.json();
       } catch {}
     }
@@ -900,11 +880,11 @@ async function runFullOfflinePrecache(options = {}) {
       return status;
     }
 
-    // 3. Verificar quais módulos já estão na cache e descarregar apenas os em falta em lotes suaves de 4
+    // 3. Verificar quais módulos já estão na cache e descarregar os em falta em lotes suaves de 4 (com 1 nova tentativa)
     const missing = [];
     let cached = 0;
     for (const u of chunkUrls) {
-      const hit = (await runtimeCache.match(u)) || (await caches.match(u));
+      const hit = (await runtimeCache.match(u, { ignoreSearch: true })) || (await caches.match(u, { ignoreSearch: true }));
       if (hit) {
         cached += 1;
       } else {
@@ -920,6 +900,7 @@ async function runFullOfflinePrecache(options = {}) {
 
     await broadcastOfflineCacheStatus({ cached, total, ready: false, caching: true, version });
 
+    const failedOnce = [];
     const BATCH_SIZE = 4;
     for (let i = 0; i < missing.length; i += BATCH_SIZE) {
       const slice = missing.slice(i, i + BATCH_SIZE);
@@ -930,19 +911,37 @@ async function runFullOfflinePrecache(options = {}) {
             if (res && res.ok) {
               await runtimeCache.put(u, res);
               cached += 1;
+            } else {
+              failedOnce.push(u);
             }
-          } catch {}
+          } catch {
+            failedOnce.push(u);
+          }
         })
       );
       await broadcastOfflineCacheStatus({
         cached,
         total,
         ready: cached >= total,
-        caching: i + BATCH_SIZE < missing.length,
+        caching: i + BATCH_SIZE < missing.length || failedOnce.length > 0,
         version
       });
       if (i + BATCH_SIZE < missing.length) {
         await new Promise((r) => setTimeout(r, 120));
+      }
+    }
+
+    // Nova tentativa única para módulos que falharam por oscilação momentânea de rede
+    if (failedOnce.length > 0) {
+      await new Promise((r) => setTimeout(r, 400));
+      for (const u of failedOnce) {
+        try {
+          const res = await fetch(u, { credentials: 'same-origin', cache: 'reload' });
+          if (res && res.ok) {
+            await runtimeCache.put(u, res);
+            cached += 1;
+          }
+        } catch {}
       }
     }
 

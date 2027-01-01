@@ -30,16 +30,17 @@ jobs:
           node-version: 22
 
       - name: Instalar Dependências
-        run: npm install --no-audit --no-fund
+        run: npm install --legacy-peer-deps --no-audit --no-fund
 
       - name: Compilar Aplicação Vite (Produção)
         run: npm run build
 
-      - name: Preparar Publicação Dupla (Página Principal + /docs + /documentos)
+      - name: Preparar Publicação Completa (Raiz + /docs + /documentos + /docs/documentos)
         run: |
           test -f ./index.html || (echo "ERRO: index.html em falta na raiz!" && exit 1)
           test -f ./dist/index.html || (echo "ERRO: dist/index.html não foi gerado!" && exit 1)
           test -f ./docs/index.html || (echo "ERRO: docs/index.html não foi gerado!" && exit 1)
+          test -f ./dist/version.json || (echo "ERRO: dist/version.json não foi gerado!" && exit 1)
           test -f ./404.html || (echo "ERRO: 404.html em falta na raiz!" && exit 1)
           rm -rf ./_gh_pages_publish
           mkdir -p ./_gh_pages_publish/docs ./_gh_pages_publish/documentos ./_gh_pages_publish/docs/documentos
@@ -48,6 +49,11 @@ jobs:
           cp -r ./dist/. ./_gh_pages_publish/documentos/
           cp -r ./dist/. ./_gh_pages_publish/docs/documentos/
           touch ./_gh_pages_publish/.nojekyll ./_gh_pages_publish/docs/.nojekyll ./_gh_pages_publish/documentos/.nojekyll ./_gh_pages_publish/docs/documentos/.nojekyll
+          echo "=== Versão publicada em todos os endereços ==="
+          cat ./_gh_pages_publish/version.json
+          diff -q ./_gh_pages_publish/version.json ./_gh_pages_publish/docs/version.json
+          diff -q ./_gh_pages_publish/version.json ./_gh_pages_publish/documentos/version.json
+          diff -q ./_gh_pages_publish/version.json ./_gh_pages_publish/docs/documentos/version.json
 
       - name: Configurar GitHub Pages
         uses: actions/configure-pages@v4
