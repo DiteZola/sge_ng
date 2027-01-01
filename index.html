@@ -262,7 +262,7 @@
           return 'boot_error';
         }
 
-        var AUTO_RECOVER_KEY = 'sge_auto_boot_recover_v2';
+        var AUTO_RECOVER_KEY = 'sge_auto_boot_recover_v3';
         function attemptOneShotRecovery(reason) {
           if (!navigator.onLine) return false;
           var isResourceErr = String(reason || '').indexOf('resource:') === 0;
@@ -333,7 +333,7 @@
             return;
           }
 
-          // Tentar recarregar folha de estilo CSS uma vez sem crossorigin e sem cache antes de bloquear o arranque
+          // Folhas de estilo CSS nunca devem bloquear o arranque do sistema: tenta recarregar uma vez e segue normalmente
           if (target && target.tagName === 'LINK' && String(target.rel || '').toLowerCase() === 'stylesheet') {
             if (!target.getAttribute('data-sge-css-retried') && target.href && navigator.onLine) {
               try {
@@ -345,9 +345,14 @@
                 retryLink.href = retryUrl.toString();
                 target.setAttribute('data-sge-css-retried', '1');
                 document.head.appendChild(retryLink);
-                return;
               } catch (e) {}
             }
+            return;
+          }
+
+          // Ignorar erros de favicon/manifest/sitemap
+          if (target && target.tagName === 'LINK') {
+            return;
           }
 
           if (preMountTriggered) return;

@@ -718,7 +718,14 @@ async function startServer() {
         next();
         return;
       }
-      const safeRel = path.normalize(decodeURIComponent(req.path || '/')).replace(/^(\.\.(\/|\\|$))+/, '');
+      let decodedPath = req.path || '/';
+      try {
+        decodedPath = decodeURIComponent(decodedPath);
+      } catch {
+        next();
+        return;
+      }
+      const safeRel = path.normalize(decodedPath).replace(/^(\.\.(\/|\\|$))+/, '');
       const fullPath = path.join(distDir, safeRel === path.sep ? 'index.html' : safeRel);
       if (!fullPath.startsWith(distDir)) {
         next();

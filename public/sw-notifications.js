@@ -683,7 +683,10 @@ if (!IS_WORKBOX) {
               const target = scopeUrl(rel);
               return fetch(new Request(target, { cache: 'reload' }))
                 .then((res) => {
-                  if (res && res.ok) return cache.put(target, res);
+                  const ct = String(res && res.headers && res.headers.get('content-type') || '').toLowerCase();
+                  if (res && res.ok && res.status === 200 && res.type !== 'opaque' && ct.includes('text/html')) {
+                    return cache.put(target, res);
+                  }
                 })
                 .catch(() => {});
             })
@@ -761,7 +764,14 @@ if (!IS_WORKBOX) {
 
         const networkPromise = fetch(req, { cache: 'no-store' })
           .then(async (networkRes) => {
-            if (networkRes && networkRes.ok && (networkRes.type === 'basic' || networkRes.type === 'default')) {
+            const ct = String(networkRes && networkRes.headers && networkRes.headers.get('content-type') || '').toLowerCase();
+            if (
+              networkRes &&
+              networkRes.ok &&
+              networkRes.status === 200 &&
+              (networkRes.type === 'basic' || networkRes.type === 'default') &&
+              ct.includes('text/html')
+            ) {
               let netSig = { version: '', script: '' };
               try {
                 const htmlText = await networkRes.clone().text();
@@ -776,6 +786,7 @@ if (!IS_WORKBOX) {
                 (cachedSig.version && netSig.version && cachedSig.version !== netSig.version) ||
                 (cachedSig.script && netSig.script && cachedSig.script !== netSig.script);
               if (mudouVersao) {
+                purgePoisonedModuleCache().catch(() => {});
                 try {
                   const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
                   for (const c of clients) {

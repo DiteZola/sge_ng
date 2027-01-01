@@ -147,12 +147,43 @@ function sgeStripCrossoriginPlugin(): Plugin {
   return {
     name: 'sge-strip-crossorigin-plugin',
     apply: 'build',
+    generateBundle(_options, bundle) {
+      // Remove o.crossOrigin="" from Vite's runtime preload-helper chunk so dynamic imports never force CORS mode
+      for (const item of Object.values(bundle)) {
+        if (item.type === 'chunk' && /preload|commonjsHelpers/i.test(item.fileName)) {
+          item.code = item.code.replace(
+            /\.crossOrigin\s*=\s*(?:[`'"])(?:anonymous)?(?:[`'"])/g,
+            '.crossOrigin=void 0'
+          );
+        }
+      }
+    },
     transformIndexHtml: {
       order: 'post',
-      handler(html: string) {
-        // Remove crossorigin="anonymous" / crossorigin from same-origin stylesheet, modulepreload and module script tags
-        // so authenticated previews, proxies, mobile WebViews and service workers never reject ./assets/*.css or .js
-        return html.replace(/(<(?:link|script)\b[^>]*?)\s+crossorigin(?:=["'][^"']*["'])?/gi, '$1');
+      handler(html: string, ctx) {
+        // 1. Remove crossorigin attributes from same-origin tags
+        let out = html.replace(/(<(?:link|script)\b[^>]*?)\s+crossorigin(?:=["'][^"']*["'])?/gi, '$1');
+
+        // 2. Inline the compiled main CSS directly into built index.html so the app can NEVER fail
+        //    with "Falha ao carregar módulo (index-*.css)" from proxies, mobile WebViews or poisoned caches.
+        const bundle = ctx && ctx.bundle;
+        if (bundle) {
+          out = out.replace(
+            /<link\b[^>]*rel=["']stylesheet["'][^>]*href=["'](?:\.\/|\/)?(assets\/[^"'?]+\.css)(?:\?[^"']*)?["'][^>]*>\s*/gi,
+            (fullMatch, assetKey: string) => {
+              const asset = bundle[assetKey];
+              if (asset && asset.type === 'asset' && asset.source) {
+                const rawCss = typeof asset.source === 'string'
+                  ? asset.source
+                  : Buffer.from(asset.source).toString('utf8');
+                const safeCss = rawCss.replace(/<\/style/gi, '<\\/style');
+                return `<style data-sge-inlined-css="true" data-sge-source="${assetKey}">${safeCss}</style>\n    `;
+              }
+              return fullMatch;
+            }
+          );
+        }
+        return out;
       }
     }
   };
