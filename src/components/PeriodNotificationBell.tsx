@@ -474,10 +474,7 @@ export const PeriodNotificationBell: React.FC<PeriodNotificationBellProps> = ({
       });
     };
 
-    const interval = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      verificarTempos();
-    }, 30000);
+    const interval = setInterval(verificarTempos, 15000);
     verificarTempos();
 
     return () => clearInterval(interval);

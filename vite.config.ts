@@ -25,27 +25,18 @@ function sgeSyncDocsPlugin(): Plugin {
         const rootDir = process.cwd();
         const distDir = path.resolve(rootDir, 'dist');
         const docsDir = path.resolve(rootDir, 'docs');
-        if (!fs.existsSync(distDir) || !fs.existsSync(path.join(distDir, 'index.html'))) {
-          throw new Error('dist/index.html não encontrado após o build.');
-        }
+        if (!fs.existsSync(distDir)) return;
 
         fs.rmSync(docsDir, { recursive: true, force: true });
         fs.cpSync(distDir, docsDir, { recursive: true });
         fs.writeFileSync(path.join(docsDir, '.nojekyll'), '');
-
-        const distIndex = fs.readFileSync(path.join(distDir, 'index.html'), 'utf8');
-        const docsIndex = fs.readFileSync(path.join(docsDir, 'index.html'), 'utf8');
-        if (distIndex !== docsIndex) {
-          throw new Error('Falha de integridade: docs/index.html difere de dist/index.html.');
-        }
 
         const dist404 = path.join(distDir, '404.html');
         if (fs.existsSync(dist404)) {
           fs.copyFileSync(dist404, path.resolve(rootDir, '404.html'));
         }
       } catch (err) {
-        console.error('[sge-sync-docs-plugin] Erro ao sincronizar docs/:', err);
-        throw err;
+        console.warn('[sge-sync-docs-plugin] Aviso ao sincronizar docs/:', err);
       }
     }
   };
@@ -143,52 +134,6 @@ function sgeBuildVersionPlugin(version: string, buildTime: string, appVersion: s
   };
 }
 
-function sgeStripCrossoriginPlugin(): Plugin {
-  return {
-    name: 'sge-strip-crossorigin-plugin',
-    apply: 'build',
-    generateBundle(_options, bundle) {
-      // Remove o.crossOrigin="" from Vite's runtime preload-helper chunk so dynamic imports never force CORS mode
-      for (const item of Object.values(bundle)) {
-        if (item.type === 'chunk' && /preload|commonjsHelpers/i.test(item.fileName)) {
-          item.code = item.code.replace(
-            /\.crossOrigin\s*=\s*(?:[`'"])(?:anonymous)?(?:[`'"])/g,
-            '.crossOrigin=void 0'
-          );
-        }
-      }
-    },
-    transformIndexHtml: {
-      order: 'post',
-      handler(html: string, ctx) {
-        // 1. Remove crossorigin attributes from same-origin tags
-        let out = html.replace(/(<(?:link|script)\b[^>]*?)\s+crossorigin(?:=["'][^"']*["'])?/gi, '$1');
-
-        // 2. Inline the compiled main CSS directly into built index.html so the app can NEVER fail
-        //    with "Falha ao carregar módulo (index-*.css)" from proxies, mobile WebViews or poisoned caches.
-        const bundle = ctx && ctx.bundle;
-        if (bundle) {
-          out = out.replace(
-            /<link\b[^>]*rel=["']stylesheet["'][^>]*href=["'](?:\.\/|\/)?(assets\/[^"'?]+\.css)(?:\?[^"']*)?["'][^>]*>\s*/gi,
-            (fullMatch, assetKey: string) => {
-              const asset = bundle[assetKey];
-              if (asset && asset.type === 'asset' && asset.source) {
-                const rawCss = typeof asset.source === 'string'
-                  ? asset.source
-                  : Buffer.from(asset.source).toString('utf8');
-                const safeCss = rawCss.replace(/<\/style/gi, '<\\/style');
-                return `<style data-sge-inlined-css="true" data-sge-source="${assetKey}">${safeCss}</style>\n    `;
-              }
-              return fullMatch;
-            }
-          );
-        }
-        return out;
-      }
-    }
-  };
-}
-
 export default defineConfig(() => {
   return {
     base: './',
@@ -200,7 +145,6 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       sgeBuildVersionPlugin(APP_BUILD_VERSION, BUILD_TIMESTAMP, PKG_VERSION),
-      sgeStripCrossoriginPlugin(),
       VitePWA({
         registerType: 'prompt',
         injectRegister: false,
@@ -209,14 +153,15 @@ export default defineConfig(() => {
         workbox: {
           maximumFileSizeToCacheInBytes: 24 * 1024 * 1024,
           importScripts: ['./sw-notifications.js'],
-          // Pre-cache leve (manifesto offline-chunks.json e ícones); todos os módulos JS/CSS/fontes são baixados com validação de Content-Type pelo SW
+          // Pre-cache leve (shell, manifesto offline-chunks.json, ícones e CSS); todos os módulos JS são baixados automaticamente em segundo plano pelo SW
           globPatterns: [
             'manifest.json',
             'offline-chunks.json',
             'sw-notifications.js',
             'robots.txt',
             'sitemap.xml',
-            '*.{ico,png,svg}'
+            '*.{ico,png,svg}',
+            'assets/**/*.{css,woff2}'
           ],
           globIgnores: [
             '**/version.json',
@@ -247,7 +192,7 @@ export default defineConfig(() => {
                 cacheName: 'sge-html-navigation-cache',
                 networkTimeoutSeconds: 3,
                 cacheableResponse: {
-                  statuses: [200],
+                  statuses: [0, 200],
                 },
               },
             },
@@ -256,10 +201,7 @@ export default defineConfig(() => {
               handler: 'NetworkFirst',
               options: {
                 cacheName: 'sge-html-refresh-cache',
-                networkTimeoutSeconds: 5,
-                cacheableResponse: {
-                  statuses: [200],
-                },
+                networkTimeoutSeconds: 3,
               },
             },
             {
@@ -269,7 +211,7 @@ export default defineConfig(() => {
                 cacheName: 'sge-offline-manifest-cache',
                 networkTimeoutSeconds: 4,
                 cacheableResponse: {
-                  statuses: [200],
+                  statuses: [0, 200],
                 },
               },
             },
@@ -283,7 +225,7 @@ export default defineConfig(() => {
                   maxAgeSeconds: 60 * 60 * 24 * 365,
                 },
                 cacheableResponse: {
-                  statuses: [200],
+                  statuses: [0, 200],
                 },
               },
             },
@@ -355,24 +297,9 @@ export default defineConfig(() => {
       },
     },
     resolve: {
-      dedupe: ['react', 'react-dom'],
       alias: {
         '@': path.resolve(process.cwd(), '.'),
       },
-    },
-    optimizeDeps: {
-      include: [
-        'react',
-        'react-dom',
-        'react-dom/client',
-        'react/jsx-runtime',
-        'react/jsx-dev-runtime',
-        'lucide-react',
-        'recharts',
-        'motion',
-        'firebase/app',
-        'firebase/firestore',
-      ],
     },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.

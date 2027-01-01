@@ -262,104 +262,13 @@
           return 'boot_error';
         }
 
-        var AUTO_RECOVER_KEY = 'sge_auto_boot_recover_v3';
-        function attemptOneShotRecovery(reason) {
-          if (!navigator.onLine) return false;
-          var isResourceErr = String(reason || '').indexOf('resource:') === 0;
-          var isChunkErr = /chunk|dynamically imported module|failed to fetch/i.test(String(reason || ''));
-          if (!isResourceErr && !isChunkErr) return false;
-          try {
-            var lastTs = Number(sessionStorage.getItem(AUTO_RECOVER_KEY) || '0');
-            if (lastTs && Date.now() - lastTs < 20000) return false;
-            sessionStorage.setItem(AUTO_RECOVER_KEY, String(Date.now()));
-          } catch (e) {
-            return false;
-          }
-          var tasks = [];
-          if ('caches' in window) {
-            tasks.push(
-              caches.keys().then(function(keys) {
-                return Promise.all(keys.map(function(k) {
-                  if (k.indexOf('google-fonts') !== -1 || k.indexOf('gstatic-fonts') !== -1) return Promise.resolve();
-                  if (
-                    k.indexOf('sge-html-navigation-cache') !== -1 ||
-                    k.indexOf('sge-html-refresh-cache') !== -1 ||
-                    k.indexOf('sge-modules-runtime-cache') !== -1 ||
-                    k.indexOf('sge-offline-manifest-cache') !== -1 ||
-                    k.indexOf('sge-ng-app-shell-') !== -1 ||
-                    k.indexOf('sge-ng-runtime-') !== -1 ||
-                    k.indexOf('workbox-precache') !== -1
-                  ) {
-                    return caches.delete(k).catch(function(){});
-                  }
-                  return Promise.resolve();
-                }));
-              }).catch(function(){})
-            );
-          }
-          if ('serviceWorker' in navigator) {
-            tasks.push(
-              navigator.serviceWorker.getRegistrations().then(function(regs) {
-                return Promise.all(regs.map(function(r) {
-                  if (r.waiting) { try { r.waiting.postMessage({ type: 'SKIP_WAITING' }); } catch(e) {} }
-                  return r.unregister().catch(function(){});
-                }));
-              }).catch(function(){})
-            );
-          }
-          Promise.race([
-            Promise.all(tasks),
-            new Promise(function(resolve) { setTimeout(resolve, 2500); })
-          ]).finally(function() {
-            try {
-              var u = new URL(window.location.href);
-              u.searchParams.set('_sge_v', String(Date.now()));
-              window.location.replace(u.toString());
-            } catch (e) {
-              window.location.reload();
-            }
-          });
-          return true;
-        }
-
         function onBootError(ev) {
-          if (!document.getElementById('sge-loader')) return;
-          var target = ev && ev.target;
-          var isScriptOrLink = target && (target.tagName === 'SCRIPT' || target.tagName === 'LINK');
-          if (target && target !== window && !isScriptOrLink) return;
-
-          // Ignorar falhas de modulepreload (hints opcionais não impedem o carregamento do módulo principal)
-          if (target && target.tagName === 'LINK' && String(target.rel || '').toLowerCase() === 'modulepreload') {
-            return;
-          }
-
-          // Folhas de estilo CSS nunca devem bloquear o arranque do sistema: tenta recarregar uma vez e segue normalmente
-          if (target && target.tagName === 'LINK' && String(target.rel || '').toLowerCase() === 'stylesheet') {
-            if (!target.getAttribute('data-sge-css-retried') && target.href && navigator.onLine) {
-              try {
-                var retryLink = document.createElement('link');
-                retryLink.rel = 'stylesheet';
-                retryLink.setAttribute('data-sge-css-retried', '1');
-                var retryUrl = new URL(target.href, window.location.href);
-                retryUrl.searchParams.set('_sge_css', String(Date.now()));
-                retryLink.href = retryUrl.toString();
-                target.setAttribute('data-sge-css-retried', '1');
-                document.head.appendChild(retryLink);
-              } catch (e) {}
-            }
-            return;
-          }
-
-          // Ignorar erros de favicon/manifest/sitemap
-          if (target && target.tagName === 'LINK') {
-            return;
-          }
-
           if (preMountTriggered) return;
+          if (!document.getElementById('sge-loader')) return;
+          var isScriptOrLink = ev && ev.target && (ev.target.tagName === 'SCRIPT' || ev.target.tagName === 'LINK');
+          if (ev && ev.target && ev.target !== window && !isScriptOrLink) return;
           preMountTriggered = true;
-          var reason = describeErrorEvent(ev);
-          if (attemptOneShotRecovery(reason)) return;
-          showEmergencyPanel(reason);
+          showEmergencyPanel(describeErrorEvent(ev));
         }
 
         window.addEventListener('error', onBootError, true);

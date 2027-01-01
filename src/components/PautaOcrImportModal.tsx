@@ -150,21 +150,12 @@ function gerarSiglaDisciplina(nome: string): string {
 }
 
 function redimensionarParaOcr(
-  source: HTMLImageElement | HTMLCanvasElement | ImageBitmap,
-  maxDim = 2048,
+  source: HTMLImageElement | HTMLCanvasElement,
+  maxDim = 2400,
   rotacaoGraus = 0
 ): { dataUrl: string; mimeType: 'image/jpeg'; base64: string } {
-  const sw =
-    source instanceof HTMLImageElement
-      ? source.naturalWidth
-      : source.width;
-  const sh =
-    source instanceof HTMLImageElement
-      ? source.naturalHeight
-      : source.height;
-  if (!sw || !sh) {
-    throw new Error('Dimensões inválidas da imagem capturada.');
-  }
+  const sw = source instanceof HTMLImageElement ? source.naturalWidth : source.width;
+  const sh = source instanceof HTMLImageElement ? source.naturalHeight : source.height;
   const rotNorm = ((rotacaoGraus % 360) + 360) % 360;
   const swap = rotNorm === 90 || rotNorm === 270;
   const effW = swap ? sh : sw;
@@ -186,7 +177,7 @@ function redimensionarParaOcr(
   const drawH = Math.round(sh * scale);
   ctx.drawImage(source, -drawW / 2, -drawH / 2, drawW, drawH);
 
-  const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
   const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
   return { dataUrl, mimeType: 'image/jpeg', base64 };
 }
@@ -277,9 +268,6 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
   const [gravando, setGravando] = useState(false);
 
   const [metaDetetado, setMetaDetetado] = useState<{
-    escolaCabecalho?: string;
-    tituloPauta?: string;
-    colunasDetectadas?: string[];
     anoLectivo?: string;
     classe?: string;
     turma?: string;
@@ -292,7 +280,6 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const nativeCameraInputRef = useRef<HTMLInputElement | null>(null);
 
   // Lista completa de TODOS os alunos da escola (mesmo se a vista pai tiver filtrado por turma)
   const todosAlunosEscola = useMemo(() => {
@@ -517,96 +504,62 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
 
   const capturarFoto = (continuarEmTelaCheia = false) => {
     const video = videoRef.current;
-    if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
-      setErroOcr('A câmara ainda está a focar. Aguarde um segundo e toque novamente em Capturar (ou use "Câmara do Telemóvel").');
+    if (!video || video.readyState < 2) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth || 1920;
+    canvas.height = video.videoHeight || 1080;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    // Aplica a rotação selecionada pelo utilizador para guardar a pauta horizontal já direita
+    const { dataUrl, mimeType, base64 } = redimensionarParaOcr(canvas, 2400, rotacaoAoVivo);
+    const novaFolha: OcrFolhaCapturada = {
+      id: `folha-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      dataUrl,
+      mimeType,
+      base64,
+      rotacao: rotacaoAoVivo,
+      status: 'pendente'
+    };
+    setFolhas((prev) => [...prev, novaFolha]);
+    setErroOcr(null);
+    if (continuarEmTelaCheia && cameraTelaCheia) {
+      // Mantém a câmara aberta em ecrã inteiro para capturar a próxima folha sem interrupções
       return;
     }
-    try {
-      const canvas = document.createElement('canvas');
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        setErroOcr('Contexto gráfico indisponível para capturar a fotografia.');
-        return;
-      }
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      // Aplica a rotação selecionada pelo utilizador para guardar a pauta horizontal já direita
-      const { dataUrl, mimeType, base64 } = redimensionarParaOcr(canvas, 2048, rotacaoAoVivo);
-      const novaFolha: OcrFolhaCapturada = {
-        id: `folha-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        dataUrl,
-        mimeType,
-        base64,
-        rotacao: rotacaoAoVivo,
-        status: 'pendente'
-      };
-      setFolhas((prev) => [...prev, novaFolha]);
-      setErroOcr(null);
-      if (continuarEmTelaCheia && cameraTelaCheia) {
-        return;
-      }
-      setFolhaAtivaId(novaFolha.id);
-      setMostrarCameraAtiva(false);
-      fecharCameraTelaCheia();
-      pararCamera();
-    } catch {
-      setErroOcr('Não foi possível capturar a fotografia. Tente usar "Câmara do Telemóvel" ou "Carregar Fotos".');
-    }
+    setFolhaAtivaId(novaFolha.id);
+    setMostrarCameraAtiva(false);
+    fecharCameraTelaCheia();
+    pararCamera();
   };
 
   const handleUploadArquivos = (e: React.ChangeEvent<HTMLInputElement>) => {
     const fileList = e.target.files;
     if (!fileList || fileList.length === 0) return;
 
-    const extImagem = /\.(jpe?g|png|webp|gif|bmp|heic|heif|jfif|avif)$/i;
-    const validFiles = Array.from(fileList).filter((f) => {
-      const t = (f.type || '').toLowerCase();
-      return t.startsWith('image/') || t === '' || extImagem.test(f.name || '');
-    });
+    const validFiles = Array.from(fileList).filter((f) =>
+      ['image/jpeg', 'image/png', 'image/webp'].includes(f.type)
+    );
     if (validFiles.length === 0) {
-      setErroOcr('Formato inválido. Selecione uma ou mais imagens (JPEG, PNG, WebP ou foto da galeria).');
+      setErroOcr('Formato inválido. Selecione uma ou mais imagens JPEG, PNG ou WebP.');
       e.target.value = '';
       return;
     }
     if (validFiles.length < fileList.length) {
-      setErroOcr('Alguns ficheiros não eram imagens válidas e foram ignorados.');
+      setErroOcr('Alguns ficheiros não eram imagens válidas (JPEG, PNG ou WebP) e foram ignorados.');
     } else {
       setErroOcr(null);
     }
 
-    const carregarUm = async (file: File): Promise<OcrFolhaCapturada | null> => {
-      // Caminho 1: createImageBitmap (respeita orientação EXIF em telemóveis modernos)
-      if (typeof createImageBitmap === 'function') {
-        try {
-          const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' } as ImageBitmapOptions);
-          try {
-            const { dataUrl, mimeType, base64 } = redimensionarParaOcr(bitmap, 2048, 0);
-            return {
-              id: `folha-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-              dataUrl,
-              mimeType,
-              base64,
-              rotacao: 0,
-              status: 'pendente'
-            };
-          } finally {
-            bitmap.close?.();
-          }
-        } catch {
-          // Fallback para Image/FileReader
-        }
-      }
-
-      // Caminho 2: FileReader + HTMLImageElement (compatibilidade total)
-      return new Promise((resolve) => {
+    const carregarUm = (file: File): Promise<OcrFolhaCapturada | null> =>
+      new Promise((resolve) => {
         const reader = new FileReader();
         reader.onload = () => {
           const result = String(reader.result || '');
           const img = new Image();
           img.onload = () => {
             try {
-              const { dataUrl, mimeType, base64 } = redimensionarParaOcr(img, 2048, 0);
+              const { dataUrl, mimeType, base64 } = redimensionarParaOcr(img, 2400, 0);
               resolve({
                 id: `folha-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
                 dataUrl,
@@ -625,7 +578,6 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
         reader.onerror = () => resolve(null);
         reader.readAsDataURL(file);
       });
-    };
 
     Promise.all(validFiles.map(carregarUm)).then((novas) => {
       const ok = novas.filter((x): x is OcrFolhaCapturada => x !== null);
@@ -633,10 +585,9 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
         setFolhas((prev) => [...prev, ...ok]);
         setFolhaAtivaId(ok[ok.length - 1].id);
         setMostrarCameraAtiva(false);
-        fecharCameraTelaCheia();
         pararCamera();
       } else {
-        setErroOcr('Não foi possível abrir a imagem selecionada. Se for HEIC, guarde ou tire a foto em JPEG/PNG e tente novamente.');
+        setErroOcr('Não foi possível preparar as imagens selecionadas.');
       }
     });
 
@@ -775,9 +726,6 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
     setTipoPautaFinal(r.tipoPauta);
     setTipoEscritaFinal(r.tipoEscrita);
     setMetaDetetado({
-      escolaCabecalho: r.escolaCabecalho,
-      tituloPauta: r.tituloPauta,
-      colunasDetectadas: r.colunasDetectadas,
       anoLectivo: r.anoLectivo,
       classe: r.classe,
       turma: r.turma,
@@ -934,17 +882,10 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
         prev.map((item) => (item.id === f.id ? { ...item, status: 'lendo', erro: undefined } : item))
       );
 
-      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timeoutId = controller ? setTimeout(() => controller.abort(), 75000) : null;
       try {
-        if (typeof navigator !== 'undefined' && !navigator.onLine) {
-          throw new Error('Sem ligação à internet. A leitura automática da imagem requer ligação ativa ao servidor.');
-        }
-
         const resp = await fetch('/api/ocr/pauta', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          signal: controller?.signal,
           body: JSON.stringify({
             imageBase64: f.base64,
             mimeType: f.mimeType,
@@ -959,7 +900,7 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
         const ct = resp.headers.get('content-type') || '';
         if (!ct.includes('application/json')) {
           throw new Error(
-            'O serviço de leitura óptica não está disponível neste endereço estático. Abra o SKOLA360 pelo endereço principal do servidor.'
+            'O serviço de leitura óptica não está disponível neste ambiente estático. Execute o sistema no servidor principal.'
           );
         }
 
@@ -985,19 +926,12 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
           )
         );
       } catch (err) {
-        const isAbort = err instanceof Error && err.name === 'AbortError';
-        const msg = isAbort
-          ? 'Tempo esgotado ao ler esta folha. Verifique a ligação à internet e tente novamente.'
-          : err instanceof Error
-            ? err.message
-            : 'Erro ao ler esta folha.';
+        const msg = err instanceof Error ? err.message : 'Erro ao ler esta folha.';
         estadoLocal[i] = { ...f, status: 'erro', erro: msg };
         folhasComErro.push(`Folha ${i + 1}: ${msg}`);
         setFolhas((prev) =>
           prev.map((item) => (item.id === f.id ? { ...item, status: 'erro', erro: msg } : item))
         );
-      } finally {
-        if (timeoutId) clearTimeout(timeoutId);
       }
     }
 
@@ -1850,16 +1784,8 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="image/*"
+                accept="image/jpeg,image/png,image/webp"
                 multiple
-                onChange={handleUploadArquivos}
-                className="hidden"
-              />
-              <input
-                ref={nativeCameraInputRef}
-                type="file"
-                accept="image/*"
-                capture="environment"
                 onChange={handleUploadArquivos}
                 className="hidden"
               />
@@ -1889,17 +1815,6 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
                     <span>Escanear / Adicionar Próxima Folha ({folhas.length + 1})</span>
                   </button>
                 )}
-
-                <button
-                  type="button"
-                  disabled={processando || !podeDigitalizar}
-                  onClick={() => nativeCameraInputRef.current?.click()}
-                  className="px-4 py-2.5 bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                  title="Usar a aplicação nativa da câmara do telemóvel para melhor foco e nitidez"
-                >
-                  <Camera className="w-3.5 h-3.5" />
-                  <span>Câmara do Telemóvel</span>
-                </button>
 
                 {modoCaptura === 'camera' && mostrarCameraAtiva && (
                   <button
@@ -2101,37 +2016,6 @@ export const PautaOcrImportModal: React.FC<PautaOcrImportModalProps> = ({
                   <span>
                     {bloqueioPeriodoAtual.motivo} Selecione um trimestre aberto ou peça à Direção/Subdiretor Pedagógico para reabrir o período.
                   </span>
-                </div>
-              )}
-
-              {/* Resumo de cabeçalho institucional e linha de títulos detetados para adaptação antes da confirmação */}
-              {(metaDetetado.escolaCabecalho || metaDetetado.tituloPauta || (metaDetetado.colunasDetectadas && metaDetetado.colunasDetectadas.length > 0)) && (
-                <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 text-sky-950 text-xs space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <span className="font-black text-sky-900">Cabeçalho adaptado da folha:</span>
-                    {metaDetetado.tituloPauta && (
-                      <span className="font-semibold text-sky-800">{metaDetetado.tituloPauta}</span>
-                    )}
-                    {metaDetetado.escolaCabecalho && (
-                      <span className="text-sky-700">· {metaDetetado.escolaCabecalho}</span>
-                    )}
-                  </div>
-                  {metaDetetado.colunasDetectadas && metaDetetado.colunasDetectadas.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                      <span className="text-[11px] font-bold text-sky-800">Títulos das colunas lidos:</span>
-                      {metaDetetado.colunasDetectadas.map((col, idx) => (
-                        <span
-                          key={`${col}-${idx}`}
-                          className="px-2 py-0.5 rounded-md bg-white border border-sky-300 text-[10px] font-bold text-sky-900"
-                        >
-                          {col}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  <p className="text-[11px] text-sky-800/90">
-                    Os dados abaixo foram adequados a partir do cabeçalho e iniciam na linha dos títulos das colunas. Confirme ou ajuste antes de gravar.
-                  </p>
                 </div>
               )}
 

@@ -409,11 +409,7 @@ export const Header: React.FC<HeaderProps> = ({
                   <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" />
                 )}
                 <span className="hidden sm:inline whitespace-nowrap">
-                  {updateState.updatingNow
-                    ? 'A Atualizar...'
-                    : updateState.latestAppVersion
-                      ? `Atualizar v${updateState.latestAppVersion}`
-                      : 'Atualizar versão'}
+                  {updateState.updatingNow ? 'A Atualizar...' : 'Nova versão'}
                 </span>
               </button>
             )}

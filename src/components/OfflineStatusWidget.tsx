@@ -98,10 +98,7 @@ export const OfflineStatusWidget: React.FC = () => {
       setJournal(offlineStorage.obterDiarioVisivel(isAdminGeral).slice(0, 15));
     });
 
-    const interval = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      carregarDados();
-    }, 45000);
+    const interval = setInterval(carregarDados, 15000);
 
     return () => {
       window.removeEventListener('online', handleOnline);
