@@ -25,18 +25,27 @@ function sgeSyncDocsPlugin(): Plugin {
         const rootDir = process.cwd();
         const distDir = path.resolve(rootDir, 'dist');
         const docsDir = path.resolve(rootDir, 'docs');
-        if (!fs.existsSync(distDir)) return;
+        if (!fs.existsSync(distDir) || !fs.existsSync(path.join(distDir, 'index.html'))) {
+          throw new Error('dist/index.html não encontrado após o build.');
+        }
 
         fs.rmSync(docsDir, { recursive: true, force: true });
         fs.cpSync(distDir, docsDir, { recursive: true });
         fs.writeFileSync(path.join(docsDir, '.nojekyll'), '');
+
+        const distIndex = fs.readFileSync(path.join(distDir, 'index.html'), 'utf8');
+        const docsIndex = fs.readFileSync(path.join(docsDir, 'index.html'), 'utf8');
+        if (distIndex !== docsIndex) {
+          throw new Error('Falha de integridade: docs/index.html difere de dist/index.html.');
+        }
 
         const dist404 = path.join(distDir, '404.html');
         if (fs.existsSync(dist404)) {
           fs.copyFileSync(dist404, path.resolve(rootDir, '404.html'));
         }
       } catch (err) {
-        console.warn('[sge-sync-docs-plugin] Aviso ao sincronizar docs/:', err);
+        console.error('[sge-sync-docs-plugin] Erro ao sincronizar docs/:', err);
+        throw err;
       }
     }
   };
@@ -201,7 +210,7 @@ export default defineConfig(() => {
               handler: 'NetworkFirst',
               options: {
                 cacheName: 'sge-html-refresh-cache',
-                networkTimeoutSeconds: 3,
+                networkTimeoutSeconds: 5,
               },
             },
             {

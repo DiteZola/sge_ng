@@ -1,4 +1,4 @@
-name: Deploy SGE-NG to GitHub Pages
+name: Deploy SKOLA360 to GitHub Pages
 
 on:
   push:
@@ -54,6 +54,15 @@ jobs:
           diff -q ./_gh_pages_publish/version.json ./_gh_pages_publish/docs/version.json
           diff -q ./_gh_pages_publish/version.json ./_gh_pages_publish/documentos/version.json
           diff -q ./_gh_pages_publish/version.json ./_gh_pages_publish/docs/documentos/version.json
+          diff -q ./_gh_pages_publish/index.html ./_gh_pages_publish/docs/index.html
+          diff -q ./_gh_pages_publish/index.html ./_gh_pages_publish/documentos/index.html
+          diff -q ./_gh_pages_publish/index.html ./_gh_pages_publish/docs/documentos/index.html
+          for asset in $(grep -oE 'assets/index-[^"'"'"']+\.(js|css)' ./_gh_pages_publish/index.html | sort -u); do
+            test -f "./_gh_pages_publish/$asset" || (echo "ERRO: asset em falta na raiz: $asset" && exit 1)
+            test -f "./_gh_pages_publish/docs/$asset" || (echo "ERRO: asset em falta em /docs: $asset" && exit 1)
+            test -f "./_gh_pages_publish/documentos/$asset" || (echo "ERRO: asset em falta em /documentos: $asset" && exit 1)
+            test -f "./_gh_pages_publish/docs/documentos/$asset" || (echo "ERRO: asset em falta em /docs/documentos: $asset" && exit 1)
+          done
 
       - name: Configurar GitHub Pages
         uses: actions/configure-pages@v4
