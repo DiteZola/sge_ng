@@ -153,9 +153,17 @@ if (typeof window !== 'undefined') {
       .then((m) => {
         m.notificationService.inicializarServiceWorker();
         if (typeof navigator === 'undefined' || navigator.onLine) {
-          setTimeout(() => {
-            m.notificationService.precacheAllOfflineModules(false);
-          }, 1500);
+          const schedulePrecache = () => {
+            if (typeof (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void }).requestIdleCallback === 'function') {
+              (window as unknown as { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => void }).requestIdleCallback(
+                () => m.notificationService.precacheAllOfflineModules(false),
+                { timeout: 6000 }
+              );
+            } else {
+              m.notificationService.precacheAllOfflineModules(false);
+            }
+          };
+          setTimeout(schedulePrecache, 5000);
         }
       })
       .catch(() => {});
@@ -167,9 +175,9 @@ if (typeof window !== 'undefined') {
     setTimeout(startHydration, 60);
   }
 
-  setTimeout(startWorkersAndUpdates, 120);
+  setTimeout(startWorkersAndUpdates, 250);
 
   setTimeout(() => {
     import('./services/periodicBackupService').then((m) => m.periodicBackupService.iniciarAgendador()).catch(() => {});
-  }, 6000);
+  }, 12000);
 }

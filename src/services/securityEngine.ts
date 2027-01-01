@@ -112,11 +112,12 @@ class SecurityEngine {
       detalhes: 'Monitoramento de integridade, verificação de administrador geral e mitigação de ameaças ativos.'
     });
 
-    // Monitoramento periódico de integridade e telemetria (a cada 6 segundos)
+    // Monitoramento periódico de integridade e telemetria (a cada 60 segundos, apenas com aba visível)
     if (typeof window !== 'undefined') {
       this.intervalId = setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
         this.emitirMetricas();
-      }, 6000);
+      }, 60000);
 
       window.addEventListener('online', () => {
         this.registarEvento({
@@ -147,13 +148,14 @@ class SecurityEngine {
     if (typeof window === 'undefined') return;
 
     this.dbCheckIntervalId = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       this.executarVerificacaoContinua();
-    }, 5000);
+    }, 45000);
 
-    // Execução inicial imediata
+    // Adiar verificação inicial para não competir com o arranque da interface
     setTimeout(() => {
       this.executarVerificacaoContinua();
-    }, 1000);
+    }, 8000);
   }
 
   public executarVerificacaoContinua(): {

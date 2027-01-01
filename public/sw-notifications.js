@@ -788,10 +788,10 @@ if (!IS_WORKBOX) {
                 } catch {}
               }
               // Assegurar em segundo plano que todos os chunks desta versão estão guardados em cache persistente
-              if (!sgeOfflinePrecachePromise) {
+              if (!sgeOfflinePrecachePromise && (mudouVersao || !sgeVerifiedCompleteVersion)) {
                 setTimeout(() => {
                   runFullOfflinePrecache({ force: mudouVersao }).catch(() => {});
-                }, 1500);
+                }, 4500);
               }
             }
             return networkRes;
@@ -801,7 +801,7 @@ if (!IS_WORKBOX) {
         if (cachedShell) {
           const raceWinner = await Promise.race([
             networkPromise,
-            new Promise((resolve) => setTimeout(() => resolve(null), 2200))
+            new Promise((resolve) => setTimeout(() => resolve(null), 1200))
           ]);
           return raceWinner || cachedShell;
         }
@@ -822,6 +822,7 @@ if (!IS_WORKBOX) {
 // PRÉ-CACHE COMPLETO DE TODOS OS MÓDULOS OFFLINE (offline-chunks.json)
 // ==========================================
 let sgeOfflinePrecachePromise = null;
+let sgeVerifiedCompleteVersion = '';
 let sgeLastOfflineStatus = { cached: 0, total: 0, ready: false, caching: false, version: '' };
 
 async function broadcastOfflineCacheStatus(status) {
@@ -916,6 +917,13 @@ async function runFullOfflinePrecache(options = {}) {
       return status;
     }
 
+    // Evitar re-escanear todos os 84 módulos em cada abertura quando esta versão já foi confirmada completa
+    if (!options.force && version && sgeVerifiedCompleteVersion === version) {
+      const fastStatus = { cached: total, total, ready: true, caching: false, version };
+      await broadcastOfflineCacheStatus(fastStatus);
+      return fastStatus;
+    }
+
     // 3. Verificar quais módulos já estão na cache e descarregar os em falta em lotes suaves de 4 (com 1 nova tentativa)
     const missing = [];
     let cached = 0;
@@ -932,6 +940,7 @@ async function runFullOfflinePrecache(options = {}) {
     }
 
     if (missing.length === 0) {
+      if (version) sgeVerifiedCompleteVersion = version;
       const doneStatus = { cached: total, total, ready: true, caching: false, version };
       await broadcastOfflineCacheStatus(doneStatus);
       return doneStatus;
@@ -984,6 +993,9 @@ async function runFullOfflinePrecache(options = {}) {
       }
     }
 
+    if (cached >= total && version) {
+      sgeVerifiedCompleteVersion = version;
+    }
     const finalStatus = { cached, total, ready: cached >= total, caching: false, version };
     await broadcastOfflineCacheStatus(finalStatus);
     return finalStatus;

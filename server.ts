@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express, { type Request, type Response } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { GoogleGenAI } from '@google/genai';
 
 const PORT = Number(process.env.PORT || 3000);
@@ -645,6 +646,87 @@ async function startServer() {
         req.url = urlPath.slice('/docs'.length) + querySuffix;
       } else if (urlPath.startsWith('/documentos/')) {
         req.url = urlPath.slice('/documentos'.length) + querySuffix;
+      }
+      next();
+    });
+
+    const COMPRESSIBLE_EXT_MIME: Record<string, string> = {
+      '.js': 'application/javascript; charset=UTF-8',
+      '.mjs': 'application/javascript; charset=UTF-8',
+      '.css': 'text/css; charset=UTF-8',
+      '.html': 'text/html; charset=UTF-8',
+      '.json': 'application/json; charset=UTF-8',
+      '.svg': 'image/svg+xml; charset=UTF-8',
+      '.xml': 'application/xml; charset=UTF-8',
+      '.txt': 'text/plain; charset=UTF-8'
+    };
+    const compressedCache = new Map<string, { mtimeMs: number; br: Buffer; gz: Buffer }>();
+    const sendCompressedStatic = (req: Request, res: Response, filePath: string, isImmutable: boolean): boolean => {
+      const ext = path.extname(filePath).toLowerCase();
+      const mime = COMPRESSIBLE_EXT_MIME[ext];
+      if (!mime) return false;
+      const accept = String(req.headers['accept-encoding'] || '');
+      const wantsBr = /\bbr\b/i.test(accept);
+      const wantsGz = /\bgzip\b/i.test(accept);
+      if (!wantsBr && !wantsGz) return false;
+      try {
+        const stat = fs.statSync(filePath);
+        if (!stat.isFile() || stat.size < 1024 || stat.size > 4 * 1024 * 1024) return false;
+        let entry = compressedCache.get(filePath);
+        if (!entry || entry.mtimeMs !== stat.mtimeMs) {
+          const raw = fs.readFileSync(filePath);
+          const br = zlib.brotliCompressSync(raw, {
+            params: { [zlib.constants.BROTLI_PARAM_QUALITY]: isImmutable ? 5 : 4 }
+          });
+          const gz = zlib.gzipSync(raw, { level: 6 });
+          entry = { mtimeMs: stat.mtimeMs, br, gz };
+          if (compressedCache.size > 250) compressedCache.clear();
+          compressedCache.set(filePath, entry);
+        }
+        const encoding = wantsBr ? 'br' : 'gzip';
+        const body = wantsBr ? entry.br : entry.gz;
+        const base = path.basename(filePath);
+        res.setHeader('Content-Type', mime);
+        res.setHeader('Content-Encoding', encoding);
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.setHeader('Content-Length', String(body.length));
+        if (
+          filePath.endsWith('.html') ||
+          base === 'sw.js' ||
+          base === 'sw-notifications.js' ||
+          base === 'version.json' ||
+          base === 'offline-chunks.json' ||
+          base === 'manifest.json'
+        ) {
+          setNoStore(res);
+        } else if (isImmutable) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        }
+        if (req.method === 'HEAD') {
+          res.status(200).end();
+        } else {
+          res.status(200).end(body);
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    app.use((req, res, next) => {
+      if ((req.method !== 'GET' && req.method !== 'HEAD') || req.path.startsWith('/api/')) {
+        next();
+        return;
+      }
+      const safeRel = path.normalize(decodeURIComponent(req.path || '/')).replace(/^(\.\.(\/|\\|$))+/, '');
+      const fullPath = path.join(distDir, safeRel === path.sep ? 'index.html' : safeRel);
+      if (!fullPath.startsWith(distDir)) {
+        next();
+        return;
+      }
+      const isImmutable = fullPath.includes(`${path.sep}assets${path.sep}`);
+      if (sendCompressedStatic(req, res, fullPath, isImmutable)) {
+        return;
       }
       next();
     });

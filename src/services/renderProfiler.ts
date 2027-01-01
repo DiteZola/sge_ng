@@ -32,6 +32,8 @@ function arredondarMs(v: number): number {
   return Math.round(v * 100) / 100;
 }
 
+const IS_DEV_PROFILER = Boolean((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV);
+
 export const onModuleProfilerRender: ProfilerOnRenderCallback = (
   id,
   phase,
@@ -40,6 +42,7 @@ export const onModuleProfilerRender: ProfilerOnRenderCallback = (
   startTime,
   commitTime
 ) => {
+  if (!IS_DEV_PROFILER) return;
   const actualMs = arredondarMs(actualDuration);
   const baseMs = arredondarMs(baseDuration);
 

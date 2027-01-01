@@ -191,12 +191,13 @@ class SelfHealingService {
       if (this.obterSnapshots().length === 0) {
         this.tirarSnapshot('Ponto de Restauração Inicial do Sistema');
       }
-    }, 3000);
+    }, 15000);
 
-    // Monitor a cada 60 segundos
+    // Monitor a cada 2 minutos (apenas com aba ativa)
     setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       this.verificarIntegridadeESelfHeal();
-    }, 60000);
+    }, 120000);
   }
 
   /**
