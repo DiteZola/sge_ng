@@ -704,6 +704,10 @@ if (!IS_WORKBOX) {
         const navCache = await caches.open('sge-html-navigation-cache');
         const indexHref = scopeUrl('index.html');
         const rootHref = scopeUrl('');
+        const isForcedUpdateReload =
+          url.searchParams.has('_sge_v') ||
+          url.searchParams.has('_t') ||
+          url.searchParams.has('_sge_fresh');
         const rawCachedShell =
           (await navCache.match(req, { ignoreSearch: true })) ||
           (await navCache.match(indexHref, { ignoreSearch: true })) ||
@@ -728,14 +732,18 @@ if (!IS_WORKBOX) {
           const verMatch =
             html.match(/<meta\b[^>]*name=["']sge-build-version["'][^>]*content=["']([^"']+)["']/i) ||
             html.match(/<meta\b[^>]*content=["']([^"']+)["'][^>]*name=["']sge-build-version["']/i);
+          const timeMatch =
+            html.match(/<meta\b[^>]*name=["']sge-build-time["'][^>]*content=["']([^"']+)["']/i) ||
+            html.match(/<meta\b[^>]*content=["']([^"']+)["'][^>]*name=["']sge-build-time["']/i);
           const scriptMatch = html.match(/assets\/index-[^"'?\s]+\.js/i);
           return {
             version: verMatch?.[1]?.trim() || '',
+            buildMs: timeMatch?.[1] ? Date.parse(timeMatch[1]) || 0 : 0,
             script: scriptMatch?.[0] || ''
           };
         };
 
-        const networkPromise = fetch(req)
+        const networkPromise = fetch(req, isForcedUpdateReload ? { cache: 'reload' } : undefined)
           .then(async (networkRes) => {
             const ct = (networkRes.headers.get('content-type') || '').toLowerCase();
             if (
@@ -750,15 +758,19 @@ if (!IS_WORKBOX) {
                 const newHtml = await networkRes.clone().text();
                 let mudouVersao = false;
                 let novaVersao = '';
-                if (cachedShell) {
+                if (!isForcedUpdateReload && cachedShell) {
                   try {
                     const oldHtml = await cachedShell.clone().text();
                     const oldMeta = extractHtmlMeta(oldHtml);
                     const newMeta = extractHtmlMeta(newHtml);
-                    if (
-                      (newMeta.version && oldMeta.version && newMeta.version !== oldMeta.version) ||
-                      (newMeta.script && oldMeta.script && newMeta.script !== oldMeta.script)
-                    ) {
+                    const newerTimestamp =
+                      newMeta.buildMs > 0 && oldMeta.buildMs > 0
+                        ? newMeta.buildMs > oldMeta.buildMs + 1000
+                        : false;
+                    const versionChanged =
+                      Boolean(newMeta.version && oldMeta.version && newMeta.version !== oldMeta.version) &&
+                      (!newMeta.buildMs || !oldMeta.buildMs || newerTimestamp);
+                    if (newerTimestamp || versionChanged || (newMeta.script && oldMeta.script && newMeta.script !== oldMeta.script && (!newMeta.buildMs || !oldMeta.buildMs || newerTimestamp))) {
                       mudouVersao = true;
                       novaVersao = newMeta.version || '';
                     }
@@ -799,9 +811,10 @@ if (!IS_WORKBOX) {
           .catch(() => null);
 
         if (cachedShell) {
+          const timeoutMs = isForcedUpdateReload ? 8000 : 1200;
           const raceWinner = await Promise.race([
             networkPromise,
-            new Promise((resolve) => setTimeout(() => resolve(null), 1200))
+            new Promise((resolve) => setTimeout(() => resolve(null), timeoutMs))
           ]);
           return raceWinner || cachedShell;
         }
