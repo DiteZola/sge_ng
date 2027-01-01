@@ -323,10 +323,34 @@
         }
 
         function onBootError(ev) {
-          if (preMountTriggered) return;
           if (!document.getElementById('sge-loader')) return;
-          var isScriptOrLink = ev && ev.target && (ev.target.tagName === 'SCRIPT' || ev.target.tagName === 'LINK');
-          if (ev && ev.target && ev.target !== window && !isScriptOrLink) return;
+          var target = ev && ev.target;
+          var isScriptOrLink = target && (target.tagName === 'SCRIPT' || target.tagName === 'LINK');
+          if (target && target !== window && !isScriptOrLink) return;
+
+          // Ignorar falhas de modulepreload (hints opcionais não impedem o carregamento do módulo principal)
+          if (target && target.tagName === 'LINK' && String(target.rel || '').toLowerCase() === 'modulepreload') {
+            return;
+          }
+
+          // Tentar recarregar folha de estilo CSS uma vez sem crossorigin e sem cache antes de bloquear o arranque
+          if (target && target.tagName === 'LINK' && String(target.rel || '').toLowerCase() === 'stylesheet') {
+            if (!target.getAttribute('data-sge-css-retried') && target.href && navigator.onLine) {
+              try {
+                var retryLink = document.createElement('link');
+                retryLink.rel = 'stylesheet';
+                retryLink.setAttribute('data-sge-css-retried', '1');
+                var retryUrl = new URL(target.href, window.location.href);
+                retryUrl.searchParams.set('_sge_css', String(Date.now()));
+                retryLink.href = retryUrl.toString();
+                target.setAttribute('data-sge-css-retried', '1');
+                document.head.appendChild(retryLink);
+                return;
+              } catch (e) {}
+            }
+          }
+
+          if (preMountTriggered) return;
           preMountTriggered = true;
           var reason = describeErrorEvent(ev);
           if (attemptOneShotRecovery(reason)) return;

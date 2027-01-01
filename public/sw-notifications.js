@@ -62,6 +62,41 @@ function isImmutableOrStaticAsset(url) {
   );
 }
 
+function isValidStaticAssetResponse(assetUrl, res) {
+  if (!res || !res.ok || res.status !== 200) return false;
+  if (res.type === 'opaque' || res.type === 'opaqueredirect' || res.type === 'error') return false;
+  const ct = String(res.headers && res.headers.get('content-type') || '').toLowerCase();
+  const cleanPath = String(assetUrl || '').split('?')[0].split('#')[0].toLowerCase();
+  if (cleanPath.endsWith('.css')) {
+    return ct.includes('text/css');
+  }
+  if (cleanPath.endsWith('.js') || cleanPath.endsWith('.mjs')) {
+    return ct.includes('javascript') || ct.includes('ecmascript');
+  }
+  if (cleanPath.endsWith('.json')) {
+    return ct.includes('json');
+  }
+  if (ct.includes('text/html') && !cleanPath.endsWith('.html') && !cleanPath.endsWith('/')) {
+    return false;
+  }
+  return true;
+}
+
+async function purgePoisonedModuleCache() {
+  try {
+    const runtimeCache = await caches.open('sge-modules-runtime-cache');
+    const keys = await runtimeCache.keys();
+    for (const req of keys) {
+      try {
+        const res = await runtimeCache.match(req);
+        if (!isValidStaticAssetResponse(req.url, res)) {
+          await runtimeCache.delete(req);
+        }
+      } catch {}
+    }
+  } catch {}
+}
+
 // ==========================================
 // INDEXEDDB PARTILHADO PARA LEMBRETES OFFLINE / BROWSER FECHADO
 // ==========================================
@@ -671,6 +706,7 @@ if (!IS_WORKBOX) {
                 .map((k) => caches.delete(k).catch(() => {}))
             )
           ),
+        purgePoisonedModuleCache(),
         checkAndDispatchDueReminders(),
         // Preparar imediatamente TODOS os módulos em segundo plano assim que o SW ativa
         runFullOfflinePrecache({ force: false })
@@ -885,9 +921,12 @@ async function runFullOfflinePrecache(options = {}) {
     let cached = 0;
     for (const u of chunkUrls) {
       const hit = (await runtimeCache.match(u, { ignoreSearch: true })) || (await caches.match(u, { ignoreSearch: true }));
-      if (hit) {
+      if (hit && isValidStaticAssetResponse(u, hit)) {
         cached += 1;
       } else {
+        if (hit) {
+          try { await runtimeCache.delete(u, { ignoreSearch: true }); } catch {}
+        }
         missing.push(u);
       }
     }
@@ -908,7 +947,7 @@ async function runFullOfflinePrecache(options = {}) {
         slice.map(async (u) => {
           try {
             const res = await fetch(u, { credentials: 'same-origin' });
-            if (res && res.ok) {
+            if (isValidStaticAssetResponse(u, res)) {
               await runtimeCache.put(u, res);
               cached += 1;
             } else {
@@ -937,7 +976,7 @@ async function runFullOfflinePrecache(options = {}) {
       for (const u of failedOnce) {
         try {
           const res = await fetch(u, { credentials: 'same-origin', cache: 'reload' });
-          if (res && res.ok) {
+          if (isValidStaticAssetResponse(u, res)) {
             await runtimeCache.put(u, res);
             cached += 1;
           }

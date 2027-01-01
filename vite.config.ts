@@ -143,6 +143,21 @@ function sgeBuildVersionPlugin(version: string, buildTime: string, appVersion: s
   };
 }
 
+function sgeStripCrossoriginPlugin(): Plugin {
+  return {
+    name: 'sge-strip-crossorigin-plugin',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler(html: string) {
+        // Remove crossorigin="anonymous" / crossorigin from same-origin stylesheet, modulepreload and module script tags
+        // so authenticated previews, proxies, mobile WebViews and service workers never reject ./assets/*.css or .js
+        return html.replace(/(<(?:link|script)\b[^>]*?)\s+crossorigin(?:=["'][^"']*["'])?/gi, '$1');
+      }
+    }
+  };
+}
+
 export default defineConfig(() => {
   return {
     base: './',
@@ -154,6 +169,7 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       sgeBuildVersionPlugin(APP_BUILD_VERSION, BUILD_TIMESTAMP, PKG_VERSION),
+      sgeStripCrossoriginPlugin(),
       VitePWA({
         registerType: 'prompt',
         injectRegister: false,
@@ -162,15 +178,14 @@ export default defineConfig(() => {
         workbox: {
           maximumFileSizeToCacheInBytes: 24 * 1024 * 1024,
           importScripts: ['./sw-notifications.js'],
-          // Pre-cache leve (shell, manifesto offline-chunks.json, ícones e CSS); todos os módulos JS são baixados automaticamente em segundo plano pelo SW
+          // Pre-cache leve (manifesto offline-chunks.json e ícones); todos os módulos JS/CSS/fontes são baixados com validação de Content-Type pelo SW
           globPatterns: [
             'manifest.json',
             'offline-chunks.json',
             'sw-notifications.js',
             'robots.txt',
             'sitemap.xml',
-            '*.{ico,png,svg}',
-            'assets/**/*.{css,woff2}'
+            '*.{ico,png,svg}'
           ],
           globIgnores: [
             '**/version.json',
@@ -201,7 +216,7 @@ export default defineConfig(() => {
                 cacheName: 'sge-html-navigation-cache',
                 networkTimeoutSeconds: 3,
                 cacheableResponse: {
-                  statuses: [0, 200],
+                  statuses: [200],
                 },
               },
             },
@@ -211,6 +226,9 @@ export default defineConfig(() => {
               options: {
                 cacheName: 'sge-html-refresh-cache',
                 networkTimeoutSeconds: 5,
+                cacheableResponse: {
+                  statuses: [200],
+                },
               },
             },
             {
@@ -220,7 +238,7 @@ export default defineConfig(() => {
                 cacheName: 'sge-offline-manifest-cache',
                 networkTimeoutSeconds: 4,
                 cacheableResponse: {
-                  statuses: [0, 200],
+                  statuses: [200],
                 },
               },
             },
@@ -234,7 +252,7 @@ export default defineConfig(() => {
                   maxAgeSeconds: 60 * 60 * 24 * 365,
                 },
                 cacheableResponse: {
-                  statuses: [0, 200],
+                  statuses: [200],
                 },
               },
             },
