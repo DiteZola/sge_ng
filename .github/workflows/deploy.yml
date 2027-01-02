@@ -44,10 +44,13 @@ jobs:
           test -f ./404.html || (echo "ERRO: 404.html em falta na raiz!" && exit 1)
           rm -rf ./_gh_pages_publish
           mkdir -p ./_gh_pages_publish/docs ./_gh_pages_publish/documentos ./_gh_pages_publish/docs/documentos
+          rm -rf ./dist/assets/aistudio ./docs/assets/aistudio
           cp -r ./dist/. ./_gh_pages_publish/
           cp -r ./dist/. ./_gh_pages_publish/docs/
           cp -r ./dist/. ./_gh_pages_publish/documentos/
           cp -r ./dist/. ./_gh_pages_publish/docs/documentos/
+          rm -rf ./_gh_pages_publish/assets/aistudio ./_gh_pages_publish/docs/assets/aistudio ./_gh_pages_publish/documentos/assets/aistudio ./_gh_pages_publish/docs/documentos/assets/aistudio
+          find ./_gh_pages_publish -name '.gitignore' -delete
           touch ./_gh_pages_publish/.nojekyll ./_gh_pages_publish/docs/.nojekyll ./_gh_pages_publish/documentos/.nojekyll ./_gh_pages_publish/docs/documentos/.nojekyll
           echo "=== Versão publicada em todos os endereços ==="
           cat ./_gh_pages_publish/version.json
@@ -70,6 +73,10 @@ jobs:
           }
           const refs = [...new Set([...coreRefs, ...workboxFiles, ...htmlRefs, ...(m.chunks || [])])];
           for (const base of ['./_gh_pages_publish', './_gh_pages_publish/docs', './_gh_pages_publish/documentos', './_gh_pages_publish/docs/documentos']) {
+            if (fs.existsSync(base + '/assets/aistudio')) {
+              console.error('ERRO: pasta aistudio indevida encontrada em:', base);
+              process.exit(1);
+            }
             for (const r of refs) {
               const p = base + '/' + r;
               if (!fs.existsSync(p) || fs.statSync(p).size === 0) {
@@ -78,7 +85,7 @@ jobs:
               }
             }
           }
-          console.log('OK: ' + refs.length + ' ficheiros validados nos 4 endereços publicados.');
+          console.log('OK: ' + refs.length + ' ficheiros validados nos 4 endereços publicados (sem .gitignore interno).');
           EOF
 
       - name: Configurar GitHub Pages

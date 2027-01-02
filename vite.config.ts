@@ -32,8 +32,22 @@ function sgeSyncDocsPlugin(): Plugin {
             throw new Error('dist/index.html não encontrado após o build.');
           }
 
+          // Nunca publicar capturas de ecrã privadas nem o .gitignore ("*") de public/assets/aistudio/ em dist/ ou docs/
+          const distAiStudioDir = path.join(distDir, 'assets', 'aistudio');
+          if (fs.existsSync(distAiStudioDir)) {
+            fs.rmSync(distAiStudioDir, { recursive: true, force: true });
+          }
+
+          const shouldCopy = (src: string) => {
+            const rel = path.relative(distDir, src).replace(/\\/g, '/');
+            if (!rel) return true;
+            if (rel === 'assets/aistudio' || rel.startsWith('assets/aistudio/')) return false;
+            if (path.basename(rel) === '.gitignore') return false;
+            return true;
+          };
+
           fs.rmSync(docsDir, { recursive: true, force: true });
-          fs.cpSync(distDir, docsDir, { recursive: true });
+          fs.cpSync(distDir, docsDir, { recursive: true, filter: shouldCopy });
           fs.writeFileSync(path.join(docsDir, '.nojekyll'), '');
 
           const distIndex = fs.readFileSync(path.join(distDir, 'index.html'), 'utf8');
@@ -42,20 +56,47 @@ function sgeSyncDocsPlugin(): Plugin {
             throw new Error('Falha de integridade: docs/index.html difere de dist/index.html.');
           }
 
+          // Validar todas as referências de assets do index.html, manifest offline e service worker
+          const htmlRefs = Array.from(distIndex.matchAll(/assets\/[^"'?\s]+\.(?:js|css|woff2?)/gi)).map((m) => m[0]);
           const offlineManifestPath = path.join(distDir, 'offline-chunks.json');
+          let manifestChunks: string[] = [];
           if (fs.existsSync(offlineManifestPath)) {
             const manifest = JSON.parse(fs.readFileSync(offlineManifestPath, 'utf8'));
-            const chunks: string[] = Array.isArray(manifest?.chunks) ? manifest.chunks : [];
-            for (const rel of chunks) {
-              const dFile = path.join(distDir, rel);
-              const gFile = path.join(docsDir, rel);
-              if (!fs.existsSync(dFile) || fs.statSync(dFile).size === 0) {
-                throw new Error(`Falha de integridade: chunk ausente/vazio em dist/: ${rel}`);
-              }
-              if (!fs.existsSync(gFile) || fs.statSync(gFile).size === 0) {
-                throw new Error(`Falha de integridade: chunk ausente/vazio em docs/: ${rel}`);
-              }
+            manifestChunks = Array.isArray(manifest?.chunks) ? manifest.chunks : [];
+          }
+          const coreRefs = ['index.html', '404.html', 'version.json', 'manifest.json', 'sw.js', 'sw-notifications.js', 'pwa-192x192.png'];
+          const workboxFiles = fs.readdirSync(distDir).filter((f) => /^workbox-.*\.js$/i.test(f));
+          if (workboxFiles.length === 0) {
+            throw new Error('Falha de integridade: ficheiro workbox-*.js não encontrado em dist/.');
+          }
+          const allRefs = Array.from(new Set([...coreRefs, ...workboxFiles, ...htmlRefs, ...manifestChunks]));
+          for (const rel of allRefs) {
+            const dFile = path.join(distDir, rel);
+            const gFile = path.join(docsDir, rel);
+            if (!fs.existsSync(dFile) || fs.statSync(dFile).size === 0) {
+              throw new Error(`Falha de integridade: ficheiro ausente/vazio em dist/: ${rel}`);
             }
+            if (!fs.existsSync(gFile) || fs.statSync(gFile).size === 0) {
+              throw new Error(`Falha de integridade: ficheiro ausente/vazio em docs/: ${rel}`);
+            }
+            if (fs.statSync(dFile).size !== fs.statSync(gFile).size) {
+              throw new Error(`Falha de integridade: tamanho diferente entre dist/ e docs/: ${rel}`);
+            }
+          }
+
+          // Garantir que nenhum ficheiro .gitignore permanece dentro de dist/ ou docs/
+          const findGitignores = (dir: string): string[] => {
+            const found: string[] = [];
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) found.push(...findGitignores(full));
+              else if (entry.name === '.gitignore') found.push(full);
+            }
+            return found;
+          };
+          const stray = [...findGitignores(distDir), ...findGitignores(docsDir)];
+          if (stray.length > 0) {
+            throw new Error(`Falha de integridade: .gitignore indevido em build: ${stray.join(', ')}`);
           }
 
           const dist404 = path.join(distDir, '404.html');
