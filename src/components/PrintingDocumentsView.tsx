@@ -4060,11 +4060,6 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                           {linhasNotas.length > 0 ? (
                             <>
                               {linhasNotas.map(({ disc, mac, npp, npt, mt1, mt2, mt3, valorFinal, faltas, comportamentoConceito }) => {
-                                const notaAprovBol = regraAlvo?.notaMinimaAprovacao ?? escalaAl.notaAprovacao;
-                                const corNotaBol = (v: number | null | undefined) => {
-                                  if (v === null || v === undefined || isNaN(Number(v))) return 'text-gray-400';
-                                  return Number(v) >= notaAprovBol ? 'text-blue-700 font-bold' : 'text-red-700 font-bold';
-                                };
                                 if (boletimTrimestre === 'anual') {
                                   const obsDisc = obterObservacaoDisciplina(valorFinal, classeAl, alunoAlvo.estado, regraAlvo);
                                   return (
@@ -4072,16 +4067,16 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                                       <td className={`${cellPadDisc} border border-black text-left align-middle font-semibold whitespace-normal break-words leading-[1.35]`}>
                                         {disc.nome}
                                       </td>
-                                      <td className={`${cellPadNum} border border-black text-center align-middle font-mono tabular-nums leading-[1.35] ${corNotaBol(mt1)}`}>
+                                      <td className={`${cellPadNum} border border-black text-center align-middle font-mono tabular-nums leading-[1.35]`}>
                                         {mt1 !== null ? mt1.toFixed(1) : '—'}
                                       </td>
-                                      <td className={`${cellPadNum} border border-black text-center align-middle font-mono tabular-nums leading-[1.35] ${corNotaBol(mt2)}`}>
+                                      <td className={`${cellPadNum} border border-black text-center align-middle font-mono tabular-nums leading-[1.35]`}>
                                         {mt2 !== null ? mt2.toFixed(1) : '—'}
                                       </td>
-                                      <td className={`${cellPadNum} border border-black text-center align-middle font-mono tabular-nums leading-[1.35] ${corNotaBol(mt3)}`}>
+                                      <td className={`${cellPadNum} border border-black text-center align-middle font-mono tabular-nums leading-[1.35]`}>
                                         {mt3 !== null ? mt3.toFixed(1) : '—'}
                                       </td>
-                                      <td className={`${cellPadNum} border border-black text-center align-middle font-mono font-black tabular-nums bg-gray-50 leading-[1.35] ${corNotaBol(valorFinal)}`}>
+                                      <td className={`${cellPadNum} border border-black text-center align-middle font-mono font-black tabular-nums bg-gray-50 leading-[1.35]`}>
                                         {valorFinal !== null ? Math.round(valorFinal) : '—'}
                                       </td>
                                       {camposDoc.mostrarFaltas && (
@@ -4090,9 +4085,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                                         </td>
                                       )}
                                       {camposDoc.mostrarSituacaoFinal && (
-                                        <td className={`${cellPadNum} border border-black text-center align-middle font-bold whitespace-normal break-words leading-[1.35] ${
-                                          obsDisc.categoria === 'Aprovado' ? 'text-blue-700' : obsDisc.categoria === 'Reprovado' ? 'text-red-700' : ''
-                                        }`}>
+                                        <td className={`${cellPadNum} border border-black text-center align-middle font-bold whitespace-normal break-words leading-[1.35]`}>
                                           {obsDisc.categoria === 'Pendente' ? '—' : obterSituacaoTextoPorGenero(obsDisc.texto, alunoAlvo.genero)}
                                         </td>
                                       )}
@@ -4106,20 +4099,20 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                                     </td>
                                     {camposDoc.mostrarMacNppNptDetalhado && (
                                       <>
-                                        <td className={`${cellPadNum} border border-black text-center align-middle font-mono tabular-nums leading-[1.35] ${corNotaBol(mac)}`}>
+                                        <td className={`${cellPadNum} border border-black text-center align-middle font-mono tabular-nums leading-[1.35]`}>
                                           {mac !== null ? mac.toFixed(1) : '—'}
                                         </td>
                                         {provaProfessorAtiva && (
-                                          <td className={`${cellPadNum} border border-black text-center align-middle font-mono tabular-nums leading-[1.35] ${corNotaBol(npp)}`}>
+                                          <td className={`${cellPadNum} border border-black text-center align-middle font-mono tabular-nums leading-[1.35]`}>
                                             {npp !== null ? npp.toFixed(1) : '—'}
                                           </td>
                                         )}
-                                        <td className={`${cellPadNum} border border-black text-center align-middle font-mono tabular-nums leading-[1.35] ${corNotaBol(npt)}`}>
+                                        <td className={`${cellPadNum} border border-black text-center align-middle font-mono tabular-nums leading-[1.35]`}>
                                           {npt !== null ? npt.toFixed(1) : '—'}
                                         </td>
                                       </>
                                     )}
-                                    <td className={`${cellPadNum} border border-black text-center align-middle font-mono font-black tabular-nums bg-gray-50 leading-[1.35] ${corNotaBol(valorFinal)}`}>
+                                    <td className={`${cellPadNum} border border-black text-center align-middle font-mono font-black tabular-nums bg-gray-50 leading-[1.35]`}>
                                       {valorFinal !== null ? valorFinal.toFixed(1) : '—'}
                                     </td>
                                     {camposDoc.mostrarFaltas && (
@@ -4462,10 +4455,6 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
               const n = Math.round(Number(v) * 10) / 10;
               return Number.isInteger(n) ? String(n) : n.toFixed(1);
             };
-            const corNotaPauta = (v: number | null | undefined) => {
-              if (v === null || v === undefined || isNaN(Number(v))) return 'text-gray-400';
-              return Number(v) >= escalaAprovacao ? 'text-blue-700 font-bold' : 'text-red-700 font-bold';
-            };
 
             return (
               <div className="overflow-x-auto">
@@ -4537,22 +4526,22 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                               <td className="p-1.5 border-r border-black font-mono text-[10px]">{aluno.numeroProcesso || aluno.codigoMatricula}</td>
                             )}
                             <td className="p-1.5 border-r border-black text-left font-bold text-gray-900 whitespace-normal break-words min-w-[180px]">{aluno.nomeCompleto}</td>
-                            <td className={`p-1.5 border-r border-black font-mono ${corNotaPauta(realDisc?.mac)}`}>{mac}</td>
+                            <td className="p-1.5 border-r border-black font-mono">{mac}</td>
                             {provaProfessorAtiva && (
-                              <td className={`p-1.5 border-r border-black font-mono ${corNotaPauta(realDisc?.npp)}`}>{npp}</td>
+                              <td className="p-1.5 border-r border-black font-mono">{npp}</td>
                             )}
-                            <td className={`p-1.5 border-r border-black font-mono ${corNotaPauta(realDisc?.npt)}`}>{npt}</td>
+                            <td className="p-1.5 border-r border-black font-mono">{npt}</td>
                             {ehAnualDisc ? (
                               <>
-                                <td className={`p-1.5 border-r border-black font-mono ${corNotaPauta(realDisc?.mt1)}`}>{mt1}</td>
-                                <td className={`p-1.5 border-r border-black font-mono ${corNotaPauta(realDisc?.mt2)}`}>{mt2}</td>
-                                <td className={`p-1.5 border-r border-black font-mono ${corNotaPauta(realDisc?.mt3)}`}>{mt3}</td>
+                                <td className="p-1.5 border-r border-black font-mono">{mt1}</td>
+                                <td className="p-1.5 border-r border-black font-mono">{mt2}</td>
+                                <td className="p-1.5 border-r border-black font-mono">{mt3}</td>
                                 {ehClasseFinalTurma && (
-                                  <td className={`p-1.5 border-r border-black font-mono font-bold bg-amber-50/50 ${corNotaPauta(realDisc?.notaExame)}`}>{exame}</td>
+                                  <td className="p-1.5 border-r border-black font-mono font-bold bg-amber-50/50">{exame}</td>
                                 )}
                                 <td className="p-1.5 border-r border-black font-mono font-bold bg-gray-50">
                                   {notaPrincipalNum !== null ? (
-                                    <span className={notaPrincipalNum >= escalaAprovacao ? 'text-blue-700' : 'text-red-700'}>
+                                    <span className={notaPrincipalNum >= escalaAprovacao ? 'text-emerald-800' : 'text-rose-700'}>
                                       {fmtNotaPauta(notaPrincipalNum)}
                                     </span>
                                   ) : '—'}
@@ -4562,13 +4551,13 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                               <>
                                 <td className="p-1.5 border-r border-black font-mono font-bold bg-gray-50">
                                   {notaPrincipalNum !== null ? (
-                                    <span className={notaPrincipalNum >= escalaAprovacao ? 'text-blue-700' : 'text-red-700'}>
+                                    <span className={notaPrincipalNum >= escalaAprovacao ? 'text-emerald-800' : 'text-rose-700'}>
                                       {fmtNotaPauta(notaPrincipalNum)}
                                     </span>
                                   ) : '—'}
                                 </td>
                                 {ehTerceiroTriDisc && ehClasseFinalTurma && (
-                                  <td className={`p-1.5 border-r border-black font-mono font-bold bg-amber-50/50 ${corNotaPauta(realDisc?.notaExame)}`}>{exame}</td>
+                                  <td className="p-1.5 border-r border-black font-mono font-bold bg-amber-50/50">{exame}</td>
                                 )}
                               </>
                             )}
@@ -4721,21 +4710,17 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                             <td className="p-1 border-r border-black text-left font-bold text-gray-900 whitespace-normal break-words min-w-[170px]">{aluno.nomeCompleto}</td>
                             
                             {notasLinha.map(({ d, notaAlterada, nFmt, realDetalhe }) => {
-                              const corDetalhe = (v: number | null | undefined) => {
-                                if (v === null || v === undefined || isNaN(Number(v))) return 'text-gray-400';
-                                return Number(v) >= escalaAprovacao ? 'text-blue-700 font-bold' : 'text-red-700 font-bold';
-                              };
                               if (modoAnalitico) {
                                 return (
                                   <React.Fragment key={d.id}>
-                                    <td className={`p-1 border-r border-black font-mono text-[10px] ${corDetalhe(realDetalhe.mac)}`}>{fmtCellVal(realDetalhe.mac)}</td>
+                                    <td className="p-1 border-r border-black font-mono text-[10px] text-gray-700">{fmtCellVal(realDetalhe.mac)}</td>
                                     {pautaSubTipo === 'trimestral' && provaProfessorAtiva && (
-                                      <td className={`p-1 border-r border-black font-mono text-[10px] ${corDetalhe(realDetalhe.npp)}`}>{fmtCellVal(realDetalhe.npp)}</td>
+                                      <td className="p-1 border-r border-black font-mono text-[10px] text-gray-700">{fmtCellVal(realDetalhe.npp)}</td>
                                     )}
-                                    <td className={`p-1 border-r border-black font-mono text-[10px] ${corDetalhe(realDetalhe.npt)}`}>{fmtCellVal(realDetalhe.npt)}</td>
+                                    <td className="p-1 border-r border-black font-mono text-[10px] text-gray-700">{fmtCellVal(realDetalhe.npt)}</td>
                                     <td className="p-1 border-r border-black font-mono text-center font-bold bg-gray-50">
                                       {nFmt !== null ? (
-                                        <span className={`inline-flex items-center space-x-0.5 ${nFmt >= escalaAprovacao ? 'text-blue-700' : 'text-red-700'}`}>
+                                        <span className={`inline-flex items-center space-x-0.5 ${nFmt >= escalaAprovacao ? 'text-emerald-800' : 'text-red-700'}`}>
                                           <span>{pautaSubTipo === 'geral_final' || Number.isInteger(nFmt) ? Math.round(nFmt) : nFmt.toFixed(1)}</span>
                                           {notaAlterada && (
                                             <span className="text-[9px] text-purple-700 font-black" title={`Ajustada pelo Júri de ${notaAlterada.notaAnterior} para ${notaAlterada.novaNota}.`}>*</span>
@@ -4751,7 +4736,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                               return (
                                 <td key={d.id} className="p-1 border-r border-black font-mono text-center font-bold">
                                   {nFmt !== null ? (
-                                    <span className={`inline-flex items-center space-x-0.5 ${nFmt >= escalaAprovacao ? 'text-blue-700' : 'text-red-700'}`}>
+                                    <span className={`inline-flex items-center space-x-0.5 ${nFmt >= escalaAprovacao ? 'text-emerald-800' : 'text-red-700'}`}>
                                       <span>{pautaSubTipo === 'geral_final' || Number.isInteger(nFmt) ? Math.round(nFmt) : nFmt.toFixed(1)}</span>
                                       {notaAlterada && (
                                         <span className="text-[9px] text-purple-700 font-black" title={`Ajustada pelo Júri de ${notaAlterada.notaAnterior} para ${notaAlterada.novaNota}.`}>*</span>
@@ -4766,13 +4751,7 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
 
                             <td className="p-1 border-r border-black font-bold text-red-700">{obsGeral.totalNegativas}</td>
                             {camposDoc.mostrarMediaGeral && (
-                              <td className={`p-1 border-r border-black font-bold bg-gray-50 ${
-                                mediaLinhaBruta === null
-                                  ? 'text-gray-400'
-                                  : mediaLinhaBruta >= escalaAprovacao
-                                    ? 'text-blue-700'
-                                    : 'text-red-700'
-                              }`}>
+                              <td className="p-1 border-r border-black font-bold bg-gray-50">
                                 {mediaLinhaExibir}
                               </td>
                             )}
@@ -7125,12 +7104,12 @@ export const PrintingDocumentsView: React.FC<PrintingDocumentsViewProps> = ({
                           )}
                           <td className="p-1.5 border-r border-black text-left font-bold uppercase whitespace-normal break-words min-w-[180px]">{aluno.nomeCompleto}</td>
                           {camposDoc.mostrarMediaGeral && (
-                            <td className={`p-1.5 border-r border-black font-mono font-bold ${mfd === null ? 'text-gray-400' : mfd >= (regraTermo?.notaMinimaAprovacao ?? obterInformacaoEscala(turmaSelecionada.classe, turmaSelecionada.nivelEnsino).notaAprovacao) ? 'text-blue-700' : 'text-red-700'}`}>{mfd !== null ? Math.round(mfd) : '—'}</td>
+                            <td className="p-1.5 border-r border-black font-mono">{mfd !== null ? Math.round(mfd) : '—'}</td>
                           )}
-                          <td className={`p-1.5 border-r border-black font-mono font-bold ${notaExame === null ? 'text-gray-400' : notaExame >= (regraTermo?.notaMinimaAprovacao ?? obterInformacaoEscala(turmaSelecionada.classe, turmaSelecionada.nivelEnsino).notaAprovacao) ? 'text-blue-700' : 'text-red-700'}`}>{notaExame !== null ? notaExame.toFixed(1) : '—'}</td>
-                          <td className={`p-1.5 border-r border-black font-mono font-bold ${notaRecurso === null ? 'text-gray-400' : notaRecurso >= (regraTermo?.notaMinimaAprovacao ?? obterInformacaoEscala(turmaSelecionada.classe, turmaSelecionada.nivelEnsino).notaAprovacao) ? 'text-blue-700' : 'text-red-700'}`}>{notaRecurso !== null ? notaRecurso.toFixed(1) : '—'}</td>
+                          <td className="p-1.5 border-r border-black font-mono">{notaExame !== null ? notaExame.toFixed(1) : '—'}</td>
+                          <td className="p-1.5 border-r border-black font-mono">{notaRecurso !== null ? notaRecurso.toFixed(1) : '—'}</td>
                           {camposDoc.mostrarMediaGeral && (
-                            <td className={`p-1.5 border-r border-black font-mono font-black bg-gray-50 ${notaFinal === null ? 'text-gray-400' : notaFinal >= (regraTermo?.notaMinimaAprovacao ?? obterInformacaoEscala(turmaSelecionada.classe, turmaSelecionada.nivelEnsino).notaAprovacao) ? 'text-blue-700' : 'text-red-700'}`}>{notaFinal !== null ? Math.round(notaFinal) : '—'}</td>
+                            <td className="p-1.5 border-r border-black font-mono font-black bg-gray-50">{notaFinal !== null ? Math.round(notaFinal) : '—'}</td>
                           )}
                           {camposDoc.mostrarSituacaoFinal && (
                             <td className="p-1.5 border-r border-black font-bold text-[10px]">

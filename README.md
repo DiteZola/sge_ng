@@ -1,4 +1,4 @@
-# SKOLA360 · Sistema Integrado de Gestão Escolar (Angola) 🇦🇴
+# SGE-NG · Sistema Integrado de Gestão Escolar (Angola) 🇦🇴
 
 > **Desenvolvido por:** Dite Zola NG  
 > **Ano:** 2026  

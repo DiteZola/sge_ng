@@ -2,23 +2,10 @@ import 'dotenv/config';
 import express, { type Request, type Response } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
-import zlib from 'node:zlib';
 import { GoogleGenAI } from '@google/genai';
 
 const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
-
-function lerVersaoApp(): string {
-  try {
-    const pkgPath = path.resolve(process.cwd(), 'package.json');
-    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8')) as { version?: string };
-    return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '2.0.14';
-  } catch {
-    return '2.0.14';
-  }
-}
-
-const APP_VERSION = lerVersaoApp();
 
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const MAX_BASE64_BYTES = 8 * 1024 * 1024; // 8 MB decoded
@@ -91,12 +78,12 @@ const OCR_PAUTA_SCHEMA = {
           genero: { type: 'string', description: 'M, F, ou vazio se não indicado.' },
           numeroProcesso: { type: 'string', description: 'Número de processo/matrícula se visível.' },
           numeroBI: { type: 'string', description: 'Número do BI/documento se visível.' },
-          mac: { type: 'number', description: 'Omitir se vazio ou ilegível.' },
-          npp: { type: 'number', description: 'Omitir se vazio ou ilegível.' },
-          npt: { type: 'number', description: 'Omitir se vazio ou ilegível.' },
-          mt: { type: 'number', description: 'Omitir se vazio ou ilegível.' },
-          exame: { type: 'number', description: 'Omitir se vazio ou ilegível.' },
-          mf: { type: 'number', description: 'Omitir se vazio ou ilegível.' },
+          mac: { type: ['number', 'null'] },
+          npp: { type: ['number', 'null'] },
+          npt: { type: ['number', 'null'] },
+          mt: { type: ['number', 'null'] },
+          exame: { type: ['number', 'null'] },
+          mf: { type: ['number', 'null'] },
           observacao: { type: 'string' },
           confiancaLinha: { type: 'string', enum: ['alta', 'media', 'baixa'] },
           notasPorDisciplina: {
@@ -106,12 +93,12 @@ const OCR_PAUTA_SCHEMA = {
               type: 'object',
               properties: {
                 disciplina: { type: 'string' },
-                mac: { type: 'number', description: 'Omitir se vazio ou ilegível.' },
-                npp: { type: 'number', description: 'Omitir se vazio ou ilegível.' },
-                npt: { type: 'number', description: 'Omitir se vazio ou ilegível.' },
-                mt: { type: 'number', description: 'Omitir se vazio ou ilegível.' },
-                exame: { type: 'number', description: 'Omitir se vazio ou ilegível.' },
-                mf: { type: 'number', description: 'Omitir se vazio ou ilegível.' },
+                mac: { type: ['number', 'null'] },
+                npp: { type: ['number', 'null'] },
+                npt: { type: ['number', 'null'] },
+                mt: { type: ['number', 'null'] },
+                exame: { type: ['number', 'null'] },
+                mf: { type: ['number', 'null'] },
                 observacao: { type: 'string' }
               },
               required: ['disciplina']
@@ -295,7 +282,6 @@ async function startServer() {
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       ok: true,
-      appVersion: APP_VERSION,
       ocrConfigured: Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim())
     });
   });
@@ -379,7 +365,7 @@ async function startServer() {
       `- Para pauta de 1 disciplina: preenche "disciplina" e, por aluno, mac, npp (Prova do Professor), npt (Prova Trimestral / PT / CPP), mt (Média Trimestral), exame (NE/Exame se existir) e mf (Média Final / CFD).`,
       `- Para pauta geral (conjunto de disciplinas, trimestral ou anual): lista TODAS as disciplinas/siglas de colunas em "disciplinasDetectadas" (expande siglas óbvias de Angola quando claro, ex: LP -> Língua Portuguesa, MAT -> Matemática, FIS -> Física, QUI -> Química, BIO -> Biologia, HIS -> História, GEO -> Geografia, ING -> Inglês, EDF -> Educação Física, EMC -> Educação Moral e Cívica, FIL -> Filosofia, INF -> Informática, ou mantém o texto da coluna). Em cada aluno, preenche "notasPorDisciplina" com cada disciplina e as notas visíveis (se houver apenas uma nota final/trimestral por coluna de disciplina, coloca em mt quando trimestral ou mf quando anual).`,
       `- Por aluno, extrai também: numero (Nº de ordem), nomeCompleto (preservando acentos), genero (M ou F), numeroProcesso (se visível), numeroBI (se visível) e observacao (Aprovado, Reprovado, Transita, Não Transita, Desistente, etc.).`,
-      `- Omite a propriedade numérica da nota quando a célula estiver vazia, riscada ou ilegível. NUNCA inventes notas nem nomes.`,
+      `- Usa null quando uma célula de nota estiver vazia, riscada ou ilegível. NUNCA inventes notas nem nomes.`,
       `- Em confiancaLinha e confiancaGeral indica "alta", "media" ou "baixa".`,
       `- Em observacoesLeitura descreve brevemente se houve sombra, ângulo inclinado, rasuras, caligrafia difícil ou colunas cortadas.`,
       `- Se a folha estiver orientada na horizontal (paisagem) ou ligeiramente inclinada/rodada, interpreta correctamente a grelha completa mantendo o alinhamento exacto entre o nome do aluno e as respectivas colunas de notas.`,
@@ -471,174 +457,17 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    const NO_STORE_FILES = new Set([
-      '/',
-      '/index.html',
-      '/404.html',
-      '/version.json',
-      '/offline-chunks.json',
-      '/sw.js',
-      '/sw-notifications.js',
-      '/manifest.json'
-    ]);
-    const COMPRESSIBLE_EXT_MIME: Record<string, string> = {
-      '.html': 'text/html; charset=utf-8',
-      '.js': 'application/javascript; charset=utf-8',
-      '.mjs': 'application/javascript; charset=utf-8',
-      '.css': 'text/css; charset=utf-8',
-      '.json': 'application/json; charset=utf-8',
-      '.svg': 'image/svg+xml; charset=utf-8',
-      '.txt': 'text/plain; charset=utf-8',
-      '.xml': 'application/xml; charset=utf-8'
-    };
-    const MISSING_ASSET_EXT_RE = /\.(js|mjs|css|map|json|png|jpg|jpeg|webp|svg|ico|woff|woff2|ttf|otf|webmanifest)$/i;
-    const compressionCache = new Map<string, { mtimeMs: number; size: number; br: Buffer; gz: Buffer }>();
-    const MAX_CACHE_ENTRIES = 250;
-    const MIN_COMPRESS_BYTES = 1024;
-    const MAX_COMPRESS_BYTES = 4 * 1024 * 1024;
-
-    const setNoStore = (res: Response) => {
-      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-      res.setHeader('Pragma', 'no-cache');
-      res.setHeader('Expires', '0');
-    };
-
-    const normalizeSubpath = (rawPath: string): string => {
-      const stripped = rawPath.replace(/^\/(?:docs\/documentos|documentos|docs)(?=\/|$)/i, '');
-      return stripped === '' ? '/' : stripped;
-    };
-
-    const sendCompressedStatic = (filePath: string, req: Request, res: Response, isImmutable: boolean): boolean => {
-      const baseName = path.basename(filePath).toLowerCase();
-      // Manter service workers sem compressão manual para máxima compatibilidade com atualizações em mobile/proxies
-      if (baseName === 'sw.js' || baseName === 'sw-notifications.js' || baseName.startsWith('workbox-')) {
-        return false;
-      }
-      const ext = path.extname(filePath).toLowerCase();
-      const mime = COMPRESSIBLE_EXT_MIME[ext];
-      if (!mime) return false;
-      const acceptEncoding = String(req.headers['accept-encoding'] || '').toLowerCase();
-      const wantsGz = /\bgzip\b/.test(acceptEncoding);
-      if (!wantsGz) return false;
-
-      let stat: fs.Stats;
-      try {
-        stat = fs.statSync(filePath);
-        if (!stat.isFile()) return false;
-      } catch {
-        return false;
-      }
-      if (stat.size < MIN_COMPRESS_BYTES || stat.size > MAX_COMPRESS_BYTES) return false;
-
-      let entry = compressionCache.get(filePath);
-      if (!entry || entry.mtimeMs !== stat.mtimeMs || entry.size !== stat.size) {
-        const raw = fs.readFileSync(filePath);
-        entry = {
-          mtimeMs: stat.mtimeMs,
-          size: stat.size,
-          br: Buffer.alloc(0),
-          gz: zlib.gzipSync(raw, { level: isImmutable ? 6 : 5 })
-        };
-        if (compressionCache.size >= MAX_CACHE_ENTRIES) {
-          const oldestKey = compressionCache.keys().next().value;
-          if (oldestKey) compressionCache.delete(oldestKey);
-        }
-        compressionCache.set(filePath, entry);
-      }
-
-      res.setHeader('Content-Type', mime);
-      res.setHeader('Vary', 'Accept-Encoding');
-      res.setHeader('ETag', `"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`);
-      if (isImmutable) {
-        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-      } else {
-        setNoStore(res);
-      }
-      res.setHeader('Content-Encoding', 'gzip');
-      res.setHeader('Content-Length', String(entry.gz.length));
-      res.end(entry.gz);
-      return true;
-    };
-
     app.use((req, res, next) => {
-      if (req.path.startsWith('/api/') || req.path === '/api') {
-        next();
-        return;
-      }
-
-      const rewrittenPath = normalizeSubpath(req.path);
-      const isNoStore =
-        NO_STORE_FILES.has(rewrittenPath) ||
-        rewrittenPath.endsWith('.html') ||
-        rewrittenPath.endsWith('/version.json') ||
-        rewrittenPath.endsWith('/offline-chunks.json') ||
-        rewrittenPath.endsWith('/sw.js') ||
-        rewrittenPath.endsWith('/sw-notifications.js') ||
-        rewrittenPath.endsWith('/manifest.json');
-      const isImmutable = rewrittenPath.startsWith('/assets/') && !isNoStore;
-
-      if (isNoStore) {
-        setNoStore(res);
-      } else if (isImmutable) {
-        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-      }
-
-      if (req.method === 'GET' && COMPRESSIBLE_EXT_MIME[path.extname(rewrittenPath === '/' ? '/index.html' : rewrittenPath).toLowerCase()]) {
-        let decodedRel: string;
-        try {
-          decodedRel = decodeURIComponent(rewrittenPath === '/' ? '/index.html' : rewrittenPath);
-        } catch {
-          res.status(400).send('Bad Request');
-          return;
-        }
-        const candidate = path.resolve(distDir, `.${decodedRel}`);
-        if (candidate.startsWith(distDir + path.sep) || candidate === path.join(distDir, 'index.html')) {
-          if (sendCompressedStatic(candidate, req, res, isImmutable)) {
-            return;
-          }
-        }
-      }
-
-      if (rewrittenPath !== req.path) {
-        req.url = rewrittenPath + (req.url.includes('?') ? req.url.slice(req.url.indexOf('?')) : '');
+      if (req.path === '/version.json' || req.path.endsWith('/version.json')) {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
       }
       next();
     });
-
-    app.use(
-      express.static(distDir, {
-        etag: true,
-        lastModified: true,
-        setHeaders(res, filePath) {
-          const normalized = filePath.replace(/\\/g, '/');
-          if (
-            normalized.endsWith('.html') ||
-            normalized.endsWith('/version.json') ||
-            normalized.endsWith('/offline-chunks.json') ||
-            normalized.endsWith('/sw.js') ||
-            normalized.endsWith('/sw-notifications.js') ||
-            normalized.endsWith('/manifest.json')
-          ) {
-            setNoStore(res);
-          } else if (normalized.includes('/assets/')) {
-            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-          }
-        }
-      })
-    );
-
-    app.get(/^(?!\/api(?:\/|$)).*/, (req, res) => {
-      if (req.path.startsWith('/assets/') || MISSING_ASSET_EXT_RE.test(req.path)) {
-        res.status(404).setHeader('Cache-Control', 'no-store');
-        res.type('text/plain').send('Not Found');
-        return;
-      }
+    app.use(express.static(distDir));
+    app.get(/^(?!\/api(?:\/|$)).*/, (_req, res) => {
       const indexFile = path.join(distDir, 'index.html');
       if (fs.existsSync(indexFile)) {
-        setNoStore(res);
-        if (!sendCompressedStatic(indexFile, req, res, false)) {
-          res.sendFile(indexFile);
-        }
+        res.sendFile(indexFile);
       } else {
         res.status(404).send('Build not found. Run npm run build.');
       }
@@ -646,11 +475,11 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`[SKOLA360] Servidor v${APP_VERSION} ativo em http://0.0.0.0:${PORT} (${IS_PROD ? 'produção' : 'desenvolvimento'})`);
+    console.log(`[SGE-NG] Servidor ativo em http://0.0.0.0:${PORT} (${IS_PROD ? 'produção' : 'desenvolvimento'})`);
   });
 }
 
 startServer().catch((err) => {
-  console.error('[SKOLA360] Erro fatal ao iniciar servidor:', err);
+  console.error('[SGE-NG] Erro fatal ao iniciar servidor:', err);
   process.exit(1);
 });

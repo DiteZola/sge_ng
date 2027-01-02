@@ -142,29 +142,6 @@ const obterIniciaisAluno = (nome?: string): string => {
   return `${partes[0][0]}${partes[partes.length - 1][0]}`.toUpperCase();
 };
 
-const classeCorNotaInput = (
-  rawVal: string | number | null | undefined,
-  notaAprovacao: number,
-  escalaMax: number,
-  defaultCls: string
-): string => {
-  if (rawVal === undefined || rawVal === null || String(rawVal).trim() === '') return defaultCls;
-  const num = typeof rawVal === 'number' ? rawVal : parseFloat(String(rawVal).trim().replace(/,/g, '.'));
-  if (!Number.isFinite(num) || num < 0 || num > escalaMax) return defaultCls;
-  return num >= notaAprovacao
-    ? 'text-blue-700 bg-blue-50/60 border border-blue-400 focus:ring-2 focus:ring-blue-600'
-    : 'text-red-700 bg-red-50/70 border border-red-400 focus:ring-2 focus:ring-red-600';
-};
-
-const classeCorNotaTexto = (
-  val: number | null | undefined,
-  notaAprovacao: number,
-  fallback = 'text-gray-700'
-): string => {
-  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
-  return val >= notaAprovacao ? 'text-blue-700' : 'text-red-700';
-};
-
 const AlunoFotoMiniatura: React.FC<{
   aluno: Aluno;
   compacto?: boolean;
@@ -2564,7 +2541,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                                   className={`w-full text-center text-xs font-black rounded p-1.5 focus:outline-none transition-all disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed ${
                                     isInvalid
                                       ? 'border-2 border-red-700 bg-red-900/20 text-red-950 font-black ring-2 ring-red-600 focus:ring-red-800'
-                                      : classeCorNotaInput(val, escalaInfo.notaAprovacao, escalaMaxima, 'text-gray-900 bg-white border border-gray-300 focus:ring-2 focus:ring-blue-600')
+                                      : 'text-gray-900 bg-white border border-gray-300 focus:ring-2 focus:ring-blue-600'
                                   }`}
                                 />
                                 {isInvalid && (
@@ -2579,11 +2556,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                           {/* MAC Calculada pelo Motor */}
                           <td className="p-3 bg-blue-50/50 border-l-2 border-blue-600">
                             <div className="flex items-center space-x-1.5">
-                              <span className={`text-sm font-extrabold ${
-                                turmaAtiva.classe === 'Iniciação'
-                                  ? 'text-blue-800'
-                                  : classeCorNotaTexto(resMAC.macCalculada, escalaInfo.notaAprovacao, 'text-blue-800')
-                              }`}>
+                              <span className="text-sm font-extrabold text-blue-800">
                                 {turmaAtiva.classe === 'Iniciação' ? resMAC.conceitoIniciacao : resMAC.macCalculada}
                               </span>
                               {turmaAtiva.classe !== 'Iniciação' && (
@@ -2613,7 +2586,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                                   className={`w-16 text-center text-xs font-black p-1.5 rounded focus:outline-none transition-all shadow-2xs disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed ${
                                     isNppInvalid
                                       ? 'border-2 border-red-700 bg-red-900/20 text-red-950 ring-2 ring-red-600'
-                                      : classeCorNotaInput(nppVal, escalaInfo.notaAprovacao, escalaMaxima, 'text-indigo-950 bg-white border border-indigo-400 focus:ring-2 focus:ring-indigo-600')
+                                      : 'text-indigo-950 bg-white border border-indigo-400 focus:ring-2 focus:ring-indigo-600'
                                   }`}
                                   title={periodoTravado ? bloqueioPeriodo.motivo : isNppInvalid ? nppErroMsg : `Prova do Professor (NPP). Escala: 0 a ${escalaMaxima}`}
                                 />
@@ -2644,7 +2617,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                                 className={`w-16 text-center text-xs font-black p-1.5 rounded focus:outline-none transition-all shadow-2xs disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed ${
                                   isPtInvalid
                                     ? 'border-2 border-red-700 bg-red-900/20 text-red-950 ring-2 ring-red-600'
-                                    : classeCorNotaInput(ptVal, escalaInfo.notaAprovacao, escalaMaxima, 'text-purple-950 bg-white border border-purple-400 focus:ring-2 focus:ring-purple-600')
+                                    : 'text-purple-950 bg-white border border-purple-400 focus:ring-2 focus:ring-purple-600'
                                 }`}
                                 title={periodoTravado ? bloqueioPeriodo.motivo : isPtInvalid ? ptErroMsg : `Lançamento da Prova Trimestral (PT). Escala: 0 a ${escalaMaxima}`}
                               />
@@ -2662,8 +2635,8 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                             <div className="flex flex-col items-center">
                               <span className={`px-2 py-0.5 rounded text-xs font-black ${
                                 aprovadoTrimestre 
-                                  ? 'bg-blue-100 text-blue-800 border border-blue-300' 
-                                  : 'bg-red-100 text-red-700 border border-red-300'
+                                  ? 'bg-emerald-100 text-emerald-950 border border-emerald-300' 
+                                  : 'bg-red-100 text-red-950 border border-red-300'
                               }`}>
                                 {mediaTrimestralCalculada}
                                 <span className="text-[9px] font-normal text-gray-500">/{escalaMaxima}</span>
@@ -2694,7 +2667,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                                       className={`w-16 text-center text-xs font-black p-1.5 rounded focus:outline-none transition-all shadow-2xs disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed ${
                                         isExameInvalid
                                           ? 'border-2 border-red-700 bg-red-900/20 text-red-950 ring-2 ring-red-600'
-                                          : classeCorNotaInput(exameVal, escalaInfo.notaAprovacao, escalaMaxima, 'text-amber-950 bg-white border border-amber-400 focus:ring-2 focus:ring-amber-600')
+                                          : 'text-amber-950 bg-white border border-amber-400 focus:ring-2 focus:ring-amber-600'
                                       }`}
                                       title={periodoTravado ? bloqueioPeriodo.motivo : isExameInvalid ? exameErroMsg : `Lançamento do Exame de Júri. Escala: 0 a ${escalaMaxima}`}
                                     />
@@ -2721,8 +2694,8 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                                   <div className="flex flex-col items-center">
                                     <span className={`px-2 py-0.5 rounded text-xs font-black ${
                                       aprovadoFinal 
-                                        ? 'bg-blue-100 text-blue-800 border border-blue-300' 
-                                        : 'bg-red-100 text-red-700 border border-red-300'
+                                        ? 'bg-indigo-100 text-indigo-950 border border-indigo-300' 
+                                        : 'bg-red-100 text-red-950 border border-red-300'
                                     }`}>
                                       {mediaFinalCalculada}
                                       <span className="text-[9px] font-normal text-gray-500">/{escalaMaxima}</span>
@@ -2767,7 +2740,7 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                                       }
                                     }
                                   }}
-                                  className={`w-12 text-center text-xs font-black p-1 rounded focus:outline-none shadow-2xs disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed ${classeCorNotaInput(compNota, escalaInfo.notaAprovacao, escalaMaxima, 'bg-white border border-green-400 focus:ring-2 focus:ring-green-600 text-green-950')}`}
+                                  className="w-12 text-center text-xs font-black p-1 bg-white border border-green-400 rounded focus:ring-2 focus:ring-green-600 focus:outline-none text-green-950 shadow-2xs disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                                   title={periodoTravado ? bloqueioPeriodo.motivo : `Atribuir nota comportamental de 0 a ${escalaMaxima} valores (vazio se não registado)`}
                                 />
                                 <span className="text-[10px] text-green-800 font-bold">/{escalaMaxima}</span>
@@ -3831,25 +3804,25 @@ export const EvaluationMacView: React.FC<EvaluationMacViewProps> = ({
                           <td className="p-2 border-r border-gray-300 text-gray-600 font-mono text-[10px]">
                             {aluno.codigoMatricula}
                           </td>
-                          <td className={`p-2 border-r border-gray-300 font-bold ${turmaAtiva.classe === 'Iniciação' ? 'text-gray-900' : classeCorNotaTexto(macVal, escalaInfo.notaAprovacao)}`}>
+                          <td className="p-2 border-r border-gray-300 font-bold">
                             {turmaAtiva.classe === 'Iniciação' ? resMAC.conceitoIniciacao : macVal}
                           </td>
                           {provaProfessorAtiva && (
-                            <td className={`p-2 border-r border-gray-300 font-bold ${classeCorNotaTexto(nppVal, escalaInfo.notaAprovacao, 'text-gray-400')}`}>
+                            <td className="p-2 border-r border-gray-300 font-bold">
                               {nppVal !== undefined ? nppVal : '—'}
                             </td>
                           )}
-                          <td className={`p-2 border-r border-gray-300 font-bold ${classeCorNotaTexto(ptVal, escalaInfo.notaAprovacao, 'text-gray-400')}`}>
+                          <td className="p-2 border-r border-gray-300 font-bold">
                             {ptVal !== undefined ? ptVal : '—'}
                           </td>
-                          <td className={`p-2 border-r border-gray-300 font-black ${classeCorNotaTexto(mediaTrim, escalaInfo.notaAprovacao, 'text-gray-950')}`}>{mediaTrim}</td>
+                          <td className="p-2 border-r border-gray-300 font-black text-gray-950">{mediaTrim}</td>
                           {Number(selectedTrimestre) === 3 && ehClasseFinal && (
-                            <td className={`p-2 border-r border-gray-300 font-bold bg-amber-50/70 ${classeCorNotaTexto(exameVal, escalaInfo.notaAprovacao, 'text-gray-400')}`}>
+                            <td className="p-2 border-r border-gray-300 font-bold bg-amber-50/70">
                               {exameVal !== undefined ? exameVal : '—'}
                             </td>
                           )}
                           {Number(selectedTrimestre) === 3 && (
-                            <td className={`p-2 border-r border-gray-300 font-black bg-amber-50/50 ${classeCorNotaTexto(calcMF.mediaFinal, escalaInfo.notaAprovacao, 'text-blue-900')}`}>
+                            <td className="p-2 border-r border-gray-300 font-black text-blue-900 bg-amber-50/50">
                               {calcMF.mediaFinal}
                             </td>
                           )}

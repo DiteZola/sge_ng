@@ -111,7 +111,14 @@ export const Header: React.FC<HeaderProps> = ({
   }, []);
 
   const versaoAtualBuild = updateState.currentVersion || 'dev-local';
-  const temNovaVersao = Boolean(updateState.updateAvailable);
+  const temNovaVersao =
+    updateState.updateAvailable ||
+    Boolean(
+      updateState.latestVersion &&
+        versaoAtualBuild &&
+        versaoAtualBuild !== 'dev-local' &&
+        updateState.latestVersion !== versaoAtualBuild
+    );
 
   const handleSwitchDesign = (mode: 'classico' | 'moderno_hub', cor?: string) => {
     const nextCor = cor || hubCorDestaque;

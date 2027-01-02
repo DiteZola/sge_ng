@@ -20,93 +20,23 @@ function sgeSyncDocsPlugin(): Plugin {
   return {
     name: 'sge-sync-docs-plugin',
     apply: 'build',
-    closeBundle: {
-      order: 'post',
-      sequential: true,
-      handler() {
-        try {
-          const rootDir = process.cwd();
-          const distDir = path.resolve(rootDir, 'dist');
-          const docsDir = path.resolve(rootDir, 'docs');
-          if (!fs.existsSync(distDir) || !fs.existsSync(path.join(distDir, 'index.html'))) {
-            throw new Error('dist/index.html não encontrado após o build.');
-          }
+    closeBundle() {
+      try {
+        const rootDir = process.cwd();
+        const distDir = path.resolve(rootDir, 'dist');
+        const docsDir = path.resolve(rootDir, 'docs');
+        if (!fs.existsSync(distDir)) return;
 
-          // Nunca publicar capturas de ecrã privadas nem o .gitignore ("*") de public/assets/aistudio/ em dist/ ou docs/
-          const distAiStudioDir = path.join(distDir, 'assets', 'aistudio');
-          if (fs.existsSync(distAiStudioDir)) {
-            fs.rmSync(distAiStudioDir, { recursive: true, force: true });
-          }
+        fs.rmSync(docsDir, { recursive: true, force: true });
+        fs.cpSync(distDir, docsDir, { recursive: true });
+        fs.writeFileSync(path.join(docsDir, '.nojekyll'), '');
 
-          const shouldCopy = (src: string) => {
-            const rel = path.relative(distDir, src).replace(/\\/g, '/');
-            if (!rel) return true;
-            if (rel === 'assets/aistudio' || rel.startsWith('assets/aistudio/')) return false;
-            if (path.basename(rel) === '.gitignore') return false;
-            return true;
-          };
-
-          fs.rmSync(docsDir, { recursive: true, force: true });
-          fs.cpSync(distDir, docsDir, { recursive: true, filter: shouldCopy });
-          fs.writeFileSync(path.join(docsDir, '.nojekyll'), '');
-
-          const distIndex = fs.readFileSync(path.join(distDir, 'index.html'), 'utf8');
-          const docsIndex = fs.readFileSync(path.join(docsDir, 'index.html'), 'utf8');
-          if (distIndex !== docsIndex) {
-            throw new Error('Falha de integridade: docs/index.html difere de dist/index.html.');
-          }
-
-          // Validar todas as referências de assets do index.html, manifest offline e service worker
-          const htmlRefs = Array.from(distIndex.matchAll(/assets\/[^"'?\s]+\.(?:js|css|woff2?)/gi)).map((m) => m[0]);
-          const offlineManifestPath = path.join(distDir, 'offline-chunks.json');
-          let manifestChunks: string[] = [];
-          if (fs.existsSync(offlineManifestPath)) {
-            const manifest = JSON.parse(fs.readFileSync(offlineManifestPath, 'utf8'));
-            manifestChunks = Array.isArray(manifest?.chunks) ? manifest.chunks : [];
-          }
-          const coreRefs = ['index.html', '404.html', 'version.json', 'manifest.json', 'sw.js', 'sw-notifications.js', 'pwa-192x192.png'];
-          const workboxFiles = fs.readdirSync(distDir).filter((f) => /^workbox-.*\.js$/i.test(f));
-          if (workboxFiles.length === 0) {
-            throw new Error('Falha de integridade: ficheiro workbox-*.js não encontrado em dist/.');
-          }
-          const allRefs = Array.from(new Set([...coreRefs, ...workboxFiles, ...htmlRefs, ...manifestChunks]));
-          for (const rel of allRefs) {
-            const dFile = path.join(distDir, rel);
-            const gFile = path.join(docsDir, rel);
-            if (!fs.existsSync(dFile) || fs.statSync(dFile).size === 0) {
-              throw new Error(`Falha de integridade: ficheiro ausente/vazio em dist/: ${rel}`);
-            }
-            if (!fs.existsSync(gFile) || fs.statSync(gFile).size === 0) {
-              throw new Error(`Falha de integridade: ficheiro ausente/vazio em docs/: ${rel}`);
-            }
-            if (fs.statSync(dFile).size !== fs.statSync(gFile).size) {
-              throw new Error(`Falha de integridade: tamanho diferente entre dist/ e docs/: ${rel}`);
-            }
-          }
-
-          // Garantir que nenhum ficheiro .gitignore permanece dentro de dist/ ou docs/
-          const findGitignores = (dir: string): string[] => {
-            const found: string[] = [];
-            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-              const full = path.join(dir, entry.name);
-              if (entry.isDirectory()) found.push(...findGitignores(full));
-              else if (entry.name === '.gitignore') found.push(full);
-            }
-            return found;
-          };
-          const stray = [...findGitignores(distDir), ...findGitignores(docsDir)];
-          if (stray.length > 0) {
-            throw new Error(`Falha de integridade: .gitignore indevido em build: ${stray.join(', ')}`);
-          }
-
-          const dist404 = path.join(distDir, '404.html');
-          if (fs.existsSync(dist404)) {
-            fs.copyFileSync(dist404, path.resolve(rootDir, '404.html'));
-          }
-        } catch (err) {
-          console.error('[sge-sync-docs-plugin] Erro ao sincronizar docs/:', err);
-          throw err;
+        const dist404 = path.join(distDir, '404.html');
+        if (fs.existsSync(dist404)) {
+          fs.copyFileSync(dist404, path.resolve(rootDir, '404.html'));
         }
+      } catch (err) {
+        console.warn('[sge-sync-docs-plugin] Aviso ao sincronizar docs/:', err);
       }
     }
   };
@@ -197,33 +127,8 @@ function sgeBuildVersionPlugin(version: string, buildTime: string, appVersion: s
       handler(html: string) {
         const cleaned = html.replace(/<script\b[^>]*data-sge-dev-root-redirect=["']true["'][^>]*>[\s\S]*?<\/script>\s*/i, '');
         const metaTags = `<meta name="sge-build-version" content="${version}" />\n    <meta name="sge-app-version" content="${appVersion}" />\n    <meta name="sge-build-time" content="${buildTime}" />`;
-        if (/<meta\s+name=["']sge-build-version["']/i.test(cleaned)) return cleaned;
+        if (cleaned.includes('name="sge-build-version"')) return cleaned;
         return cleaned.replace('</head>', `    ${metaTags}\n  </head>`);
-      }
-    }
-  };
-}
-
-function sgeStripCrossoriginPlugin(): Plugin {
-  return {
-    name: 'sge-strip-crossorigin-plugin',
-    apply: 'build',
-    generateBundle(_options, bundle) {
-      // Remove o.crossOrigin="" from Vite's runtime preload-helper chunk so dynamic imports never force CORS mode
-      for (const item of Object.values(bundle)) {
-        if (item.type === 'chunk' && /preload|commonjsHelpers/i.test(item.fileName)) {
-          item.code = item.code.replace(
-            /\.crossOrigin\s*=\s*(?:[`'"])(?:anonymous)?(?:[`'"])/g,
-            '.crossOrigin=void 0'
-          );
-        }
-      }
-    },
-    transformIndexHtml: {
-      order: 'post',
-      handler(html: string) {
-        // Remove crossorigin attributes from same-origin tags so proxies/WebViews never fail CSS/JS loads due to CORS mode
-        return html.replace(/(<(?:link|script)\b[^>]*?)\s+crossorigin(?:=["'][^"']*["'])?/gi, '$1');
       }
     }
   };
@@ -240,7 +145,6 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       sgeBuildVersionPlugin(APP_BUILD_VERSION, BUILD_TIMESTAMP, PKG_VERSION),
-      sgeStripCrossoriginPlugin(),
       VitePWA({
         registerType: 'prompt',
         injectRegister: false,
@@ -249,14 +153,15 @@ export default defineConfig(() => {
         workbox: {
           maximumFileSizeToCacheInBytes: 24 * 1024 * 1024,
           importScripts: ['./sw-notifications.js'],
-          // Pre-cache leve (manifesto offline-chunks.json e ícones); todos os módulos JS/CSS/fontes são baixados com validação de Content-Type pelo SW
+          // Pre-cache leve (shell, manifesto offline-chunks.json, ícones e CSS); todos os módulos JS são baixados automaticamente em segundo plano pelo SW
           globPatterns: [
             'manifest.json',
             'offline-chunks.json',
             'sw-notifications.js',
             'robots.txt',
             'sitemap.xml',
-            '*.{ico,png,svg}'
+            '*.{ico,png,svg}',
+            'assets/**/*.{css,woff2}'
           ],
           globIgnores: [
             '**/version.json',
@@ -287,7 +192,7 @@ export default defineConfig(() => {
                 cacheName: 'sge-html-navigation-cache',
                 networkTimeoutSeconds: 3,
                 cacheableResponse: {
-                  statuses: [200],
+                  statuses: [0, 200],
                 },
               },
             },
@@ -296,10 +201,7 @@ export default defineConfig(() => {
               handler: 'NetworkFirst',
               options: {
                 cacheName: 'sge-html-refresh-cache',
-                networkTimeoutSeconds: 5,
-                cacheableResponse: {
-                  statuses: [200],
-                },
+                networkTimeoutSeconds: 3,
               },
             },
             {
@@ -309,7 +211,7 @@ export default defineConfig(() => {
                 cacheName: 'sge-offline-manifest-cache',
                 networkTimeoutSeconds: 4,
                 cacheableResponse: {
-                  statuses: [200],
+                  statuses: [0, 200],
                 },
               },
             },
@@ -323,7 +225,7 @@ export default defineConfig(() => {
                   maxAgeSeconds: 60 * 60 * 24 * 365,
                 },
                 cacheableResponse: {
-                  statuses: [200],
+                  statuses: [0, 200],
                 },
               },
             },
@@ -395,24 +297,9 @@ export default defineConfig(() => {
       },
     },
     resolve: {
-      dedupe: ['react', 'react-dom'],
       alias: {
         '@': path.resolve(process.cwd(), '.'),
       },
-    },
-    optimizeDeps: {
-      include: [
-        'react',
-        'react-dom',
-        'react-dom/client',
-        'react/jsx-runtime',
-        'react/jsx-dev-runtime',
-        'lucide-react',
-        'recharts',
-        'motion',
-        'firebase/app',
-        'firebase/firestore',
-      ],
     },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.

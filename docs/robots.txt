@@ -1,4 +1,4 @@
-# SKOLA360 - Sistema de Gestão Escolar de Angola
+# SGE-NG - Sistema de Gestão Escolar de Angola
 User-agent: *
 Allow: /
 Disallow: /api/

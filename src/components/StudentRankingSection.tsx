@@ -557,12 +557,6 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
     turmasDoProfessorIds
   ]);
 
-  const possuiMultiplasEscalas = useMemo(() => {
-    const has10 = alunosComMedia.some(a => (a.escala || 20) === 10);
-    const has20 = alunosComMedia.some(a => (a.escala || 20) === 20);
-    return has10 && has20;
-  }, [alunosComMedia]);
-
   // Quadro Geral de Todos os Estudantes Matriculados e Confirmados no Ano Activo
   const todosEstudantesRankeados: AlunoRankeado[] = useMemo(() => {
     const ordenados = [...alunosComMedia].sort((a, b) => {
@@ -860,29 +854,20 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
   const handleBaixarExcel = () => {
     const anoLimpo = (escola.anoLectivoActivo || '2025_2026').replace(/[\/\\]/g, '_');
     if (rankingTab === 'top5') {
-      const linhas = top5Melhores.map(item => {
-        const esc = item.escala || 20;
-        const pct = Math.round((item.mediaGeral / esc) * 100);
-        const eq20 = esc === 10 ? Math.round(item.mediaGeral * 20) / 10 : Math.round(item.mediaGeral * 10) / 10;
-        return {
-          'Posição': item.posicao,
-          'N.º Processo': item.aluno.numeroProcesso || item.aluno.codigoMatricula,
-          'Nome do Estudante': item.aluno.nomeCompleto,
-          'Classe': item.classeNome,
-          'Turma': item.turmaNome,
-          'Curso': item.cursoNome,
-          'Média Geral': `${item.mediaGeral.toFixed(1)}/${esc}`,
-          ...(possuiMultiplasEscalas ? { 'Equiv. (0-20)': eq20, 'Desempenho (%)': `${pct}%` } : {}),
-          'Classificação': 'Quadro de Excelência'
-        };
-      });
+      const linhas = top5Melhores.map(item => ({
+        'Posição': item.posicao,
+        'N.º Processo': item.aluno.numeroProcesso || item.aluno.codigoMatricula,
+        'Nome do Estudante': item.aluno.nomeCompleto,
+        'Classe': item.classeNome,
+        'Turma': item.turmaNome,
+        'Curso': item.cursoNome,
+        'Média Geral': item.mediaGeral,
+        'Classificação': 'Quadro de Excelência'
+      }));
       downloadExcelFile('Quadro_Excelencia_Top5', linhas, `Quadro_Honra_Top5_${escola.sigla || 'MED'}_${anoLimpo}.xlsx`);
     } else if (rankingTab === 'risco') {
       const linhas = alunosAtencaoPedagogica.map(item => {
-        const esc = item.escala || 20;
-        const limiarCrit = esc === 10 ? 3.5 : 7;
-        const pct = Math.round((item.mediaGeral / esc) * 100);
-        const eq20 = esc === 10 ? Math.round(item.mediaGeral * 20) / 10 : Math.round(item.mediaGeral * 10) / 10;
+        const limiarCrit = (item.escala || 20) === 10 ? 3.5 : 7;
         return {
           'Prioridade': item.posicao,
           'N.º Processo': item.aluno.numeroProcesso || item.aluno.codigoMatricula,
@@ -890,30 +875,23 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
           'Classe': item.classeNome,
           'Turma': item.turmaNome,
           'Curso': item.cursoNome,
-          'Média Geral': `${item.mediaGeral.toFixed(1)}/${esc}`,
-          ...(possuiMultiplasEscalas ? { 'Equiv. (0-20)': eq20, 'Desempenho (%)': `${pct}%` } : {}),
+          'Média Geral': item.mediaGeral,
           'Diagnóstico': item.mediaGeral < limiarCrit ? 'Crítico (Intervenção Imediata)' : 'Atenção Pedagógica (Recuperação)',
           'Contacto Encarregado': item.aluno.telefoneEncarregado || item.aluno.telefone || '—'
         };
       });
       downloadExcelFile('Atencao_Pedagogica', linhas, `Intervencao_Pedagogica_Risco_${escola.sigla || 'MED'}_${anoLimpo}.xlsx`);
     } else if (rankingTab === 'todos') {
-      const linhas = todosEstudantesRankeados.map(item => {
-        const esc = item.escala || 20;
-        const pct = Math.round((item.mediaGeral / esc) * 100);
-        const eq20 = esc === 10 ? Math.round(item.mediaGeral * 20) / 10 : Math.round(item.mediaGeral * 10) / 10;
-        return {
-          'Posição': item.posicao,
-          'N.º Processo': item.aluno.numeroProcesso || item.aluno.codigoMatricula,
-          'Nome do Estudante': item.aluno.nomeCompleto,
-          'Classe': item.classeNome,
-          'Turma': item.turmaNome,
-          'Curso': item.cursoNome,
-          'Média Geral': item.temNotas || item.mediaGeral > 0 ? `${item.mediaGeral.toFixed(1)}/${esc}` : 'Pendente (Aguardando Avaliação)',
-          ...(possuiMultiplasEscalas ? { 'Equiv. (0-20)': item.temNotas || item.mediaGeral > 0 ? eq20 : '—', 'Desempenho (%)': item.temNotas || item.mediaGeral > 0 ? `${pct}%` : '—' } : {}),
-          'Estado': item.status
-        };
-      });
+      const linhas = todosEstudantesRankeados.map(item => ({
+        'Posição': item.posicao,
+        'N.º Processo': item.aluno.numeroProcesso || item.aluno.codigoMatricula,
+        'Nome do Estudante': item.aluno.nomeCompleto,
+        'Classe': item.classeNome,
+        'Turma': item.turmaNome,
+        'Curso': item.cursoNome,
+        'Média Geral': item.temNotas || item.mediaGeral > 0 ? item.mediaGeral : 'Pendente (Aguardando Avaliação)',
+        'Estado': item.status
+      }));
       downloadExcelFile('Classificacao_Geral_Estudantes', linhas, `Classificacao_Geral_${escola.sigla || 'MED'}_${anoLimpo}.xlsx`);
     } else if (rankingTab === 'professores') {
       const linhas = rankingProfessores.map(item => ({
@@ -1085,9 +1063,6 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
                 {rankingTab === 'risco' && 'Ficheiro independente para acompanhamento de recuperação pedagógica e notas baixas'}
                 {rankingTab === 'professores' && 'Classificação por assiduidade e aproveitamento das turmas lecionadas'}
                 {rankingTab === 'disciplinas' && 'Comparativo de médias e taxas de aprovação curricular'}
-                {possuiMultiplasEscalas && (rankingTab === 'top5' || rankingTab === 'todos' || rankingTab === 'risco')
-                  ? ' • Comparação proporcional activa: Primário (0–10) normalizado para 0–20'
-                  : ''}
               </p>
             </div>
           </div>
@@ -1410,18 +1385,9 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
                           {item.cursoNome}
                         </td>
                         <td className="py-2.5 px-4 text-right">
-                          <div className="inline-flex flex-col items-end gap-0.5">
-                            <span className="inline-block px-2.5 py-1 bg-blue-50 text-blue-800 border border-blue-300 rounded-lg font-black text-sm tabular-nums">
-                              {item.mediaGeral.toFixed(1)}<span className="text-[10px] font-bold">/{item.escala || 20}</span>
-                            </span>
-                            {possuiMultiplasEscalas && (
-                              <span className="text-[10px] font-bold text-slate-600 tabular-nums">
-                                {(item.escala || 20) === 10
-                                  ? `≈ ${(item.mediaGeral * 2).toFixed(1)}/20 (${Math.round((item.mediaGeral / 10) * 100)}%)`
-                                  : `${Math.round((item.mediaGeral / 20) * 100)}%`}
-                              </span>
-                            )}
-                          </div>
+                          <span className="inline-block px-2.5 py-1 bg-emerald-100 text-emerald-900 border border-emerald-300 rounded-lg font-black text-sm">
+                            {Math.round(item.mediaGeral)} <span className="text-[10px] font-normal">val</span>
+                          </span>
                         </td>
                       </tr>
                     ))}
@@ -1502,23 +1468,14 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
                           {item.cursoNome}
                         </td>
                         <td className="py-2.5 px-4 text-right">
-                          {item.temNotas || item.mediaGeral > 0 ? (
-                            <div className="inline-flex flex-col items-end gap-0.5">
-                              <span className={`inline-block px-2.5 py-1 rounded-lg font-black text-xs tabular-nums ${
-                                item.mediaGeral >= (item.notaAprovacao ?? ((item.escala || 20) === 10 ? 5 : 9.5))
-                                  ? 'bg-blue-50 text-blue-800 border border-blue-300'
-                                  : 'bg-red-50 text-red-700 border border-red-300'
-                              }`}>
-                                {item.mediaGeral.toFixed(1)}/{item.escala || 20}
-                              </span>
-                              {possuiMultiplasEscalas && (
-                                <span className="text-[10px] font-bold text-slate-500 tabular-nums">
-                                  {(item.escala || 20) === 10
-                                    ? `≈ ${(item.mediaGeral * 2).toFixed(1)}/20 (${Math.round((item.mediaGeral / 10) * 100)}%)`
-                                    : `${Math.round((item.mediaGeral / 20) * 100)}%`}
-                                </span>
-                              )}
-                            </div>
+                          {item.mediaGeral > 0 ? (
+                            <span className={`inline-block px-2.5 py-1 rounded-lg font-black text-xs ${
+                              item.mediaGeral >= ((item.escala || 20) === 10 ? 8 : 14) ? 'bg-emerald-100 text-emerald-900 border border-emerald-300' :
+                              item.mediaGeral >= (item.notaAprovacao ?? 9.5) ? 'bg-blue-100 text-blue-900 border border-blue-300' :
+                              'bg-rose-100 text-rose-900 border border-rose-300'
+                            }`}>
+                              {Math.round(item.mediaGeral)} val
+                            </span>
                           ) : (
                             <span className="inline-block px-2 py-0.5 bg-slate-100 text-slate-600 border border-slate-300 rounded text-[10px] font-bold">
                               Em Lançamento
@@ -1613,18 +1570,9 @@ export const StudentRankingSection: React.FC<StudentRankingSectionProps> = ({
                           {item.cursoNome}
                         </td>
                         <td className="py-2.5 px-4 text-right">
-                          <div className="inline-flex flex-col items-end gap-0.5">
-                            <span className="inline-block px-2.5 py-1 bg-red-50 text-red-700 border border-red-300 rounded-lg font-black text-sm tabular-nums">
-                              {item.mediaGeral.toFixed(1)}<span className="text-[10px] font-bold">/{item.escala || 20}</span>
-                            </span>
-                            {possuiMultiplasEscalas && (
-                              <span className="text-[10px] font-bold text-slate-500 tabular-nums">
-                                {(item.escala || 20) === 10
-                                  ? `≈ ${(item.mediaGeral * 2).toFixed(1)}/20 (${Math.round((item.mediaGeral / 10) * 100)}%)`
-                                  : `${Math.round((item.mediaGeral / 20) * 100)}%`}
-                              </span>
-                            )}
-                          </div>
+                          <span className="inline-block px-2.5 py-1 bg-rose-100 text-rose-900 border border-rose-300 rounded-lg font-black text-sm">
+                            {Math.round(item.mediaGeral)} <span className="text-[10px] font-normal">val</span>
+                          </span>
                         </td>
                         <td className="py-2.5 px-4 text-center">
                           <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
