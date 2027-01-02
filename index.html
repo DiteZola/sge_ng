@@ -358,7 +358,7 @@
           var reason = describeErrorEvent(ev);
           var payloadMsg = String((ev && ev.payload && ev.payload.message) || '');
           var combinedMsg = reason + ' ' + payloadMsg;
-          // Nunca bloquear o ecrã de carregamento por falhas de CSS (o CSS principal vai inline em produção)
+          // Nunca bloquear o ecrã de carregamento por falhas de CSS (a folha de estilo tem nova tentativa automática e não bloqueia o arranque)
           if (/\.css(\?|$|\)|\s|["'])/i.test(combinedMsg) || /Unable to preload CSS/i.test(combinedMsg)) {
             return;
           }

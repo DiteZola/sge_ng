@@ -160,30 +160,9 @@ function sgeStripCrossoriginPlugin(): Plugin {
     },
     transformIndexHtml: {
       order: 'post',
-      handler(html: string, ctx) {
-        // 1. Remove crossorigin attributes from same-origin tags
-        let out = html.replace(/(<(?:link|script)\b[^>]*?)\s+crossorigin(?:=["'][^"']*["'])?/gi, '$1');
-
-        // 2. Inline the compiled main CSS directly into built index.html so the app can NEVER fail
-        //    with "Falha ao carregar módulo (index-*.css)" from proxies, mobile WebViews or poisoned caches.
-        const bundle = ctx && ctx.bundle;
-        if (bundle) {
-          out = out.replace(
-            /<link\b[^>]*rel=["']stylesheet["'][^>]*href=["'](?:\.\/|\/)?(assets\/[^"'?]+\.css)(?:\?[^"']*)?["'][^>]*>\s*/gi,
-            (fullMatch, assetKey: string) => {
-              const asset = bundle[assetKey];
-              if (asset && asset.type === 'asset' && asset.source) {
-                const rawCss = typeof asset.source === 'string'
-                  ? asset.source
-                  : Buffer.from(asset.source).toString('utf8');
-                const safeCss = rawCss.replace(/<\/style/gi, '<\\/style');
-                return `<style data-sge-inlined-css="true" data-sge-source="${assetKey}">${safeCss}</style>\n    `;
-              }
-              return fullMatch;
-            }
-          );
-        }
-        return out;
+      handler(html: string) {
+        // Remove crossorigin attributes from same-origin tags so proxies/WebViews never fail CSS/JS loads due to CORS mode
+        return html.replace(/(<(?:link|script)\b[^>]*?)\s+crossorigin(?:=["'][^"']*["'])?/gi, '$1');
       }
     }
   };
