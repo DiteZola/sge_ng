@@ -32,6 +32,8 @@ function arredondarMs(v: number): number {
   return Math.round(v * 100) / 100;
 }
 
+const IS_DEV_PROFILER = Boolean((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV);
+
 export const onModuleProfilerRender: ProfilerOnRenderCallback = (
   id,
   phase,
@@ -40,6 +42,7 @@ export const onModuleProfilerRender: ProfilerOnRenderCallback = (
   startTime,
   commitTime
 ) => {
+  if (!IS_DEV_PROFILER) return;
   const actualMs = arredondarMs(actualDuration);
   const baseMs = arredondarMs(baseDuration);
 
@@ -85,12 +88,11 @@ export const onModuleProfilerRender: ProfilerOnRenderCallback = (
     }
   } catch {}
 
-  const isDev = Boolean((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV);
   if (actualMs > FRAME_BUDGET_MS) {
     console.warn(
       `[SGE Profiler] Gargalo de renderização em <${id}> (${phase}): ${actualMs}ms (base sem memo: ${baseMs}ms)`
     );
-  } else if (isDev && phase === 'mount') {
+  } else if (phase === 'mount') {
     console.debug(
       `[SGE Profiler] <${id}> montado em ${actualMs}ms (base: ${baseMs}ms)`
     );

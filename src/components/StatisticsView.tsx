@@ -837,6 +837,8 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
       totalReprovados,
       taxaAprovacao,
       mediaGeralEscola,
+      escalaMedia: resumoPauta.escalaMedia ?? 20,
+      possuiMultiplasEscalas: Boolean(resumoPauta.possuiMultiplasEscalas),
       distribuicaoNiveis: {
         excelente: { count: excelente, pct: basePct > 0 ? ((excelente / basePct) * 100).toFixed(1) : '0' },
         bom: { count: bom, pct: basePct > 0 ? ((bom / basePct) * 100).toFixed(1) : '0' },
@@ -970,7 +972,8 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
       });
       const taxaAprov = resP.totalAvaliados > 0 ? parseFloat(((resP.aprovados / resP.totalAvaliados) * 100).toFixed(1)) : 0;
       const taxaReprov = resP.totalAvaliados > 0 ? parseFloat((((resP.recurso + resP.reprovados) / resP.totalAvaliados) * 100).toFixed(1)) : 0;
-      const mediaPct = resP.totalAvaliados > 0 ? parseFloat(Math.min(100, (resP.mediaNotas / 20) * 100).toFixed(1)) : 0;
+      const escalaP = resP.escalaMedia || 20;
+      const mediaPct = resP.totalAvaliados > 0 ? parseFloat(Math.min(100, (resP.mediaNotas / escalaP) * 100).toFixed(1)) : 0;
       return {
         periodo: p.label,
         taxaAprovacao: taxaAprov,
@@ -2390,11 +2393,30 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
             </div>
           </div>
           <div className="mt-3 flex items-baseline space-x-2">
-            <span className="text-3xl font-black text-blue-900">{metricasGlobais.mediaGeralEscola}</span>
-            <span className="text-xs font-bold text-slate-500">Valores (0-20)</span>
+            <span className={`text-3xl font-black ${
+              metricasGlobais.mediaGeralEscola === '—'
+                ? 'text-slate-400'
+                : Number(metricasGlobais.mediaGeralEscola) >= (metricasGlobais.escalaMedia === 10 ? 5 : 10)
+                  ? 'text-blue-700'
+                  : 'text-red-700'
+            }`}>{metricasGlobais.mediaGeralEscola}</span>
+            <span className="text-xs font-bold text-slate-500">
+              {metricasGlobais.escalaMedia === 10
+                ? 'Valores (0-10)'
+                : metricasGlobais.possuiMultiplasEscalas
+                  ? 'Valores (0-20 equiv.)'
+                  : 'Valores (0-20)'}
+            </span>
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            {Number(metricasGlobais.mediaGeralEscola) >= 14 ? 'Excelente Desempenho' : Number(metricasGlobais.mediaGeralEscola) >= 10 ? 'Rendimento Estável' : 'Requer Reforço'}
+            {metricasGlobais.mediaGeralEscola === '—'
+              ? 'Sem notas avaliadas'
+              : Number(metricasGlobais.mediaGeralEscola) >= (metricasGlobais.escalaMedia === 10 ? 7 : 14)
+                ? 'Excelente Desempenho'
+                : Number(metricasGlobais.mediaGeralEscola) >= (metricasGlobais.escalaMedia === 10 ? 5 : 10)
+                  ? 'Rendimento Estável'
+                  : 'Requer Reforço'}
+            {metricasGlobais.possuiMultiplasEscalas ? ' • Primário (0-10) convertido para 0-20' : ''}
           </p>
         </div>
 

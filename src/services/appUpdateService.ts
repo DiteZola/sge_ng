@@ -22,6 +22,7 @@ const RELOAD_GUARD_KEY = 'sge_last_update_reload_ts';
 const DISMISSED_VERSION_KEY = 'sge_update_dismissed_version';
 const STORAGE_BROADCAST_KEY = 'sge_update_broadcast_signal';
 const PENDING_UPDATE_VALIDATION_KEY = 'sge_pending_update_validation';
+const ACK_APPLIED_VERSION_KEY = 'sge_ack_applied_version';
 
 function getCurrentBuildVersion(): string {
   try {
@@ -37,6 +38,50 @@ function getCurrentBuildTime(): string {
   } catch {
     return '';
   }
+}
+
+function getCurrentAppVersion(): string {
+  if (typeof document === 'undefined') return '';
+  try {
+    const meta = document.querySelector('meta[name="sge-app-version"]');
+    return meta?.getAttribute('content')?.trim() || '';
+  } catch {
+    return '';
+  }
+}
+
+function wasRecentlyAcknowledged(version: string): boolean {
+  if (!version || typeof localStorage === 'undefined') return false;
+  try {
+    const raw = localStorage.getItem(ACK_APPLIED_VERSION_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as { version?: string; ts?: number };
+    if (!parsed || typeof parsed.ts !== 'number') return false;
+    if (Date.now() - parsed.ts > 2 * 60 * 1000) {
+      localStorage.removeItem(ACK_APPLIED_VERSION_KEY);
+      return false;
+    }
+    return parsed.version === version || parsed.version === '*';
+  } catch {
+    return false;
+  }
+}
+
+function compararSemver(a: string, b: string): number {
+  const parse = (v: string) =>
+    String(v || '')
+      .replace(/^[^0-9]*/, '')
+      .split('.')
+      .slice(0, 3)
+      .map((n) => parseInt(n, 10) || 0);
+  const pa = parse(a);
+  const pb = parse(b);
+  for (let i = 0; i < 3; i += 1) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) {
+      return (pa[i] || 0) > (pb[i] || 0) ? 1 : -1;
+    }
+  }
+  return 0;
 }
 
 function normalizarBaseUrl(rawHref: string): string | null {
@@ -142,6 +187,7 @@ class AppUpdateService {
         fromVersion?: string;
         expectedVersion?: string;
         attemptedAt?: number;
+        source?: string;
       };
       if (!intent || typeof intent.attemptedAt !== 'number') {
         localStorage.removeItem(PENDING_UPDATE_VALIDATION_KEY);
@@ -159,9 +205,20 @@ class AppUpdateService {
       const mudouDeVersao = Boolean(atual && anterior && atual !== anterior);
       const bateComEsperada = Boolean(esperada && !esperada.startsWith('Nova versão') && atual === esperada);
 
-      if (bateComEsperada || mudouDeVersao) {
-        localStorage.removeItem(PENDING_UPDATE_VALIDATION_KEY);
+      localStorage.removeItem(PENDING_UPDATE_VALIDATION_KEY);
+
+      if (bateComEsperada || mudouDeVersao || intent.source === 'sw' || esperada.startsWith('Nova versão')) {
+        try {
+          sessionStorage.removeItem(DISMISSED_VERSION_KEY);
+          localStorage.setItem(
+            ACK_APPLIED_VERSION_KEY,
+            JSON.stringify({ version: atual || '*', ts: Date.now() })
+          );
+        } catch {}
         this.setState({
+          updateAvailable: false,
+          latestVersion: null,
+          checkSource: null,
           updateValidationStatus: 'validated',
           validatedVersion: atual,
           updateValidationMessage: `Atualização ${atual} aplicada, validada e pronta a utilizar.`
@@ -170,19 +227,17 @@ class AppUpdateService {
           if (this.state.updateValidationStatus === 'validated') {
             this.dispensarValidacaoPosAtualizacao();
           }
-        }, 14000);
-      } else if (atual && anterior && atual === anterior && atual !== 'dev-local') {
-        // Browser ou SW serviu bundle antigo após o reload — sinalizar e limpar caches
-        localStorage.removeItem(PENDING_UPDATE_VALIDATION_KEY);
-        this.limparCachesStaleEPreCaches(true).catch(() => {});
+        }, 7000);
+      } else {
+        // Caso a versão carregada ainda coincida com a anterior, limpar estado de aviso
+        // e deixar a verificação real de rede confirmar se existe mesmo uma versão mais nova no servidor.
         this.setState({
-          updateAvailable: true,
-          latestVersion: esperada || 'Nova versão disponível',
-          checkSource: 'version_json',
-          updateValidationStatus: 'retry_needed',
+          updateAvailable: false,
+          latestVersion: null,
+          checkSource: null,
+          updateValidationStatus: 'idle',
           validatedVersion: null,
-          updateValidationMessage:
-            'O navegador manteve a versão anterior em cache. Clique em "Aceitar e Atualizar Agora" para concluir a aplicação da nova versão.'
+          updateValidationMessage: null
         });
       }
     } catch {
@@ -238,10 +293,10 @@ class AppUpdateService {
         bases.add(`${origin}/documentos/`);
       }
       const lista = Array.from(bases);
-      return lista.slice(0, 2);
+      return lista.slice(0, 4);
     } catch {}
 
-    return Array.from(bases).slice(0, 2);
+    return Array.from(bases).slice(0, 4);
   }
 
   private obterBaseUrlPrincipal(): string {
@@ -326,13 +381,16 @@ class AppUpdateService {
           : new URL('./sw.js', basePrincipal).href;
 
         // Em produção, remover eventual SW isolado antigo (/sw-notifications.js) que compita com ./sw.js
-        if (!isDev && typeof navigator.serviceWorker.getRegistrations === 'function') {
+        // Em desenvolvimento, remover eventual SW de produção (/sw.js) para não interferir com o reload local
+        if (typeof navigator.serviceWorker.getRegistrations === 'function') {
           navigator.serviceWorker
             .getRegistrations()
             .then((regs) => {
               regs.forEach((r) => {
                 const scriptUrl = r.active?.scriptURL || r.waiting?.scriptURL || r.installing?.scriptURL || '';
-                if (scriptUrl.endsWith('/sw-notifications.js')) {
+                if (!isDev && scriptUrl.endsWith('/sw-notifications.js')) {
+                  r.unregister().catch(() => {});
+                } else if (isDev && scriptUrl.endsWith('/sw.js')) {
                   r.unregister().catch(() => {});
                 }
               });
@@ -359,6 +417,21 @@ class AppUpdateService {
           })
           .catch(() => {});
 
+        // Detetar nova versão assim que o Service Worker encontrar um index.html atualizado
+        navigator.serviceWorker.addEventListener('message', (ev: MessageEvent) => {
+          const data = ev.data as { type?: string; version?: string } | null;
+          if (data?.type === 'SGE_NEW_VERSION_HTML_DETECTED') {
+            const incoming = String(data.version || '').trim();
+            if (incoming && incoming === this.state.currentVersion) return;
+            if (incoming && wasRecentlyAcknowledged(incoming)) return;
+            if (incoming && incoming !== this.state.currentVersion) {
+              this.marcarAtualizacaoDisponivel(incoming, 'version_json');
+            } else {
+              this.verificarAtualizacaoAgora().catch(() => {});
+            }
+          }
+        });
+
         // Quando um novo SW assume controlo (Chrome/Edge/Firefox/Safari), recarregar apenas se estiver online
         let refreshing = false;
         navigator.serviceWorker.addEventListener('controllerchange', () => {
@@ -372,16 +445,16 @@ class AppUpdateService {
       } catch {}
     }
 
-    // Verificação adiada (4s) + periódica leve (180s) + foco + reconexão (evita competir com o carregamento inicial)
+    // Verificação rápida (1.5s) + periódica (45s) + foco + reconexão
     setTimeout(() => {
       this.verificarAtualizacaoAgora().catch(() => {});
-    }, 4000);
+    }, 1500);
 
     setInterval(() => {
       if ((typeof navigator === 'undefined' || navigator.onLine) && (typeof document === 'undefined' || document.visibilityState === 'visible')) {
         this.verificarAtualizacaoAgora().catch(() => {});
       }
-    }, 180 * 1000);
+    }, 45 * 1000);
 
     window.addEventListener('online', () => {
       this.verificarAtualizacaoAgora().catch(() => {});
@@ -408,7 +481,7 @@ class AppUpdateService {
   private vincularRegistration(reg: ServiceWorkerRegistration) {
     this.swRegistration = reg;
 
-    if (reg.waiting) {
+    if (reg.waiting && !wasRecentlyAcknowledged(this.state.currentVersion)) {
       this.marcarAtualizacaoDisponivel(this.state.latestVersion || 'Nova versão disponível', 'sw');
     }
 
@@ -418,7 +491,9 @@ class AppUpdateService {
       installing.addEventListener('statechange', () => {
         if (installing.state === 'installed') {
           if (navigator.serviceWorker.controller) {
-            this.marcarAtualizacaoDisponivel(this.state.latestVersion || 'Nova versão disponível', 'sw');
+            if (!wasRecentlyAcknowledged(this.state.currentVersion)) {
+              this.marcarAtualizacaoDisponivel(this.state.latestVersion || 'Nova versão disponível', 'sw');
+            }
           } else {
             this.setState({ offlineReady: true });
           }
@@ -429,6 +504,9 @@ class AppUpdateService {
 
   private marcarAtualizacaoDisponivel(version: string, source: 'sw' | 'version_json') {
     const cleanVersion = (version || '').trim() || 'Nova versão disponível';
+    if (cleanVersion === this.state.currentVersion) return;
+    if (wasRecentlyAcknowledged(cleanVersion)) return;
+
     // Nunca sobrescrever uma versão real detetada via version.json com o texto genérico de SW
     const isGenericNew = cleanVersion.startsWith('Nova versão');
     const currentLatest = this.state.latestVersion || '';
@@ -553,11 +631,13 @@ class AppUpdateService {
     };
 
     const localVersion = this.state.currentVersion;
+    const localAppVersion = getCurrentAppVersion();
     const localBuildTimeStr = getCurrentBuildTime();
     const localBuildTimeMs = localBuildTimeStr ? Date.parse(localBuildTimeStr) || 0 : 0;
 
     // 1. Verificar manifesto version.json nos caminhos candidatos (priorizando o subpath ativo)
     let versionConfirmadaViaJson = false;
+    let servidorNaMesmaVersao = false;
     try {
       const candidatos = this.obterCandidatosVersionUrl();
       const resultados = await Promise.allSettled(
@@ -568,14 +648,16 @@ class AppUpdateService {
           if (!rawText || rawText.trim().startsWith('<')) return null;
           const data = JSON.parse(rawText);
           const version = typeof data?.version === 'string' ? data.version.trim() : '';
+          const appVersion = typeof data?.appVersion === 'string' ? data.appVersion.trim() : '';
           const buildTime = typeof data?.buildTime === 'string' ? data.buildTime.trim() : '';
-          if (!version && !buildTime) return null;
-          return { version, buildTime };
+          if (!version && !appVersion && !buildTime) return null;
+          return { version, appVersion, buildTime };
         })
       );
       for (const r of resultados) {
         if (r.status === 'fulfilled' && r.value) {
-          const remoteVersion = r.value.version;
+          const remoteVersion = r.value.version || r.value.appVersion;
+          const remoteAppVersion = r.value.appVersion;
           const remoteBuildMs = r.value.buildTime ? Date.parse(r.value.buildTime) || 0 : 0;
           const versaoMaisAntigaEmCache = Boolean(
             remoteBuildMs > 0 && localBuildTimeMs > 0 && remoteBuildMs < localBuildTimeMs - 1000
@@ -584,11 +666,29 @@ class AppUpdateService {
             continue;
           }
           versionConfirmadaViaJson = true;
-          const mudouVersao = Boolean(remoteVersion && localVersion && localVersion !== 'dev-local' && remoteVersion !== localVersion);
-          const buildMaisRecente = Boolean(remoteBuildMs && localBuildTimeMs && localVersion !== 'dev-local' && remoteBuildMs > localBuildTimeMs + 1000);
-          if (mudouVersao || buildMaisRecente) {
+          const mudouSemver = Boolean(
+            remoteAppVersion &&
+            localAppVersion &&
+            compararSemver(remoteAppVersion, localAppVersion) > 0
+          );
+          const buildMaisRecente = Boolean(
+            remoteBuildMs &&
+            localBuildTimeMs &&
+            localVersion !== 'dev-local' &&
+            remoteBuildMs > localBuildTimeMs + 1000
+          );
+          const mudouVersao = Boolean(
+            remoteVersion &&
+            localVersion &&
+            localVersion !== 'dev-local' &&
+            remoteVersion !== localVersion &&
+            (!remoteBuildMs || !localBuildTimeMs || remoteBuildMs > localBuildTimeMs + 1000)
+          );
+          if (mudouSemver || mudouVersao || buildMaisRecente) {
             hasUpdate = true;
             this.marcarAtualizacaoDisponivel(remoteVersion || 'Nova versão disponível', 'version_json');
+          } else {
+            servidorNaMesmaVersao = true;
           }
           break;
         }
@@ -596,7 +696,7 @@ class AppUpdateService {
     } catch {}
 
     // 2. Verificar diretamente o meta sge-build-version, sge-build-time E o hash do script principal no index.html remoto
-    if (!hasUpdate && localVersion !== 'dev-local') {
+    if (!hasUpdate && !servidorNaMesmaVersao && localVersion !== 'dev-local') {
       try {
         const localMainScript = this.extrairScriptPrincipalAtual();
         const htmlCandidatos = this.obterCandidatosHtmlUrl();
@@ -620,14 +720,14 @@ class AppUpdateService {
             continue;
           }
 
-          if (htmlVersion && htmlVersion !== localVersion) {
-            hasUpdate = true;
-            this.marcarAtualizacaoDisponivel(htmlVersion, 'version_json');
-            break;
-          }
           if (htmlBuildMs && localBuildTimeMs && htmlBuildMs > localBuildTimeMs + 1000) {
             hasUpdate = true;
             this.marcarAtualizacaoDisponivel(htmlVersion || 'Nova versão disponível', 'version_json');
+            break;
+          }
+          if (htmlVersion && htmlVersion !== localVersion && (!htmlBuildMs || !localBuildTimeMs || htmlBuildMs > localBuildTimeMs + 1000)) {
+            hasUpdate = true;
+            this.marcarAtualizacaoDisponivel(htmlVersion, 'version_json');
             break;
           }
           if (localMainScript && remoteScript && remoteScript !== localMainScript) {
@@ -635,6 +735,7 @@ class AppUpdateService {
             this.marcarAtualizacaoDisponivel(htmlVersion || `Nova versão (${remoteScript.slice(-10, -3)})`, 'version_json');
             break;
           }
+          servidorNaMesmaVersao = true;
           break;
         }
       } catch {}
@@ -648,12 +749,30 @@ class AppUpdateService {
           this.swRegistration = reg;
           await reg.update().catch(() => {});
           if (reg.waiting) {
-            hasUpdate = true;
-            this.marcarAtualizacaoDisponivel(this.state.latestVersion || 'Nova versão disponível', 'sw');
+            if (servidorNaMesmaVersao && wasRecentlyAcknowledged(localVersion)) {
+              // Ativar silenciosamente o SW idêntico que ficou preso sem voltar a mostrar o banner
+              try {
+                reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+              } catch {}
+            } else if (!wasRecentlyAcknowledged(localVersion)) {
+              hasUpdate = true;
+              this.marcarAtualizacaoDisponivel(this.state.latestVersion || 'Nova versão disponível', 'sw');
+            }
           }
         }
       }
     } catch {}
+
+    // Se o servidor confirmou que já estamos na mesma versão e não existe atualização real pendente, limpar o banner!
+    if (!hasUpdate && (versionConfirmadaViaJson || servidorNaMesmaVersao)) {
+      this.setState({
+        updateAvailable: false,
+        latestVersion: null,
+        checkSource: null,
+        lastCheckedAt: nowIso
+      });
+      return { hasUpdate: false, state: this.getState() };
+    }
 
     if (!versionConfirmadaViaJson && this.state.updateAvailable) {
       hasUpdate = true;
@@ -693,7 +812,10 @@ class AppUpdateService {
     return checks.some((c) => c.status === 'fulfilled' && c.value === true);
   }
 
-  private async limparCachesStaleEPreCaches(incluirWorkboxPrecache: boolean): Promise<void> {
+  private async limparCachesStaleEPreCaches(
+    incluirWorkboxPrecache: boolean,
+    incluirHtmlEManifesto: boolean = false
+  ): Promise<void> {
     if (typeof window === 'undefined' || !('caches' in window)) return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
     try {
@@ -701,11 +823,12 @@ class AppUpdateService {
       await Promise.all(
         keys
           .filter((k) => {
+            if (k.includes('google-fonts') || k.includes('gstatic-fonts')) {
+              return false;
+            }
             if (
-              k.includes('google-fonts') ||
-              k.includes('gstatic-fonts') ||
-              k.includes('sge-html-navigation-cache') ||
-              k.includes('sge-offline-manifest-cache')
+              !incluirHtmlEManifesto &&
+              (k.includes('sge-html-navigation-cache') || k.includes('sge-offline-manifest-cache'))
             ) {
               return false;
             }
@@ -733,19 +856,34 @@ class AppUpdateService {
         sessionStorage.removeItem(DISMISSED_VERSION_KEY);
       }
       if (typeof localStorage !== 'undefined') {
+        const expected = this.state.latestVersion || 'Nova versão';
         localStorage.setItem(
           PENDING_UPDATE_VALIDATION_KEY,
           JSON.stringify({
             fromVersion: this.state.currentVersion,
-            expectedVersion: this.state.latestVersion || 'Nova versão',
+            expectedVersion: expected,
+            source: this.state.checkSource || 'version_json',
             attemptedAt: Date.now()
           })
         );
+        localStorage.setItem(
+          ACK_APPLIED_VERSION_KEY,
+          JSON.stringify({
+            version: !expected.startsWith('Nova versão') ? expected : this.state.currentVersion || '*',
+            ts: Date.now()
+          })
+        );
+        localStorage.removeItem(STORAGE_BROADCAST_KEY);
       }
     } catch {}
     try {
       const url = new URL(window.location.href);
-      url.searchParams.set('_sge_v', this.state.latestVersion && !this.state.latestVersion.startsWith('Nova versão') ? this.state.latestVersion : String(Date.now()));
+      url.searchParams.set(
+        '_sge_v',
+        this.state.latestVersion && !this.state.latestVersion.startsWith('Nova versão')
+          ? this.state.latestVersion
+          : String(Date.now())
+      );
       url.searchParams.set('_t', String(Date.now()));
       window.location.replace(url.toString());
     } catch {
@@ -806,12 +944,13 @@ class AppUpdateService {
         }
       }
 
-      // Limpar todas as caches antigas (incluindo workbox-precache se atualizado via version.json ou sem SW novo pronto)
+      // Limpar TODAS as caches da app (incluindo HTML, refresh e manifesto) para garantir que o reload carrega a versão nova
       const temSwEmEspera = Boolean(this.swRegistration?.waiting);
-      await this.limparCachesStaleEPreCaches(true);
+      await this.limparCachesStaleEPreCaches(true, true);
 
       if (temSwEmEspera && this.swRegistration?.waiting) {
         const waitingSw = this.swRegistration.waiting;
+        let controllerChanged = false;
         await new Promise<void>((resolve) => {
           let resolved = false;
           const done = () => {
@@ -821,12 +960,28 @@ class AppUpdateService {
             }
           };
           const timer = setTimeout(done, 2500);
-          navigator.serviceWorker.addEventListener('controllerchange', () => {
+          navigator.serviceWorker.addEventListener(
+            'controllerchange',
+            () => {
+              controllerChanged = true;
+              clearTimeout(timer);
+              done();
+            },
+            { once: true }
+          );
+          try {
+            waitingSw.postMessage({ type: 'SKIP_WAITING' });
+          } catch {
             clearTimeout(timer);
             done();
-          }, { once: true });
-          waitingSw.postMessage({ type: 'SKIP_WAITING' });
+          }
         });
+
+        // Se o SW antigo não cedeu controlo a tempo e ainda há SW preso em espera, cancelar registo para evitar loop infinito da notificação
+        if (!controllerChanged && this.swRegistration?.waiting) {
+          await this.swRegistration.unregister().catch(() => {});
+          this.swRegistration = null;
+        }
       }
 
       // Atualizar in-place o Service Worker mantendo o shell offline funcional caso a ligação oscile após o reload
@@ -834,13 +989,35 @@ class AppUpdateService {
         await this.swRegistration.update().catch(() => {});
       }
 
+      // Gravar o novo index.html diretamente na cache de navegação para garantir abertura imediata mesmo offline após o reload
+      try {
+        if (typeof caches !== 'undefined') {
+          const base = this.obterBaseUrlPrincipal();
+          const freshUrl = new URL(`index.html?_sge_fresh=${Date.now()}`, base).href;
+          const freshResp = await fetch(freshUrl, { cache: 'reload' });
+          const ct = (freshResp.headers.get('content-type') || '').toLowerCase();
+          if (freshResp.ok && freshResp.status === 200 && ct.includes('text/html')) {
+            const navCache = await caches.open('sge-html-navigation-cache');
+            await navCache.put(new URL('index.html', base).href, freshResp.clone());
+            await navCache.put(base, freshResp.clone());
+          }
+        }
+      } catch {}
+
+      try {
+        localStorage.removeItem(STORAGE_BROADCAST_KEY);
+      } catch {}
       const reloadPayload = { type: 'SGE_RELOAD_AFTER_UPDATE', ts: Date.now() };
       try {
         this.broadcastChannel?.postMessage(reloadPayload);
       } catch {}
-      try {
-        localStorage.setItem(STORAGE_BROADCAST_KEY, JSON.stringify(reloadPayload));
-      } catch {}
+
+      // Limpar imediatamente o estado do aviso para nunca reaparecer durante a transição
+      this.setState({
+        updateAvailable: false,
+        latestVersion: null,
+        checkSource: null
+      });
 
       podeRecarregar = true;
     } finally {

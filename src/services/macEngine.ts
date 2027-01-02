@@ -1005,6 +1005,8 @@ export interface ResumoAproveitamentoPautaGeral {
   taxaAprovacaoF: number;
   mediaNotasM: number;
   mediaNotasF: number;
+  escalaMedia?: 10 | 20;
+  possuiMultiplasEscalas?: boolean;
 }
 
 export interface EstadoComponentesPeriodoTurma {
@@ -1672,7 +1674,10 @@ export function calcularAproveitamentoPautaGeralAlunos(params: {
   let desistentesOuTransferidos = 0;
   let semNotas = 0;
   let somaMediasAlunos = 0;
+  let somaMediasAlunosNorm20 = 0;
   let countMediasAlunos = 0;
+  let hasEscala10 = false;
+  let hasEscala20 = false;
 
   let aprovadosM = 0;
   let aprovadosF = 0;
@@ -1681,7 +1686,9 @@ export function calcularAproveitamentoPautaGeralAlunos(params: {
   let reprovadosM = 0;
   let reprovadosF = 0;
   let somaMediasM = 0;
+  let somaMediasMNorm20 = 0;
   let somaMediasF = 0;
+  let somaMediasFNorm20 = 0;
   let countMediasM = 0;
   let countMediasF = 0;
 
@@ -1830,14 +1837,21 @@ export function calcularAproveitamentoPautaGeralAlunos(params: {
       }
 
       if (mediasDisciplinas.length > 0) {
+        const escalaAl = obterInformacaoEscala(classeAl, nivelAl).escalaMaxima === 10 ? 10 : 20;
+        if (escalaAl === 10) hasEscala10 = true;
+        else hasEscala20 = true;
         const mediaAl = mediasDisciplinas.reduce((a, b) => a + b, 0) / mediasDisciplinas.length;
+        const mediaAlNorm20 = escalaAl === 10 ? mediaAl * 2 : mediaAl;
         somaMediasAlunos += mediaAl;
+        somaMediasAlunosNorm20 += mediaAlNorm20;
         countMediasAlunos++;
         if (isFeminino) {
           somaMediasF += mediaAl;
+          somaMediasFNorm20 += mediaAlNorm20;
           countMediasF++;
         } else {
           somaMediasM += mediaAl;
+          somaMediasMNorm20 += mediaAlNorm20;
           countMediasM++;
         }
       }
@@ -1849,11 +1863,20 @@ export function calcularAproveitamentoPautaGeralAlunos(params: {
   const avaliadosF = aprovadosF + recursoF + reprovadosF;
   const taxaAprovacao = totalAvaliados > 0 ? Math.round((aprovados / totalAvaliados) * 100) : 0;
   const taxaInsucesso = totalAvaliados > 0 ? Math.round(((recurso + reprovados) / totalAvaliados) * 100) : 0;
-  const mediaNotas = countMediasAlunos > 0 ? Math.round((somaMediasAlunos / countMediasAlunos) * 10) / 10 : 0;
+  const possuiMultiplasEscalas = hasEscala10 && hasEscala20;
+  const escalaMedia: 10 | 20 = hasEscala10 && !hasEscala20 ? 10 : 20;
+  const usarNorm20 = possuiMultiplasEscalas;
+  const mediaNotas = countMediasAlunos > 0
+    ? Math.round(((usarNorm20 ? somaMediasAlunosNorm20 : somaMediasAlunos) / countMediasAlunos) * 10) / 10
+    : 0;
   const taxaAprovacaoM = avaliadosM > 0 ? Math.round((aprovadosM / avaliadosM) * 100) : 0;
   const taxaAprovacaoF = avaliadosF > 0 ? Math.round((aprovadosF / avaliadosF) * 100) : 0;
-  const mediaNotasM = countMediasM > 0 ? Math.round((somaMediasM / countMediasM) * 10) / 10 : 0;
-  const mediaNotasF = countMediasF > 0 ? Math.round((somaMediasF / countMediasF) * 10) / 10 : 0;
+  const mediaNotasM = countMediasM > 0
+    ? Math.round(((usarNorm20 ? somaMediasMNorm20 : somaMediasM) / countMediasM) * 10) / 10
+    : 0;
+  const mediaNotasF = countMediasF > 0
+    ? Math.round(((usarNorm20 ? somaMediasFNorm20 : somaMediasF) / countMediasF) * 10) / 10
+    : 0;
 
   return {
     totalMatriculados: alunos.length,
@@ -1878,6 +1901,8 @@ export function calcularAproveitamentoPautaGeralAlunos(params: {
     taxaAprovacaoF,
     mediaNotasM,
     mediaNotasF,
+    escalaMedia,
+    possuiMultiplasEscalas,
   };
 }
 

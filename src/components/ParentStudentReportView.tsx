@@ -20,6 +20,7 @@ import { isSegundoCiclo, normalizarClasse } from '../services/academicHierarchyS
 import { formatarDataHoraAngolana } from '../utils/dateFormat';
 import { resolverOrientacaoPdfDocumento } from '../utils/documentTemplateResolver';
 import { avaliarEstadoDocumento, getDataValidadeAluno } from '../utils/documentExpiryHelper';
+import { obterInformacaoEscala } from '../services/macEngine';
 
 interface ParentStudentReportViewProps {
   aluno: Aluno;
@@ -49,6 +50,8 @@ export const ParentStudentReportView: React.FC<ParentStudentReportViewProps> = (
   const cursoNome = ehSegundoCiclo ? (turma?.curso || aluno.curso || '') : '';
   const turnoNome = turma?.turno || 'Manhã';
   const salaNome = turma?.sala || 'Sala 01';
+  const escalaAlunoInfo = obterInformacaoEscala(classeNome, turma?.nivelEnsino);
+  const notaAprovacaoAluno = escalaAlunoInfo.notaAprovacao;
   const avaliacaoDocAluno = avaliarEstadoDocumento(getDataValidadeAluno(aluno));
 
   const anoRef = aluno.anoLectivo || aluno.anoMatricula || turma?.anoLectivo || escola.anoLectivoActivo || '';
@@ -230,7 +233,7 @@ export const ParentStudentReportView: React.FC<ParentStudentReportViewProps> = (
           <div class="inst-sub">REPÚBLICA DE ANGOLA • MINISTÉRIO DA EDUCAÇÃO</div>
           <h1 class="inst-title">${escola.nomeOficial}</h1>
           <div class="inst-sub">${escola.municipio || 'Município'} • ${escola.provincia || 'Província'}</div>
-          <div class="doc-badge">${aluno.genero === 'F' ? 'Portal dos Encarregados • Ficha Informativa da Educanda' : 'Portal dos Encarregados • Ficha Informativa do Educando'}</div>
+          <div class="doc-badge">${aluno.genero === 'F' ? 'Ficha Informativa da Educanda' : 'Ficha Informativa do Educando'}</div>
         </div>
 
         <div class="meta-download">
@@ -378,14 +381,18 @@ export const ParentStudentReportView: React.FC<ParentStudentReportViewProps> = (
               <tbody>
                 ${notasFiltradas.length > 0 ? notasFiltradas.map(n => {
                   const dNome = disciplinas.find(d => d.id === n.disciplinaId)?.nome || (n as any).disciplinaNome || 'Disciplina';
-                  const aprov = n.mediaTrimestral >= 9.5;
+                  const aprov = n.mediaTrimestral >= notaAprovacaoAluno;
+                  const fmtCor = (val?: number | null) =>
+                    typeof val === 'number' && !isNaN(val)
+                      ? `color: ${val >= notaAprovacaoAluno ? '#1d4ed8' : '#dc2626'}; font-weight: bold;`
+                      : '';
                   return `
                     <tr>
                       <td><strong>${dNome}</strong></td>
                       <td style="text-align: center;">${n.trimestre}º</td>
-                      <td style="text-align: center;">${n.mac?.toFixed(1) || '—'}</td>
-                      <td style="text-align: center;">${(n.npp ?? n.provaTrimestral)?.toFixed(1) || '—'}</td>
-                      <td style="text-align: center; font-weight: bold; color: ${aprov ? '#166534' : '#dc2626'};">${n.mediaTrimestral?.toFixed(1)}</td>
+                      <td style="text-align: center; ${fmtCor(n.mac)}">${n.mac?.toFixed(1) || '—'}</td>
+                      <td style="text-align: center; ${fmtCor(n.npp ?? n.provaTrimestral)}">${(n.npp ?? n.provaTrimestral)?.toFixed(1) || '—'}</td>
+                      <td style="text-align: center; font-weight: bold; color: ${aprov ? '#1d4ed8' : '#dc2626'};">${n.mediaTrimestral?.toFixed(1)}</td>
                       <td style="text-align: center;"><span class="${aprov ? 'badge-pago' : 'badge-pendente'}">${aprov ? (aluno.genero === 'F' ? 'Aprovada' : 'Aprovado') : (aluno.genero === 'F' ? 'Não Aprovada' : 'Não Aprovado')}</span></td>
                     </tr>
                   `;
@@ -400,7 +407,7 @@ export const ParentStudentReportView: React.FC<ParentStudentReportViewProps> = (
             </table>
           ` : `
             <div style="background-color: #fefce8; border: 1px solid #fef08a; padding: 10px; border-radius: 6px; font-size: 9.5pt; color: #854d0e;">
-              <strong>Aviso da Direção Geral:</strong> A visualização do boletim de notas está temporariamente restrita no Portal pelo Diretor Geral da Instituição até à conclusão do conselho de notas.
+              <strong>Aviso da Direção Geral:</strong> A consulta do boletim de notas encontra-se temporariamente restrita pela Direção da Instituição até à conclusão do conselho de notas.
             </div>
           `}
         </div>
@@ -418,7 +425,7 @@ export const ParentStudentReportView: React.FC<ParentStudentReportViewProps> = (
         </div>` : ''}
 
         <div class="clean-footer">
-          Documento emitido exclusivamente para consulta parental através do Portal dos Encarregados de Educação.<br/>
+          Documento informativo destinado exclusivamente ao acompanhamento familiar.<br/>
           <strong>${escola.nomeOficial}</strong> • Sem carimbo ou assinatura institucional obrigatória.
         </div>
       </body>
@@ -443,7 +450,7 @@ export const ParentStudentReportView: React.FC<ParentStudentReportViewProps> = (
           <div>
             <div className="flex items-center space-x-2">
               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800">
-                Portal dos Encarregados
+                Acompanhamento Familiar
               </span>
               <span className="text-xs text-gray-500 font-medium">
                 {escola.nomeOficial}
@@ -573,19 +580,26 @@ export const ParentStudentReportView: React.FC<ParentStudentReportViewProps> = (
                 {notasFiltradas.length > 0 ? (
                   notasFiltradas.map(n => {
                     const dNome = disciplinas.find(d => d.id === n.disciplinaId)?.nome || (n as any).disciplinaNome || 'Disciplina';
-                    const aprovado = n.mediaTrimestral >= 9.5;
+                    const aprovado = n.mediaTrimestral >= notaAprovacaoAluno;
+                    const corNota = (val?: number | null) =>
+                      typeof val === 'number' && !isNaN(val)
+                        ? val >= notaAprovacaoAluno
+                          ? 'text-blue-700 font-bold'
+                          : 'text-red-700 font-bold'
+                        : 'text-gray-700';
+                    const nppOuPt = n.npp ?? n.provaTrimestral;
                     return (
                       <tr key={n.id} className="hover:bg-gray-50/50">
                         <td className="p-3 font-bold text-gray-900">{dNome}</td>
                         <td className="p-3 text-center font-semibold text-gray-700 tabular-nums">{n.trimestre}º</td>
-                        <td className="p-3 text-center font-mono text-gray-700 tabular-nums">{n.mac?.toFixed(1) || '—'}</td>
-                        <td className="p-3 text-center font-mono text-gray-700 tabular-nums">{(n.npp ?? n.provaTrimestral)?.toFixed(1) || '—'}</td>
-                        <td className={`p-3 text-center font-black tabular-nums ${aprovado ? 'text-emerald-700' : 'text-rose-700'}`}>
+                        <td className={`p-3 text-center font-mono tabular-nums ${corNota(n.mac)}`}>{n.mac?.toFixed(1) || '—'}</td>
+                        <td className={`p-3 text-center font-mono tabular-nums ${corNota(nppOuPt)}`}>{nppOuPt?.toFixed(1) || '—'}</td>
+                        <td className={`p-3 text-center font-black tabular-nums ${aprovado ? 'text-blue-700' : 'text-red-700'}`}>
                           {n.mediaTrimestral?.toFixed(1)}
                         </td>
                         <td className="p-3 text-center">
                           <span className={`px-2 py-0.5 text-[10px] font-bold rounded-md ${
-                            aprovado ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
+                            aprovado ? 'bg-blue-100 text-blue-800' : 'bg-red-100 text-red-800'
                           }`}>
                             {aprovado ? (aluno.genero === 'F' ? 'Aprovada' : 'Aprovado') : (aluno.genero === 'F' ? 'Não Aprovada' : 'Não Aprovado')}
                           </span>
@@ -609,7 +623,7 @@ export const ParentStudentReportView: React.FC<ParentStudentReportViewProps> = (
             <div className="space-y-0.5 text-xs">
               <span className="font-bold block">Acesso ao Boletim Restrito pelo Diretor Geral</span>
               <p className="text-amber-800">
-                A visualização do boletim de notas está temporariamente suspensa pela Direção da Instituição. Poderá consultar presencialmente na Secretaria da escola ou aguardar a homologação oficial no portal.
+                A visualização do boletim de notas está temporariamente suspensa pela Direção da Instituição. Poderá consultar presencialmente na Secretaria da escola ou aguardar a homologação oficial.
               </p>
             </div>
           </div>
@@ -782,7 +796,7 @@ export const ParentStudentReportView: React.FC<ParentStudentReportViewProps> = (
       {/* Nota informativa de download */}
       <div className="p-3 bg-blue-50/60 border border-blue-200 rounded-xl text-[11px] text-blue-900 flex items-center justify-between no-print">
         <span>
-          O documento PDF baixado através deste portal contém apenas o nome oficial da escola e a data/hora da emissão, <strong>sem carimbo nem assinatura institucional</strong>, sendo exclusivo para acompanhamento familiar.
+          O documento PDF contém apenas o nome oficial da escola e a data/hora da emissão, <strong>sem carimbo nem assinatura institucional</strong>, sendo exclusivo para acompanhamento familiar.
         </span>
         <button
           type="button"
