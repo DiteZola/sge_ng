@@ -747,7 +747,8 @@ if (mudouVersao && nextScript) {
 try {
 const checkUrl = scopeUrl(nextScript);
 const probe = await fetch(checkUrl, { method: 'HEAD', cache: 'no-store' });
-if (!probe.ok || (probe.headers.get('content-type') || '').toLowerCase().includes('text/html')) {
+const probeCt = (probe.headers.get('content-type') || '').toLowerCase();
+if (probe.status === 404 || (probe.ok && probeCt.includes('text/html'))) {
 return cachedShell || null;
 }
 } catch {}

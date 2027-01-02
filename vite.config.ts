@@ -156,7 +156,7 @@ function sgeBuildVersionPlugin(version: string, buildTime: string, appVersion: s
       handler(html: string) {
         const cleaned = html.replace(/<script\b[^>]*data-sge-dev-root-redirect=["']true["'][^>]*>[\s\S]*?<\/script>\s*/i, '');
         const metaTags = `<meta name="sge-build-version" content="${version}" />\n    <meta name="sge-app-version" content="${appVersion}" />\n    <meta name="sge-build-time" content="${buildTime}" />`;
-        if (cleaned.includes('name="sge-build-version"')) return cleaned;
+        if (/<meta\s+name=["']sge-build-version["']/i.test(cleaned)) return cleaned;
         return cleaned.replace('</head>', `    ${metaTags}\n  </head>`);
       }
     }

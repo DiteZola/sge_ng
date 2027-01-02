@@ -63,7 +63,12 @@ jobs:
           const html = fs.readFileSync('./_gh_pages_publish/index.html', 'utf8');
           const htmlRefs = html.match(/assets\/[^"'?]+\.(?:js|css)/g) || [];
           const coreRefs = ['index.html', '404.html', 'version.json', 'manifest.json', 'sw.js', 'sw-notifications.js', 'pwa-192x192.png'];
-          const refs = [...new Set([...coreRefs, ...htmlRefs, ...(m.chunks || [])])];
+          const workboxFiles = fs.readdirSync('./_gh_pages_publish').filter((f) => /^workbox-.*\.js$/i.test(f));
+          if (workboxFiles.length === 0) {
+            console.error('ERRO: ficheiro workbox-*.js ausente!');
+            process.exit(1);
+          }
+          const refs = [...new Set([...coreRefs, ...workboxFiles, ...htmlRefs, ...(m.chunks || [])])];
           for (const base of ['./_gh_pages_publish', './_gh_pages_publish/docs', './_gh_pages_publish/documentos', './_gh_pages_publish/docs/documentos']) {
             for (const r of refs) {
               const p = base + '/' + r;
