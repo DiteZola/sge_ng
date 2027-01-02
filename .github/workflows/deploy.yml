@@ -57,22 +57,24 @@ jobs:
           diff -q ./_gh_pages_publish/index.html ./_gh_pages_publish/docs/index.html
           diff -q ./_gh_pages_publish/index.html ./_gh_pages_publish/documentos/index.html
           diff -q ./_gh_pages_publish/index.html ./_gh_pages_publish/docs/documentos/index.html
-          node -e "
-            const fs = require('fs');
-            const m = JSON.parse(fs.readFileSync('./_gh_pages_publish/offline-chunks.json', 'utf8'));
-            const html = fs.readFileSync('./_gh_pages_publish/index.html', 'utf8');
-            const refs = [...new Set([...(html.match(/assets\/[^\"'?]+\.(?:js|css)/g) || []), ...(m.chunks || [])])];
-            for (const base of ['./_gh_pages_publish', './_gh_pages_publish/docs', './_gh_pages_publish/documentos', './_gh_pages_publish/docs/documentos']) {
-              for (const r of refs) {
-                const p = base + '/' + r;
-                if (!fs.existsSync(p) || fs.statSync(p).size === 0) {
-                  console.error('ERRO: asset ausente ou vazio:', p);
-                  process.exit(1);
-                }
+          node <<'EOF'
+          const fs = require('fs');
+          const m = JSON.parse(fs.readFileSync('./_gh_pages_publish/offline-chunks.json', 'utf8'));
+          const html = fs.readFileSync('./_gh_pages_publish/index.html', 'utf8');
+          const htmlRefs = html.match(/assets\/[^"'?]+\.(?:js|css)/g) || [];
+          const coreRefs = ['index.html', '404.html', 'version.json', 'manifest.json', 'sw.js', 'sw-notifications.js', 'pwa-192x192.png'];
+          const refs = [...new Set([...coreRefs, ...htmlRefs, ...(m.chunks || [])])];
+          for (const base of ['./_gh_pages_publish', './_gh_pages_publish/docs', './_gh_pages_publish/documentos', './_gh_pages_publish/docs/documentos']) {
+            for (const r of refs) {
+              const p = base + '/' + r;
+              if (!fs.existsSync(p) || fs.statSync(p).size === 0) {
+                console.error('ERRO: ficheiro ausente ou vazio:', p);
+                process.exit(1);
               }
             }
-            console.log('OK: ' + refs.length + ' ficheiros validados nos 4 endereços publicados.');
-          "
+          }
+          console.log('OK: ' + refs.length + ' ficheiros validados nos 4 endereços publicados.');
+          EOF
 
       - name: Configurar GitHub Pages
         uses: actions/configure-pages@v4

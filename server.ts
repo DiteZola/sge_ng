@@ -12,9 +12,9 @@ function lerVersaoApp(): string {
   try {
     const pkgPath = path.resolve(process.cwd(), 'package.json');
     const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8')) as { version?: string };
-    return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '2.0.11';
+    return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '2.0.12';
   } catch {
-    return '2.0.11';
+    return '2.0.12';
   }
 }
 

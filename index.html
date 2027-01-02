@@ -171,6 +171,7 @@
     <script>
       (function() {
         var preMountTriggered = false;
+        var lastFailedResourceUrl = '';
         function showEmergencyPanel(reason) {
           var loader = document.getElementById('sge-loader');
           if (!loader || !loader.parentNode) return;
@@ -178,10 +179,10 @@
           if (!emergencyDiv) {
             emergencyDiv = document.createElement('div');
             emergencyDiv.id = 'sge-emergency-action';
-            emergencyDiv.style.cssText = 'margin-top: 24px; text-align: center; max-width: 340px; padding: 0 16px;';
+            emergencyDiv.style.cssText = 'margin-top: 24px; text-align: center; max-width: 360px; padding: 0 16px;';
             emergencyDiv.innerHTML =
               '<button id="btn-force-start" style="padding: 10px 22px; background: #2563eb; color: #fff; border: 1px solid #60a5fa; border-radius: 10px; font-weight: 700; font-size: 13px; cursor: pointer; box-shadow: 0 4px 12px rgba(0,0,0,0.3); transition: all 0.2s;">Recarregar e Iniciar Agora</button>' +
-              '<div id="sge-emergency-hint" style="font-size: 11px; color: #94a3b8; margin-top: 8px; line-height: 1.4;">Caso a rede esteja lenta ou com cache antiga, clique para atualizar.</div>';
+              '<div id="sge-emergency-hint" style="font-size: 11px; color: #94a3b8; margin-top: 8px; line-height: 1.45; word-break: break-word;">Caso a rede esteja lenta ou com cache antiga, clique para atualizar.</div>';
             loader.appendChild(emergencyDiv);
             var btn = document.getElementById('btn-force-start');
             if (btn) {
@@ -251,13 +252,71 @@
                   ? 'Falha ao carregar módulo (' + resName + '). Clique acima para recarregar o sistema.'
                   : 'Foi detetada uma versão em cache desatualizada. Clique acima para recarregar o sistema.';
               if (isResourceErr && navigator.onLine && /\.js(\?|$)/i.test(resName) && typeof fetch === 'function') {
-                var diagUrl = './assets/' + resName.split('?')[0];
+                var cleanFile = resName.split('?')[0];
+                var diagUrl = lastFailedResourceUrl || new URL('./assets/' + cleanFile, window.location.href).href;
+                var diagPath = diagUrl;
+                try { diagPath = new URL(diagUrl, window.location.href).pathname; } catch (e) {}
+                var htmlVerMeta = document.querySelector('meta[name="sge-build-version"]');
+                var htmlVer = (htmlVerMeta && htmlVerMeta.getAttribute('content')) || '';
+
+                var tryAlternateBase = function() {
+                  var curPath = window.location.pathname || '/';
+                  var altTargets = [];
+                  if (/\/docs(\/|$)/i.test(curPath)) {
+                    altTargets.push({
+                      asset: new URL('../assets/' + cleanFile, window.location.href).href,
+                      page: new URL('../', window.location.href).href
+                    });
+                  } else {
+                    altTargets.push({
+                      asset: new URL('./docs/assets/' + cleanFile, window.location.href).href,
+                      page: new URL('./docs/', window.location.href).href
+                    });
+                  }
+                  try {
+                    if (sessionStorage.getItem('sge_alt_base_tried') === '1') return Promise.resolve(false);
+                  } catch (e) {}
+                  return Promise.all(altTargets.map(function(alt) {
+                    return fetch(alt.asset, { method: 'GET', cache: 'no-store' })
+                      .then(function(ar) {
+                        var act = (ar.headers.get('content-type') || '').toLowerCase();
+                        return ar.ok && act.indexOf('javascript') !== -1 ? alt.page : null;
+                      })
+                      .catch(function() { return null; });
+                  })).then(function(hits) {
+                    var found = hits.find(Boolean);
+                    if (found && document.getElementById('sge-loader')) {
+                      try { sessionStorage.setItem('sge_alt_base_tried', '1'); } catch (e) {}
+                      window.location.replace(found);
+                      return true;
+                    }
+                    return false;
+                  });
+                };
+
                 fetch(diagUrl, { method: 'GET', cache: 'no-store' })
                   .then(function(r) {
                     var ct = (r.headers.get('content-type') || '').toLowerCase();
                     if (!document.getElementById('sge-loader') || !hint) return;
                     if (r.status === 404) {
-                      hint.textContent = 'O módulo (' + resName + ') não foi encontrado no servidor (erro 404). Aguarde a sincronização e clique acima.';
+                      tryAlternateBase().then(function(redirected) {
+                        if (redirected || !document.getElementById('sge-loader') || !hint) return;
+                        fetch('./version.json?_t=' + Date.now(), { cache: 'no-store' })
+                          .then(function(vr) { return vr.ok ? vr.json() : null; })
+                          .then(function(vj) {
+                            if (!document.getElementById('sge-loader') || !hint) return;
+                            var srvVer = (vj && vj.version) || '';
+                            if (srvVer && htmlVer && srvVer !== htmlVer) {
+                              hint.textContent = 'Versão desatualizada em cache (página ' + htmlVer + ' vs servidor ' + srvVer + '). Clique acima para atualizar.';
+                            } else {
+                              hint.textContent = 'Ficheiro ausente no servidor (erro 404): ' + diagPath + '. A sincronização de ficheiros do servidor está incompleta.';
+                            }
+                          })
+                          .catch(function() {
+                            if (!document.getElementById('sge-loader') || !hint) return;
+                            hint.textContent = 'O módulo (' + resName + ') não foi encontrado no servidor (erro 404): ' + diagPath + '. Aguarde a sincronização e clique acima.';
+                          });
+                      });
                     } else if (ct.indexOf('text/html') !== -1) {
                       hint.textContent = 'O servidor devolveu uma página HTML em vez do módulo (' + resName + '). Clique acima para recarregar.';
                     } else if (!r.ok) {
@@ -279,12 +338,16 @@
           if (!ev) return 'boot_error';
           if (ev.message) return String(ev.message);
           var t = ev.target;
-          if (t && (t.src || t.href)) return 'resource:' + String(t.src || t.href).split('/').pop();
+          if (t && (t.src || t.href)) {
+            var full = String(t.src || t.href);
+            lastFailedResourceUrl = full;
+            return 'resource:' + full.split('/').pop();
+          }
           if (ev.reason && ev.reason.message) return String(ev.reason.message);
           return 'boot_error';
         }
 
-        var AUTO_RECOVER_KEY = 'sge_auto_boot_recover_v4';
+        var AUTO_RECOVER_KEY = 'sge_auto_boot_recover_v5';
         function attemptOneShotRecovery(reason) {
           if (!navigator.onLine) return false;
           var isResourceErr = String(reason || '').indexOf('resource:') === 0;
