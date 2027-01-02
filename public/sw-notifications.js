@@ -645,11 +645,26 @@ return cachedAsset;
 if (cachedAsset) {
 await rtCache.delete(req, { ignoreSearch: true }).catch(() => {});
 }
-const netRes = await fetch(req);
+let lastRes = null;
+for (let attempt = 0; attempt < 2; attempt += 1) {
+try {
+const netRes = await fetch(req, attempt === 1 ? { cache: 'reload' } : undefined);
 if (isValidStaticAssetResponse(req.url, netRes)) {
 rtCache.put(req, netRes.clone()).catch(() => {});
-}
 return netRes;
+}
+lastRes = netRes;
+if (netRes && netRes.status < 500) break;
+} catch {}
+if (attempt === 0) {
+await new Promise((r) => setTimeout(r, 250));
+}
+}
+const fallbackHit = await caches.match(req, { ignoreSearch: true });
+if (fallbackHit && isValidStaticAssetResponse(req.url, fallbackHit)) {
+return fallbackHit;
+}
+return lastRes || new Response('', { status: 503, statusText: 'Asset Unavailable' });
 })()
 );
 return;
@@ -724,6 +739,16 @@ Boolean(newMeta.version && oldMeta.version && newMeta.version !== oldMeta.versio
 if (newerTimestamp || versionChanged || (newMeta.script && oldMeta.script && newMeta.script !== oldMeta.script && (!newMeta.buildMs || !oldMeta.buildMs || newerTimestamp))) {
 mudouVersao = true;
 novaVersao = newMeta.version || '';
+}
+} catch {}
+}
+const nextScript = newHtml.match(/assets\/index-[^"'?\s]+\.js/i)?.[0] || '';
+if (mudouVersao && nextScript) {
+try {
+const checkUrl = scopeUrl(nextScript);
+const probe = await fetch(checkUrl, { method: 'HEAD', cache: 'no-store' });
+if (!probe.ok || (probe.headers.get('content-type') || '').toLowerCase().includes('text/html')) {
+return cachedShell || null;
 }
 } catch {}
 }

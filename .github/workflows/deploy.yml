@@ -57,12 +57,22 @@ jobs:
           diff -q ./_gh_pages_publish/index.html ./_gh_pages_publish/docs/index.html
           diff -q ./_gh_pages_publish/index.html ./_gh_pages_publish/documentos/index.html
           diff -q ./_gh_pages_publish/index.html ./_gh_pages_publish/docs/documentos/index.html
-          for asset in $(grep -oE 'assets/index-[^"'"'"']+\.(js|css)' ./_gh_pages_publish/index.html | sort -u); do
-            test -f "./_gh_pages_publish/$asset" || (echo "ERRO: asset em falta na raiz: $asset" && exit 1)
-            test -f "./_gh_pages_publish/docs/$asset" || (echo "ERRO: asset em falta em /docs: $asset" && exit 1)
-            test -f "./_gh_pages_publish/documentos/$asset" || (echo "ERRO: asset em falta em /documentos: $asset" && exit 1)
-            test -f "./_gh_pages_publish/docs/documentos/$asset" || (echo "ERRO: asset em falta em /docs/documentos: $asset" && exit 1)
-          done
+          node -e "
+            const fs = require('fs');
+            const m = JSON.parse(fs.readFileSync('./_gh_pages_publish/offline-chunks.json', 'utf8'));
+            const html = fs.readFileSync('./_gh_pages_publish/index.html', 'utf8');
+            const refs = [...new Set([...(html.match(/assets\/[^\"'?]+\.(?:js|css)/g) || []), ...(m.chunks || [])])];
+            for (const base of ['./_gh_pages_publish', './_gh_pages_publish/docs', './_gh_pages_publish/documentos', './_gh_pages_publish/docs/documentos']) {
+              for (const r of refs) {
+                const p = base + '/' + r;
+                if (!fs.existsSync(p) || fs.statSync(p).size === 0) {
+                  console.error('ERRO: asset ausente ou vazio:', p);
+                  process.exit(1);
+                }
+              }
+            }
+            console.log('OK: ' + refs.length + ' ficheiros validados nos 4 endereços publicados.');
+          "
 
       - name: Configurar GitHub Pages
         uses: actions/configure-pages@v4

@@ -39,6 +39,22 @@ function sgeSyncDocsPlugin(): Plugin {
           throw new Error('Falha de integridade: docs/index.html difere de dist/index.html.');
         }
 
+        const offlineManifestPath = path.join(distDir, 'offline-chunks.json');
+        if (fs.existsSync(offlineManifestPath)) {
+          const manifest = JSON.parse(fs.readFileSync(offlineManifestPath, 'utf8'));
+          const chunks: string[] = Array.isArray(manifest?.chunks) ? manifest.chunks : [];
+          for (const rel of chunks) {
+            const dFile = path.join(distDir, rel);
+            const gFile = path.join(docsDir, rel);
+            if (!fs.existsSync(dFile) || fs.statSync(dFile).size === 0) {
+              throw new Error(`Falha de integridade: chunk ausente/vazio em dist/: ${rel}`);
+            }
+            if (!fs.existsSync(gFile) || fs.statSync(gFile).size === 0) {
+              throw new Error(`Falha de integridade: chunk ausente/vazio em docs/: ${rel}`);
+            }
+          }
+        }
+
         const dist404 = path.join(distDir, '404.html');
         if (fs.existsSync(dist404)) {
           fs.copyFileSync(dist404, path.resolve(rootDir, '404.html'));

@@ -12,9 +12,9 @@ function lerVersaoApp(): string {
   try {
     const pkgPath = path.resolve(process.cwd(), 'package.json');
     const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8')) as { version?: string };
-    return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '2.0.10';
+    return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '2.0.11';
   } catch {
-    return '2.0.10';
+    return '2.0.11';
   }
 }
 
@@ -509,13 +509,17 @@ async function startServer() {
     };
 
     const sendCompressedStatic = (filePath: string, req: Request, res: Response, isImmutable: boolean): boolean => {
+      const baseName = path.basename(filePath).toLowerCase();
+      // Manter service workers sem compressão manual para máxima compatibilidade com atualizações em mobile/proxies
+      if (baseName === 'sw.js' || baseName === 'sw-notifications.js' || baseName.startsWith('workbox-')) {
+        return false;
+      }
       const ext = path.extname(filePath).toLowerCase();
       const mime = COMPRESSIBLE_EXT_MIME[ext];
       if (!mime) return false;
       const acceptEncoding = String(req.headers['accept-encoding'] || '').toLowerCase();
-      const wantsBr = /\bbr\b/.test(acceptEncoding);
       const wantsGz = /\bgzip\b/.test(acceptEncoding);
-      if (!wantsBr && !wantsGz) return false;
+      if (!wantsGz) return false;
 
       let stat: fs.Stats;
       try {
@@ -532,9 +536,7 @@ async function startServer() {
         entry = {
           mtimeMs: stat.mtimeMs,
           size: stat.size,
-          br: zlib.brotliCompressSync(raw, {
-            params: { [zlib.constants.BROTLI_PARAM_QUALITY]: isImmutable ? 6 : 4 }
-          }),
+          br: Buffer.alloc(0),
           gz: zlib.gzipSync(raw, { level: isImmutable ? 6 : 5 })
         };
         if (compressionCache.size >= MAX_CACHE_ENTRIES) {
@@ -546,20 +548,15 @@ async function startServer() {
 
       res.setHeader('Content-Type', mime);
       res.setHeader('Vary', 'Accept-Encoding');
+      res.setHeader('ETag', `"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`);
       if (isImmutable) {
         res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
       } else {
         setNoStore(res);
       }
-      if (wantsBr) {
-        res.setHeader('Content-Encoding', 'br');
-        res.setHeader('Content-Length', String(entry.br.length));
-        res.end(entry.br);
-      } else {
-        res.setHeader('Content-Encoding', 'gzip');
-        res.setHeader('Content-Length', String(entry.gz.length));
-        res.end(entry.gz);
-      }
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Content-Length', String(entry.gz.length));
+      res.end(entry.gz);
       return true;
     };
 

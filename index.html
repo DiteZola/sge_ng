@@ -244,11 +244,33 @@
             var hint = document.getElementById('sge-emergency-hint');
             if (hint) {
               var isResourceErr = String(reason).indexOf('resource:') === 0;
+              var resName = isResourceErr ? String(reason).slice(9, 70) : '';
               hint.textContent = !navigator.onLine
                 ? 'Modo offline ativo: os seus dados locais e cache permanecem protegidos. Clique acima para reabrir sem apagar a cache.'
                 : isResourceErr
-                  ? 'Falha ao carregar módulo (' + String(reason).slice(9, 70) + '). Clique acima para recarregar o sistema.'
+                  ? 'Falha ao carregar módulo (' + resName + '). Clique acima para recarregar o sistema.'
                   : 'Foi detetada uma versão em cache desatualizada. Clique acima para recarregar o sistema.';
+              if (isResourceErr && navigator.onLine && /\.js(\?|$)/i.test(resName) && typeof fetch === 'function') {
+                var diagUrl = './assets/' + resName.split('?')[0];
+                fetch(diagUrl, { method: 'GET', cache: 'no-store' })
+                  .then(function(r) {
+                    var ct = (r.headers.get('content-type') || '').toLowerCase();
+                    if (!document.getElementById('sge-loader') || !hint) return;
+                    if (r.status === 404) {
+                      hint.textContent = 'O módulo (' + resName + ') não foi encontrado no servidor (erro 404). Aguarde a sincronização e clique acima.';
+                    } else if (ct.indexOf('text/html') !== -1) {
+                      hint.textContent = 'O servidor devolveu uma página HTML em vez do módulo (' + resName + '). Clique acima para recarregar.';
+                    } else if (!r.ok) {
+                      hint.textContent = 'Erro HTTP ' + r.status + ' ao carregar (' + resName + '). Clique acima para tentar novamente.';
+                    } else {
+                      hint.textContent = 'Oscilação ao iniciar o módulo (' + resName + '). Clique acima para recarregar o sistema.';
+                    }
+                  })
+                  .catch(function() {
+                    if (!document.getElementById('sge-loader') || !hint) return;
+                    hint.textContent = 'Ligação instável ao descarregar (' + resName + '). Verifique a internet e clique acima.';
+                  });
+              }
             }
           }
         }
@@ -262,7 +284,7 @@
           return 'boot_error';
         }
 
-        var AUTO_RECOVER_KEY = 'sge_auto_boot_recover_v3';
+        var AUTO_RECOVER_KEY = 'sge_auto_boot_recover_v4';
         function attemptOneShotRecovery(reason) {
           if (!navigator.onLine) return false;
           var isResourceErr = String(reason || '').indexOf('resource:') === 0;
